@@ -1,0 +1,80 @@
+"""Build the StarWalk platform UI canvas files.
+
+Usage: python3 build.py            writes ../design/*.dc.html and canvas.json
+The same files are what gets published as the Design artifact (under project/).
+"""
+import json, os, sys
+sys.path.insert(0, os.path.dirname(__file__))
+from kit import document
+import pages1
+
+OUT = os.path.join(os.path.dirname(__file__), '..', 'design')
+
+# file, title, builder, frame height (measured in the browser, over-tall beats clipped)
+PAGES = [
+    ('Main', 'Home', pages1.home, 1000),
+    ('Proposals', 'Proposals', pages1.proposals, 1000),
+]
+for mod in ('pages2', 'pages3', 'pages4', 'pages5'):
+    PAGES += __import__(mod).PAGES
+
+HEIGHTS = {}
+FINAL = {}
+hp = os.path.join(os.path.dirname(__file__), 'heights.json')
+if os.path.exists(hp):
+    HEIGHTS = json.load(open(hp))
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    only = sys.argv[1:]
+    for f, title, fn, h in PAGES:
+        if only and f not in only:
+            continue
+        h = (HEIGHTS[f] + 80) if f in HEIGHTS else h
+        FINAL[f] = h
+        root = fn()
+        with open(os.path.join(OUT, f + '.dc.html'), 'w', encoding='utf-8') as fh:
+            fh.write(document(title, root, h))
+        print('wrote', f + '.dc.html', len(root), 'chars root')
+
+def canvas():
+    """project/canvas.json: a map of the platform, one row per area."""
+    titles = {f: t for f, t, fn, h in PAGES}
+    rows = [(None, ['Map']), ('Home and proposals', ['Main', 'Proposals']), ('Projects to resource', ['Projects', 'NewResource', 'App', 'AppDeployments', 'AppEnv']),
+            ('Servers and the map', ['Servers', 'Server', 'AddServer']), ('Monitor, CA and trust', ['Monitor', 'CA', 'Audit', 'Keys', 'Policy']),
+            ('People and sign in', ['SignIn', 'People', 'AddPerson', 'ManagePerson']),
+            ('First run, part 1: the install, then setup steps 1 to 3', ['Install', 'Setup1', 'Setup2', 'Setup3']),
+            ('First run, part 2: setup steps 4 to 6, then the first home', ['Setup4', 'Setup5', 'Setup6', 'FirstRun'])]
+    boards, notes, order = {}, {}, []
+    y = 0
+    for ri, (label, files) in enumerate(rows):
+        if label:
+            notes['row%d' % ri] = {'kind': 'title1', 'x': 0, 'y': y - 250, 'text': label, 'maxW': len(files) * 1440 + (len(files) - 1) * 80}
+        for i, f in enumerate(files):
+            b = {'x': i * 1520, 'y': y, 'w': 1440, 'h': FINAL.get(f, 1000), 'title': titles[f], 'is_interactive': True}
+            if f != 'Map':
+                b['expand'] = 'fill'
+            boards[f + '.dc.html'] = b
+        y += max(FINAL.get(f, 1000) for f in files) + 120 + 250
+    sticky = [
+        'Look: a black ground, white actions, hairline borders and Geist type. Colour appears only for state (green, amber, red) and for data (chart lines).',
+        'Approvals: any button that would run something on a server creates a proposal. Signing happens in the terminal with a hardware key, so a taken Horizon cannot sign for you.',
+        'Left out on purpose: a browser terminal, free form commands, and any field that takes a secret value. Secrets are sealed in the terminal.',
+        'First run: one installer and one link. Setup is reached through an SSH tunnel, never on the network, and it closes when you finish it.',
+        'Single machine mode: Horizon and your apps may share one server for trying it out. The narrower claim is said on screen.',
+        'Play the design and use the sidebar to move between the pages.',
+    ]
+    for i, t in enumerate(sticky):
+        notes['n%d' % i] = {'x': 1520 + (i % 3) * 500, 'y': (i // 3) * 380, 'w': 460, 'text': t, 'size': 'm', 'fill': 'gray'}
+    order = ['Main.dc.html'] + [k for k in boards if k != 'Main.dc.html']
+    doc = {'v': 3, 'createdOnFiles': {'v': 1, 'at': '2026-12-18T14:30:00Z'}, 'title': 'StarWalk platform UI', 'launch': {'view': 'canvas'}, 'pages': [],
+           'boards': boards, 'order': order, 'notes': notes, 'designSystems': []}
+    with open(os.path.join(OUT, 'canvas.json'), 'w', encoding='utf-8') as fh:
+        json.dump(doc, fh, indent=1)
+    print('wrote canvas.json', len(boards), 'boards')
+
+
+if __name__ == '__main__':
+    main()
+    if len(sys.argv) == 1:
+        canvas()

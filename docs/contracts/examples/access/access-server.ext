@@ -1,0 +1,6 @@
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = IP:10.0.0.5
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid

@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-eWPmaQqQtSwSe556IfGVGEmJKH8JIgJKO3WJ3HmiXJE='; img-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark light">
+<title>Overview · example-ca · StarWalk dashboard (mockup)</title>
+<style>
+@view-transition { navigation: auto; }
+
+@property --n { syntax: '<integer>'; inherits: false; initial-value: 0; }
+
+:root {
+  --bg: #0a0a0a; --panel: #111111; --fg: #f2f2f2; --muted: #8b8b8b; --faint: #5a5a5a;
+  --line: #242424; --line2: #333333; --alarm: #ff4d4f; --ok: #f2f2f2;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #fafafa; --panel: #ffffff; --fg: #0a0a0a; --muted: #6b6b6b; --faint: #a3a3a3;
+          --line: #e6e6e6; --line2: #d4d4d4; --alarm: #d92d20; --ok: #0a0a0a; }
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--fg); font: 13px/1.5 var(--mono); -webkit-font-smoothing: antialiased; }
+body { margin: 0; }
+a { color: inherit; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.alarm { color: var(--alarm); }
+.up { text-transform: uppercase; letter-spacing: .12em; font-size: 11px; }
+
+/* Header with a slow drifting grid */
+header { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); view-transition-name: top; }
+header::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 70% 120% at 30% 0%, #000 20%, transparent 75%);
+}
+.bar { position: relative; display: flex; align-items: center; gap: 20px; padding: 18px 28px 0; flex-wrap: wrap; }
+.mark { font-weight: 700; letter-spacing: .32em; font-size: 14px; }
+.mark a { color: inherit; text-decoration: none; }
+.mark span { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--fg); margin-right: 10px; vertical-align: 1px; }
+.ca { color: var(--muted); }
+.ca b { color: var(--fg); font-weight: 500; }
+.spacer { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line2); border-radius: 999px; padding: 5px 12px; background: var(--panel); white-space: nowrap; }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fg); }
+.who { color: var(--muted); }
+.who b { color: var(--fg); font-weight: 500; }
+nav { position: relative; display: flex; gap: 4px; padding: 14px 20px 0; }
+nav a { text-decoration: none; padding: 9px 12px 11px; color: var(--muted); border-bottom: 2px solid transparent; }
+nav a[aria-current] { color: var(--fg); border-bottom-color: var(--fg); }
+nav a span { color: var(--faint); margin-left: 6px; }
+nav a:hover { color: var(--fg); }
+
+main { padding: 24px 28px 40px; display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; max-width: 1440px; margin: 0 auto; view-transition-name: page; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; container-type: inline-size; min-width: 0; }
+.card h2 { margin: 0 0 14px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .14em; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+.card h2 .r { margin-left: auto; text-transform: none; letter-spacing: 0; color: var(--faint); }
+.s12 { grid-column: span 12; } .s7 { grid-column: span 7; } .s5 { grid-column: span 5; } .s6 { grid-column: span 6; }
+@media (max-width: 1000px) { .s7, .s5, .s6 { grid-column: span 12; } }
+
+/* Stat tiles with rolling numbers */
+.stats { grid-column: span 12; display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; }
+@media (max-width: 1000px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+.stat { position: relative; overflow: hidden; }
+.stat .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
+.stat .v { font-size: 40px; line-height: 1.1; font-weight: 500; margin: 10px 0 6px; font-variant-numeric: tabular-nums; }
+.stat .s { color: var(--faint); font-size: 12px; }
+.stat.is-alarm { border-color: color-mix(in srgb, var(--alarm) 55%, var(--line)); }
+.stat.is-alarm .v { color: var(--alarm); }
+.stat.is-hatch::after { content: ""; position: absolute; inset: auto 0 0 auto; width: 72px; height: 72px; pointer-events: none;
+  background: repeating-linear-gradient(135deg, var(--line2) 0 1px, transparent 1px 6px); mask-image: linear-gradient(315deg, #000, transparent 70%); }
+.roll { --n: var(--to); counter-reset: n var(--n); }
+.roll::after { content: counter(n); }
+.to-1 { --to: 1; } .to-3 { --to: 3; } .to-38 { --to: 38; } .to-7 { --to: 7; }
+.spark { position: absolute; right: 16px; top: 40px; width: 84px; height: 26px; }
+.spark polyline { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.spark circle { fill: var(--fg); }
+
+/* Badges */
+.badge { display: inline-block; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; border: 1px solid var(--line2); white-space: nowrap; }
+.b-expired { background: var(--alarm); border-color: var(--alarm); color: #fff; }
+.b-expiring { background: repeating-linear-gradient(135deg, var(--line2) 0 1px, transparent 1px 5px); color: var(--fg); border-color: var(--fg); }
+.b-down { border-style: dashed; color: var(--fg); border-color: var(--fg); }
+.b-new { color: var(--muted); }
+
+/* Needs attention list */
+.att { list-style: none; margin: 0; padding: 0; }
+.att li { display: grid; grid-template-columns: 112px 1fr auto; gap: 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.att li:first-child { border-top: 0; padding-top: 2px; }
+.att .t b { font-weight: 500; }
+.att .t div { color: var(--muted); font-size: 12px; }
+.att .t q { quotes: none; color: var(--faint); }
+.more { background: none; border: 1px solid var(--line2); color: var(--fg); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+.more:hover, .more:focus-visible { border-color: var(--fg); outline: none; }
+@container (max-width: 520px) { .att li { grid-template-columns: 1fr auto; } .att li .badge { grid-column: 1 / -1; justify-self: start; } }
+
+/* Popover detail card: no script, the browser handles it */
+[popover] { border: 1px solid var(--line2); background: var(--panel); color: var(--fg); border-radius: 12px; padding: 22px 24px; width: min(520px, 92vw); font: inherit; box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+[popover]::backdrop { background: rgba(0,0,0,.5); backdrop-filter: blur(3px); }
+[popover] h3 { margin: 0 0 4px; font-size: 16px; font-weight: 500; }
+[popover] dl { display: grid; grid-template-columns: 130px 1fr; gap: 8px 14px; margin: 18px 0 0; }
+[popover] dt { color: var(--muted); }
+[popover] dd { margin: 0; overflow-wrap: anywhere; }
+[popover] .note { margin-top: 16px; color: var(--faint); font-size: 11px; }
+[popover] .x { float: right; }
+
+/* Changes since: radio driven switch, no script */
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; padding: 2px; margin-bottom: 14px; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label { padding: 4px 10px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 12px; }
+.seg input:checked + label { background: var(--fg); color: var(--bg); }
+.seg input:focus-visible + label { outline: 1px solid var(--fg); outline-offset: 2px; }
+.chg { list-style: none; margin: 0; padding: 0; }
+.chg li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.chg li:first-child { border-top: 0; }
+.chg .i { font-weight: 700; text-align: center; }
+.chg small { display: block; color: var(--faint); font-size: 11px; }
+.chg-24 { display: none; }
+.changes:has(#since-24:checked) .chg-last { display: none; }
+.changes:has(#since-24:checked) .chg-24 { display: block; }
+
+/* SVG charts */
+svg text { fill: currentColor; font-family: var(--mono); }
+.chart { width: 100%; height: auto; display: block; color: var(--fg); }
+.ax { font-size: 11px; fill: var(--muted); }
+.lbl { font-size: 12px; }
+.lbl-m { font-size: 11px; fill: var(--muted); }
+.val { font-size: 11px; fill: var(--muted); }
+.val-alarm { font-size: 11px; fill: var(--alarm); }
+.grid-l { stroke: var(--line); stroke-dasharray: 2 4; }
+.today { stroke: var(--fg); stroke-width: 1.5; }
+.zone { fill: url(#hatch); }
+.hatch-line { stroke: var(--line2); stroke-width: 1; }
+.b-ok { fill: var(--faint); }
+.b-soon { fill: var(--fg); }
+.b-exp { fill: var(--alarm); }
+.b-down-r { fill: none; stroke: var(--muted); stroke-dasharray: 3 3; }
+.tm rect { fill: var(--bg); stroke: var(--line2); }
+.tm .tm-exp { fill: color-mix(in srgb, var(--alarm) 22%, var(--bg)); stroke: var(--alarm); }
+.tm .tm-soon { fill: url(#hatch2); stroke: var(--fg); }
+.tm .tm-down { stroke-dasharray: 4 4; stroke: var(--muted); }
+.tm .n { font-size: 13px; }
+.tm .c { font-size: 22px; }
+.tm .c2 { font-size: 11px; fill: var(--muted); }
+.topo .box { fill: var(--bg); stroke: var(--line2); }
+.topo .box-ca { fill: var(--fg); stroke: var(--fg); }
+.topo .t-ca { fill: var(--bg); font-size: 12px; }
+.topo .t { font-size: 12px; }
+.topo .t-m { font-size: 10px; fill: var(--muted); }
+.topo .link { fill: none; stroke: var(--faint); stroke-width: 1.2; }
+.topo .link-down { stroke-dasharray: 3 4; }
+.topo .box-down { stroke-dasharray: 3 3; stroke: var(--muted); }
+.topo .dot-exp { fill: var(--alarm); }
+.topo .dot-soon { fill: url(#hatch2); stroke: var(--fg); }
+.routes { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; font-size: 12px; }
+.routes b { font-weight: 500; }
+
+/* CA expiry rings */
+.rings { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.ring { display: grid; grid-template-columns: 96px 1fr; gap: 16px; align-items: center; }
+.ring svg { width: 96px; height: 96px; transform: rotate(-90deg); }
+.ring .trk { fill: none; stroke: var(--line); stroke-width: 6; }
+.ring .arc { fill: none; stroke: var(--fg); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 100 100; }
+.p82 { stroke-dashoffset: 18; } .p51 { stroke-dashoffset: 49; }
+.ring b { display: block; font-weight: 500; font-size: 14px; }
+.ring div div { color: var(--muted); font-size: 12px; }
+.ring .big { font-size: 22px; color: var(--fg); }
+.mode { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; gap: 22px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.mode b { color: var(--fg); font-weight: 500; }
+
+/* Doctor */
+.verdict { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
+.verdict .w { font-size: 28px; font-weight: 500; letter-spacing: .1em; }
+.cells { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; margin-bottom: 16px; }
+.cell { aspect-ratio: 1; border: 1px solid var(--line2); border-radius: 5px; display: grid; place-items: center; }
+.cell svg { width: 62%; height: 62%; }
+.cell path { fill: none; stroke: var(--fg); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 20; stroke-dashoffset: 0; }
+.cell.warn { background: repeating-linear-gradient(135deg, var(--line2) 0 1px, transparent 1px 5px); border-color: var(--fg); }
+.checks { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.checks li { display: grid; grid-template-columns: 70px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.checks code { font-family: inherit; color: var(--fg); }
+
+footer { grid-column: span 12; display: flex; gap: 26px; flex-wrap: wrap; color: var(--faint); font-size: 12px; padding: 6px 2px 0; }
+footer b { color: var(--muted); font-weight: 500; }
+
+/* Motion, only for people who have not asked for less */
+@media (prefers-reduced-motion: no-preference) {
+  header::before { animation: drift 40s linear infinite; }
+  @keyframes drift { to { background-position: 280px 140px, 280px 140px; } }
+
+  .live::before { animation: pulse 2.4s var(--ease) infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--fg) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
+
+  .rise { animation: rise .7s var(--ease) both; }
+  @keyframes rise { from { opacity: 0; translate: 0 10px; } }
+  .d1 { animation-delay: .05s; } .d2 { animation-delay: .12s; } .d3 { animation-delay: .19s; } .d4 { animation-delay: .26s; }
+  .d5 { animation-delay: .33s; } .d6 { animation-delay: .42s; } .d7 { animation-delay: .52s; } .d8 { animation-delay: .62s; } .d9 { animation-delay: .72s; }
+
+  .roll { animation: roll 1.6s var(--ease) .25s both; }
+  @keyframes roll { from { --n: 0; } }
+
+  .att li, .chg li { animation: rise .6s var(--ease) both; }
+  .att li:nth-child(1) { animation-delay: .35s; } .att li:nth-child(2) { animation-delay: .42s; } .att li:nth-child(3) { animation-delay: .49s; }
+  .att li:nth-child(4) { animation-delay: .56s; } .att li:nth-child(5) { animation-delay: .63s; }
+  .chg li:nth-child(1) { animation-delay: .45s; } .chg li:nth-child(2) { animation-delay: .52s; } .chg li:nth-child(3) { animation-delay: .59s; }
+  .chg li:nth-child(4) { animation-delay: .66s; } .chg li:nth-child(5) { animation-delay: .73s; }
+
+  .grow { transform-box: fill-box; transform-origin: left center; animation: grow 1.1s var(--ease) both; }
+  @keyframes grow { from { transform: scaleX(0); } }
+  .r1 { animation-delay: .55s; } .r2 { animation-delay: .6s; } .r3 { animation-delay: .65s; } .r4 { animation-delay: .7s; } .r5 { animation-delay: .75s; }
+  .r6 { animation-delay: .8s; } .r7 { animation-delay: .85s; } .r8 { animation-delay: .9s; } .r9 { animation-delay: .95s; } .r10 { animation-delay: 1s; }
+  .fade { animation: fade .8s ease both; animation-delay: 1.2s; }
+  @keyframes fade { from { opacity: 0; } }
+  .today { stroke-dasharray: 260; animation: draw 1s var(--ease) .5s both; }
+
+  .tm g { animation: pop .7s var(--ease) both; transform-box: fill-box; transform-origin: center; }
+  @keyframes pop { from { opacity: 0; scale: .92; } }
+  .tm g:nth-child(2) { animation-delay: .8s; } .tm g:nth-child(3) { animation-delay: .86s; } .tm g:nth-child(4) { animation-delay: .92s; }
+  .tm g:nth-child(5) { animation-delay: .98s; } .tm g:nth-child(6) { animation-delay: 1.04s; } .tm g:nth-child(7) { animation-delay: 1.1s; } .tm g:nth-child(8) { animation-delay: 1.16s; }
+
+  .topo .link { stroke-dasharray: 200; animation: draw 1.2s var(--ease) both; animation-delay: .9s; }
+  @keyframes draw { from { stroke-dashoffset: 200; } to { stroke-dashoffset: 0; } }
+  .topo .link-down { stroke-dasharray: 3 4; animation: fade 1s ease 1.4s both; }
+
+  .ring .arc { animation: ring 1.8s var(--ease) .7s both; }
+  @keyframes ring { from { stroke-dashoffset: 100; } }
+
+  .cell path { animation: tick .5s var(--ease) both; }
+  @keyframes tick { from { stroke-dashoffset: 20; } }
+  .cell:nth-child(1) path { animation-delay: .9s; } .cell:nth-child(2) path { animation-delay: .96s; } .cell:nth-child(3) path { animation-delay: 1.02s; }
+  .cell:nth-child(4) path { animation-delay: 1.08s; } .cell:nth-child(5) path { animation-delay: 1.14s; } .cell:nth-child(6) path { animation-delay: 1.2s; }
+  .cell:nth-child(7) path { animation-delay: 1.26s; } .cell:nth-child(8) path { animation-delay: 1.32s; } .cell:nth-child(9) path { animation-delay: 1.38s; }
+  .cell:nth-child(10) path { animation-delay: 1.44s; } .cell:nth-child(11) path { animation-delay: 1.5s; }
+  .cell.warn { animation: fade .6s ease 1.6s both; }
+
+  [popover] { transition: opacity .25s ease, translate .25s var(--ease), overlay .25s allow-discrete, display .25s allow-discrete; opacity: 0; translate: 0 8px; }
+  [popover]:popover-open { opacity: 1; translate: 0 0; }
+  @starting-style { [popover]:popover-open { opacity: 0; translate: 0 8px; } }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="bar">
+    <div class="mark"><a href="index.html"><span></span>STARWALK</a></div>
+    <div class="ca">CA <b>example-ca</b> · core 2.1.0</div>
+    <div class="spacer"></div>
+    <div class="chip live" title="Age by this host's clock when the page was made">Snapshot 4812 · 42 s old · signature verified</div>
+    <div class="who">Signed in by certificate <b>viewer-ops</b></div>
+  </div>
+  <nav aria-label="Sections">
+    <a href="#" aria-current="page">Overview</a>
+    <a href="#">Certificates<span>38</span></a>
+    <a href="#">Nodes<span>7</span></a>
+    <a href="#">Routes<span>4</span></a>
+    <a href="#">CA</a>
+    <a href="#">History<span>20</span></a>
+  </nav>
+</header>
+
+<main>
+
+  <!-- Stat tiles -->
+  <section class="stats" aria-label="Summary">
+    <div class="card stat is-alarm rise d1">
+      <div class="k">Expired</div>
+      <div class="v"><span class="sr">1</span><span class="roll to-1" aria-hidden="true"></span></div>
+      <div class="s">web.example.com on web-1</div>
+    </div>
+    <div class="card stat is-hatch rise d2">
+      <div class="k">Expiring in 30 days</div>
+      <div class="v"><span class="sr">3</span><span class="roll to-3" aria-hidden="true"></span></div>
+      <div class="s">next: 24 Dec</div>
+      <svg class="spark" viewBox="0 0 84 26" aria-hidden="true"><polyline points="2,22 14,22 26,20 38,20 50,16 62,16 74,10 82,8"/><circle cx="82" cy="8" r="2.5"/></svg>
+    </div>
+    <div class="card stat rise d3">
+      <div class="k">Unreachable nodes</div>
+      <div class="v"><span class="sr">1</span><span class="roll to-1" aria-hidden="true"></span><span class="muted"> / 7</span></div>
+      <div class="s">edge-2 · last seen 14 min ago</div>
+    </div>
+    <div class="card stat rise d4">
+      <div class="k">Doctor</div>
+      <div class="v">WARN</div>
+      <div class="s">11 passed · 1 warning · 0 failed</div>
+    </div>
+    <div class="card stat rise d5">
+      <div class="k">Certificates</div>
+      <div class="v"><span class="sr">38</span><span class="roll to-38" aria-hidden="true"></span></div>
+      <div class="s">31 internal · 7 public</div>
+      <svg class="spark" viewBox="0 0 84 26" aria-hidden="true"><polyline points="2,14 14,14 26,14 38,12 50,12 62,12 74,12 82,12"/><circle cx="82" cy="12" r="2.5"/></svg>
+    </div>
+  </section>
+
+  <!-- Needs attention -->
+  <section class="card s7 rise d6" aria-labelledby="h-att">
+    <h2 id="h-att">Needs attention <span class="r">most urgent first</span></h2>
+    <ul class="att">
+      <li>
+        <span class="badge b-expired">Expired</span>
+        <div class="t"><b>web.example.com</b> on web-1 · nginx
+          <div>expired 16 Dec 2026 · last error <q>ACME order failed: connection refused by 10.0.0.11:443</q></div></div>
+        <button class="more" popovertarget="p-web">Details</button>
+      </li>
+      <li>
+        <span class="badge b-expiring">6 days</span>
+        <div class="t"><b>api.example.com</b> on app-1 · app
+          <div>expires 24 Dec 2026 · renewal scheduled</div></div>
+        <button class="more" popovertarget="p-api">Details</button>
+      </li>
+      <li>
+        <span class="badge b-down">Unreachable</span>
+        <div class="t"><b>edge-2</b> · 10.0.0.22 · agent 2.1.0
+          <div>last seen 14:02 UTC · 4 certificates on this node</div></div>
+        <button class="more" popovertarget="p-edge2">Details</button>
+      </li>
+      <li>
+        <span class="badge b-expiring">13 days</span>
+        <div class="t"><b>edge.example.com</b> on edge-1 · haproxy
+          <div>expires 31 Dec 2026 · route public-web</div></div>
+        <button class="more" popovertarget="p-api">Details</button>
+      </li>
+      <li>
+        <span class="badge b-expiring">24 days</span>
+        <div class="t"><b>mail.example.com</b> on app-2 · postfix
+          <div>expires 11 Jan 2027 · entered the 30 day window today</div></div>
+        <button class="more" popovertarget="p-api">Details</button>
+      </li>
+    </ul>
+  </section>
+
+  <!-- Changes -->
+  <section class="card s5 changes rise d7" aria-labelledby="h-chg">
+    <h2 id="h-chg">What changed</h2>
+    <div class="seg" role="radiogroup" aria-label="Compare with">
+      <input type="radio" name="since" id="since-last" checked><label for="since-last">Since snapshot 4811</label>
+      <input type="radio" name="since" id="since-24"><label for="since-24">Last 24 h</label>
+    </div>
+    <ul class="chg chg-last">
+      <li><span class="i">↓</span><div>edge-2 became unreachable<small>last seen 14:02 UTC · was reachable in 4811</small></div></li>
+      <li><span class="i">!</span><div>Doctor: new warning <b>node.reachable</b><small>verdict went from OK to WARN</small></div></li>
+      <li><span class="i">↻</span><div>web-2.internal renewed on web-2<small>now expires 6 Mar 2027</small></div></li>
+      <li><span class="i">◔</span><div>mail.example.com entered the 30 day window<small>expires 11 Jan 2027</small></div></li>
+    </ul>
+    <ul class="chg chg-24">
+      <li><span class="i">×</span><div>web.example.com expired on web-1<small>16 Dec 2026 · 3 renewal attempts failed</small></div></li>
+      <li><span class="i">↻</span><div>6 certificates renewed<small>web-2, app-1, db-1</small></div></li>
+      <li><span class="i">↓</span><div>edge-2 became unreachable<small>14:02 UTC</small></div></li>
+      <li><span class="i">+</span><div>Route metrics added<small>outreach edge-1 · app app-2</small></div></li>
+      <li><span class="i">◔</span><div>2 certificates entered the 30 day window</div></li>
+    </ul>
+  </section>
+
+  <!-- Expiry timeline -->
+  <section class="card s12 rise d8" aria-labelledby="h-tl">
+    <h2 id="h-tl">Expiry timeline <span class="r">next 10 of 38 · hatched band is the 30 day window</span></h2>
+    <svg class="chart" viewBox="0 0 880 280" role="img" aria-label="Expiry of the next ten certificates. One expired two days ago, three expire within 30 days.">
+      <defs>
+        <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern>
+        <pattern id="hatch2" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="5"/></pattern>
+      </defs>
+      <rect class="zone" x="255" y="26" width="165" height="244"/>
+      <line class="grid-l" x1="420" y1="22" x2="420" y2="270"/>
+      <line class="grid-l" x1="585" y1="22" x2="585" y2="270"/>
+      <line class="grid-l" x1="750" y1="22" x2="750" y2="270"/>
+      <text class="ax" x="255" y="14" text-anchor="middle">today · 18 Dec</text>
+      <text class="ax" x="420" y="14" text-anchor="middle">17 Jan</text>
+      <text class="ax" x="585" y="14" text-anchor="middle">16 Feb</text>
+      <text class="ax" x="750" y="14" text-anchor="middle">18 Mar</text>
+
+      <text class="lbl" x="0" y="44">web.example.com</text><text class="lbl-m" x="190" y="44" text-anchor="end">web-1</text>
+      <rect class="b-exp grow r1" x="200" y="35" width="44" height="10" rx="2"/>
+      <text class="val-alarm fade" x="262" y="44">expired 2 d ago · 16 Dec</text>
+
+      <text class="lbl" x="0" y="68">api.example.com</text><text class="lbl-m" x="190" y="68" text-anchor="end">app-1</text>
+      <rect class="b-soon grow r2" x="255" y="59" width="33" height="10" rx="2"/>
+      <text class="val fade" x="296" y="68">6 d · 24 Dec</text>
+
+      <text class="lbl" x="0" y="92">edge.example.com</text><text class="lbl-m" x="190" y="92" text-anchor="end">edge-1</text>
+      <rect class="b-soon grow r3" x="255" y="83" width="71.5" height="10" rx="2"/>
+      <text class="val fade" x="334" y="92">13 d · 31 Dec</text>
+
+      <text class="lbl" x="0" y="116">mail.example.com</text><text class="lbl-m" x="190" y="116" text-anchor="end">app-2</text>
+      <rect class="b-soon grow r4" x="255" y="107" width="132" height="10" rx="2"/>
+      <text class="val fade" x="395" y="116">24 d · 11 Jan</text>
+
+      <text class="lbl" x="0" y="140">db-1.internal</text><text class="lbl-m" x="190" y="140" text-anchor="end">db-1</text>
+      <rect class="b-ok grow r5" x="255" y="131" width="225.5" height="10" rx="2"/>
+      <text class="val fade" x="488" y="140">41 d · 28 Jan</text>
+
+      <text class="lbl" x="0" y="164">app-1.internal</text><text class="lbl-m" x="190" y="164" text-anchor="end">app-1</text>
+      <rect class="b-ok grow r6" x="255" y="155" width="302.5" height="10" rx="2"/>
+      <text class="val fade" x="565" y="164">55 d · 11 Feb</text>
+
+      <text class="lbl" x="0" y="188">edge-2.internal</text><text class="lbl-m" x="190" y="188" text-anchor="end">edge-2</text>
+      <rect class="b-down-r grow r7" x="255.5" y="179.5" width="346" height="9" rx="2"/>
+      <text class="val fade" x="609" y="188">63 d · 19 Feb · node unreachable</text>
+
+      <text class="lbl" x="0" y="212">web-2.internal</text><text class="lbl-m" x="190" y="212" text-anchor="end">web-2</text>
+      <rect class="b-ok grow r8" x="255" y="203" width="429" height="10" rx="2"/>
+      <text class="val fade" x="692" y="212">78 d · 6 Mar · renewed</text>
+
+      <text class="lbl" x="0" y="236">static.example.com</text><text class="lbl-m" x="190" y="236" text-anchor="end">web-2</text>
+      <rect class="b-ok grow r9" x="255" y="227" width="484" height="10" rx="2"/>
+      <text class="val fade" x="747" y="236">88 d · 16 Mar</text>
+
+      <text class="lbl" x="0" y="260">grafana.internal</text><text class="lbl-m" x="190" y="260" text-anchor="end">app-2</text>
+      <rect class="b-ok grow r10" x="255" y="251" width="550" height="10" rx="2"/>
+      <text class="val fade" x="812" y="260">120 d →</text>
+
+      <line class="today" x1="255" y1="22" x2="255" y2="272"/>
+    </svg>
+  </section>
+
+  <!-- Treemap -->
+  <section class="card s6 rise d8" aria-labelledby="h-tm">
+    <h2 id="h-tm">Certificates by node <span class="r">size is count · fill is worst status</span></h2>
+    <svg class="chart tm" viewBox="0 0 360 220" role="img" aria-label="38 certificates across 7 nodes. web-1 holds an expired certificate. app-1, edge-1 and app-2 hold certificates expiring within 30 days. edge-2 is unreachable.">
+      <defs><pattern id="hatch2b" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>
+      <g><rect class="tm-soon" x="2" y="2" width="133.1" height="117.6" rx="6"/><text class="n" x="14" y="24">app-1</text><text class="c" x="14" y="104">8</text><text class="c2" x="40" y="104">1 expiring</text></g>
+      <g><rect x="139.1" y="2" width="116" height="117.6" rx="6"/><text class="n" x="151" y="24">web-2</text><text class="c" x="151" y="104">7</text></g>
+      <g><rect class="tm-exp" x="259.1" y="2" width="98.9" height="117.6" rx="6"/><text class="n" x="271" y="24">web-1</text><text class="c" x="271" y="104">6</text><text class="c2" x="271" y="44">1 expired</text></g>
+      <g><rect class="tm-soon" x="2" y="123.6" width="101.9" height="94.4" rx="6"/><text class="n" x="14" y="145">edge-1</text><text class="c" x="14" y="204">5</text></g>
+      <g><rect class="tm-soon" x="107.9" y="123.6" width="101.9" height="94.4" rx="6"/><text class="n" x="120" y="145">app-2</text><text class="c" x="120" y="204">5</text></g>
+      <g><rect class="tm-down" x="213.8" y="123.6" width="80.7" height="94.4" rx="6"/><text class="n" x="225" y="145">edge-2</text><text class="c2" x="225" y="162">offline</text><text class="c" x="225" y="204">4</text></g>
+      <g><rect x="298.5" y="123.6" width="59.5" height="94.4" rx="6"/><text class="n" x="309" y="145">db-1</text><text class="c" x="309" y="204">3</text></g>
+    </svg>
+  </section>
+
+  <!-- Topology -->
+  <section class="card s6 rise d8" aria-labelledby="h-topo">
+    <h2 id="h-topo">Trust and topology <span class="r">CA connects out · nothing connects in</span></h2>
+    <svg class="chart topo" viewBox="0 0 450 280" role="img" aria-label="The root CA signs one intermediate, which issues to seven nodes. edge-2 is unreachable.">
+      <path class="link" d="M100 140 H130"/>
+      <path class="link" d="M232 140 C262 140 262 27 292 27"/>
+      <path class="link" d="M232 140 C262 140 262 65 292 65"/>
+      <path class="link" d="M232 140 C262 140 262 103 292 103"/>
+      <path class="link link-down" d="M232 140 C262 140 262 141 292 141"/>
+      <path class="link" d="M232 140 C262 140 262 179 292 179"/>
+      <path class="link" d="M232 140 C262 140 262 217 292 217"/>
+      <path class="link" d="M232 140 C262 140 262 255 292 255"/>
+
+      <rect class="box box-ca" x="10" y="120" width="90" height="40" rx="6"/><text class="t-ca" x="55" y="138" text-anchor="middle">root CA</text><text class="t-ca" x="55" y="152" text-anchor="middle">sealed</text>
+      <rect class="box" x="130" y="120" width="102" height="40" rx="6"/><text class="t" x="181" y="138" text-anchor="middle">intermediate</text><text class="t-m" x="181" y="152" text-anchor="middle">online · signs</text>
+
+      <rect class="box" x="292" y="14" width="148" height="26" rx="5"/><text class="t" x="304" y="31">web-1</text><circle class="dot-exp" cx="426" cy="27" r="4"/>
+      <rect class="box" x="292" y="52" width="148" height="26" rx="5"/><text class="t" x="304" y="69">web-2</text>
+      <rect class="box" x="292" y="90" width="148" height="26" rx="5"/><text class="t" x="304" y="107">edge-1</text><text class="t-m" x="350" y="107">outreach</text><circle class="dot-soon" cx="426" cy="103" r="4"/>
+      <rect class="box box-down" x="292" y="128" width="148" height="26" rx="5"/><text class="t" x="304" y="145">edge-2</text><text class="t-m" x="350" y="145">offline</text>
+      <rect class="box" x="292" y="166" width="148" height="26" rx="5"/><text class="t" x="304" y="183">app-1</text><circle class="dot-soon" cx="426" cy="179" r="4"/>
+      <rect class="box" x="292" y="204" width="148" height="26" rx="5"/><text class="t" x="304" y="221">app-2</text><circle class="dot-soon" cx="426" cy="217" r="4"/>
+      <rect class="box" x="292" y="242" width="148" height="26" rx="5"/><text class="t" x="304" y="259">db-1</text>
+    </svg>
+    <ul class="routes" aria-label="Routes">
+      <li><b>public-web</b> <span class="muted">edge-1 → web-1, web-2</span></li>
+      <li><b>api</b> <span class="muted">edge-1 → app-1</span></li>
+      <li><b>mail</b> <span class="muted">edge-1 → app-2</span></li>
+      <li><b>metrics</b> <span class="muted">edge-1 → app-2 · new</span></li>
+    </ul>
+  </section>
+
+  <!-- CA expiry -->
+  <section class="card s6 rise d9" aria-labelledby="h-ca">
+    <h2 id="h-ca">The CA itself <span class="r">ring is lifetime left</span></h2>
+    <div class="rings">
+      <div class="ring">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="trk" cx="50" cy="50" r="42"/><circle class="arc p82" cx="50" cy="50" r="42" pathLength="100"/></svg>
+        <div><b>Root</b><span class="big">8 y 2 m</span><div>expires 2 Mar 2035</div></div>
+      </div>
+      <div class="ring">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="trk" cx="50" cy="50" r="42"/><circle class="arc p51" cx="50" cy="50" r="42" pathLength="100"/></svg>
+        <div><b>Intermediate</b><span class="big">1 y 6 m</span><div>expires 30 Jun 2028</div></div>
+      </div>
+    </div>
+    <div class="mode">
+      <span>Signing <b>intermediate online</b></span>
+      <span>Root key <b>sealed, offline</b></span>
+      <span>HA standby <b>in sync 2 min ago</b></span>
+    </div>
+  </section>
+
+  <!-- Doctor -->
+  <section class="card s6 rise d9" aria-labelledby="h-doc">
+    <h2 id="h-doc">Doctor <span class="r">as reported by the CA</span></h2>
+    <div class="verdict"><span class="w">WARN</span><span class="muted">11 passed · 1 warning · 0 failed</span></div>
+    <div class="cells" aria-hidden="true">
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell"><svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg></div>
+      <div class="cell warn"></div>
+    </div>
+    <ul class="checks">
+      <li><span class="badge b-expiring">Warn</span><span><code>node.reachable</code> <span class="muted">edge-2 not seen for 14 min</span></span></li>
+      <li><span class="badge">Pass</span><span><code>ca.expiry</code> <span class="muted">root and intermediate over 90 days</span></span></li>
+      <li><span class="badge">Pass</span><span><code>ha.sync</code> <span class="muted">standby within 2 min</span></span></li>
+    </ul>
+  </section>
+
+  <footer>
+    <span>Verified with export key <b>7f3a…c21e</b></span>
+    <span>CA time <b>14:16:08 UTC</b> · this host <b>14:16:50 UTC</b> · clocks agree</span>
+    <span>Read only. This viewer cannot change anything on the CA or a node.</span>
+    <span>Mockup with made up data. No script on this page.</span>
+  </footer>
+</main>
+
+<!-- Detail cards. Opened by the browser through the popover attribute, no script. -->
+<div id="p-web" popover>
+  <button class="more x" popovertarget="p-web" popovertargetaction="hide">Close</button>
+  <span class="badge b-expired">Expired</span>
+  <h3>web.example.com</h3>
+  <div class="muted">on web-1 · route public-web</div>
+  <dl>
+    <dt>Certificate id</dt><dd>c-0192</dd>
+    <dt>Type</dt><dd>server · public</dd>
+    <dt>Service</dt><dd>nginx</dd>
+    <dt>Expired</dt><dd class="alarm">16 Dec 2026 · 2 days ago</dd>
+    <dt>Last renewed</dt><dd>17 Sep 2026</dd>
+    <dt>Last error</dt><dd>ACME order failed: connection refused by 10.0.0.11:443</dd>
+  </dl>
+  <div class="note">Error text comes from the node. It is capped, filtered and always shown as plain text.</div>
+</div>
+<div id="p-api" popover>
+  <button class="more x" popovertarget="p-api" popovertargetaction="hide">Close</button>
+  <span class="badge b-expiring">6 days</span>
+  <h3>api.example.com</h3>
+  <div class="muted">on app-1 · route api</div>
+  <dl>
+    <dt>Certificate id</dt><dd>c-0147</dd>
+    <dt>Type</dt><dd>server · public</dd>
+    <dt>Expires</dt><dd>24 Dec 2026</dd>
+    <dt>Last renewed</dt><dd>25 Sep 2026</dd>
+    <dt>Last error</dt><dd class="muted">none</dd>
+  </dl>
+</div>
+<div id="p-edge2" popover>
+  <button class="more x" popovertarget="p-edge2" popovertargetaction="hide">Close</button>
+  <span class="badge b-down">Unreachable</span>
+  <h3>edge-2</h3>
+  <div class="muted">10.0.0.22 · agent 2.1.0</div>
+  <dl>
+    <dt>Last seen</dt><dd>14:02 UTC · 14 min ago</dd>
+    <dt>Certificates</dt><dd>4 · next expiry 19 Feb 2027</dd>
+    <dt>Opt ins</dt><dd>allow_config: no · allow_self_update: yes</dd>
+    <dt>Root pin</dt><dd>matches</dd>
+  </dl>
+  <div class="note">The dashboard cannot reach nodes. It only shows what the CA reported.</div>
+</div>
+
+</body>
+</html>

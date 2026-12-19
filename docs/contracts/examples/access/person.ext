@@ -1,0 +1,6 @@
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = clientAuth
+subjectAltName = DNS:admin-ops.invalid
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid

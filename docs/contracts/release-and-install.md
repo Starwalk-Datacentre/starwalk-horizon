@@ -1,0 +1,357 @@
+# C9 Release and install
+
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+
+Uses `conventions.md` (C1), `node-policy.md` (C3), `policy-bundle.md` (C4), `access.md` (C7) and `proposal-api.md` (C8). The screens for this contract are in the design canvas: Install, Setup 1 to 6 and First run home. Core's install pages are the model: `docs/install.md` and `docs/verifying-releases.md` in starwalk-ca.
+
+## 1. Purpose
+
+A first install should be one installer and one link, from files that anyone can check, and it should be removable and upgradable with a way back. This contract fixes the release files and how they are checked, what the installer does and prints, what is put where and under which user, the setup program, the node install, and the commands that look after an install.
+
+Finishing setup right after installing is the user's job (Rohan). If they have to leave, they stop the machine.
+
+## 2. Who writes it and who reads it
+
+| Who | Does |
+|---|---|
+| The release workflow, in CI | Builds, signs with Sigstore and attaches the files (Rohan, 18 Dec 2026). It deploys nothing and holds no long lived secret |
+| `get.sh`, the installer | Run by the user as root. Checks, downloads, verifies, installs and starts setup |
+| `swh` | The root tool on the Horizon host: doctor, upgrade, uninstall, backup, recover, and the steps of setup that need root |
+| The setup program (`swh-setup`) | The first run wizard, on the loopback only |
+| `sw` | On the admin's machine. Verifies the release and puts the node software on a node (C8 6) |
+
+## 3. The release
+
+For a version `<v>` and `<arch>` of `x86_64` or `aarch64`:
+
+| File | What it is |
+|---|---|
+| `get.sh` and `get.sh.sigstore.json` | The installer. A person reads it before running it |
+| `starwalk-<v>-<arch>.tar.gz` and its `.sigstore.json` | The release: every program, the unit files, the templates, the word list and the common passwords list, the docs |
+| `sw-<v>-<os>-<arch>.tar.gz` and its `.sigstore.json` | The admin's tool `sw` alone, for `<os>` of `linux` or `macos`, so that an admin on a Mac needs no Linux release. There is no Windows build in version 1 |
+| `node-install.sh` and its `.sigstore.json` | The node installer |
+| `starwalk-<v>-<arch>.spdx.json`, `.cdx.json` | The list of what is in each binary |
+| `starwalk-<v>.intoto.jsonl` | Build provenance |
+| `SHA256SUMS` and `SHA256SUMS.sigstore.json` | SHA-256 of every file above except the `.sigstore.json` bundles, signed |
+
+`.deb` and `.rpm` packages come later, built from the tarball.
+
+Everything is signed in CI with Sigstore, keyless, as core does. The identity to check is `https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/tags/v<v>`, issued by `https://token.actions.githubusercontent.com`. The owner is `Starwalk-Datacentre` and the repository is `starwalk-horizon`, in place of `<owner>` and `<repo>`.
+
+The tarball holds these programs: `starwalk-horizon-web`, `starwalk-horizon-agent`, `starwalk-horizon-parse`, `starwalk-horizon-issuer`, `starwalk-horizon-setup`, `swh`, `starwalk-node`, `starwalk-node-priv` and `sw`.
+
+## 4. How a release is checked
+
+`get.sh`, `swh upgrade` and `sw` do the same:
+
+1. Download `SHA256SUMS` and the file wanted. Check the file against `SHA256SUMS`.
+2. If `cosign` is installed, verify `SHA256SUMS.sigstore.json` against the identity in section 3. A mismatch stops everything.
+3. If `cosign` is not installed, say so in the output. With `SW_REQUIRE_SIGNATURE=1`, refuse.
+
+The checksum alone catches a damaged download. The signature is what proves the files came from this project's release workflow.
+
+## 5. The installer
+
+The user downloads it, reads it, and runs it:
+
+```
+curl -fsSL https://install.example.com/get.sh -o get.sh
+less get.sh
+sudo bash get.sh
+```
+
+It installs software only. It never creates an instance, it is safe to run again, and it prints numbered steps in core's style (`docs/output.md` in starwalk-ca): a mark for each step, a spinner on a terminal, plain lines when piped, and the output of system tools shown only when one fails.
+
+### 5.1 The steps
+
+| Step | Does | Refusal |
+|---|---|---|
+| 1 Checking this host | The checks in section 5.2 | Exit 2 |
+| 2 Checking the clock | systemd reports a synchronised clock (`timedatectl show --property=NTPSynchronized` gives `yes`) | Exit 2, with "this host has no time daemon" |
+| 3 Downloading | The release, checked as in section 4 | Exit 1 |
+| 4 Installing the software | Users, directories and units (section 6). Nothing is started | Exit 1 |
+| 5 Checking ports | 8443 and 9443 are free, and 7443 is free on the loopback | Exit 2, naming the program that holds it if known |
+| 6 Starting setup | The issuer, and the setup program on `127.0.0.1:7443` | Exit 1 |
+
+### 5.2 The host checks
+
+| Check | Needs | If not |
+|---|---|---|
+| Root | The installer runs as root | Exit 2, "run it with sudo" |
+| Distribution | Debian 12 or later, Ubuntu 22.04 or later, RHEL, Rocky or Alma 9 or later, a current Fedora, Arch | Exit 2, naming it |
+| Architecture | `x86_64` or `aarch64` | Exit 2 |
+| systemd | It is PID 1 | Exit 2 |
+| Key sealing | `systemd-creds`, in systemd 250 or later | Falls back to plain key files that only root can read, passed to the issuer with `LoadCredential=` (systemd 247 and later), and the output says which |
+| Disk | 1 GiB free in `/opt` and in `/var` | Exit 2 |
+| Memory | 1 GiB | A warning |
+| Firewall | `ufw` or `firewalld` active | Prints the rules to add. Changes nothing |
+| Containers | Rootless Podman, `uidmap`, `dbus-user-session`, user namespaces, cgroup v2 with `cpu`, `memory` and `pids` delegated (section 9) | Information only. The wizard does not offer "This machine" and shows the install command instead, because the installer adds no system packages |
+
+### 5.3 What it prints at the end
+
+```
+Setup is ready. Finish it now. If you have to leave, stop this machine.
+
+  1  On your own computer, run:
+       ssh -L 7443:127.0.0.1:7443 you@10.0.0.5
+  2  Then open this link:
+       http://localhost:7443/setup?code=7K2F9QXM
+
+  On this machine's own screen? Open the link there. No tunnel needed.
+```
+
+The address in the tunnel line is the one the installer can see (from the SSH session, or the host's first address). On a cloud server it may be a private address, so the wizard asks the user to check it (Setup 3).
+
+### 5.4 What it never does
+
+It starts nothing that listens on the network. It does not change a firewall. It does not install packages that are not its own. It does not ask a question.
+
+### 5.5 Running it again
+
+While setup is unfinished, it starts setup again with a new code. When setup has finished it exits 3 and says so: a new package for a person is `swh recover` (C7 11).
+
+### 5.6 Exit codes
+
+`0` done. `1` failed, with the step. `2` the host cannot be used, with the check. `3` already set up. `64` wrong use.
+
+## 6. What goes where
+
+One machine and two use the same layout. A node (section 9) adds its own.
+
+**Users** (system accounts, no home, shell `nologin`): `swh-web`, `swh-agent`, `swh-parse`, `swh-issuer`, `swh-setup`. Groups: `swh-issuer-clients` (web and agent, to reach the issuer), `swh-inbox` (agent writes, parse reads), `swh-view` (parse writes, web reads). A directory that names a group has the setgid bit, so the files made in it take that group, and its files are 0640 unless the table says otherwise.
+
+| Path | Owner and mode | Holds |
+|---|---|---|
+| `/opt/starwalk/releases/<v>/`, `/opt/starwalk/current` | root, 0755 | The release, and a link to the one in use |
+| `/usr/bin/swh` | root | A link to `current` |
+| `/etc/starwalk/horizon.conf` | root, 0644 | The config (section 7) |
+| `/var/lib/starwalk/issuer/` | `swh-issuer`, 0700 | The issuer's own state: the address, and a record of the serials it issued for each node (C10 8). No key is kept here |
+| `/var/lib/starwalk/sealed/` | root, 0700 | The sealed CA keys, `access-ca-key.cred` and `agent-ca-key.cred`. On a host without `systemd-creds`, the same two keys as plain files that only root can read |
+| `/var/lib/starwalk/public/` | `swh-issuer`, 0755, files 0644 | The two CA roots and the denylist |
+| `/var/lib/starwalk/issued/web/` | `swh-issuer`, group `swh-web`, 0750 | `identity.pem`: the people listener's key and certificate in one file, so that they always match (C10 8) |
+| `/var/lib/starwalk/issued/agent/` | `swh-issuer`, group `swh-agent`, 0750 | `identity.pem`: the agent listener's key and certificate in one file |
+| `/var/lib/starwalk/web/` | `swh-web`, 0700 | `app.db`: people, serials and certificate digests, sessions, proposals, signatures |
+| `/var/lib/starwalk/agent/` | `swh-web`, group `swh-agent`, 0750 | The node registry: one `starwalk-noderecord` for each node, with its pinned report key (C10 9.4) |
+| `/var/lib/starwalk/listener/` | `swh-agent`, 0700 | The position that Horizon holds for each node, for `STORED` (C10 9.3) |
+| `/var/lib/starwalk/inbox/` | `swh-agent`, group `swh-inbox`, 0770 with the setgid bit | Verified frames from nodes, waiting for the parse process, and `bad/` for the ones that failed a check (C10 9.1) |
+| `/var/lib/starwalk/outbox/` | `swh-web`, group `swh-agent`, 0750 | Work and reads for nodes, in one folder for each node (C10 9.2) |
+| `/var/lib/starwalk/view/` | `swh-parse`, group `swh-view`, 0750 | `view.db`, what the pages show about nodes |
+| `/var/lib/starwalk/bootstrap/` | `swh-setup`, group `swh-web`, 0770, files 0660 | Setup's hand over files (section 8), until finish |
+| `/var/lib/starwalk/setup/` | `swh-setup`, 0700 | The wizard's answers, until finish |
+| `/var/lib/starwalk/setup.done` | root, 0644 | An empty file. It exists once setup has finished |
+| `/run/starwalk/` | root, 0755 | The sockets (C7 12) |
+
+**Units:**
+
+| Unit | User | Starts | Listens | Reads | Writes |
+|---|---|---|---|---|---|
+| `starwalk-horizon-issuer` | `swh-issuer` | At install | Its sockets (`issuer-setup.sock` only while setup runs) | The CA keys, from `$CREDENTIALS_DIRECTORY` | `public/`, `issued/` |
+| `starwalk-horizon-setup` | `swh-setup` | By the installer, and never once `setup.done` exists | `127.0.0.1:7443` | `public/` | `setup/`, `bootstrap/` |
+| `starwalk-horizon-live`, a path unit and a service | root | When `bootstrap/golive` appears | Nothing | `bootstrap/config` | `/etc/starwalk/horizon.conf` |
+| `starwalk-horizon-web` | `swh-web` | By `swh golive`, then on boot | The people port | `issued/web/`, `public/`, `view/`, `bootstrap/` | `app.db`, `outbox/`, `agent/`, `bootstrap/` |
+| `starwalk-horizon-agent` | `swh-agent` | By `swh golive`, then on boot | The agent port | `issued/agent/`, `public/`, `outbox/`, `agent/` | `inbox/`, `listener/` |
+| `starwalk-horizon-parse` | `swh-parse` | By a path unit when `inbox/` changes | Nothing | `inbox/`, `agent/` | `view/`, and it removes what it has handled from `inbox/` |
+
+Every unit has: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `ProtectControlGroups=yes`, `RestrictNamespaces=yes`, `RestrictSUIDSGID=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`, `SystemCallFilter=@system-service`, an empty `CapabilityBoundingSet`, `UMask=0077`, and write access only to its own directories. The parse unit also has `PrivateNetwork=yes`. The setup unit has `IPAddressDeny=any` and `IPAddressAllow=localhost`. The `live` service runs as root with the same hardening except that it may write `/etc/starwalk` and start units.
+
+**The issuer's keys.** The issuer starts at install, before any key exists, so its unit has no credential lines at first. At `swh golive`, root pulls the two keys from the issuer (C7 12, `export-keys`), seals them into `sealed/`, writes a drop-in for the issuer's unit with one `LoadCredentialEncrypted=` line for each key (or `LoadCredential=` for the plain files on a host without `systemd-creds`), reloads systemd and restarts the issuer. From then on the issuer reads `$CREDENTIALS_DIRECTORY/access-ca-key` and `agent-ca-key`, and nothing else opens them. Until golive, the keys of a setup in progress exist only in the issuer's memory, and an issuer that restarts then needs `init` again, which setup allows (section 8). The issuer renews the two listeners' certificates by itself (C7 9).
+
+## 7. The config
+
+`/etc/starwalk/horizon.conf`. Format name `starwalk-config`, version 1. Root writes it, when Horizon goes live (section 8). At most 2048 bytes.
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `org` | `text` | yes | The organisation's name |
+| `address` | `host` | yes | The address people and nodes use. It is in the certificates and in the access CA's name constraints (C7 3.1), so it cannot change |
+| `people_port` | `port` | yes | Default 8443 |
+| `agent_port` | `port` | yes | Default 9443 |
+| `mode` | `code` | yes | `single` or `separate` (design 14.5) |
+| `node` | `name` | no | The local node's name. Only with `single` |
+| `software_keys` | `bool` | yes | `yes` lets people sign in with a software key and register one (C8 4). `no` by default. Only root changes it |
+| `created` | `time` | yes | When the file was first written |
+
+```
+format = starwalk-config
+version = 1
+org = example-org
+address = 10.0.0.5
+people_port = 8443
+agent_port = 9443
+mode = single
+node = this-machine
+software_keys = no
+created = 1797603000
+```
+
+## 8. The setup program
+
+It is its own program. The always on web process has no setup route in it.
+
+- **It listens on `127.0.0.1:7443` only,** in plain HTTP. The user reaches it through the SSH tunnel, or on the machine's own screen.
+- **The code.** 8 characters of Crockford base32 in capitals, as in `7K2F9QXM`, made when the program starts. The installer prints it once and it is never logged.
+- **The first request** is `GET /setup?code=7K2F9QXM`. A right code answers a redirect to `/setup/<token>/1`, where the token is 128 random bits. Every later page is under that path, so no cookie is needed. A wrong code is refused, and after 5 wrong codes the program exits and the installer is run again. There is one wizard session at a time.
+- **There is no timer.** Setup runs until it is finished or the machine is stopped.
+- **The steps,** as drawn:
+
+| Step | What it does |
+|---|---|
+| 1 Organisation | Keeps the name |
+| 2 Login | Keeps the first person's name and an argon2id hash of the password (C7 7.2). It checks the password rules of C7 |
+| 3 Address | Keeps the address and the ports. Checks that the ports are free, runs the clock, disk and container checks of 5.2 again and shows them, shows the firewall rules, and says the address cannot change after setup |
+| 4 Apps | Keeps the mode. For `single`, the local node's name and, if one was pasted, the signing key. Only a security key (`sk-ssh-ed25519@openssh.com`) is accepted here. A software key is refused with a note on why |
+| 5 Access | Asks the issuer for both CAs, the listeners' certificates and the first person's package (C7 12). Writes the hand over files and goes live (below). The package is offered once. Its passphrase is shown once |
+| 6 Test and finish | Shows when the first person has signed in on the real address. Finish ends setup |
+
+- **Going live, at step 5.** The setup program writes two files into `/var/lib/starwalk/bootstrap/`: `config`, a `starwalk-config` document (section 7), and `first-person`, a `starwalk-person` document (below). Then it creates the empty file `golive`. A path unit sees it and starts `starwalk-horizon-live` as root, which runs `swh golive`. That opens `config` without following links, checks it with the strict parser, writes `/etc/starwalk/horizon.conf` from the parsed values and not from the file's bytes, starts the web, agent and parse units (or restarts them), and removes `golive`. From then on Horizon answers on its two ports, to certificates only.
+- **The test.** The web process imports `first-person` whenever the file exists and setup is not finished, and then deletes the file. If it already holds a person from an earlier import, it replaces that record, because going back makes a new serial (below). When that person has signed in, it creates the empty file `first-signin` in `bootstrap/`. The wizard looks for that file every few seconds. This is the real web process, so no restart is needed at the end.
+- **Going back.** A change to the organisation or the address after step 5 repeats step 5. The issuer's `init` runs again, the earlier package is void, a new one is made, and `swh golive` restarts the web and agent units. This works until finish only.
+- **Finish.** The program exits. Its unit's `ExecStopPost=+` runs `swh finish-setup` as root. It does nothing unless the program exited with status 0 and left the file `setup/finish`, so a crash, a stop, five wrong codes or a shutdown never finish setup. In `single` mode it installs the node here and runs `swh enrol-local` (below). It enables the web, agent and parse units for boot, removes `bootstrap/` and the setup program's directory without following any link, and creates `setup.done`. The setup unit does not start again while that file exists, and the issuer refuses `init` and removes its setup socket.
+- **If it is not finished,** the setup program stays up on the loopback, and so does Horizon. Anyone on the machine would still need the setup code. The installer run again makes a new code.
+
+**`starwalk-person`**, the first person, from the setup program to the web process. Format name `starwalk-person`, version 1. At most 2048 bytes.
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `name` | `name` | yes | The person's name, and the certificate's common name |
+| `role` | `code` | yes | `admin`, `operator`, `viewer` or `auditor`. Setup writes `admin` |
+| `hash` | `text` | yes | An argon2id PHC string (C7 7.2) |
+| `serial` | `name` | yes | The serial of the person's certificate: 32 lowercase hex characters |
+| `key_1` | `pubkey` | no | The signing key pasted in step 4. It becomes the person's first registered key (C8 4) |
+| `created` | `time` | yes | |
+
+```
+format = starwalk-person
+version = 1
+name = admin-ops
+role = admin
+hash = $argon2id$v=19$m=65536,t=3,p=1$SDgGvyIbYk/G9claBBjJBA$hvTKS2f8/svhV0RxYA8QIyuwRcOjTmLm+nhNEpgudBo
+serial = 5c1e7b4d0a93f2e86d1b3c5a7f409a02
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=
+created = 1797603000
+```
+
+The hash in the example is random bytes. It is not the hash of any password.
+
+**The local node in `single` mode.** `swh enrol-local` does what C8 6 steps 3 to 6 do, as root, with no SSH and no session. It runs the helper's `enrol-begin`, checks the proof, asks the issuer for a node certificate over the root socket (C7 12), records the node the way the API does, and runs `enrol-finish` with the owner file (C4 3) and the first policy (C3 8) made from the first person's `key_1`. With no key pasted, the node gets a policy with no signer and no owner file, and it reports and does nothing else until root adds them. The node software comes from the release already on this machine, and nothing is downloaded.
+
+## 9. Nodes
+
+`node-install.sh` runs as root on a node. `sw node add` sends it and the node software over the admin's SSH after `sw` has checked them (C8 6). It makes the user `swn-agent`, and creates:
+
+| Path | Owner and mode | Holds |
+|---|---|---|
+| `/usr/lib/starwalk-node/starwalk-node-priv`, `.../templates/` | root, 0755 | The helper, and the root owned templates |
+| `/etc/starwalk-node/policy`, `owner`, `node.conf` | root, 0644 | C3, C4 and C8 6 |
+| `/var/lib/starwalk-node/` | root, 0700 | The helper's state (C2 6, C10), the journal (C6 4), the report key, `policy.last-good` |
+| `/var/lib/starwalk-agent/` | `swn-agent`, 0700 | The agent's own state (C10): the TLS key, the certificate, the root saved at enrolment, and the receipts waiting for `STORED`. At enrolment the helper writes the first key and certificate here, owned by `swn-agent` |
+| `/var/lib/starwalk-apps/<user>/` | `<user>`, 0700, in a root owned folder, 0755 | One folder for each app user: its Podman storage, its settings and its log file. It is deleted with the app |
+| `/etc/systemd/user/starwalk-<app>.service` | root, 0644 | The app's unit, and `starwalk-<app>-canary.service` while a first check runs. Written by the helper from a template, enabled with `systemctl --global enable` |
+| `/usr/lib/starwalk-node/containers-policy.json`, `registries.conf`, `containers.conf` | root, 0644 | The container tools' settings, which an app user's own files cannot override. The helper writes `containers-policy.json` from the registries of the node's policy (one entry for each, and `reject` for everything else) |
+| `starwalk-node-priv.socket`, `starwalk-node-priv-root.socket` and `starwalk-node-priv.service` | root | Two Unix sockets (C10 4.1): `/run/starwalk-node/priv.sock`, owner root, group `swn-agent`, mode 0660, for the agent, and `/run/starwalk-node/root.sock`, owner root, mode 0600, for root tools. Both are `Accept=no`: systemd starts the helper once, on the first connection, and hands it both. The helper stays running and is the only writer of its state and the journal. Its key file is `report-key` |
+| `starwalk-node.service` | `swn-agent` | The agent, with the same hardening as section 6 |
+
+An app runs as its own system user under rootless Podman, made by the helper. The user is `swa-` and the first 16 hex characters of the SHA-256 of the app's name, for example `swa-3f9a1c0be2d47a58`: 20 characters, inside the 32 that Linux allows, where an app name may be 40. The helper keeps the map from app to user in its state (C10), and refuses an app whose user name is already taken by another app. It makes the user with `useradd --system`, which gives no subuid and subgid ranges, so it adds them (rootless Podman needs them), and it turns on lingering for the user.
+
+**The helper has two doors, and each is a socket** (C10 4). `priv.sock` is for the agent. It accepts the verbs of C5 and C6 (`decide`, `find`, `receipts`, `report`, `logs`) and nothing else. `root.sock` is for root. It accepts `enrol-begin`, `enrol-finish`, `key`, and the hand installs of a policy and a bundle (C3 7, C4 7). The command line `starwalk-node-priv <command>` is a client of `root.sock`, so that the helper stays the only writer. A verb that arrives on the wrong door is refused as `wrong_door`. There is no sudo rule and no setuid file, so the agent's unit keeps `NoNewPrivileges=yes`.
+
+**How an app runs** (spike S1, tried on Debian 13 with Podman 5.4.2 and on Ubuntu 24.04 with Podman 4.9.3):
+
+1. **The user.** `useradd --system --user-group --add-subids-for-system` where that option exists, and otherwise `usermod --add-subuids` and `--add-subgids` with a block of 65536 that starts at 100000 or higher and holds no uid or gid of any account (a block that starts at 0 contains the app's own uid). The helper checks the block itself. Then `loginctl enable-linger`. The home folder is owned by the user: Podman stops if its settings folder is owned by root.
+2. **The unit.** The helper writes it from a template under `templates/` into `/etc/systemd/user/`, pinned to the user with `ConditionUser=`. It runs `/usr/bin/podman run` with these fixed flags: `--pull never`, `--security-opt=no-new-privileges`, `--cap-drop all`, `--sysctl net.ipv4.ip_unprivileged_port_start=0`, `--pids-limit 256`, `--memory` and `--cpus` from the intent and the policy, `--publish 127.0.0.1:<port>:<container port>`, `--log-driver k8s-file --log-opt max-size=64k`, the network option that keeps the host's loopback closed (`--network=pasta:--no-map-gw` with Podman 5, `--network=slirp4netns:allow_host_loopback=false` with Podman 4), and the image by digest. There is no `--privileged`, no host network, no volume, no device and no host path. `/usr/bin/podman` is named in full, because Ubuntu's AppArmor profile attaches to that path and a copy elsewhere fails.
+3. **No Podman as the helper's child.** The helper's unit keeps `NoNewPrivileges=yes`, and `newuidmap` is setuid, so a Podman started by the helper fails. Every call goes through the user's manager: `systemctl --user --machine=<user>@.host` for start, stop and show, and `systemd-run --user --machine=<user>@.host --wait --pipe` for pull and logs, with the working directory `/` (Podman 4.9.3 stops if it cannot read it).
+4. **Images.** A pull names the root owned `containers-policy.json`, `registries.conf` and `containers.conf`, because an app user's own files override the system ones: in the spike a plain pull from an unlisted registry succeeded. Before it writes anything, the helper checks the reference itself: a tag is `bad_format`, and a registry that is not in the policy is `policy_denied`.
+5. **Limits.** The app user owns its container and can raise its limits. So root also bounds the user's slice, with `systemctl set-property user-<uid>.slice MemoryMax= TasksMax= CPUQuota=`: the container's memory plus 64 MiB, 320 tasks, and the container's CPU. The bound persists across a reboot.
+6. **Remove.** The steps of C2 3.1, then `loginctl disable-linger`, `loginctl terminate-user`, the removal of the slice bound, `userdel` and the deletion of the home folder.
+
+**What the node installer checks,** and does not install: systemd as PID 1 with a synchronised clock (C2 5); `/usr/bin/podman`; `uidmap`, for `newuidmap`; `dbus-user-session`, without which root cannot reach a user's manager; `passt` for Podman 5 or `slirp4netns` for Podman 4; user namespaces; and cgroup v2 with `cpu`, `memory` and `pids` delegated to user managers. For each missing item it names the package. A node that lacks one is not enrolled.
+
+## 10. Looking after an install
+
+`swh`, run as root on the Horizon host:
+
+| Command | Does |
+|---|---|
+| `swh doctor` | Checks units, ports, files and their modes, certificate dates (a warning at 30 days), the denylist, the clock and the disk. Says what to fix. Exit 0 or 1 |
+| `swh upgrade [version]` | Shows the version and asks. Snapshots config and state to `/var/backups/starwalk`. Checks the release (section 4). Installs it beside the old one, switches `current`, restarts, runs `doctor`. Puts the old one back if that fails. It refuses a version older than the one installed |
+| `swh upgrade --rollback` | Switches back to the version before, and restores the snapshot |
+| `swh uninstall [--dry-run] [--purge]` | Removes the software and units. Keeps `/etc/starwalk` and `/var/lib/starwalk` unless `--purge` |
+| `swh backup --output FILE` | Config, `app.db`, the public files and the denylist, and the CA keys. Root takes the keys from the issuer (C7 12, `export-keys`) and encrypts them with a passphrase the admin gives (argon2id and AES-256-GCM). They are not copied sealed, because a sealed file opens only on this host |
+| `swh restore --input FILE [--verify-only]` | Restores, or only checks that the file can be restored |
+| `swh recover <person> [--reset-password]` | C7 11 |
+| `swh node revoke <name>` | Puts the node's current and previous certificates on the denylist (C7 12, `revoke`, by name) and ends its session, for when the web pages are not available. C8 has the call for Admins |
+| `swh setup` | Starts setup again if it is unfinished. Refuses if it is finished |
+
+Three more commands are run by units and not by people: `swh golive`, `swh finish-setup` and `swh enrol-local` (section 8). There is no command to change the address in version 1.
+
+A backup holds password hashes and, encrypted, the CA keys. It is as sensitive as the host.
+
+## 11. Worked example
+
+What the installer prints for the steps, as drawn on the Install screen:
+
+```
+[1/6] ok Checking this host        Debian GNU/Linux 13, x86_64, systemd 257
+[2/6] ok Checking the clock        in sync
+[3/6] ok Downloading v0.1.0        checksums and signature match
+[4/6] ok Installing the software   nothing is started yet
+[5/6] ok Checking ports            8443 and 9443 are free
+[6/6] ok Starting setup            on this machine only, 127.0.0.1:7443
+```
+
+The config for a single machine is in section 7, the first person in section 8, and the denylist is in C7 10. The files are in `examples/install/`.
+
+## 12. Open points
+
+1. **The names `swh`, `swn-agent` and the paths are working names,** until the founder confirms them.
+2. **Where there is no `systemd-creds`, the CA keys sit in a root only file.** That is weaker. Core does the same. That file is passed to the issuer with `LoadCredential=`, so the issuer reads its keys in one way in both cases, and a stolen disk or a copy of the folder gives the keys. Hosts with systemd 250 or later, such as Debian 12 and Ubuntu 24.04, seal them. Ubuntu 22.04 has systemd 249 and does not. Spike S5 tested this on systemd 257 only.
+3. **The release workflow's identity** names the owner and the repository (section 3). A rename or a move of the repository changes the identity, and older releases then have to be checked against the old one.
+4. **`sw` carries the node software over SSH** instead of the node downloading it. The trust stays on the admin's machine, and a node with no internet works. The cost is that `sw` holds the release.
+5. **A first policy needs a registry.** The sample app's registry goes in the first policy (C3 8), and the release names it. Phase 1 decides which.
+6. **In single machine mode the local node connects to Horizon's own public address,** because the certificates name that address and nothing else.
+7. **A second switch for software keys, on Horizon.** Rohan's decision (18 Dec) is a switch on the node, off by default. Horizon has its own, `software_keys` in the config, also off, so that a stolen software key file cannot log into the API unless root allowed it. A person who tries software keys turns on two switches. My view: keep both.
+8. **The wizard has no screen for a host without rootless Podman,** where "This machine" is not offered. It is not drawn.
+9. **Horizon runs before setup finishes.** The real sign in test needs it, so it is live from step 5, to certificates only. Design 13.3 already says the test is a real sign in and that no restart is needed. The setup pages say that setup closes for good when it is finished, which stays true.
+10. **The agent reaches the helper through a socket, not through sudo.** `docs/design.md` section 4 said one sudo rule. Sudo cannot gain privileges under `NoNewPrivileges=yes`, which every unit here has, and a setuid path would be a second way in. A socket that systemd activates has one door and no setuid file. My view: the socket.
+11. **The helper's own service cannot keep every setting of section 6.** It makes users and units, so it needs more write access and some capabilities. Spike S1 settled one setting: it may keep `NoNewPrivileges=yes`, because every Podman call goes through the user's manager. It writes `/etc/systemd/user`, `/etc/systemd/system.control`, `/var/lib/starwalk-apps` and `/var/lib/starwalk-node`, and it runs `useradd`, `userdel`, `loginctl` and `systemctl`. Its exact capability set is measured when the helper is built, in step 1.3, and written here then. Until then the unit has `ProtectSystem=strict` with those write paths, and no capability that has not been shown to be needed.
+
+## 13. Tests and fuzz targets for phase 1
+
+- `config_parse`: arbitrary bytes into the config parser. Fuzz.
+- `person_parse`: arbitrary bytes into the first person parser. Fuzz.
+- `installer_preflight`: each check in section 5.2, passing and failing, on a test image for each supported distribution.
+- `installer_verify`: a damaged file, a wrong signature, no `cosign`, no `cosign` with `SW_REQUIRE_SIGNATURE=1`.
+- `installer_rerun`: before setup, during setup, after setup (exit 3).
+- `layout`: every path in section 6 has the owner and mode it lists. Every unit has the hardening it lists.
+- `setup_code`: a wrong code, the sixth wrong code, a reused token, a second session.
+- `setup_golive`: a bad `config` is refused and nothing starts. A good one starts three units. The first person is imported once and the file is deleted.
+- `setup_back`: a changed address after step 5 gives a new CA, a void package and a restart.
+- `setup_finish`: the files at the end, `setup.done` exists, setup does not start again, and Horizon answers only to certificates and has no setup route. A crash, a stop and five wrong codes do not finish setup.
+- `enrol_local`: with a key, with no key, with a software key (refused).
+- `upgrade`: success, failure and rollback, a version older than the one installed.
+- `backup`: restore on a clean host, a wrong passphrase, a damaged file.
+- `node_install`: the files, the socket and its mode, and that the helper refuses each verb on the wrong door.
+- `app_unit`: the unit written from the template has exactly the fixed flags of section 9 and no other, a tag is refused before any file is written, a registry that is not in the policy is refused, and a user's own containers settings do not change a pull.
+- `slice_limits`: the slice bound holds when the app user raises the limits of its own container, and it is still there after a restart of the node.
+- `app_user`: the user name of an app is `swa-` and 16 hex characters, for a 1 and a 40 character app name, and two apps never share a user.
+- `issuer_keys`: seal, write the drop-in, restart, and the issuer reads its keys from the credentials directory. A missing or changed sealed file stops the issuer. The plain file fallback on a host without `systemd-creds`.
+- `node_revoke_root`: `swh node revoke` puts the serial on the denylist and ends the session.
+- `first_run_time`: a clean machine to the sample app, in CI. The target is about ten minutes.
+
+## 14. What an attacker gets
+
+| If this happens | They get |
+|---|---|
+| A damaged or swapped release file | A refusal from the checksums, and from the signature where `cosign` is installed. Someone who changes both the download and the checks gets root on the host, as with any installer |
+| A fake download address | The same: the installer is only as good as where it came from. The README gives one address |
+| Another user on the host during setup | A refusal without the code. With it, the person who ran the installer lost the race |
+| A taken setup program | The wizard's answers and the first person's hash. During setup it can ask the issuer for certificates and so make a package for itself. After finish it does not exist |
+| A setup left running | A program on the loopback that needs the code, and a web process that answers only to certificates. Nothing on the network can reach the first, and the second shows no page without a valid certificate |
+| A taken node agent | The socket, which takes the verbs of C5 and C6 only. The helper decides on everything it is given (C2, C4) |
+| A taken web process | `app.db`, and a read of `view/`. It cannot read a CA key or the agent's pinned keys. It can ask the issuer for certificates (C7) |
+| A taken agent listener | The inbox, the outbox and the pinned keys, all read or written only as that user. No database, no CA key |
+| A taken parse process | `view/`. It has no network, and no key |
+| A taken issuer | Both CA keys: Horizon's certificates (C7 15). It has no network |
+| An older release offered as an upgrade | A refusal: `swh upgrade` does not install an older version. `--rollback` goes back only to the one that was installed before |
+| A stolen backup | Password hashes, and the CA keys encrypted under the admin's passphrase |
+| A run of the installer on a host that is set up | Exit 3. Nothing is changed |

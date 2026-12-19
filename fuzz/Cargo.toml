@@ -1,0 +1,12 @@
+# The fuzz targets, one for each fuzz name in the contracts (docs/phase1-plan.md section 14).
+# Its own workspace, built with a pinned nightly (fuzz/rust-toolchain.toml), as core does.
+[package]
+name = "starwalk-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]

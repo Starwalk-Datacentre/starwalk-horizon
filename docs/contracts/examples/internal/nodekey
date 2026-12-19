@@ -1,0 +1,4 @@
+format = starwalk-nodekey
+version = 1
+public = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE1yurtTOzu5XW2IovZCTkr8HULsiZ24ZmfTD15iOQzs
+seed = 6c372dce37a459818183ae2fe5cb4fdaa5ba849ab2f70f64e92c9f91f4ef9fff

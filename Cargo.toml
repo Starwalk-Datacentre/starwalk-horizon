@@ -1,0 +1,51 @@
+# StarWalk Horizon, phase 1 (docs/phase1-plan.md). One workspace, the shape of starwalk-ca's.
+# Crates are added step by step. This file lists none of the planned dependencies yet:
+# each one is added with the crate that needs it, and its reason is in docs/phase1-plan.md section 4.
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/Starwalk-Datacentre/starwalk-horizon"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+# A panic in a program that holds keys or runs as root must not be possible. Errors are values.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stderr = "warn"
+indexing_slicing = "warn"
+# Everything from a node is bytes and strings: no silent truncation.
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# abort, not unwind: nothing half done is resumed after a bug, and secrets only ever lived in this process.
+panic = "abort"
+debug = false
+incremental = false
+
+# The node programs get aws-lc's size optimised build once they depend on it, as core does:
+#   [profile.release-agent]
+#   inherits = "release"
+#   [profile.release-agent.package.aws-lc-sys]
+#   opt-level = "s"

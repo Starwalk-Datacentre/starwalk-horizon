@@ -1,0 +1,12 @@
+[req]
+distinguished_name = dn
+x509_extensions = v3_ca
+prompt = no
+[dn]
+CN = example-org access CA
+[v3_ca]
+basicConstraints = critical,CA:TRUE,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+extendedKeyUsage = clientAuth,serverAuth
+nameConstraints = critical,permitted;IP:10.0.0.5/255.255.255.255,permitted;IP:0:0:0:0:0:0:0:0/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,permitted;DNS:invalid,permitted;email:invalid,permitted;URI:invalid
+subjectKeyIdentifier = hash

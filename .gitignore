@@ -1,0 +1,24 @@
+# build output
+target/
+fuzz/target/
+fuzz/artifacts/
+
+# editor and system files
+.DS_Store
+*.swp
+
+# keys never belong here; the public certificates under docs/contracts/examples/ are the only certificates
+*.key
+*.p12
+*.pfx
+id_ed25519
+id_ed25519_sk
+*.sk
+
+# scratch
+scratch/
+*.log
+
+# working notes: kept on the maintainer's machine, never pushed
+/HANDOFF.md
+/docs/reference/master-plan-extract.md

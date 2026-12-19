@@ -1,0 +1,4 @@
+# libFuzzer needs a nightly compiler. A dated one, so every fuzz run uses the same compiler.
+[toolchain]
+channel = "nightly-2026-12-15"
+profile = "minimal"

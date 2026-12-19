@@ -1,0 +1,16 @@
+[package]
+name = "sw-cli"
+description = "The admin CLI, `sw`. A placeholder that prints its version until step 1.5."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sw"
+path = "src/main.rs"
+
+[lints]
+workspace = true

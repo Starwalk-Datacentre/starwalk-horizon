@@ -1,0 +1,87 @@
+name: rust
+
+# Lint, tests, supply chain checks and the static builds with their budgets (docs/phase1-plan.md).
+# The same checks run locally with tests/ci.sh. The release workflow comes in step 1.6.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_DENY_VERSION: "0.22.3"
+  CARGO_AUDIT_VERSION: "0.23.0"
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: no private keys, docs style
+        run: |
+          tests/rust/no-secrets.sh
+          python3 -I tests/rust/docs-style.py
+      - name: rustfmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: unit tests
+        run: cargo test --locked --workspace --all-features
+      - name: named tests (report)
+        run: tests/rust/names.sh --report
+
+  supply-chain:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: install cargo-deny and cargo-audit (pinned)
+        run: cargo install --locked "cargo-deny@$CARGO_DENY_VERSION" "cargo-audit@$CARGO_AUDIT_VERSION"
+      - name: cargo deny (advisories, licenses, bans, sources)
+        run: cargo deny --locked check
+      - name: cargo audit
+        run: cargo audit --deny warnings
+
+  static:
+    # static musl binaries, built natively on each architecture, inside their size budgets
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04,     target: x86_64-unknown-linux-musl }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain and musl
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q musl-tools cmake
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - name: release build
+        run: cargo build --locked --release --target ${{ matrix.target }} --workspace
+      - name: size, start-up and static linking budgets
+        run: bash tests/rust/budgets.sh target/${{ matrix.target }}/release

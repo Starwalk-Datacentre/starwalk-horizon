@@ -1,0 +1,3 @@
+2026-12-18T14:18:47Z shop listening on :8080
+2026-12-18T14:18:49Z GET /healthz 200 1ms
+2026-12-18T14:19:20Z GET /cart 200 14ms

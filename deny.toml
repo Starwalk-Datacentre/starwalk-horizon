@@ -1,0 +1,47 @@
+# cargo-deny policy, run on every change: `cargo deny --locked check`.
+# Every dependency ends up inside a program that holds a CA key or runs as root on a node,
+# so a new crate is a decision, not a convenience (docs/phase1-plan.md section 4).
+
+[graph]
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin"]
+all-features = true
+
+[advisories]
+# any RustSec advisory, unmaintained or yanked crate fails the build
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# our own crates are not published to a registry, so cargo deny does not check their licence field (they are Apache-2.0)
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# One crypto library: aws-lc-rs. No OpenSSL bindings, no native-tls, and no ring (rcgen and others default to it).
+deny = [
+  { name = "openssl" },
+  { name = "openssl-sys" },
+  { name = "native-tls" },
+  { name = "ring" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

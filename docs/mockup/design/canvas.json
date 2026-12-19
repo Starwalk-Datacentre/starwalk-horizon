@@ -1,0 +1,395 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-18T14:30:00Z"
+ },
+ "title": "StarWalk platform UI",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Map.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1140,
+   "title": "Screen map",
+   "is_interactive": true
+  },
+  "Main.dc.html": {
+   "x": 0,
+   "y": 1510,
+   "w": 1440,
+   "h": 1171,
+   "title": "Home",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Proposals.dc.html": {
+   "x": 1520,
+   "y": 1510,
+   "w": 1440,
+   "h": 1290,
+   "title": "Proposals",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Projects.dc.html": {
+   "x": 0,
+   "y": 3170,
+   "w": 1440,
+   "h": 1251,
+   "title": "Projects",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "NewResource.dc.html": {
+   "x": 1520,
+   "y": 3170,
+   "w": 1440,
+   "h": 1370,
+   "title": "New resource",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "App.dc.html": {
+   "x": 3040,
+   "y": 3170,
+   "w": 1440,
+   "h": 1332,
+   "title": "shop-api",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "AppDeployments.dc.html": {
+   "x": 4560,
+   "y": 3170,
+   "w": 1440,
+   "h": 1120,
+   "title": "shop-api deployments",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "AppEnv.dc.html": {
+   "x": 6080,
+   "y": 3170,
+   "w": 1440,
+   "h": 1116,
+   "title": "shop-api environment",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Servers.dc.html": {
+   "x": 0,
+   "y": 4910,
+   "w": 1440,
+   "h": 1394,
+   "title": "Servers",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Server.dc.html": {
+   "x": 1520,
+   "y": 4910,
+   "w": 1440,
+   "h": 1310,
+   "title": "app-1",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "AddServer.dc.html": {
+   "x": 3040,
+   "y": 4910,
+   "w": 1440,
+   "h": 984,
+   "title": "Add a server",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Monitor.dc.html": {
+   "x": 0,
+   "y": 6674,
+   "w": 1440,
+   "h": 1297,
+   "title": "Monitor",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "CA.dc.html": {
+   "x": 1520,
+   "y": 6674,
+   "w": 1440,
+   "h": 1470,
+   "title": "StarWalk CA",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Audit.dc.html": {
+   "x": 3040,
+   "y": 6674,
+   "w": 1440,
+   "h": 1069,
+   "title": "Audit log",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Keys.dc.html": {
+   "x": 4560,
+   "y": 6674,
+   "w": 1440,
+   "h": 1131,
+   "title": "Keys and access",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Policy.dc.html": {
+   "x": 6080,
+   "y": 6674,
+   "w": 1440,
+   "h": 1378,
+   "title": "Node policy",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "SignIn.dc.html": {
+   "x": 0,
+   "y": 8514,
+   "w": 1440,
+   "h": 959,
+   "title": "Sign in",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "People.dc.html": {
+   "x": 1520,
+   "y": 8514,
+   "w": 1440,
+   "h": 1299,
+   "title": "People and access",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "AddPerson.dc.html": {
+   "x": 3040,
+   "y": 8514,
+   "w": 1440,
+   "h": 1143,
+   "title": "Add person",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "ManagePerson.dc.html": {
+   "x": 4560,
+   "y": 8514,
+   "w": 1440,
+   "h": 1327,
+   "title": "Manage person",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Install.dc.html": {
+   "x": 0,
+   "y": 10211,
+   "w": 1440,
+   "h": 1298,
+   "title": "Install",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Setup1.dc.html": {
+   "x": 1520,
+   "y": 10211,
+   "w": 1440,
+   "h": 1006,
+   "title": "Setup 1 of 5: Organisation",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Setup2.dc.html": {
+   "x": 3040,
+   "y": 10211,
+   "w": 1440,
+   "h": 903,
+   "title": "Setup 2 of 5: Login",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Setup3.dc.html": {
+   "x": 4560,
+   "y": 10211,
+   "w": 1440,
+   "h": 1138,
+   "title": "Setup 3 of 5: Address",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Setup4.dc.html": {
+   "x": 0,
+   "y": 11879,
+   "w": 1440,
+   "h": 1272,
+   "title": "Setup 4 of 5: Where apps run",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Setup5.dc.html": {
+   "x": 1520,
+   "y": 11879,
+   "w": 1440,
+   "h": 1133,
+   "title": "Setup 5 of 5: Access package",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Setup6.dc.html": {
+   "x": 3040,
+   "y": 11879,
+   "w": 1440,
+   "h": 1211,
+   "title": "Setup: test and finish",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "FirstRun.dc.html": {
+   "x": 4560,
+   "y": 11879,
+   "w": 1440,
+   "h": 983,
+   "title": "First run home",
+   "is_interactive": true,
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Map.dc.html",
+  "Proposals.dc.html",
+  "Projects.dc.html",
+  "NewResource.dc.html",
+  "App.dc.html",
+  "AppDeployments.dc.html",
+  "AppEnv.dc.html",
+  "Servers.dc.html",
+  "Server.dc.html",
+  "AddServer.dc.html",
+  "Monitor.dc.html",
+  "CA.dc.html",
+  "Audit.dc.html",
+  "Keys.dc.html",
+  "Policy.dc.html",
+  "SignIn.dc.html",
+  "People.dc.html",
+  "AddPerson.dc.html",
+  "ManagePerson.dc.html",
+  "Install.dc.html",
+  "Setup1.dc.html",
+  "Setup2.dc.html",
+  "Setup3.dc.html",
+  "Setup4.dc.html",
+  "Setup5.dc.html",
+  "Setup6.dc.html",
+  "FirstRun.dc.html"
+ ],
+ "notes": {
+  "row1": {
+   "kind": "title1",
+   "x": 0,
+   "y": 1260,
+   "text": "Home and proposals",
+   "maxW": 2960
+  },
+  "row2": {
+   "kind": "title1",
+   "x": 0,
+   "y": 2920,
+   "text": "Projects to resource",
+   "maxW": 7520
+  },
+  "row3": {
+   "kind": "title1",
+   "x": 0,
+   "y": 4660,
+   "text": "Servers and the map",
+   "maxW": 4480
+  },
+  "row4": {
+   "kind": "title1",
+   "x": 0,
+   "y": 6424,
+   "text": "Monitor, CA and trust",
+   "maxW": 7520
+  },
+  "row5": {
+   "kind": "title1",
+   "x": 0,
+   "y": 8264,
+   "text": "People and sign in",
+   "maxW": 6000
+  },
+  "row6": {
+   "kind": "title1",
+   "x": 0,
+   "y": 9961,
+   "text": "First run, part 1: the install, then setup steps 1 to 3",
+   "maxW": 6000
+  },
+  "row7": {
+   "kind": "title1",
+   "x": 0,
+   "y": 11629,
+   "text": "First run, part 2: setup steps 4 to 6, then the first home",
+   "maxW": 6000
+  },
+  "n0": {
+   "x": 1520,
+   "y": 0,
+   "w": 460,
+   "text": "Look: a black ground, white actions, hairline borders and Geist type. Colour appears only for state (green, amber, red) and for data (chart lines).",
+   "size": "m",
+   "fill": "gray"
+  },
+  "n1": {
+   "x": 2020,
+   "y": 0,
+   "w": 460,
+   "text": "Approvals: any button that would run something on a server creates a proposal. Signing happens in the terminal with a hardware key, so a taken Horizon cannot sign for you.",
+   "size": "m",
+   "fill": "gray"
+  },
+  "n2": {
+   "x": 2520,
+   "y": 0,
+   "w": 460,
+   "text": "Left out on purpose: a browser terminal, free form commands, and any field that takes a secret value. Secrets are sealed in the terminal.",
+   "size": "m",
+   "fill": "gray"
+  },
+  "n3": {
+   "x": 1520,
+   "y": 380,
+   "w": 460,
+   "text": "First run: one installer and one link. Setup is reached through an SSH tunnel, never on the network, and it closes when you finish it.",
+   "size": "m",
+   "fill": "gray"
+  },
+  "n4": {
+   "x": 2020,
+   "y": 380,
+   "w": 460,
+   "text": "Single machine mode: Horizon and your apps may share one server for trying it out. The narrower claim is said on screen.",
+   "size": "m",
+   "fill": "gray"
+  },
+  "n5": {
+   "x": 2520,
+   "y": 380,
+   "w": 460,
+   "text": "Play the design and use the sidebar to move between the pages.",
+   "size": "m",
+   "fill": "gray"
+  }
+ },
+ "designSystems": []
+}

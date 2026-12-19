@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-0xSgG1aqdHZ0j1ADo5+qg37UEHv0sjKqiLfHwM5Cau8='; img-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark light">
+<title>Home · example-org · StarWalk platform (mockup)</title>
+<style>
+@view-transition { navigation: auto; }
+@property --n { syntax: '<integer>'; inherits: false; initial-value: 0; }
+
+/* Themes: dark by default, light when the system asks for it, or when chosen in the sidebar. No script. */
+:root {
+  color-scheme: dark light;
+  --bg: #0a0a0a; --panel: #111111; --panel2: #171717; --fg: #f2f2f2; --muted: #a6a6a6; --faint: #7d7d7d;
+  --line: #242424; --line2: #353535; --alarm: #ff5a5c; --hatch: rgba(255, 255, 255, .3);
+  --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #fafafa; --panel: #ffffff; --panel2: #f4f4f4; --fg: #0a0a0a; --muted: #595959; --faint: #767676;
+          --line: #e6e6e6; --line2: #d2d2d2; --alarm: #d92d20; --hatch: rgba(0, 0, 0, .32); }
+}
+:root:has(#th-dark:checked) {
+  color-scheme: dark;
+  --bg: #0a0a0a; --panel: #111111; --panel2: #171717; --fg: #f2f2f2; --muted: #a6a6a6; --faint: #7d7d7d;
+  --line: #242424; --line2: #353535; --alarm: #ff5a5c; --hatch: rgba(255, 255, 255, .3);
+}
+:root:has(#th-light:checked) {
+  color-scheme: light;
+  --bg: #fafafa; --panel: #ffffff; --panel2: #f4f4f4; --fg: #0a0a0a; --muted: #595959; --faint: #767676;
+  --line: #e6e6e6; --line2: #d2d2d2; --alarm: #d92d20; --hatch: rgba(0, 0, 0, .32);
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--fg); font: 13px/1.5 var(--mono); -webkit-font-smoothing: antialiased; scroll-behavior: smooth; }
+body { margin: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh; }
+a { color: inherit; }
+b { font-weight: 500; }
+code { font: inherit; }
+small { font-size: 11px; color: var(--muted); }
+h1, h2, p, ul, ol { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { left: 12px; top: 12px; z-index: 20; background: var(--fg); color: var(--bg); padding: 8px 12px; border-radius: 6px; }
+.muted { color: var(--muted); } .faint { color: var(--faint); } .alarm { color: var(--alarm); }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.hatch-line { stroke: var(--hatch); stroke-width: 1; }
+
+/* Sidebar */
+.side { position: sticky; top: 0; align-self: start; height: 100vh; display: flex; flex-direction: column; gap: 16px; padding: 20px 14px 16px; border-right: 1px solid var(--line); overflow: auto; view-transition-name: side; }
+.mark { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-weight: 700; letter-spacing: .32em; font-size: 14px; text-decoration: none; }
+.mark span { width: 9px; height: 9px; border-radius: 50%; background: var(--fg); }
+.org { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.side nav { display: flex; flex-direction: column; gap: 2px; }
+.grp { margin: 14px 8px 6px; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); }
+.side nav a { position: relative; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; text-decoration: none; color: var(--muted); }
+.side nav a:hover, .side nav a[aria-current] { background: var(--panel); color: var(--fg); }
+.side nav a[aria-current]::before { content: ""; position: absolute; left: -14px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--fg); }
+.side nav a span { margin-left: auto; font-size: 11px; color: var(--faint); }
+.side nav a span.hot { background: var(--fg); color: var(--bg); border-radius: 999px; padding: 0 7px; font-weight: 700; }
+.side-foot { margin-top: auto; display: grid; gap: 12px; }
+.side-foot .seg { display: flex; }
+.side-foot .seg label { flex: 1; text-align: center; }
+.me { display: flex; align-items: center; gap: 10px; }
+.av { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line2); font-size: 10px; letter-spacing: .04em; flex: none; }
+.me small { display: block; }
+.note { font-size: 11px; color: var(--faint); }
+
+/* Segmented radios (theme and filters): state lives in the radio, CSS reads it. */
+.seg { position: relative; display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; padding: 2px; }
+.seg input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.seg label { padding: 3px 10px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.seg label:hover { color: var(--fg); }
+.seg input:checked + label { background: var(--fg); color: var(--bg); }
+.seg input:focus-visible + label { outline: 2px solid var(--fg); outline-offset: 2px; }
+
+/* Header with a slow drifting grid */
+.content { min-width: 0; }
+.top { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); view-transition-name: top; }
+.top::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 28px 28px; mask-image: radial-gradient(ellipse 70% 130% at 25% 0%, #000 20%, transparent 75%); }
+.top-in { position: relative; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 18px 28px; }
+.ttl h1 { font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
+.ttl p { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.search { position: relative; display: flex; align-items: center; margin-left: auto; }
+.search .ic { position: absolute; left: 11px; color: var(--muted); pointer-events: none; }
+.search input { width: 250px; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 12px 7px 34px; appearance: none; }
+.search input::placeholder { color: var(--faint); }
+.search input::-webkit-search-cancel-button { display: none; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line2); border-radius: 999px; padding: 4px 11px; background: var(--panel); white-space: nowrap; font-size: 12px; }
+.chip.warn { border-style: dashed; border-color: var(--fg); }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fg); }
+
+/* Grid and cards */
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; padding: 24px 28px 20px; max-width: 1500px; margin: 0 auto; view-transition-name: page; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; container-type: inline-size; min-width: 0; }
+.card h2 { margin-bottom: 14px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .14em; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+.card h2 .r { margin-left: auto; text-transform: none; letter-spacing: 0; color: var(--faint); font-weight: 400; text-align: right; }
+.flexcol { display: flex; flex-direction: column; }
+.foot { margin-top: auto; padding-top: 14px; }
+.s4 { grid-column: span 4; } .s5 { grid-column: span 5; } .s7 { grid-column: span 7; } .s8 { grid-column: span 8; }
+.col { display: grid; grid-template-rows: auto 1fr; gap: 16px; }
+@media (max-width: 1180px) { .s4, .s5, .s7, .s8 { grid-column: span 12; } }
+@media (max-width: 980px) {
+  body { grid-template-columns: 1fr; }
+  .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .side nav { flex-direction: row; flex-wrap: wrap; }
+  .grp, .side nav a[aria-current]::before { display: none; }
+}
+
+/* Badges, buttons */
+.badge { display: inline-block; font-size: 10px; line-height: 1.5; letter-spacing: .12em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; border: 1px solid var(--line2); white-space: nowrap; }
+.b-act { border-color: var(--fg); }
+.b-data { border-style: dashed; border-color: var(--fg); background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px); }
+.b-expired { background: var(--alarm); border-color: var(--alarm); color: #fff; }
+.b-soon { border-color: var(--fg); background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px); }
+.b-down { border-style: dashed; border-color: var(--fg); }
+.b-warn { border-color: var(--alarm); color: var(--alarm); }
+.more { display: inline-block; background: none; border: 1px solid var(--line2); color: var(--fg); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+.more:hover { border-color: var(--fg); }
+
+/* Summary tiles */
+.stats { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 1180px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
+.stat { display: block; position: relative; overflow: hidden; text-decoration: none; transition: border-color .2s; }
+.stat:hover { border-color: var(--faint); }
+.stat .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
+.stat .v { margin: 10px 0 6px; font-size: 40px; line-height: 1.1; font-weight: 500; font-variant-numeric: tabular-nums; }
+.stat .v small { font-size: 20px; }
+.stat .s { color: var(--muted); font-size: 12px; }
+.stat.is-alarm { border-color: color-mix(in srgb, var(--alarm) 55%, var(--line)); }
+.stat.is-alarm .v { color: var(--alarm); }
+.stat.is-hatch::after { content: ""; position: absolute; inset: auto 0 0 auto; width: 72px; height: 72px; pointer-events: none;
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 6px); mask-image: linear-gradient(315deg, #000, transparent 70%); }
+.roll { --n: var(--to); counter-reset: n var(--n); }
+.roll::after { content: counter(n); }
+.to-1 { --to: 1; } .to-2 { --to: 2; } .to-3 { --to: 3; } .to-6 { --to: 6; } .to-12 { --to: 12; }
+.pips { display: flex; gap: 4px; margin-top: 12px; }
+.pips i { width: 12px; height: 12px; border-radius: 3px; background: var(--fg); }
+.pips i.off { background: none; border: 1px dashed var(--muted); }
+.sbar { display: block; width: 100%; height: 6px; margin-top: 12px; }
+.sbar .a { fill: var(--fg); } .sbar .b { fill: url(#hatchF); stroke: var(--fg); stroke-width: 1; } .sbar .c { fill: var(--alarm); }
+
+/* Proposals waiting for a signature */
+.queue { border-color: var(--line2); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 14%, transparent); }
+.intents { display: grid; gap: 12px; }
+.intent { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 18px; padding: 14px 16px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); }
+.intent.other { border-style: dashed; }
+.i-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.i-title b { font-size: 14px; }
+.who { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.sum { margin: 8px 0 10px; color: var(--muted); max-width: 70ch; }
+.sum code { color: var(--fg); }
+.sigs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.sig { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--fg); border-radius: 999px; padding: 2px 10px 2px 8px; font-size: 12px; }
+.sig .ic { width: 13px; height: 13px; stroke-width: 2; }
+.sig.todo { border-style: dashed; border-color: var(--faint); color: var(--muted); }
+.sig.you { border-style: dashed; border-color: var(--fg); font-weight: 500; }
+.need { color: var(--muted); font-size: 12px; }
+.cmd { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cmd code { background: var(--bg); border: 1px solid var(--line2); border-radius: 6px; padding: 4px 10px; -webkit-user-select: all; user-select: all; cursor: text; }
+.cmd code::before { content: "$ "; color: var(--faint); }
+.cmd small { color: var(--faint); }
+.i-side { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 12px; }
+.ring-s { position: relative; display: grid; place-items: center; width: 54px; height: 54px; }
+.ring-s svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring-s .trk { fill: none; stroke: var(--line2); stroke-width: 3; }
+.ring-s .arc { fill: none; stroke: var(--fg); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 100 100; }
+.ring-s b { position: relative; font-size: 12px; }
+.ring-s.urgent .arc { stroke: var(--alarm); } .ring-s.urgent b { color: var(--alarm); }
+.a83 { stroke-dashoffset: 17; } .a63 { stroke-dashoffset: 37; } .a12 { stroke-dashoffset: 88; }
+.lock-note { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.lock-note .ic { margin-top: 1px; color: var(--fg); }
+@container (max-width: 520px) { .intent { grid-template-columns: 1fr; } .i-side { flex-direction: row; justify-content: flex-start; } }
+
+/* Needs attention */
+.att li { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+.att li:first-child { border-top: 0; padding-top: 2px; }
+.att .badge { justify-self: start; margin-top: 2px; }
+.att .t div { color: var(--muted); font-size: 12px; }
+@container (max-width: 400px) { .att li { grid-template-columns: minmax(0, 1fr) auto; } .att .badge { grid-column: 1 / -1; } }
+
+/* In flight */
+.fl-head { color: var(--muted); }
+.fl-head b { color: var(--fg); }
+.steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 16px 0 16px; }
+.steps li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; font-size: 11px; line-height: 1.3; color: var(--muted); }
+.steps li::after { content: ""; position: absolute; top: 11px; left: calc(50% + 15px); right: calc(-50% + 15px); height: 1px; background: var(--fg); }
+.steps li:last-child::after { display: none; }
+.steps li:not(.done)::after { background: repeating-linear-gradient(90deg, var(--faint) 0 3px, transparent 3px 7px); }
+.steps i { position: relative; z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--fg); background: var(--panel); }
+.steps .done i { background: var(--fg); color: var(--bg); }
+.steps .now { color: var(--fg); }
+.steps .now i { border-width: 2px; }
+.steps .todo i { border-style: dashed; border-color: var(--faint); }
+.steps i .ic { width: 12px; height: 12px; stroke-width: 2.2; }
+.steps small { display: block; }
+.tail { padding: 12px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1.7; color: var(--muted); }
+.tail .ln { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tail .ln span { color: var(--faint); margin-right: 8px; }
+.tail .ln b { color: var(--fg); font-weight: 400; }
+.tail .cur { display: inline-block; width: .6em; height: 1.05em; margin-left: 4px; background: var(--fg); vertical-align: text-bottom; }
+.cap { margin-top: 8px; color: var(--faint); font-size: 11px; }
+@container (max-width: 380px) {
+  .steps { grid-template-columns: 1fr; gap: 8px; }
+  .steps li { flex-direction: row; text-align: left; gap: 10px; }
+  .steps li::after { display: none; }
+}
+
+/* Tables and lists */
+.tw { overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; }
+.tbl th, .tbl td { text-align: left; font-weight: 400; white-space: nowrap; padding: 10px 10px 10px 0; border-top: 1px solid var(--line); vertical-align: middle; }
+.tbl thead th { border-top: 0; padding-bottom: 8px; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
+.tbl tbody tr:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.tbl td small { display: block; }
+.nm { display: flex; align-items: center; gap: 10px; }
+.nm small { display: block; }
+.st { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.st.bad { color: var(--alarm); }
+@container (max-width: 540px) { .c-chg { display: none; } }
+.bar2 { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.res:has(#pj-shop:checked) tbody tr:not(.p-shop), .res:has(#pj-docs:checked) tbody tr:not(.p-docs), .res:has(#pj-int:checked) tbody tr:not(.p-int),
+.res:has(#env-prod:checked) tbody tr.e-stg, .res:has(#env-stg:checked) tbody tr.e-prod { display: none; }
+.all { display: inline-block; align-self: flex-start; margin-top: 12px; }
+
+.fleet li { display: grid; grid-template-columns: 16px minmax(0, 1fr) 72px 40px; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+.fleet li:first-child { border-top: 0; padding-top: 0; }
+.fleet .n small { display: block; }
+.fleet .down { color: var(--muted); }
+.fleet .down .n b { color: var(--fg); }
+.mini { display: block; width: 72px; height: 22px; }
+.mini .t { fill: var(--line2); } .mini .f { fill: var(--fg); } .mini .f.hi { fill: var(--alarm); }
+.nodata { width: 72px; height: 22px; border: 1px dashed var(--line2); border-radius: 4px; display: grid; place-items: center; font-size: 10px; color: var(--faint); letter-spacing: .08em; text-transform: uppercase; }
+.age { text-align: right; color: var(--muted); font-size: 11px; }
+.pol { border-top: 1px solid var(--line); }
+.pol div + div { margin-top: 2px; color: var(--muted); font-size: 12px; }
+
+/* Deploys chart */
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.k1 { background: var(--fg); } .k3 { background: var(--alarm); }
+.k2 { background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 3px); border: 1px solid var(--fg); }
+.chart { display: block; width: 100%; height: auto; }
+.chart text { fill: var(--muted); font-family: var(--mono); font-size: 11px; }
+.chart .base { stroke: var(--line2); }
+.chart .mid { stroke: var(--line2); stroke-dasharray: 3 4; }
+.blk { fill: var(--fg); } .blk.fl { fill: url(#hatchF); stroke: var(--fg); stroke-width: 1; } .blk.rb { fill: var(--alarm); }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; border-top: 1px solid var(--line); }
+.facts b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.facts span { color: var(--muted); font-size: 12px; }
+@container (max-width: 460px) { .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Databases */
+.dbs li { padding: 12px 0; border-top: 1px solid var(--line); }
+.dbs li:first-child { border-top: 0; padding-top: 0; }
+.dbh { display: flex; align-items: center; gap: 10px; }
+.dbh small { display: block; }
+.strip { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; margin: 10px 0 6px; }
+.strip li { height: 14px; padding: 0; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--fg) 85%, var(--panel)); }
+.strip li:first-child { padding-top: 0; }
+.strip li.miss { background: none; border: 1px dashed var(--alarm); }
+.dbf { color: var(--muted); font-size: 12px; }
+.fine { color: var(--faint); font-size: 11px; }
+
+/* Domains, CA, trust, keys */
+.dom li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.dom li:first-child { border-top: 0; padding-top: 0; }
+.dom small { display: block; }
+.dom .w { text-align: right; white-space: nowrap; }
+.rings2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 12px; }
+.r2 { display: grid; grid-template-columns: 56px 1fr; gap: 12px; align-items: center; }
+.r2 svg { width: 56px; height: 56px; transform: rotate(-90deg); }
+.r2 .trk { fill: none; stroke: var(--line2); stroke-width: 5; }
+.r2 .arc { fill: none; stroke: var(--fg); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 100 100; }
+.p82 { stroke-dashoffset: 18; } .p51 { stroke-dashoffset: 49; }
+.r2 small { display: block; text-transform: uppercase; letter-spacing: .1em; }
+.r2 .big { font-size: 16px; }
+.kv li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.kv li span { color: var(--muted); }
+.kv li b { text-align: right; }
+.chk { display: grid; gap: 12px; }
+.chk li { display: grid; grid-template-columns: 16px 1fr; gap: 10px; }
+.chk .ic { margin-top: 2px; }
+.adm { display: grid; gap: 12px; }
+.adm li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.adm small { display: block; }
+.adm .d { text-align: right; font-size: 12px; color: var(--muted); }
+
+.trend-wrap { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.th-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.lgs { display: flex; gap: 14px; color: var(--muted); font-size: 11px; }
+.lg i { display: inline-block; width: 18px; height: 0; margin-right: 6px; vertical-align: middle; }
+.l1 { border-top: 2px solid var(--fg); } .l2 { border-top: 2px dashed var(--muted); }
+.trend { display: block; width: 100%; height: auto; }
+.trend text { fill: var(--faint); font-family: var(--mono); font-size: 10px; }
+.trend .base { stroke: var(--line2); } .trend .mid { stroke: var(--line2); stroke-dasharray: 2 4; }
+.trend .c { fill: none; stroke: var(--fg); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.trend .m { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 4 3; stroke-linejoin: round; }
+.trend .dot { fill: var(--fg); }
+.week { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.week .th-row b { font-size: 16px; }
+.wk { display: block; width: 160px; height: 52px; margin-bottom: 6px; }
+.wk text { fill: var(--faint); font-family: var(--mono); font-size: 10px; text-anchor: middle; }
+.wk .z { stroke: var(--muted); stroke-dasharray: 2 2; }
+
+/* Audit trail */
+.log li { display: grid; grid-template-columns: 44px 120px minmax(0, 1fr) auto; gap: 14px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); }
+.log li:first-child { border-top: 0; padding-top: 0; }
+.log time { color: var(--faint); }
+.who2 { display: inline-flex; align-items: center; gap: 7px; }
+.who2 .ic { width: 14px; height: 14px; color: var(--muted); }
+.rc { font-size: 11px; border: 1px solid var(--line2); border-radius: 999px; padding: 1px 9px; white-space: nowrap; color: var(--muted); }
+.rc.ok { color: var(--fg); border-color: var(--fg); }
+.rc.rb { color: var(--fg); border-style: dashed; border-color: var(--fg); }
+@container (max-width: 600px) { .log li { grid-template-columns: 44px minmax(0, 1fr); } .log li .rc { grid-column: 2; justify-self: start; } }
+.headline { display: flex; gap: 8px; color: var(--muted); font-size: 12px; }
+
+.pgfoot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 26px; padding-top: 6px; color: var(--faint); font-size: 12px; }
+.pgfoot b { color: var(--muted); font-weight: 500; }
+
+/* Detail cards: opened by the browser through the popover attribute, no script */
+[popover] { border: 1px solid var(--line2); background: var(--panel); color: var(--fg); border-radius: 12px; padding: 22px 24px; width: min(560px, 92vw); font: inherit; box-shadow: 0 30px 80px rgba(0, 0, 0, .45); }
+[popover]::backdrop { background: rgba(0, 0, 0, .5); backdrop-filter: blur(3px); }
+[popover] h3 { margin: 8px 0 2px; font-size: 16px; font-weight: 500; }
+[popover] dl { display: grid; grid-template-columns: 136px 1fr; gap: 8px 14px; margin: 16px 0 0; }
+[popover] dt { color: var(--muted); }
+[popover] dd { margin: 0; overflow-wrap: anywhere; }
+[popover] .x { float: right; }
+[popover] .cmd { margin-top: 16px; }
+[popover] .pnote { margin-top: 14px; color: var(--faint); font-size: 11px; }
+
+/* Motion: only for people who have not asked for less */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes rise { from { opacity: 0; translate: 0 10px; } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes pop { from { opacity: 0; scale: .9; } }
+  @keyframes drift { to { background-position: 280px 140px, 280px 140px; } }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--fg) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
+  @keyframes roll { from { --n: 0; } }
+  @keyframes ringin { from { stroke-dashoffset: 100; } }
+  @keyframes grow { from { transform: scaleX(0); } }
+  @keyframes blk { from { opacity: 0; transform: translateY(-10px) scaleY(.5); } }
+  @keyframes spin { to { rotate: 360deg; } }
+  @keyframes ping { from { opacity: .7; scale: .8; } to { opacity: 0; scale: 1.7; } }
+  @keyframes march { to { background-position: 7px 0; } }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .top::before { animation: drift 40s linear infinite; }
+  .live::before { animation: pulse 2.4s var(--ease) infinite; }
+  .spin { animation: spin 1.4s linear infinite; }
+
+  .stats > .card { animation: rise .7s var(--ease) both; }
+  .stats > :nth-child(1) { animation-delay: .04s; } .stats > :nth-child(2) { animation-delay: .1s; } .stats > :nth-child(3) { animation-delay: .16s; }
+  .stats > :nth-child(4) { animation-delay: .22s; } .stats > :nth-child(5) { animation-delay: .28s; }
+  .grid > :not(.stats) { animation: rise .7s var(--ease) both; }
+  .grid > :nth-child(2) { animation-delay: .34s; } .grid > :nth-child(3) { animation-delay: .4s; }
+  .grid > :nth-child(n+4) { animation-delay: .46s; }
+  @supports (animation-timeline: view()) {
+    .grid > :nth-child(n+4):not(.pgfoot) { animation: rise 1s linear both; animation-timeline: view(); animation-range: entry 0% entry 30%; }
+  }
+
+  .roll { animation: roll 1.6s var(--ease) .25s both; }
+  .pips i, .sbar rect { animation: pop .5s var(--ease) .6s both; transform-box: fill-box; transform-origin: center; }
+
+  .intent { animation: rise .6s var(--ease) both; }
+  .intent:nth-child(1) { animation-delay: .5s; } .intent:nth-child(2) { animation-delay: .6s; } .intent:nth-child(3) { animation-delay: .7s; }
+  .ring-s .arc, .r2 .arc { animation: ringin 1.4s var(--ease) .8s both; }
+  .att li { animation: rise .6s var(--ease) both; }
+  .att li:nth-child(1) { animation-delay: .55s; } .att li:nth-child(2) { animation-delay: .62s; } .att li:nth-child(3) { animation-delay: .69s; }
+
+  .steps .now i::before { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 1px solid var(--fg); animation: ping 1.8s var(--ease) infinite; }
+  .steps .now::after { animation: march 1s linear infinite; }
+  .tail .ln { animation: rise .5s var(--ease) both; }
+  .tail .ln:nth-child(1) { animation-delay: .7s; } .tail .ln:nth-child(2) { animation-delay: .95s; } .tail .ln:nth-child(3) { animation-delay: 1.2s; }
+  .tail .ln:nth-child(4) { animation-delay: 1.45s; } .tail .ln:nth-child(5) { animation-delay: 1.7s; } .tail .ln:nth-child(6) { animation-delay: 1.95s; }
+  .tail .cur { animation: blink 1.1s steps(1) infinite; }
+
+  .trend .c { stroke-dasharray: 1; animation: drawl 1.6s var(--ease) 1s both; }
+  @keyframes drawl { from { stroke-dashoffset: 1; } }
+  .trend .m, .trend .dot { animation: fade .8s ease 1.8s both; }
+  .grow { transform-box: fill-box; transform-origin: left center; animation: grow 1.1s var(--ease) 1s both; }
+  .blk { transform-box: fill-box; transform-origin: center bottom; animation: blk .5s var(--ease) 1s both; }
+  .blocks .blk:nth-child(2) { animation-delay: 1.1s; } .blocks .blk:nth-child(3) { animation-delay: 1.15s; } .blocks .blk:nth-child(4) { animation-delay: 1.2s; }
+  .blocks .blk:nth-child(5) { animation-delay: 1.25s; } .blocks .blk:nth-child(6) { animation-delay: 1.3s; } .blocks .blk:nth-child(7) { animation-delay: 1.35s; }
+  .blocks .blk:nth-child(8) { animation-delay: 1.4s; } .blocks .blk:nth-child(9) { animation-delay: 1.45s; } .blocks .blk:nth-child(10) { animation-delay: 1.6s; }
+  .strip li { animation: pop .4s var(--ease) 1s both; }
+  @supports (width: calc(sibling-index() * 1px)) {
+    .strip li { animation-delay: calc(1s + sibling-index() * 30ms); }
+    .log li, .dom li, .fleet li, .chk li, .adm li, .dbs > li { animation: rise .6s var(--ease) both; animation-delay: calc(.6s + sibling-index() * 60ms); }
+  }
+
+  [popover] { transition: opacity .25s ease, translate .25s var(--ease), overlay .25s allow-discrete, display .25s allow-discrete; opacity: 0; translate: 0 8px; }
+  [popover]:popover-open { opacity: 1; translate: 0 0; }
+  @starting-style { [popover]:popover-open { opacity: 0; translate: 0 8px; } }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- Icons and patterns, drawn once. Referenced with <use>, which is not a network request. -->
+<svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <pattern id="hatchF" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="5"/></pattern>
+  </defs>
+  <symbol id="i-home" viewBox="0 0 16 16"><path d="M2.5 7.4 8 2.8l5.5 4.6"/><path d="M4 6.4V13h8V6.4"/><path d="M6.8 13V9.6h2.4V13"/></symbol>
+  <symbol id="i-box" viewBox="0 0 16 16"><path d="M8 2 13.5 5v6L8 14 2.5 11V5z"/><path d="M2.7 5.1 8 8l5.3-2.9M8 8v6"/></symbol>
+  <symbol id="i-server" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="4.2" rx="1"/><rect x="2.5" y="8.8" width="11" height="4.2" rx="1"/><path d="M5 5.1h.01M5 10.9h.01"/></symbol>
+  <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="4.2" rx="5" ry="2"/><path d="M3 4.2v7.6c0 1.1 2.2 2 5 2s5-.9 5-2V4.2M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c2.2 2.4 2.2 8.6 0 11M8 2.5c-2.2 2.4-2.2 8.6 0 11"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 2.2 13 4v3.8c0 3-2.1 5-5 6-2.9-1-5-3-5-6V4z"/><path d="m5.8 8 1.6 1.6 3-3"/></symbol>
+  <symbol id="i-key" viewBox="0 0 16 16"><circle cx="5.2" cy="10.8" r="2.7"/><path d="M7.2 8.8 13 3M10.8 5.2l1.8 1.8M9.2 6.8l1.2 1.2"/></symbol>
+  <symbol id="i-log" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/><path d="M2.5 9.5h3.2l.6 1.5h3.4l.6-1.5h3.2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M3 5h4M11.5 5H13M3 11h1.5M9.5 11H13"/><circle cx="9.2" cy="5" r="1.7"/><circle cx="7" cy="11" r="1.7"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="m10 10 3.2 3.2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></symbol>
+  <symbol id="s-run" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="s-deploy" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" opacity=".3"/><path d="M8 3a5 5 0 0 1 5 5"/></symbol>
+  <symbol id="s-warn" viewBox="0 0 16 16"><path d="M8 2.8 14 13H2z"/><path d="M8 7v2.8M8 11.6h.01"/></symbol>
+  <symbol id="s-off" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.6" stroke-dasharray="2.2 2.2"/></symbol>
+</svg>
+
+<aside class="side">
+  <a class="mark" href="index.html"><span></span>STARWALK</a>
+  <div class="org"><b>example-org</b><small>3 projects · 7 servers</small></div>
+  <nav aria-label="Primary">
+    <p class="grp">Workloads</p>
+    <a href="index.html" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg>Home</a>
+    <a href="#h-res"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg>Projects<span>3</span></a>
+    <a href="#h-srv"><svg class="ic" aria-hidden="true"><use href="#i-server"/></svg>Servers<span>7</span></a>
+    <a href="#h-db"><svg class="ic" aria-hidden="true"><use href="#i-db"/></svg>Databases<span>3</span></a>
+    <a href="#h-dom"><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg>Domains<span>5</span></a>
+    <p class="grp">Trust</p>
+    <a href="#queue"><svg class="ic" aria-hidden="true"><use href="#i-inbox"/></svg>Proposals<span class="hot">3</span></a>
+    <a href="ca.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>StarWalk CA<span>38</span></a>
+    <a href="#h-log"><svg class="ic" aria-hidden="true"><use href="#i-log"/></svg>Audit log</a>
+    <a href="#h-keys"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>Keys and access<span>4</span></a>
+    <a href="#h-trust"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>Node policy<span>v7</span></a>
+  </nav>
+  <div class="side-foot">
+    <div class="seg" role="radiogroup" aria-label="Theme">
+      <input type="radio" name="theme" id="th-sys" checked><label for="th-sys">System</label>
+      <input type="radio" name="theme" id="th-light"><label for="th-light">Light</label>
+      <input type="radio" name="theme" id="th-dark"><label for="th-dark">Dark</label>
+    </div>
+    <div class="me">
+      <span class="av" aria-hidden="true">AO</span>
+      <div><b>admin-ops</b><small>certificate valid 6 more days</small></div>
+    </div>
+    <p class="note">Signed in by client certificate. No password exists on this platform.</p>
+  </div>
+</aside>
+
+<div class="content">
+<header class="top">
+  <div class="top-in">
+    <div class="ttl">
+      <h1>Home</h1>
+      <p>example-org · 3 projects · 7 servers · node policy v7</p>
+    </div>
+    <form class="search" role="search" action="#" method="get">
+      <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+      <input type="search" name="q" placeholder="Search apps, servers, domains" aria-label="Search">
+    </form>
+    <div class="chips">
+      <span class="chip"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg>mTLS · TLS 1.3</span>
+      <span class="chip warn"><svg class="ic" aria-hidden="true"><use href="#s-off"/></svg>Agents 6 of 7</span>
+      <span class="chip live" title="Age by this host's clock when the page was made">CA snapshot 42 s old · verified</span>
+    </div>
+  </div>
+</header>
+
+<main class="grid" id="main">
+
+  <!-- Summary tiles -->
+  <section class="stats" aria-label="Summary">
+    <a class="card stat is-hatch" href="#queue">
+      <div class="k">Waiting for you</div>
+      <div class="v"><span class="sr">2</span><span class="roll to-2" aria-hidden="true"></span></div>
+      <div class="s">3 proposals · 1 is not yours to sign</div>
+    </a>
+    <a class="card stat" href="#h-res">
+      <div class="k">Apps</div>
+      <div class="v"><span class="sr">12</span><span class="roll to-12" aria-hidden="true"></span></div>
+      <div class="s">10 running · 1 deploying · 1 degraded</div>
+      <svg class="sbar" viewBox="0 0 120 6" preserveAspectRatio="none" aria-hidden="true"><rect class="a" x="0" y="0" width="98" height="6" rx="1.5"/><rect class="b" x="101" y="0.5" width="8" height="5" rx="1.5"/><rect class="c" x="112" y="0" width="8" height="6" rx="1.5"/></svg>
+    </a>
+    <a class="card stat" href="#h-srv">
+      <div class="k">Servers reporting</div>
+      <div class="v"><span class="sr">6</span><span class="roll to-6" aria-hidden="true"></span><small> / 7</small></div>
+      <div class="s">edge-2 silent for 14 min</div>
+      <div class="pips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i class="off"></i></div>
+    </a>
+    <a class="card stat" href="#h-db">
+      <div class="k">Databases</div>
+      <div class="v"><span class="sr">3</span><span class="roll to-3" aria-hidden="true"></span></div>
+      <div class="s">backed up in the last 24 h · restore tested 3 d ago</div>
+      <div class="pips" aria-hidden="true"><i></i><i></i><i></i></div>
+    </a>
+    <a class="card stat is-alarm is-hatch" href="#h-dom">
+      <div class="k">Certificates expired</div>
+      <div class="v"><span class="sr">1</span><span class="roll to-1" aria-hidden="true"></span></div>
+      <div class="s">3 more end within 30 days</div>
+    </a>
+  </section>
+
+  <!-- The workflow that makes this platform different: proposals wait for a person with a hardware key -->
+  <section class="card s7 queue" id="queue" aria-labelledby="h-q">
+    <h2 id="h-q">Waiting for a signature <span class="r">3 proposals · 2 need you</span></h2>
+    <ol class="intents">
+      <li class="intent">
+        <div>
+          <div class="i-title"><span class="badge b-act">Deploy</span><b>shop-api</b><span>to production on app-1</span></div>
+          <div class="who">proposed by admin-dev 9 min ago · expires 15:07 UTC</div>
+          <p class="sum">New image <code>1c7d…b90</code> from build-1, commit <code>7e2f91c</code>. Replaces <code>9f3a…e21</code>. Ports, volumes and secrets are unchanged.</p>
+          <div class="sigs">
+            <span class="sig"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>admin-dev</span>
+            <span class="sig you"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>your turn</span>
+            <span class="need">2 different signers in production</span>
+          </div>
+          <div class="cmd"><code>sw approve 7k2f9qxm</code><small>request digest 3f9a41…c21e</small></div>
+        </div>
+        <div class="i-side">
+          <div class="ring-s" role="img" aria-label="Expires in 50 minutes"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.5"/><circle class="arc a83" cx="18" cy="18" r="15.5" pathLength="100"/></svg><b>50m</b></div>
+          <button class="more" popovertarget="p-i1">Details</button>
+        </div>
+      </li>
+      <li class="intent">
+        <div>
+          <div class="i-title"><span class="badge b-act">Secret</span><b>shop-worker</b><span>DATABASE_URL on app-2</span></div>
+          <div class="who">proposed by you 52 min ago · <span class="alarm">expires in 7 min</span></div>
+          <p class="sum">The new value was encrypted on your machine to the key of app-2. This dashboard cannot read it. The worker restarts once when it is applied.</p>
+          <div class="sigs">
+            <span class="sig you"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>your turn</span>
+            <span class="sig todo">a second signer</span>
+            <span class="need">2 different signers in production</span>
+          </div>
+          <div class="cmd"><code>sw approve m4tq8z1c</code><small>request digest a07c5d…91f3</small></div>
+        </div>
+        <div class="i-side">
+          <div class="ring-s urgent" role="img" aria-label="Expires in 7 minutes"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.5"/><circle class="arc a12" cx="18" cy="18" r="15.5" pathLength="100"/></svg><b>7m</b></div>
+          <button class="more" popovertarget="p-i2">Details</button>
+        </div>
+      </li>
+      <li class="intent other">
+        <div>
+          <div class="i-title"><span class="badge b-data">Restore</span><b>shop-db</b><span>staging on db-1</span></div>
+          <div class="who">proposed by admin-dev 21 min ago · expires 14:55 UTC</div>
+          <p class="sum">Replaces all data in the staging database with the backup of 17 Dec 02:00 UTC. The signer's terminal hands the backup's data key to db-1, so the key never reaches this dashboard.</p>
+          <div class="sigs">
+            <span class="sig todo">admin-dev or admin-lead</span>
+            <span class="need">1 signer in staging · your key is not in scope here</span>
+          </div>
+        </div>
+        <div class="i-side">
+          <div class="ring-s" role="img" aria-label="Expires in 38 minutes"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.5"/><circle class="arc a63" cx="18" cy="18" r="15.5" pathLength="100"/></svg><b>38m</b></div>
+          <button class="more" popovertarget="p-i3">Details</button>
+        </div>
+      </li>
+    </ol>
+    <p class="lock-note"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span>Approving happens in your terminal, with your hardware key and a touch. This page cannot approve anything, so a taken dashboard cannot approve for you. Click a command once to select all of it.</span></p>
+  </section>
+
+  <div class="col s5">
+    <section class="card" aria-labelledby="h-att">
+      <h2 id="h-att">Needs attention <span class="r">3 items</span></h2>
+      <ul class="att">
+        <li>
+          <span class="badge b-expired">Expired</span>
+          <div class="t"><b>web.example.com</b> on web-1<div>certificate ended 16 Dec · renewal fails: connection refused by 10.0.0.11:443</div></div>
+          <a class="more" href="#h-dom">Open</a>
+        </li>
+        <li>
+          <span class="badge b-down">Silent</span>
+          <div class="t"><b>edge-2</b> · 10.0.0.22<div>no report for 14 min · 2 apps and 4 certificates live on it</div></div>
+          <a class="more" href="#h-srv">Open</a>
+        </li>
+        <li>
+          <span class="badge b-warn">Degraded</span>
+          <div class="t"><b>grafana</b> on app-2<div>hit its memory limit 3 times in an hour. The 256 MB limit comes from the node's policy, which only root on app-2 can change.</div></div>
+          <a class="more" href="#h-res">Open</a>
+        </li>
+      </ul>
+    </section>
+
+    <section class="card flexcol" aria-labelledby="h-fl">
+      <h2 id="h-fl">In flight <span class="r">1 running now</span></h2>
+      <div class="fl-head"><b>shop-web v143</b> to <b>web-2</b> · approved 2 of 2 at 14:11 · started 14:14 UTC</div>
+      <ol class="steps" aria-label="Progress">
+        <li class="done"><i><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></i><span>Signed<small>2 of 2</small></span></li>
+        <li class="done"><i><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></i><span>Verified<small>on web-2</small></span></li>
+        <li class="done"><i><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></i><span>Pulled<small>by digest</small></span></li>
+        <li class="done"><i><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></i><span>Started<small>rootless</small></span></li>
+        <li class="now"><i><svg class="ic spin" aria-hidden="true"><use href="#s-deploy"/></svg></i><span>Health<small>3 of 5</small></span></li>
+        <li class="todo"><i></i><span>Traffic<small>switch</small></span></li>
+      </ol>
+      <div class="tail" role="log" aria-label="Agent report, last 6 lines">
+        <span class="ln"><span>14:14:02</span>2 of 2 signatures ok, policy v7</span>
+        <span class="ln"><span>14:14:05</span>pulled shop/web@sha256:5d1e…a47</span>
+        <span class="ln"><span>14:14:21</span>started shop-web-143, rootless</span>
+        <span class="ln"><span>14:15:21</span>health 1 of 5 ok</span>
+        <span class="ln"><span>14:15:51</span>health 2 of 5 ok</span>
+        <span class="ln"><span>14:16:21</span><b>health 3 of 5 ok</b><i class="cur"></i></span>
+      </div>
+      <p class="cap">Agent report from web-2. Plain text, bounded in size and time.</p>
+      <p class="foot muted">If the health check fails, web-2 puts v142 back by itself. This page only watches.</p>
+    </section>
+  </div>
+
+  <!-- Resources -->
+  <section class="card s7 res flexcol" aria-labelledby="h-res">
+    <h2 id="h-res">Resources <span class="r">12 apps · 3 databases</span></h2>
+    <div class="bar2">
+      <div class="seg" role="radiogroup" aria-label="Project">
+        <input type="radio" name="pj" id="pj-all" checked><label for="pj-all">All projects</label>
+        <input type="radio" name="pj" id="pj-shop"><label for="pj-shop">shop</label>
+        <input type="radio" name="pj" id="pj-docs"><label for="pj-docs">docs</label>
+        <input type="radio" name="pj" id="pj-int"><label for="pj-int">internal</label>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="Environment">
+        <input type="radio" name="env" id="env-all" checked><label for="env-all">All</label>
+        <input type="radio" name="env" id="env-prod"><label for="env-prod">Production</label>
+        <input type="radio" name="env" id="env-stg"><label for="env-stg">Staging</label>
+      </div>
+    </div>
+    <div class="tw">
+    <table class="tbl">
+      <thead><tr><th scope="col">Resource</th><th scope="col">Where</th><th scope="col">State</th><th scope="col">Version</th><th scope="col" class="c-chg">Last change</th></tr></thead>
+      <tbody>
+        <tr class="p-shop e-prod"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg><div><b>shop-web</b><small>shop · production</small></div></div></th><td>web-1, web-2</td><td><span class="st"><svg class="ic spin" aria-hidden="true"><use href="#s-deploy"/></svg>Deploying</span></td><td><code>v142</code> to <code>v143</code></td><td class="c-chg">2 min ago<small>signed by 2</small></td></tr>
+        <tr class="p-shop e-prod"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg><div><b>shop-api</b><small>shop · production</small></div></div></th><td>app-1</td><td><span class="st"><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg>Running</span></td><td><code>v57</code></td><td class="c-chg">21 h ago<small>signed by 2</small></td></tr>
+        <tr class="p-shop e-prod"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg><div><b>shop-worker</b><small>shop · production</small></div></div></th><td>app-2</td><td><span class="st"><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg>Running</span></td><td><code>v31</code></td><td class="c-chg">6 d ago<small>signed by 2</small></td></tr>
+        <tr class="p-shop e-prod"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-db"/></svg><div><b>shop-db</b><small>shop · production</small></div></div></th><td>db-1</td><td><span class="st"><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg>Running</span></td><td><code>pg 17.2</code></td><td class="c-chg">12 d ago<small>signed by 2</small></td></tr>
+        <tr class="p-shop e-stg"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg><div><b>shop-web</b><small>shop · staging</small></div></div></th><td>app-2</td><td><span class="st"><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg>Running</span></td><td><code>v144</code></td><td class="c-chg">2 h ago<small>auto by policy</small></td></tr>
+        <tr class="p-shop e-stg"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-db"/></svg><div><b>shop-db</b><small>shop · staging</small></div></div></th><td>db-1</td><td><span class="st"><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg>Running</span></td><td><code>pg 17.2</code></td><td class="c-chg">3 d ago<small>signed by 1</small></td></tr>
+        <tr class="p-docs e-prod"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg><div><b>docs</b><small>docs · production</small></div></div></th><td>edge-1</td><td><span class="st"><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg>Running</span></td><td><code>v9</code><small>v10 rolled back</small></td><td class="c-chg">5 h ago<small>rolled back</small></td></tr>
+        <tr class="p-int e-prod"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg><div><b>grafana</b><small>internal · production</small></div></div></th><td>app-2</td><td><span class="st bad"><svg class="ic" aria-hidden="true"><use href="#s-warn"/></svg>Degraded</span></td><td><code>11.3</code></td><td class="c-chg">1 h ago<small>3 restarts</small></td></tr>
+        <tr class="p-int e-prod"><th scope="row"><div class="nm"><svg class="ic" aria-hidden="true"><use href="#i-db"/></svg><div><b>metrics-db</b><small>internal · production</small></div></div></th><td>db-1</td><td><span class="st"><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg>Running</span></td><td><code>pg 17.2</code></td><td class="c-chg">12 d ago<small>signed by 2</small></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <a class="more all" href="#">Show all 15</a>
+  </section>
+
+  <!-- Servers -->
+  <section class="card s5 flexcol" aria-labelledby="h-srv">
+    <h2 id="h-srv">Servers <span class="r">cpu · memory · disk</span></h2>
+    <ul class="fleet">
+      <li><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg><div class="n"><b>edge-1</b><small>10.0.0.21 · agent 0.4.2</small></div>
+        <svg class="mini" viewBox="0 0 72 22" role="img" aria-label="cpu 18 percent, memory 41 percent, disk 33 percent"><rect class="t" x="0" y="0" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="0" width="13" height="4" rx="2"/><rect class="t" x="0" y="9" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="9" width="29.5" height="4" rx="2"/><rect class="t" x="0" y="18" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="18" width="23.8" height="4" rx="2"/></svg><span class="age">8 s</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg><div class="n"><b>web-1</b><small>10.0.0.11 · agent 0.4.2</small></div>
+        <svg class="mini" viewBox="0 0 72 22" role="img" aria-label="cpu 34 percent, memory 52 percent, disk 47 percent"><rect class="t" x="0" y="0" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="0" width="24.5" height="4" rx="2"/><rect class="t" x="0" y="9" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="9" width="37.4" height="4" rx="2"/><rect class="t" x="0" y="18" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="18" width="33.8" height="4" rx="2"/></svg><span class="age">11 s</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#s-deploy"/></svg><div class="n"><b>web-2</b><small>10.0.0.12 · deploying</small></div>
+        <svg class="mini" viewBox="0 0 72 22" role="img" aria-label="cpu 29 percent, memory 49 percent, disk 45 percent"><rect class="t" x="0" y="0" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="0" width="20.9" height="4" rx="2"/><rect class="t" x="0" y="9" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="9" width="35.3" height="4" rx="2"/><rect class="t" x="0" y="18" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="18" width="32.4" height="4" rx="2"/></svg><span class="age">6 s</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg><div class="n"><b>app-1</b><small>10.0.0.31 · agent 0.4.2</small></div>
+        <svg class="mini" viewBox="0 0 72 22" role="img" aria-label="cpu 22 percent, memory 63 percent, disk 38 percent"><rect class="t" x="0" y="0" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="0" width="15.8" height="4" rx="2"/><rect class="t" x="0" y="9" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="9" width="45.4" height="4" rx="2"/><rect class="t" x="0" y="18" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="18" width="27.4" height="4" rx="2"/></svg><span class="age">9 s</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg><div class="n"><b>app-2</b><small>10.0.0.32 · agent 0.4.2</small></div>
+        <svg class="mini" viewBox="0 0 72 22" role="img" aria-label="cpu 57 percent, memory 88 percent, disk 41 percent"><rect class="t" x="0" y="0" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="0" width="41" height="4" rx="2"/><rect class="t" x="0" y="9" width="72" height="4" rx="2"/><rect class="f hi grow" x="0" y="9" width="63.4" height="4" rx="2"/><rect class="t" x="0" y="18" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="18" width="29.5" height="4" rx="2"/></svg><span class="age">12 s</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#s-run"/></svg><div class="n"><b>db-1</b><small>10.0.0.41 · agent 0.4.2</small></div>
+        <svg class="mini" viewBox="0 0 72 22" role="img" aria-label="cpu 41 percent, memory 71 percent, disk 64 percent"><rect class="t" x="0" y="0" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="0" width="29.5" height="4" rx="2"/><rect class="t" x="0" y="9" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="9" width="51.1" height="4" rx="2"/><rect class="t" x="0" y="18" width="72" height="4" rx="2"/><rect class="f grow" x="0" y="18" width="46.1" height="4" rx="2"/></svg><span class="age">7 s</span></li>
+      <li class="down"><svg class="ic" aria-hidden="true"><use href="#s-off"/></svg><div class="n"><b>edge-2</b><small>10.0.0.22 · last report 14:02</small></div><span class="nodata">no data</span><span class="age">14 m</span></li>
+    </ul>
+    <div class="trend-wrap">
+      <div class="th-row"><small>Fleet average, last 24 h</small><span class="lgs"><span class="lg"><i class="l1"></i>cpu</span><span class="lg"><i class="l2"></i>memory</span></span></div>
+      <svg class="trend" viewBox="0 0 360 90" role="img" aria-label="Fleet average over 24 hours. Cpu rises from 15 to about 49 percent in working hours and is 34 percent now. Memory is steady between 52 and 63 percent.">
+        <line class="base" x1="0" y1="72" x2="360" y2="72"/>
+        <line class="mid" x1="0" y1="39" x2="360" y2="39"/>
+        <text x="0" y="35">50%</text>
+        <polyline class="m" points="0.0,37.7 15.7,37.7 31.3,37.0 47.0,37.0 62.6,37.0 78.3,36.4 93.9,36.4 109.6,36.4 125.2,35.7 140.9,35.7 156.5,35.7 172.2,35.0 187.8,34.4 203.5,33.7 219.1,32.4 234.8,31.7 250.4,31.1 266.1,31.1 281.7,30.4 297.4,30.4 313.0,31.1 328.7,31.1 344.3,31.7 360.0,31.7"/>
+        <polyline class="c" pathLength="1" points="0.0,52.2 15.7,54.2 31.3,56.2 47.0,58.1 62.6,59.5 78.3,60.8 93.9,61.4 109.6,62.1 125.2,62.1 140.9,62.1 156.5,61.4 172.2,60.8 187.8,58.8 203.5,52.9 219.1,46.9 234.8,43.0 250.4,41.0 266.1,42.3 281.7,39.7 297.4,41.6 313.0,44.3 328.7,45.6 344.3,47.6 360.0,49.6"/>
+        <circle class="dot" cx="360" cy="49.6" r="2.8"/>
+        <text x="0" y="86">15:00</text><text x="188" y="86" text-anchor="middle">03:00</text><text x="360" y="86" text-anchor="end">now</text>
+      </svg>
+    </div>
+    <div class="foot pol">
+      <div><b>Node policy v7</b> is enforced on all 6 reporting servers.</div>
+      <div>Opt in powers switched on: none. Agents on the current version: 6 of 6.</div>
+    </div>
+  </section>
+
+  <!-- Deploys -->
+  <section class="card s7 flexcol" aria-labelledby="h-dep">
+    <h2 id="h-dep">Deploys, last 24 hours <span class="r">UTC · one block per deploy</span></h2>
+    <ul class="legend"><li><i class="k1"></i>healthy</li><li><i class="k2"></i>in flight</li><li><i class="k3"></i>rolled back by the node</li></ul>
+    <svg class="chart" viewBox="0 0 640 196" role="img" aria-label="Ten deploys in the last 24 hours. Eight healthy, one in flight, one rolled back by the node at 09:41.">
+      <line class="base" x1="8" y1="156" x2="632" y2="156"/>
+      <line class="mid" x1="242" y1="10" x2="242" y2="156"/>
+      <text x="248" y="22">18 Dec</text>
+      <g class="blocks">
+        <rect class="blk" x="62" y="136" width="22" height="20" rx="3"><title>17 Dec 17:20 · shop-api v57 · healthy</title></rect>
+        <rect class="blk" x="374" y="136" width="22" height="20" rx="3"><title>05:12 · billing v12 · healthy</title></rect>
+        <rect class="blk" x="374" y="112" width="22" height="20" rx="3"><title>05:40 · auth v40 · healthy</title></rect>
+        <rect class="blk" x="400" y="136" width="22" height="20" rx="3"><title>06:20 · notify v7 · healthy</title></rect>
+        <rect class="blk" x="426" y="136" width="22" height="20" rx="3"><title>07:05 · billing-worker v12 · healthy</title></rect>
+        <rect class="blk" x="478" y="136" width="22" height="20" rx="3"><title>09:12 · auth v41 · healthy</title></rect>
+        <rect class="blk rb" x="478" y="112" width="22" height="20" rx="3"><title>09:41 · docs v10 · rolled back by edge-1, health check returned 502</title></rect>
+        <rect class="blk" x="504" y="136" width="22" height="20" rx="3"><title>10:25 · notify v8 · healthy</title></rect>
+        <rect class="blk" x="556" y="136" width="22" height="20" rx="3"><title>12:06 · shop-web v144 to staging · healthy, auto by policy</title></rect>
+        <rect class="blk fl" x="608" y="136" width="22" height="20" rx="3"><title>14:14 · shop-web v143 to web-2 · health check 3 of 5</title></rect>
+      </g>
+      <text x="8" y="178">15:00</text><text x="164" y="178">21:00</text><text x="320" y="178">03:00</text><text x="476" y="178">09:00</text><text x="632" y="178" text-anchor="end">now</text>
+    </svg>
+    <ul class="facts foot">
+      <li><b>10</b><span>deploys</span></li>
+      <li><b>48 s</b><span>median time to healthy</span></li>
+      <li><b>1</b><span>rolled back by a node</span></li>
+      <li><b>0</b><span>refused by a node</span></li>
+    </ul>
+  </section>
+
+  <!-- Databases -->
+  <section class="card s5 flexcol" aria-labelledby="h-db">
+    <h2 id="h-db">Databases and backups <span class="r">last 14 days</span></h2>
+    <ul class="dbs">
+      <li>
+        <div class="dbh"><svg class="ic" aria-hidden="true"><use href="#i-db"/></svg><div><b>shop-db</b><small>production · postgres 17.2 · db-1 · 4.2 GB</small></div></div>
+        <ol class="strip" aria-label="Backups, last 14 days, all succeeded"><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li></ol>
+        <p class="dbf">Last backup 2 h ago · restore tested 3 d ago</p>
+      </li>
+      <li>
+        <div class="dbh"><svg class="ic" aria-hidden="true"><use href="#i-db"/></svg><div><b>shop-db</b><small>staging · postgres 17.2 · db-1 · 1.1 GB</small></div></div>
+        <ol class="strip" aria-label="Backups, last 14 days, all succeeded"><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li></ol>
+        <p class="dbf">Last backup 4 h ago · restore proposed, waiting</p>
+      </li>
+      <li>
+        <div class="dbh"><svg class="ic" aria-hidden="true"><use href="#i-db"/></svg><div><b>metrics-db</b><small>internal · postgres 17.2 · db-1 · 12 GB</small></div></div>
+        <ol class="strip" aria-label="Backups, last 14 days, one missed"><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li class="miss" title="12 Dec 02:00 missed"></li><li></li><li></li><li></li><li></li><li></li><li></li></ol>
+        <p class="dbf">Last backup 2 h ago · one missed, 12 Dec · restore tested 9 d ago</p>
+      </li>
+    </ul>
+    <p class="foot fine">Backups are encrypted on the server to an offline key before upload. The dashboard and the storage bucket only ever hold ciphertext.</p>
+  </section>
+
+  <!-- Domains -->
+  <section class="card s4 flexcol" aria-labelledby="h-dom">
+    <h2 id="h-dom">Domains and certificates <span class="r">5 domains</span></h2>
+    <ul class="dom">
+      <li><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg><div><b>web.example.com</b><small>ACME on web-1</small></div><span class="w"><span class="badge b-expired">expired 2 d</span></span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg><div><b>api.example.com</b><small>ACME on edge-1 · renewal scheduled</small></div><span class="w"><span class="badge b-soon">6 days</span></span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg><div><b>docs.example.com</b><small>ACME on edge-1</small></div><span class="w">61 days</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg><div><b>staging.example.com</b><small>ACME on edge-1</small></div><span class="w">74 days</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><div><b>grafana.internal</b><small>StarWalk CA · mTLS · short lived</small></div><span class="w">3 of 7 d</span></li>
+    </ul>
+    <p class="foot fine">Private keys for public domains are made on the edge server and never leave it. The dashboard has never seen one.</p>
+  </section>
+
+  <!-- CA -->
+  <section class="card s4 flexcol" aria-labelledby="h-ca">
+    <h2 id="h-ca">StarWalk CA <span class="r">snapshot 4812 · 42 s</span></h2>
+    <div class="rings2">
+      <div class="r2"><svg viewBox="0 0 100 100" role="img" aria-label="Root certificate, 82 percent of its life left"><circle class="trk" cx="50" cy="50" r="42"/><circle class="arc p82" cx="50" cy="50" r="42" pathLength="100"/></svg><div><small>Root</small><span class="big">8 y 2 m</span></div></div>
+      <div class="r2"><svg viewBox="0 0 100 100" role="img" aria-label="Intermediate certificate, 51 percent of its life left"><circle class="trk" cx="50" cy="50" r="42"/><circle class="arc p51" cx="50" cy="50" r="42" pathLength="100"/></svg><div><small>Intermediate</small><span class="big">1 y 6 m</span></div></div>
+    </div>
+    <ul class="kv">
+      <li><span>Certificates</span><b>38 · 1 expired · 3 soon</b></li>
+      <li><span>Signing</span><b>intermediate, online</b></li>
+      <li><span>Root key</span><b>sealed, offline</b></li>
+      <li><span>HA standby</span><b>in sync 2 min ago</b></li>
+      <li><span>Export key</span><b>7f3a…c21e</b></li>
+    </ul>
+    <div class="foot"><a class="more" href="ca.html">Open the CA section</a></div>
+  </section>
+
+  <!-- Trust -->
+  <section class="card s4 flexcol" aria-labelledby="h-trust">
+    <h2 id="h-trust">Trust at a glance <span class="r">self check 4 min ago</span></h2>
+    <ul class="chk">
+      <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span><b>This host holds no authority.</b> No server keys, no CA keys, no plain secrets.</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span><b>6 of 6</b> reporting servers enforce policy v7.</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span><b>No opt in powers</b> are switched on, on any server.</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span><b>4 admin keys</b>, all hardware backed. A touch is needed to sign.</span></li>
+      <li class="w"><svg class="ic" aria-hidden="true"><use href="#s-warn"/></svg><span><b>edge-2</b> is silent. Its policy state is unknown.</span></li>
+      <li class="w"><svg class="ic" aria-hidden="true"><use href="#s-warn"/></svg><span><b>admin-dev</b>'s certificate ends in 3 days.</span></li>
+    </ul>
+  </section>
+
+  <!-- Audit -->
+  <section class="card s8" aria-labelledby="h-log">
+    <h2 id="h-log">Audit trail <span class="r">append only · log head 8c1e…a07 · chain checked 14:16 UTC</span></h2>
+    <ul class="log">
+      <li><time>14:15</time><span class="who2"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>admin-dev</span><span>Signed the deploy of shop-api to app-1, 1 of 2.</span><span class="rc ok">touch confirmed</span></li>
+      <li><time>14:14</time><span class="who2"><svg class="ic" aria-hidden="true"><use href="#i-server"/></svg>web-2</span><span>Started the deploy of shop-web v143 after checking 2 of 2 signatures against policy v7.</span><span class="rc ok">verified on the server</span></li>
+      <li><time>14:11</time><span class="who2"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>admin-dev</span><span>Signed the deploy of shop-web v143 to web-2, 2 of 2.</span><span class="rc ok">touch confirmed</span></li>
+      <li><time>14:10</time><span class="who2"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>admin-lead</span><span>Signed the deploy of shop-web v143 to web-2, 1 of 2.</span><span class="rc ok">touch confirmed</span></li>
+      <li><time>13:42</time><span class="who2"><svg class="ic" aria-hidden="true"><use href="#i-server"/></svg>app-2</span><span>grafana reached its memory limit and restarted, the third time in an hour.</span><span class="rc">agent report</span></li>
+      <li><time>13:24</time><span class="who2"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>admin-ops</span><span>Proposed a new DATABASE_URL for shop-worker. The value was encrypted on their machine to app-2.</span><span class="rc">ciphertext only</span></li>
+      <li><time>12:06</time><span class="who2"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg>build-1</span><span>Deployed shop-web v144 to staging. The policy on app-2 trusts build-1 for staging.</span><span class="rc">auto by policy</span></li>
+      <li><time>09:41</time><span class="who2"><svg class="ic" aria-hidden="true"><use href="#i-server"/></svg>edge-1</span><span>Rolled back docs v10. The health check returned 502, so the server restored v9 by itself.</span><span class="rc rb">rolled back by server</span></li>
+    </ul>
+  </section>
+
+  <!-- Keys -->
+  <section class="card s4 flexcol" aria-labelledby="h-keys">
+    <h2 id="h-keys">Keys and access <span class="r">4 people</span></h2>
+    <ul class="adm">
+      <li><span class="av" aria-hidden="true">AO</span><div><b>admin-ops</b> <small>you · key …e4b1</small><small>shop, docs, internal</small></div><span class="d">6 d</span></li>
+      <li><span class="av" aria-hidden="true">AL</span><div><b>admin-lead</b> <small>key …58d0</small><small>all projects · approves production</small></div><span class="d">41 d</span></li>
+      <li><span class="av" aria-hidden="true">AD</span><div><b>admin-dev</b> <small>key …a1c4</small><small>shop, docs</small></div><span class="d alarm">3 d</span></li>
+      <li><span class="av" aria-hidden="true">VA</span><div><b>viewer-audit</b> <small>no signing key</small><small>view only, audit log</small></div><span class="d">88 d</span></li>
+    </ul>
+    <div class="week">
+      <div class="th-row"><small>Signatures, last 7 days</small><b>14</b></div>
+      <svg class="wk" viewBox="0 0 160 52" role="img" aria-label="Signatures per day over the last 7 days: 0, 0, 3, 4, 2, 2, 3. Fourteen in total, none refused by a server."><line class="z" x1="0" y1="35" x2="16" y2="35"><title>0 signatures</title></line><text x="8" y="49">S</text><line class="z" x1="24" y1="35" x2="40" y2="35"><title>0 signatures</title></line><text x="32" y="49">S</text><rect class="b blk" x="48" y="12" width="16" height="24" rx="2"><title>3 signatures</title></rect><text x="56" y="49">M</text><rect class="b blk" x="72" y="4" width="16" height="32" rx="2"><title>4 signatures</title></rect><text x="80" y="49">T</text><rect class="b blk" x="96" y="20" width="16" height="16" rx="2"><title>2 signatures</title></rect><text x="104" y="49">W</text><rect class="b blk" x="120" y="20" width="16" height="16" rx="2"><title>2 signatures</title></rect><text x="128" y="49">T</text><rect class="b blk" x="144" y="12" width="16" height="24" rx="2"><title>3 signatures</title></rect><text x="152" y="49">F</text></svg>
+      <p class="dbf">14 signed · 0 refused by a server</p>
+    </div>
+    <p class="foot fine">Right column: days left on each client certificate. What a key may sign is set in each server's own policy, not here. Production needs 2 signers, staging 1.</p>
+  </section>
+
+  <footer class="pgfoot">
+    <span>Host clock <b>14:16:50 UTC</b> · CA clock <b>14:16:08 UTC</b> · server clocks within 2 s</span>
+    <span>This page can view and propose. It cannot approve.</span>
+    <span>Mockup with made up data. No script on this page.</span>
+  </footer>
+</main>
+</div>
+
+<!-- Detail cards. Opened by the browser through the popover attribute, no script. -->
+<div id="p-i1" popover>
+  <button class="more x" popovertarget="p-i1" popovertargetaction="hide">Close</button>
+  <span class="badge b-act">Deploy</span>
+  <h3>shop-api to production on app-1</h3>
+  <div class="muted">proposed by admin-dev · expires 15:07 UTC</div>
+  <dl>
+    <dt>Image</dt><dd>registry.example.com/shop/api@sha256:1c7d…b90</dd>
+    <dt>Replaces</dt><dd>sha256:9f3a…e21 (v57)</dd>
+    <dt>Built by</dt><dd>build-1, commit 7e2f91c. The server checks the build identity itself at deploy time.</dd>
+    <dt>Changes</dt><dd>ports unchanged · volumes unchanged · secrets unchanged · memory limit unchanged at 512 MB</dd>
+    <dt>Signatures</dt><dd>1 of 2 · admin-dev at 14:15 with key …a1c4</dd>
+    <dt>Policy on app-1</dt><dd>v7, reported 9 s ago · production needs 2 different signers</dd>
+    <dt>Request digest</dt><dd>sha256:3f9a41…c21e</dd>
+  </dl>
+  <div class="cmd"><code>sw approve 7k2f9qxm</code></div>
+  <p class="pnote">Your terminal prints these same fields and this digest. Compare them before you touch your key.</p>
+</div>
+<div id="p-i2" popover>
+  <button class="more x" popovertarget="p-i2" popovertargetaction="hide">Close</button>
+  <span class="badge b-act">Secret</span>
+  <h3>DATABASE_URL for shop-worker on app-2</h3>
+  <div class="muted">proposed by you · <span class="alarm">expires 14:24 UTC</span></div>
+  <dl>
+    <dt>The value</dt><dd>Encrypted on your machine to the key of app-2. This dashboard stores ciphertext only and cannot open it.</dd>
+    <dt>Takes effect</dt><dd>shop-worker restarts once, about 4 seconds without a worker</dd>
+    <dt>Signatures</dt><dd>0 of 2 · yours is the first, someone else must sign the second</dd>
+    <dt>Policy on app-2</dt><dd>v7, reported 12 s ago · production needs 2 different signers</dd>
+    <dt>Request digest</dt><dd>sha256:a07c5d…91f3</dd>
+  </dl>
+  <div class="cmd"><code>sw approve m4tq8z1c</code></div>
+  <p class="pnote">An expired proposal is simply gone. Propose it again if the time runs out.</p>
+</div>
+<div id="p-i3" popover>
+  <button class="more x" popovertarget="p-i3" popovertargetaction="hide">Close</button>
+  <span class="badge b-data">Restore</span>
+  <h3>shop-db staging on db-1</h3>
+  <div class="muted">proposed by admin-dev · expires 14:55 UTC</div>
+  <dl>
+    <dt>From</dt><dd>backup of 17 Dec 02:00 UTC, 1.1 GB</dd>
+    <dt>Effect</dt><dd>Replaces all data in the staging database. Production is not touched.</dd>
+    <dt>Backup key</dt><dd>Stays offline. The signer's terminal hands the backup's data key to db-1, so this dashboard never sees it.</dd>
+    <dt>Who can sign</dt><dd>admin-dev or admin-lead. Your key is not in scope for shop staging data.</dd>
+    <dt>Policy on db-1</dt><dd>v7, reported 7 s ago · staging needs 1 signer</dd>
+    <dt>Request digest</dt><dd>sha256:d4e88b…07a2</dd>
+  </dl>
+  <p class="pnote">Data replacing actions are drawn with hatching so they are never mistaken for a routine change.</p>
+</div>
+
+</body>
+</html>

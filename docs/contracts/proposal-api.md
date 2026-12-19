@@ -1,0 +1,331 @@
+# C8 Proposal API
+
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+
+Uses `conventions.md` (C1), `intent.md` (C2), `agent-protocol.md` (C5), `reports-and-receipts.md` (C6) and `access.md` (C7).
+
+## 1. Purpose
+
+How `sw`, on an admin's machine, talks to Horizon. `sw` fetches a proposed intent and shows it, signs it with the admin's key, and sends the signature back. It also fetches a node's receipts to check them, and enrols a node.
+
+Approving happens in the terminal, never in a browser (Rohan's decision). So this API is where an approval travels. It adds no authority: Horizon only stores and relays what people sign.
+
+## 2. Who writes it and who reads it
+
+| Who | Does |
+|---|---|
+| `sw` | Calls the API. Signs by running OpenSSH's `ssh-keygen -Y sign`, or an ssh-agent, so it never holds a private signing key |
+| The web process | Serves the API on the people listener, beside the web pages. It checks the certificate, the token and the role, and it stores what it is given |
+| The issuer | Issues a node's certificate when an Admin enrols one (C7) |
+
+## 3. Transport and encoding
+
+- The same listener as the web pages, port 8443 by default, with the person's access certificate (C7). Paths start with `/api/v1/`. `sw` needs that certificate and its key, which it takes from the access package the person downloaded (C7 5). Where `sw` keeps them is decided with `sw` itself, in phase 2.
+- HTTP/1.1 over TLS 1.3. `Content-Length` is required. No chunked bodies, no compression, no redirects, no cookies.
+- A request is at most 1 MiB and a response at most 4 MiB. A header line is at most 8 KiB.
+- A body is one of two things:
+  - **A document.** StarWalk text (C1), `Content-Type: application/vnd.starwalk.text`.
+  - **A list of parts.** `Content-Type: application/vnd.starwalk.parts`. It is laid out like a C5 frame without the type byte:
+
+    ```
+    byte    part count            (1 to 32)
+    uint32  part length, once for each part    (big endian, each at least 1)
+    bytes   the parts, one after another
+    ```
+
+    The reader checks the count, every length and their total before it reads any part.
+- Every failure is an HTTP status and a `starwalk-error` document (section 7).
+
+## 4. Signing in
+
+A browser logs in with a password. `sw` logs in with the admin's security key, so that no password is typed in a terminal.
+
+1. `sw` calls `POST /api/v1/login` on a connection with the person's certificate, with no body. Horizon answers a `starwalk-challenge`: the person's name from the certificate, a random `nonce`, the time, and `cert`, the SHA-256 of the certificate that this connection presented.
+2. `sw` signs the challenge's exact bytes with the person's key, namespace `starwalk-request` (C1 6.1). The admin touches the key.
+3. `sw` calls `POST /api/v1/login/answer` with two parts: the challenge and the signature.
+4. Horizon accepts if the challenge is less than 60 seconds old and unused, `cert` is the digest of this connection's certificate, and the signature verifies (C1 6.4) against a key registered for that person. A hardware key must have the touch flag set. A software key is accepted only if Horizon's `software_keys` is `yes` (C9). It answers a `starwalk-session`: a `token` and `expires`, one hour on.
+5. Every later call sends `Authorization: Bearer <token>` on a connection with the **same certificate**. A token used on any other certificate is refused.
+
+A person registers signing keys with `PUT /api/v1/keys` (a `starwalk-keys` document), or on the Keys page of the web UI, where they are signed in with their password. The first key can only come from the web UI, or from setup (the `key_1` of the first person, C9 8). Registering a key here does not put it in any node's policy. That is C3 and C4.
+
+The two documents:
+
+**`starwalk-challenge`**
+
+| Key | Type | Rule |
+|---|---|---|
+| `person` | `name` | The certificate's name |
+| `nonce` | `id` | Random, used once |
+| `time` | `time` | When it was made |
+| `cert` | `digest` | SHA-256 of the DER of the connection's client certificate |
+
+**`starwalk-session`**
+
+| Key | Type | Rule |
+|---|---|---|
+| `person` | `name` | |
+| `token` | `id` | 128 random bits |
+| `expires` | `time` | An hour after it was made |
+
+## 5. The calls
+
+Roles are those of C7 section 8.
+
+| Call | Who | In | Out |
+|---|---|---|---|
+| `POST /api/v1/login` | A person with a registered key | nothing | `starwalk-challenge` |
+| `POST /api/v1/login/answer` | the same | parts: the challenge, the signature | `starwalk-session` |
+| `PUT /api/v1/keys` | The person, for themselves | `starwalk-keys` | the same document |
+| `GET /api/v1/proposals` | Viewer and above | | `starwalk-proposals` |
+| `GET /api/v1/proposals/<id>` | Viewer and above | | parts: the intent, then the signatures so far. `<id>` is the intent's full id |
+| `POST /api/v1/proposals/<id>/signature` | Operator and Admin | one signature file | `starwalk-proposals` with that proposal |
+| `GET /api/v1/nodes/<name>/report` | Viewer and above | | parts: the newest report, its signature |
+| `GET /api/v1/nodes/<name>/receipts?epoch=E&after=N` | Viewer and above | | parts: receipt, signature, receipt, signature, up to 15 receipts, which is 30 parts |
+| `GET /api/v1/nodes/<name>/apps/<app>/logs?lines=N&since=T` | Operator and Admin | | parts: `starwalk-logs`, its signature, the body |
+| `POST /api/v1/nodes/<name>/revoke` | Admin | nothing | nothing, status 200 |
+| `POST /api/v1/nodes` | Admin | parts: `starwalk-enrol`, its signature | parts: `starwalk-nodeconf`, the node certificate (PEM), the agent CA root (PEM) |
+| `POST /api/v1/bundles` | Admin | parts: a policy, 1 to 3 signatures | nothing, status 200 |
+
+Proposals are made in the web UI, by Operators and Admins. `sw` does not create them in version 1. A bundle is stored and handed to the node its policy names, like an intent (C5 7). Horizon checks only that the bytes parse as a policy (C3) and that the signatures are well formed.
+
+**Logs.** The call is for Operators and Admins, because an app may print a secret into its log (C6 7). `lines` is 1 to 1000 and defaults to 200. `since` is as in C5 8. Horizon sends one `READ` with `logs` to the node and waits up to 15 seconds for the `LOGS` frame (C5 8). It answers the frame's three parts as they came. `sw` checks the signature against the node's pinned key and the digest of the body (C6 7 and 9) before it prints anything. A second call for the same node within 2 seconds is `rate`. A node with no session is `node_offline`, and a node that does not answer in time is `timeout`.
+
+**Revoking a node.** The call is for Admins. Horizon asks the issuer to revoke the node by name. The issuer puts the serials of the node's current and previous certificates on the denylist with the reason `revoked` (C7 10, C10 8), and Horizon ends the node's session with `BYE` and `denied` (C5 6), and marks the node `revoked`. The name stays taken: enrolling it again needs `--replace` (section 6). Revoking cuts the node off from Horizon only. The node keeps running its apps, and it still refuses anything that was not signed (C2). Root on the Horizon host can do the same with `swh node revoke <name>` (C9 10).
+
+**`starwalk-keys`**
+
+| Key | Type | Rule |
+|---|---|---|
+| `person` | `name` | The person, who must be the caller |
+| `key_1` | `pubkey` | A signing key |
+| `key_2`, `key_3`, `key_4` | `pubkey` | More keys, used in order |
+
+**`starwalk-proposals`**
+
+| Key | Type | Rule |
+|---|---|---|
+| `time` | `time` | When the list was made |
+
+Then one `[proposal <short reference>]` for each proposal, in order of `created`:
+
+| Key | Type | Rule |
+|---|---|---|
+| `id` | `id` | The intent's id. The section name is its first 8 characters |
+| `node` | `name` | As in the intent |
+| `app` | `name` | As in the intent |
+| `environment` | `name` | As in the intent |
+| `action` | `name` | `deploy` or `remove` |
+| `proposer` | `name` | |
+| `created` | `time` | |
+| `expires` | `time` | |
+| `digest` | `digest` | SHA-256 of the intent bytes, the request digest `sw` shows |
+| `signatures` | `uint` | How many signatures Horizon holds |
+
+### 5.1 What Horizon checks on a signature
+
+Enough to refuse junk, and no more. The node decides.
+
+- The file is a valid signature file (C1 6.2 and 6.3), with namespace `starwalk-intent`, over this proposal's exact bytes.
+- Its key is a registered key of the caller.
+- It is not a second signature from the same key.
+
+A taken Horizon can skip all of this. The node checks everything again (C2 5).
+
+### 5.2 Signing an intent
+
+`sw approve <short reference>`:
+
+1. Log in (section 4), if there is no live token.
+2. `GET /api/v1/proposals/<id>`. Check the intent with the strict parser of C1. Refuse to go on if it is not canonical.
+3. Compute the request digest from the bytes, and print the intent in full (C2 7).
+4. Sign the intent's bytes, namespace `starwalk-intent`, with OpenSSH: `ssh-keygen -Y sign -f <key> -n starwalk-intent <file>`. The admin touches the key.
+5. `POST /api/v1/proposals/<id>/signature` with the signature file.
+
+## 6. Enrolling a node
+
+`sw node add <user@host> --name <node>` is an Admin's act, done from their own machine over their own SSH. Horizon never connects to the node.
+
+1. **SSH.** `sw` connects with the system's `ssh`, shows the host key fingerprint, and goes on only when the admin confirms it, or when `--host-key-fp` matches (as core's `ca node add`).
+2. **Install.** If the node has no StarWalk software, `sw` sends it the release files it has already verified on the admin's machine (C9), and runs the node installer as root.
+3. **Begin.** `sw` runs `starwalk-node-priv enrol-begin <node>` as root, with `--replace` when the node is already enrolled. The helper makes the node's report key, which stays in its own root only folder, and the node's new TLS key, which it writes into the agent's own folder (C9 9). It prints two parts: a `starwalk-enrol` document and its signature, made with the new TLS key, namespace `starwalk-csr` (the proof of holding it).
+4. **Ask.** `sw` sends them with `POST /api/v1/nodes`. Horizon checks the proof against the key in the document (the same exception as C5 9), asks the issuer for a node certificate, records the node, its report key and the Admin who enrolled it, and answers three parts: a `starwalk-nodeconf`, the certificate and the agent CA root.
+5. **Finish.** `sw` makes the first policy (C3 8) and the owner file (C4 3) from the admin's security key, the one named with `--key` or else the one registered for them. By default that key is the owner key as well. An admin who keeps a separate owner key names it with `--owner-key`. It pipes to `starwalk-node-priv enrol-finish`, as root, a list of parts: the `starwalk-nodeconf`, the certificate, the root, the owner file and the policy. With no security key it sends no owner file, and a policy with no signer (C3 8). The helper checks them under C3 and C4, installs them, and starts the agent. It accepts these verbs from root only.
+6. **Wait and pin.** `sw` waits until the node's first report arrives, and pins the report key from the `starwalk-enrol` document (C6 9).
+
+**Enrolling a node again.** A name that is already enrolled is refused as `conflict`. An Admin who must enrol the same node again, because its certificate ended or its keys were lost, adds `--replace` to `sw node add`, which sends the call as `POST /api/v1/nodes?replace=1`. Horizon keeps the node's records and replaces its certificate and report key. If the report key is new, every `sw` that had pinned the old one says so (C6 9). The node keeps its app records, and its journal starts a new epoch (C10 4.2).
+
+**`starwalk-enrol`**, signed by the new TLS key:
+
+| Key | Type | Rule |
+|---|---|---|
+| `node` | `name` | |
+| `public_key` | `pubkey` | The new TLS key, `ssh-ed25519` |
+| `report_key` | `pubkey` | The report key, `ssh-ed25519` |
+| `time` | `time` | Within 300 seconds of Horizon's clock |
+
+**`starwalk-nodeconf`**, kept on the node at `/etc/starwalk-node/node.conf`:
+
+| Key | Type | Rule |
+|---|---|---|
+| `node` | `name` | |
+| `horizon` | `host` | Where the agent connects |
+| `agent_port` | `port` | |
+
+## 7. Errors
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `bad_format`, `bad_version`, `bad_signature` | The body is not valid |
+| 401 | `unauthorized` | No token, a token that has expired, or one on another certificate |
+| 403 | `forbidden` | The role does not allow it, or the key is not the caller's |
+| 404 | `not_found` | |
+| 409 | `conflict` | A signature already given, or a node name already taken without `replace` |
+| 413 | `too_large` | |
+| 429 | `rate` | With `retry` seconds |
+| 503 | `busy`, `node_offline` | `node_offline`: the node has no session |
+| 504 | `timeout` | A node did not answer a read in time |
+| 500 | `internal` | |
+
+The body is a `starwalk-error`: `code` and, for `rate`, `retry`. Never any text from the caller.
+
+**`starwalk-error`**
+
+| Key | Type | Rule |
+|---|---|---|
+| `code` | `code` | From the table |
+| `retry` | `uint` | Only with `rate`. Seconds |
+
+Limits: 120 calls a minute for one person, and 10 login attempts a minute for one certificate.
+
+## 8. Worked example
+
+Files are in `examples/api/`. The login challenge for `admin-ops`, whose certificate is `examples/access/person.pem`:
+
+```
+format = starwalk-challenge
+version = 1
+person = admin-ops
+nonce = 5h1c8e3z7p0w2d4r6t9y1a3b5c
+time = 1797603800
+cert = sha256:b6ace09573ede39a1d4d63c6a0967539b79a36258fc97682a921d4f455af9d89
+```
+
+`cert` is the SHA-256 of that certificate's DER. The admin's answer, made with a software stand-in for a security key (touch flag set, counter 21), is in `challenge.sig`. OpenSSH checks it, from `examples/api/`:
+
+```
+ssh-keygen -Y verify -f allowed_signers_request -I admin-ops -n starwalk-request -s challenge.sig < challenge
+```
+
+It prints `Good "starwalk-request" signature for admin-ops`. With `-n starwalk-intent` it fails, so a login answer cannot be used as an approval.
+
+The session, the list of proposals with the intent of C2 and one signature so far, and an error:
+
+```
+format = starwalk-session
+version = 1
+person = admin-ops
+token = 2m9x4k7c1v8b3n6q0r5s9t2w4y
+expires = 1797607400
+```
+
+```
+format = starwalk-proposals
+version = 1
+time = 1797603450
+
+[proposal 7k2f9qxm]
+id = 7k2f9qxm4a8b6c3d5e1g0h2j4n
+node = app-1
+app = shop
+environment = production
+action = deploy
+proposer = admin-dev
+created = 1797603410
+expires = 1797607010
+digest = sha256:4ab5aa23a53abeef62e9ce7efdee6476f86e60db5ca7f2e86aee9c1c0bcafdfe
+signatures = 1
+```
+
+```
+format = starwalk-error
+version = 1
+code = rate
+retry = 60
+```
+
+The enrolment request for a node `app-3`, with its proof in `enrol.sig` made by the new TLS key, and the node's configuration Horizon returns:
+
+```
+format = starwalk-enrol
+version = 1
+node = app-3
+public_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINgl9EwGmrjQGnyKnFuh06N3zHT+Qvh2gKqsQ3NgDBop
+report_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDOFT9Ks4K7usotkNBPjK4AKwUM6wqGaqhNSnCM/rwZ2
+time = 1797604000
+```
+
+```
+format = starwalk-nodeconf
+version = 1
+node = app-3
+horizon = 10.0.0.5
+agent_port = 9443
+```
+
+The proof is checked against the key in the document, from `examples/api/`:
+
+```
+ssh-keygen -Y verify -f allowed_signers_enrol -I app-3 -n starwalk-csr -s enrol.sig < enrol
+```
+
+And the registration of a signing key:
+
+```
+format = starwalk-keys
+version = 1
+person = admin-ops
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=
+```
+
+## 9. Open points
+
+1. **`sw` logs in with a hardware key and no password.** The alternative is the web password and a token kept on disk, which puts a typed password and a stored secret in the terminal. My view: the key.
+2. **The first key is registered in the web UI or in setup.** A key cannot register itself, because it is the thing Horizon would be trusting.
+3. **`sw` signs with OpenSSH.** It needs OpenSSH 8.2 or later on the admin's machine for security keys. Windows has OpenSSH from its own optional feature. **On a Mac, Apple's own `ssh-keygen` has no security key support** (found at the first run of spike S4: "No FIDO SecurityKeyProvider specified"), so the admin needs OpenSSH from Homebrew. `sw` looks for it by its path (`/opt/homebrew/opt/openssh/bin/ssh-keygen`, then `/usr/local/opt/openssh/bin/ssh-keygen`), and then for `ssh-keygen` on the path. It refuses Apple's `/usr/bin/ssh-keygen` on a Mac before it asks for a touch, and prints the command that installs the right one (`brew install openssh`). The other way is for `sw` to speak the FIDO protocol itself, which would add a USB layer to the one program that must hold nothing. The founder has not decided yet. My view: OpenSSH.
+4. **Proposals are made in the web UI only.** A command line way to propose can come later, with its own signed request.
+5. **Roles gate storing a signature, and not signing.** A Viewer can hold a key in a node's policy. Horizon will not take their signature, and the node would accept it if someone else delivered it. That is the node's rule, and an admin who wants a Viewer who cannot sign leaves their key out of every policy.
+6. **How `sw` keeps the person's certificate and key.** `sw` needs them for every call. It takes them from the access package and the passphrase. Whether it keeps them in the system keychain or asks for the passphrase each time is a choice for phase 2. It must never write the passphrase down.
+
+## 10. Tests and fuzz targets for phase 1
+
+- `http_parse`: arbitrary bytes into the API's request reader. Fuzz.
+- `parts_parse`: arbitrary bytes into the part list reader. Fuzz.
+- `api_docs`: arbitrary bytes into the parser of each document of this contract. Fuzz.
+- `login`: a challenge older than 60 seconds, used twice, answered with another person's key, answered on another certificate, answered with the wrong namespace, a hardware key without the touch flag, a software key when `software_keys` is `no`.
+- `token`: used on another certificate, after it expires, after the person is revoked.
+- `roles`: every call for every role, allowed and refused.
+- `signature_submit`: a key that is not the caller's, a wrong namespace, a signature over other bytes, a second signature from the same key.
+- `enrol`: a proof by another key, a stale time, a name already taken, a caller that is not an Admin, a name enrolled again with and without `replace`.
+- `enrol_verbs`: the helper's `enrol-begin` and `enrol-finish` refuse a caller that is not root, and refuse files that break C3 or C4.
+- `logs_call`: the roles that may and may not, a node with no session, a node that does not answer, a second call within 2 seconds, a body that does not match its digest, a signature from another key.
+- `node_revoke`: the denylist gets the serial, the session ends, the name stays taken, and the node can be enrolled again with `--replace` only.
+- `ssh_keygen_found`: the order of the places `sw` looks, Apple's tool refused on a Mac, and the install message.
+- `api_examples`: the files in `examples/api/` parse, and the two signatures verify with OpenSSH and with our verifier.
+
+## 11. What an attacker gets
+
+| If this happens | They get |
+|---|---|
+| A call with no certificate | A failed handshake |
+| A stolen token | Nothing without the person's certificate: it is refused on any other |
+| A stolen certificate without the person's key | Nothing on the API: login needs a signature from a registered key |
+| A replayed login answer | A refusal: a challenge is used once, lasts 60 seconds, and names the certificate of its connection |
+| A login answer used as an approval, or the reverse | A refusal: the namespaces differ |
+| A taken Horizon that shows `sw` a different intent from the one it will relay | Nothing: `sw` checks the bytes it signs, shows all of them and computes the digest itself |
+| A taken Horizon that drops or delays signatures | An intent that never reaches the node, and a missing receipt |
+| A Viewer who submits a signature | A refusal as `forbidden` |
+| A caller who enrols a node without being an Admin | A refusal as `forbidden` |
+| An Admin account that enrols an existing node again with new keys | A node Horizon now holds under new keys. Every `sw` that pinned the old report key reports the change, so the swap is seen (C6 9) |
+| A hostile `starwalk-enrol` | A refusal unless the proof verifies. No certificate is built from anything but the key and the name |
+| A flood of calls | `rate`, after a handshake only a valid certificate can finish |
+| A taken web process | The stored signatures and proposals, and the power to enrol nodes and add people. It cannot sign anything a node accepts |

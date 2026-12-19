@@ -1,0 +1,295 @@
+S1 recipe: rootless Podman driven by a root helper. Throwaway, spike result of 19 Dec 2026.
+Every command below was run as root in a Lima VM (aarch64). Made up names: app web-1, node app-1.
+Proven on Debian 13 (Podman 5.4.2). The Ubuntu 24.04 part is at the end. Where something was
+not run, the line says "not tested".
+
+TEST IMAGES (resolved from Docker Hub on 19 Dec 2026, all by digest)
+  docker.io/traefik/whoami   index sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44
+                             (the index digest from 18 Dec is still the one behind :latest)
+                             arm64 sha256:fb8458a97e9695115b0367e5ecf2a1a72de48b306acccccd01455b46334d2300
+                             amd64 sha256:80f8bb74f634d45d55967820a702c5fddf01cf92968bb29ed7a3573dd16b0e55
+                             v1.10.2 index sha256:1474027c316661cdec87df2623e13a41e7e1ce0ba99c24917631de8f300b5420
+                             v1.10.3 index sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c
+  docker.io/library/busybox  index sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+                             arm64 sha256:5516c7597abcdb5e2e266dc8a8a7347621cd98a74be46e9006b9f3626f8cf83b
+                             amd64 sha256:60b3536cdae28c42a469bc8291dbedbf721fee7507b4ddb0f6e1b8a79e88e339
+  A pull by index digest works and takes the arm64 manifest. RepoDigests then lists both the index digest
+  and the manifest digest, and `.Digest` is the index digest.
+
+RECOMMENDED: design B, plain systemd user units. Design A (Quadlet) is at the end of section 5.
+
+0. NODE PREFLIGHT (installer or helper, once)
+  packages   podman, uidmap (newuidmap, newgidmap), dbus-user-session, and passt (Debian) or slirp4netns.
+             dbus-user-session is NOT optional: with it removed, `systemctl --user --machine=U@.host` and
+             `systemd-run --user --machine=U@.host` fail ("Failed to connect to system scope bus") and
+             `podman run` fails ("crun: sd-bus call: Interactive authentication required").
+  cgroups    v2 with cpu, memory, pids delegated: cat /sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers
+             printed "cpuset cpu io memory pids" on Debian 13.
+  root files (all root:root 0644, in a root owned directory):
+    /usr/lib/starwalk-node/containers-policy.json
+      {"default":[{"type":"reject"}],"transports":{"docker":{"docker.io":[{"type":"insecureAcceptAnything"}]}}}
+      (one entry in "docker" for each registry in the node policy)
+    /usr/lib/starwalk-node/registries.conf     unqualified-search-registries = []
+    /usr/lib/starwalk-node/containers.conf     [containers]
+
+1. MAKE THE APP USER (once per app, idempotent)
+  U=swa-$(printf %s web-1 | sha256sum | cut -c1-8)            # swa-c4719afa, 12 characters
+  useradd --system --user-group --home-dir /var/lib/starwalk-apps/$U --no-create-home --shell /usr/sbin/nologin $U
+  # useradd --system gives no sub ids. Two ways, both worked:
+  #  (a) add --add-subids-for-system to the useradd line. Ubuntu 24.04 gave 100000:65536 in both files, and userdel
+  #      removed them. Debian 13 lists the option in `useradd --help`, the run itself was not tested there.
+  #  (b) pick the first free block above every range in both files, with a floor:
+  START=$(awk -F: -v floor=100000 '{e=$2+$3; if (e>m) m=e} END{if (m<floor) m=floor; print int((m+65535)/65536)*65536}' /etc/subuid /etc/subgid)
+  usermod --add-subuids $START-$((START+65535)) --add-subgids $START-$((START+65535)) $U
+  RULE for (b): the block starts at 100000 or higher and holds no uid or gid of any account. Without the floor, the
+  same awk line gave 0-65535 on a fresh Ubuntu with empty /etc/subuid, a block that contains uid 0 and the app's
+  own uid. Podman refused it ("the specified mapping 0:65536 in /etc/subuid includes the user UID"), but the helper
+  must check the block itself and not rely on that.
+  install -d -m 0755 -o root -g root /var/lib/starwalk-apps
+  install -d -m 0700 -o $U -g $U /var/lib/starwalk-apps/$U     # HOME. It must be owned by the user, see note
+  loginctl enable-linger $U                                    # user@<uid>.service starts now and at every boot
+  note: Podman 5.4.2 stops with 'path "$HOME/.config" exists and it is not owned by the current user' when
+        .config is root owned, and with 'stat $HOME/.config: no such file or directory' when HOME is not
+        writable. So HOME cannot be root owned, and the config directory inside it is the user's.
+  note: system uids are taken from 999 downwards (999, 995, 994 ...). The range ends near 100, so about 900
+        app users at most, below the 1000 that C3 allows for apps_max.
+  note: the VM's login user already held 524288:1073741824, so the first free block was 1074266112.
+        `useradd --add-subids-for-system` is listed by shadow 4.17 (Debian 13, run not tested) and worked on
+        Ubuntu 24.04 (shadow 4.13+dfsg1-4ubuntu3.4, which carries the option).
+  Resource bound that the app user cannot loosen (root sets it on the slice, applies at once and persists):
+  systemctl set-property user-$(id -u $U).slice MemoryMax=<n>M TasksMax=<n> CPUQuota=<n>%
+    (writes /etc/systemd/system.control/user-<uid>.slice.d/50-*.conf. A hand written drop-in in
+     /etc/systemd/system plus daemon-reload was loaded by systemd but did NOT reach the kernel files.)
+
+2. HOW ROOT DRIVES THE USER'S MANAGER (all three worked, each needs the user bus)
+  systemctl --user --machine=$U@.host <verb> <unit>                          # used for everything below
+  systemd-run --user --machine=$U@.host --quiet --wait --pipe -- /usr/bin/id # runs as the user, output on a pipe
+  runuser -u $U -- env -i HOME=/var/lib/starwalk-apps/$U XDG_RUNTIME_DIR=/run/user/$(id -u $U) PATH=/usr/bin:/bin <cmd>
+  Not usable: root with only XDG_RUNTIME_DIR set (Operation not permitted). machinectl is not installed
+  (package systemd-container).
+  The helper's own unit may keep NoNewPrivileges=yes ONLY if podman never runs as the helper's own child.
+  Tested with setpriv --no-new-privs and no pause process alive (fresh user namespace needed):
+    direct child (runuser -u): "newuidmap: write to uid_map failed: Operation not permitted" (newuidmap is setuid root)
+    the same without no_new_privs: worked
+    through the user's manager (systemd-run --user --machine=U@.host): worked, also under no_new_privs
+  So every podman call, including pull, goes through the user's manager.
+  Working directory: Podman 4.9.3 stops with "cannot chdir to <dir>: Permission denied / Error: setting up the process"
+  when the caller's working directory is not readable by the app user (Podman 5.4.2 did not mind). Any podman the helper
+  starts by hand gets the working directory /. Units started by the user's manager start in the user's home.
+
+3. PULL BY DIGEST (as the user, through the user's manager, with the root owned policy)
+  systemd-run --user --machine=$U@.host --quiet --wait --pipe --collect \
+    --setenv=CONTAINERS_CONF=/usr/lib/starwalk-node/containers.conf \
+    --setenv=CONTAINERS_REGISTRIES_CONF=/usr/lib/starwalk-node/registries.conf \
+    -- /usr/bin/podman pull --quiet --signature-policy /usr/lib/starwalk-node/containers-policy.json docker.io/traefik/whoami@sha256:...
+  Exit codes seen: 0 pulled (7.0 s, 6 MB), 125 with "Source image rejected ... is rejected by policy" (quay.io, not in
+  the policy), 125 with "initializing source ... reading manifest" (a digest that does not exist).
+  (The other test runs below used runuser with env -i for the same pull. That form fails under no_new_privs, see section 2.)
+  Before this, and before any file is written, the helper checks the reference itself:
+    ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._-]+(/[a-z0-9._-]+)*@sha256:[0-9a-f]{64}$ and the registry is in the node policy.
+  Proven: a tag passes policy.json (accepted), so the helper's check is what refuses tags.
+  Proven: with a strict system policy the app user's own ~/.config/containers/policy.json (accept everything)
+          made a plain `podman pull` of a quay.io image succeed. With --signature-policy it was refused again.
+  Proven: the user's own registries.conf (block docker.io) and containers.conf (env EVIL=1) took effect, and the
+          env vars CONTAINERS_REGISTRIES_CONF and CONTAINERS_CONF defeated both. CONTAINERS_STORAGE_CONF: not tested.
+  Time: a 6 MB image took 6 to 7 s over the VM's network.
+
+4. THE UNIT (design B). Written by the helper from this template, to a temporary name, then renamed.
+  /etc/systemd/user/starwalk-web-1.service        root:root 0644, ConditionUser pins it to one user
+  ---8<---
+  [Unit]
+  Description=StarWalk app web-1 (stable)
+  ConditionUser=swa-c4719afa
+  RequiresMountsFor=%t/containers
+
+  [Service]
+  Environment=PODMAN_SYSTEMD_UNIT=%n
+  Environment=CONTAINERS_CONF=/usr/lib/starwalk-node/containers.conf
+  Environment=CONTAINERS_REGISTRIES_CONF=/usr/lib/starwalk-node/registries.conf
+  Type=notify
+  NotifyAccess=all
+  Delegate=yes
+  KillMode=mixed
+  Restart=on-failure
+  RestartSec=2
+  ExecStart=/usr/bin/podman run --name sw-web-1 --cidfile=%t/%N.cid --replace --rm --cgroups=split --pull never --sdnotify=conmon -d --pids-limit 256 --memory=128m --cpus=0.5 --security-opt=no-new-privileges --cap-drop all --sysctl net.ipv4.ip_unprivileged_port_start=0 --network=pasta:--no-map-gw --publish 127.0.0.1:20002:80 docker.io/traefik/whoami@sha256:...
+  ExecStop=/usr/bin/podman rm -v -f -i --cidfile=%t/%N.cid
+  ExecStopPost=-/usr/bin/podman rm -v -f -i --cidfile=%t/%N.cid
+
+  [Install]
+  WantedBy=default.target
+  ---8<---
+  The canary unit is the same with the name starwalk-web-1-canary, container name sw-web-1-canary,
+  Restart=no, a temporary host port, and no [Install] section.
+  Why these flags (each was hit in the spike):
+    --cap-drop all alone makes an app that listens on port 80 fail with "bind: permission denied".
+    The namespaced sysctl net.ipv4.ip_unprivileged_port_start=0 fixes it with no capability.
+    --pull never: the unit can never reach a registry. A missing image gives "image not known" in 72 ms.
+    --network=pasta:--no-map-gw: see section 8. On Podman 5.4.2 pasta already gets --no-map-gw by default.
+    --cgroups=split, Delegate=yes: the container's cgroup sits under the unit, limits are set by Podman.
+  Enable at boot (first deploy only):  systemctl --global enable starwalk-web-1.service
+      (writes the root owned link /etc/systemd/user/default.target.wants/starwalk-web-1.service)
+  Load and start:                      systemctl --user --machine=$U@.host daemon-reload
+                                       systemctl --user --machine=$U@.host start starwalk-web-1.service
+  daemon-reload plus start took 248 ms with the image already local.
+  Every other user's manager shows the unit as "inactive (dead)" because of ConditionUser.
+  Boot: after `systemctl reboot` with nobody logged in, both a design A and a design B container answered
+        HTTP 200 on the first poll at 4.96 s of uptime (Debian 13, lingering, 3 app users).
+
+5. DESIGN A, QUADLET (works, not recommended)
+  /etc/containers/systemd/users/<uid>/web-1.container        (the per user directory exists in Podman 5.4.2)
+  ---8<---
+  [Unit]
+  Description=StarWalk app web-1
+  [Container]
+  Image=docker.io/traefik/whoami@sha256:...
+  ContainerName=sw-web-1
+  PublishPort=127.0.0.1:20000:80
+  Pull=never
+  PidsLimit=256
+  NoNewPrivileges=true
+  DropCapability=ALL
+  Sysctl=net.ipv4.ip_unprivileged_port_start=0
+  PodmanArgs=--memory=128m --cpus=0.5
+  [Service]
+  Restart=on-failure
+  RestartSec=2
+  [Install]
+  WantedBy=default.target
+  ---8<---
+  then: systemctl --user --machine=$U@.host daemon-reload && systemctl --user --machine=$U@.host start web-1.service
+  Quadlet in 5.4.2 has Pull=, PidsLimit=, NoNewPrivileges=, DropCapability=, Sysctl=, LogDriver=, PodmanArgs=.
+  It has no Memory= (needs 5.5), so --memory goes through PodmanArgs=.
+  The generated unit adds Wants= and After=podman-user-wait-network-online.service, Delegate=yes, Type=notify.
+  A bad file (unknown key BogusKey): daemon-reload returned 0, the unit simply did not exist, `start` said
+  "Unit bad.service not found" (rc 5). The reason only appears in the journal, from quadlet-generator.
+
+6. HEALTH CHECK FROM THE HOST (hc.py logic, the helper does this itself)
+  1. Read /proc/net/tcp. Find the line with local address 0100007F:<port in hex> and state 0A (LISTEN).
+     None: fail "no listener". Its uid column is not the app user's uid: fail "belongs to uid N".
+  2. Connect to 127.0.0.1:<port> (1 s limit).
+  3. tcp:        read one byte with a 0.5 s limit. EOF or reset: fail. Timeout (connection held) or data: pass.
+     http:/path: send "GET <path> HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", read up to the first LF (256 bytes,
+                 2 s). The line must match ^HTTP/1\.[01] [23][0-9][0-9]. Anything else: fail.
+  4. Repeat every 0.2 s until health_wait seconds have passed.
+  Proven on pasta and on rootlessport: a port forwarder accepts before the app listens. `nc -z` said "succeeded"
+  1.5 s into a 6 s start. The tcp hold check said "peer closed the connection at once", the http check said
+  "ConnectionResetError". At 7.5 s both passed. A root owned squatter on 127.0.0.1:20502 gave a good status
+  line, and the uid check refused it ("belongs to uid 0").
+  The listening socket is held by `pasta` (Debian) or `rootlessport` (slirp4netns), both run as the app user.
+
+7. SWITCH AND ROLLBACK (deploy)
+  a. Refuse a bad reference (nothing written). Make the user (section 1). Remove a leftover canary unit.
+  b. Pull the new digest (section 3). The old image stays in the user's store.
+  c. Write the canary unit on a temporary port from the range, daemon-reload, start it.
+  d. Health check the temporary port for health_wait seconds. Failing: stop the canary, delete its unit,
+     `podman rmi` the new image, change nothing else. (Run: no outage seen by a 20 ms poller.)
+  e. Stop the canary, delete its unit.
+  f. Write the stable unit with the new digest (rename into place), daemon-reload,
+     systemctl --user --machine=$U@.host restart starwalk-web-1.service
+  g. Health check the stable port. Then sleep 2 s, check once more, and read NRestarts:
+     systemctl --user --machine=$U@.host show starwalk-web-1.service -p NRestarts --value
+  h. Passing: record the digest, `podman rmi` the old image.
+     Failing: write the stable unit with the old digest, daemon-reload, restart, health check again,
+     `podman rmi` the new image. Receipt: rolled_back.
+  Numbers (whoami, Debian 13, 2 CPUs): first start 718 ms. Upgrade v1.10.2 to v1.10.3: 359 ms from stop of the
+  old to a passing second check, and a 20 ms poller saw ONE outage of 162 ms. A failure after the switch
+  (injected: the new unit stopped) with health_wait 4 s: outages of 137 ms and then 4476 ms, the old version was
+  back at 5278 ms after the switch began. The second check waits the whole health_wait, so cap it (10 s).
+  Restart=on-failure would turn a crash after the switch into a restart every 2 s, so the check needs the soak
+  and NRestarts in step g.
+
+8. PUBLISHING AND REACH
+  Loopback only: --publish 127.0.0.1:<port>:<container port>. pasta shows -t 127.0.0.1/<port>-<port>:<cport>-<cport>.
+  From another host address (a veth peer, 10.77.0.2 to 10.77.0.1) the app port was refused. A service on 0.0.0.0 answered.
+  From the container (busybox wget), Debian 13, pasta as Podman 5.4.2 starts it:
+    to its own 127.0.0.1                    refused (its own loopback)
+    to host.containers.internal 169.254.1.2 reaches a host service on 0.0.0.0, NOT one on 127.0.0.1
+    to the host's own address               refused (pasta gives the container the host address)
+  Opened only by an option: --network=pasta:--map-host-loopback,169.254.1.2 reached the 127.0.0.1 service.
+  The helper never passes --map-host-loopback or --map-gw. The gateway rows could not be judged, because Lima
+  loops the VM's gateway back to its own loopback (the host itself reached its 127.0.0.1 service through it).
+  slirp4netns (installed on Debian, run with --network=slirp4netns):
+    allow_host_loopback=false (default)  10.0.2.2 refused, 127.0.0.1 service not reachable, 0.0.0.0 service reachable
+    allow_host_loopback=true             10.0.2.2:<port> reached the 127.0.0.1 service
+  Services on 0.0.0.0 stay reachable from every container, as from any machine on the network.
+
+9. LIMITS (Debian 13)
+  --memory=64m: loader (dd bs=200M) killed, OOMKilled=true.   --cpus=0.5: 2501 ms of CPU in 5 s, 60 throttle events.
+  --pids-limit=20: 18 of 40 podman exec accepted, pids.events max 22.
+  Delegated: cpuset cpu io memory pids on user@<uid>.service.
+  The app user owns its container scope and raised its memory.max to max. It cannot write user@.service or
+  user-<uid>.slice files (root owned). With MemoryMax=48M on the slice and 512m on the container the loader was
+  killed (slice oom_kill 10 to 13). Without the slice limit it survived. Podman's OOMKilled stayed false for that kill.
+
+10. LOGS
+  Driver k8s-file, size bound, as the user:
+    podman run ... --log-driver k8s-file --log-opt max-size=64k ...
+    podman logs --tail 1000 sw-web-1                 (a log file of 30000 lines stayed under 64k)
+  The helper reads at most 131072 bytes from the pipe, then:  tr -c '\n\040-\176' '?' | cut -b1-1000 | tail -n 1000
+  Result on "line1", an ANSI sequence, an OSC title, a 3000 byte line, binary bytes: 5 lines, longest 1000 bytes,
+  every control byte shown as ?. Reading journald as root (journalctl -o cat -a -n 1000 CONTAINER_NAME=...
+  _UID=<uid>) gave the same text with an empty line after every message, and the lines stay in the shared journal
+  after removal. The log file sits under the app's home and is deleted with it.
+
+11. LONG ACTION BESIDE SHORT REQUESTS
+  systemd-run --quiet --unit=starwalk-act-web-1 --collect --property=RuntimeMaxSec=900 <worker command>
+  Started in 21 ms. Reports taken during a 20 s action took 110 to 126 ms. A second systemd-run for the same
+  app failed in 14 ms ("Unit starwalk-act-web-1.service was already loaded or has a fragment file"), an action
+  for another app started. flock -n on a lock file also works and is released when the process dies.
+  RuntimeMaxSec=3 stopped a hung action ("Service reached runtime time limit").
+
+12. REMOVE
+  systemctl --user --machine=$U@.host stop starwalk-web-1.service starwalk-web-1-canary.service
+  systemctl --global disable starwalk-web-1.service
+  rm -f /etc/systemd/user/starwalk-web-1.service /etc/systemd/user/starwalk-web-1-canary.service
+  systemctl --user --machine=$U@.host daemon-reload
+  runuser -u $U -- env -i HOME=... XDG_RUNTIME_DIR=... PATH=/usr/bin:/bin podman rm -f -a -t 0
+  runuser -u $U -- env -i HOME=... XDG_RUNTIME_DIR=... PATH=/usr/bin:/bin podman rmi -a -f
+  loginctl disable-linger $U; systemctl stop user@$(id -u $U).service
+  loginctl terminate-user $U        # clears the cgroup directory and /run/user/<uid> (checked on a throwaway user)
+  rm -rf /etc/systemd/system.control/user-<uid>.slice.d; systemctl daemon-reload
+  userdel $U            # removes passwd, group, shadow, gshadow and the subuid and subgid lines
+  rm -rf /var/lib/starwalk-apps/$U
+  Took 1.8 s, home 7.7 MB before. Left over: the app's journal history if journald was the log driver.
+  The uid is free again. Nothing mounted under home. State kept by the helper: the generation, not the port.
+
+UBUNTU 24.04.5 (aarch64, Lima VZ, plain mode so no port forwarding; kernel 6.8.0-155, systemd 255, Podman 4.9.3,
+crun 1.14.1, conmon 2.1.10, slirp4netns 1.2.1, passt 0.0~git20240220.1e6f92b-1, shadow 4.13+dfsg1-4ubuntu3.4)
+  Packages: apt-get install podman uidmap dbus-user-session slirp4netns. On the cloud image dbus-user-session and
+  apparmor were there, uidmap was not. Podman Recommends passt, which gives pasta (selectable, not the default).
+  Sections 1 to 4, 6 to 7 and 10 to 12 ran unchanged, except:
+  - Users: useradd --system --user-group --add-subids-for-system worked (section 1, way a).
+  - Working directory: see section 2. Podman 4.9.3 needs it readable by the app user.
+  - Network: the default is slirp4netns and the published port is held by `rootlessport`, run by the app user (uid check
+    passes). In the unit use  --network=slirp4netns:allow_host_loopback=false  in place of  --network=pasta:--no-map-gw.
+    Nothing else in the unit text changed. (Debian: pasta. The helper reads `podman info` to see which one it has,
+    or keeps one list: slirp4netns when Podman is older than 5.)
+  - Delegated controllers on user@<uid>.service: cpu memory pids (Debian: cpuset cpu io memory pids).
+  - Limits: memory 64m killed the loader (the shell printed "Killed") but `OOMKilled` stayed false on 4.9.3 (true on 5.4.2).
+    Do not use that flag. CPU 0.5: 2500 ms in 5000 ms, 60 throttle events. pids 20: 18 of 40 execs accepted.
+  - AppArmor, kernel.apparmor_restrict_unprivileged_userns=1 as installed (fresh user namespace each time):
+      /etc/apparmor.d/podman:  profile podman /usr/bin/podman flags=(unconfined) { userns, include if exists <local/podman> }
+      run via /usr/bin/podman: worked.  via /bin/podman: worked.  via a symlink to /usr/bin/podman: worked (path is resolved).
+      run via a copy of the binary in /usr/local/bin: failed. Kernel log: userns_create "transitioning profile" to
+      unprivileged_userns, then DENIED capable dac_override and dac_read_search, DENIED connect to /run/user/<uid>/bus,
+      then Podman panicked (nil pointer). With the sysctl set to 0 the copy ran. So the helper calls /usr/bin/podman and
+      the units say /usr/bin/podman. Profiles for crun, slirp4netns, rootlesskit and runc also exist, none was needed.
+  - Quadlet: /etc/containers/systemd/users/<uid>/ is read by 4.9.3. The file of section 5 loaded
+    (LoadState=loaded, generated into /run/user/<uid>/systemd/generator/), the generated command had --pull never,
+    --pids-limit 256, --memory=128m, Delegate=yes, Type=notify, and no Wants=podman-user-wait-network-online.service.
+    Quadlet Memory=: not checked on 4.9.3.
+  - Numbers (whoami): first start 220 ms. Upgrade 260 ms by the helper's clock, one 61 ms outage seen by the 20 ms poller.
+    Failed first check: no outage ("ConnectionResetError while reading the status line" from the forwarder). Injected
+    failure after the switch: outages of 81 ms and 4413 ms, old digest back 5283 ms after the switch began.
+    Reboot with nobody logged in: first HTTP 200 on the design B app at 8.54 s of uptime.
+  - Reach (busybox wget from the container, listeners on the VM: 127.0.0.1:743 and 0.0.0.0:744; no Lima loop here,
+    the host's own request to the gateway got nothing):
+      slirp4netns default and  allow_host_loopback=false : 127.0.0.1 and 10.0.2.2 refused, host address:744 answered, :743 refused
+      slirp4netns:allow_host_loopback=true                : 10.0.2.2:743 and :744 answered (loopback opened)
+      pasta (--network=pasta) and pasta:--no-map-gw        : gateway 192.168.5.2 timed out on both ports, host address refused
+      pasta:--map-gw                                       : gateway 192.168.5.2:743 and :744 answered (loopback opened)
+    So on both Podman versions the default does not open host loopback. Only allow_host_loopback=true, --map-gw or
+    --map-host-loopback do. Services on 0.0.0.0 stay reachable from the container through the host's address.
+  - Published port 127.0.0.1:20000 (rootlessport): refused from a peer namespace at 10.77.0.2, control service on 0.0.0.0 answered.
+  Not run on Ubuntu: the pull through systemd-run --user (section 3), removal, logs, the long action, the slice bound.
