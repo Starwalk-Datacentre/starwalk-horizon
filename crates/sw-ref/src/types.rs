@@ -251,13 +251,17 @@ pub fn is_image(v: &str) -> bool {
     is_registry(registry) && path.split('/').all(is_path_segment)
 }
 
-/// A `keyfp`.
+/// A `keyfp`: `SHA256:` and the 43 characters of base64 that 32 bytes make. The last one holds
+/// four bits of the hash, so its other two are zero.
 #[must_use]
 pub fn is_keyfp(v: &str) -> bool {
     v.strip_prefix("SHA256:").is_some_and(|f| {
         f.len() == 43
             && f.bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
+            && f.bytes()
+                .last()
+                .is_some_and(|c| b"AEIMQUYcgkosw048".contains(&c))
     })
 }
 
@@ -275,9 +279,11 @@ pub fn is_code(v: &str) -> bool {
 pub fn is_version(v: &str) -> bool {
     let parts: Vec<&str> = v.split('.').collect();
     parts.len() == 3
-        && parts
-            .iter()
-            .all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_digit()))
+        && parts.iter().all(|p| {
+            (1..=4).contains(&p.len())
+                && p.bytes().all(|c| c.is_ascii_digit())
+                && (p.len() == 1 || !p.starts_with('0'))
+        })
 }
 
 /// A `health`.
@@ -568,25 +574,24 @@ mod tests {
     #[test]
     fn keyfp_code_version() {
         let ok = format!("SHA256:{}", "A".repeat(43));
-        accepts(Ty::Keyfp, &[&ok, &format!("SHA256:{}+/", "a".repeat(41))]);
+        accepts(Ty::Keyfp, &[&ok, &format!("SHA256:{}+/A", "a".repeat(40))]);
         refuses(
             Ty::Keyfp,
             &[
                 &format!("SHA256:{}", "A".repeat(42)),
                 &format!("SHA256:{}", "A".repeat(44)),
                 &format!("SHA256:{}=", "A".repeat(42)),
+                &format!("SHA256:{}B", "A".repeat(42)),
                 &format!("SHA1:{}", "A".repeat(43)),
             ],
         );
         accepts(Ty::Code, &["a", "ok", "not_found", &"a".repeat(32)]);
         refuses(Ty::Code, &["", "_a", "a1", "A", "a-b", &"a".repeat(33)]);
-        accepts(
-            Ty::Version,
-            &["0.1.0", "1.2.3", "9999.9999.9999", "01.02.03"],
-        );
+        accepts(Ty::Version, &["0.1.0", "1.2.3", "9999.9999.9999"]);
         refuses(
             Ty::Version,
             &[
+                "01.02.03",
                 "1.2",
                 "1.2.3.4",
                 "10000.1.1",

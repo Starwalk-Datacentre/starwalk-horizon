@@ -519,7 +519,12 @@ fn type_sets() -> Vec<TypeSet> {
             key: "key",
             values: vec![
                 v("43-chars", format!("SHA256:{}", "A".repeat(43)), In),
-                v("plus-and-slash", format!("SHA256:{}+/", "a".repeat(41)), In),
+                v(
+                    "plus-and-slash",
+                    format!("SHA256:{}+/A", "a".repeat(40)),
+                    In,
+                ),
+                v("stray-bits", format!("SHA256:{}B", "A".repeat(42)), Amb),
                 v("42-chars", format!("SHA256:{}", "A".repeat(42)), Out),
                 v("44-chars", format!("SHA256:{}", "A".repeat(44)), Out),
                 v("padding", format!("SHA256:{}=", "A".repeat(42)), Out),

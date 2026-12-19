@@ -95,6 +95,8 @@ Values.
 - A `host` that is not an IPv4 address is a DNS name whose last label is not all digits.
 - An image path segment is runs of letters and digits joined by one `.`, `_` or `-`.
 - A hardware key's application is 1 to 64 printable ASCII characters.
+- No part of a `version` has a leading zero.
+- A `keyfp` is the base64 of 32 bytes with no stray bits: its last character is one of `AEIMQUYcgkosw048`.
 
 Records.
 

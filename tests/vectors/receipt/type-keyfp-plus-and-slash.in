@@ -15,7 +15,7 @@ app = shop
 generation = 42
 
 [signature 1]
-key = SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa+/
+key = SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa+/A
 person = admin-dev
 flags = 1
 counter = 3
