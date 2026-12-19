@@ -53,6 +53,7 @@ These bind every crate in this repo. They hold core's promise: a taken control p
 - No secrets, keys, tokens or customer data in this repo, in CI or in logs.
 
 **Code** (as in core's contract)
+- Everything we write is Rust: the product, the tests, the checks, the generators and the second reader of the contracts (Rohan, 19 Dec 2026). No Python and no shell for them. Where something should not be Rust for the architecture to be right, I discuss it with him before I build it, and the exceptions he agrees are listed in `docs/design.md` section 15. He agreed three on 19 Dec 2026, asked "Are the three exceptions fine?": "Approve all three". They are the two installer stubs (a few lines of POSIX shell), SQLite for Horizon's two databases, and a browser side of HTML and CSS only.
 - No `unsafe`. No `unwrap`, `expect` or `panic` outside tests. Release builds abort on panic.
 - Secrets zeroized on drop, never in argv, the environment or a log.
 - One crypto library, AWS-LC (`aws-lc-rs`), as core. OpenSSL bindings banned. One written exception: the `argon2` crate for password hashing (argon2id), because aws-lc-rs has none (Rohan, 18 Dec 2026, with batch C).

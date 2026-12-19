@@ -4,7 +4,7 @@ StarWalk Horizon is a management platform for servers you run yourself: applicat
 
 It is built so that taking over the platform does not give you the servers. The platform can show and propose. Changes that run code on a server are approved by a person with a hardware key and checked by the server itself before anything happens. Every connection uses mutual TLS from your own StarWalk CA.
 
-Status: design only. Nothing is built. The plan for the work in progress is `docs/phase1-plan.md`.
+Status: in development. There is no release and nothing to install. The libraries that read the platform's documents and make a node's decisions are being built and tested. The plan for the work in progress is `docs/phase1-plan.md`.
 
 ## How it fits together
 
@@ -32,11 +32,14 @@ Status: design only. Nothing is built. The plan for the work in progress is `doc
 10. `docs/reference/coolify-rs-evaluation.md`: what Coolify's design does, and what not to copy.
 11. `docs/archive/`: the earlier viewer only plans, kept for history.
 
-## Layout (planned)
+## Layout
 
 | Path | Purpose |
 |---|---|
-| `crates/` | Rust workspace, created once a phase plan is approved |
+| `crates/` | The Rust workspace: the libraries and programs, and `sw-ref`, the second reader of the contracts |
+| `xtask/` | The checks of this repository, in Rust: `cargo xtask ci` runs what CI runs |
+| `fuzz/` | One fuzz target for each fuzz name in the contracts |
+| `tests/` | The test vectors and the table of the tests that the contracts name |
 | `docs/` | Design, contracts, reference |
 | `CLAUDE.md` | Rules for working in this repo |
 | `LICENSE`, `NOTICE` | Apache License 2.0 |
@@ -44,7 +47,7 @@ Status: design only. Nothing is built. The plan for the work in progress is `doc
 
 ## Security
 
-StarWalk Horizon has no release yet. The design, the contracts and the plans are public so that people can review them before the code exists. Report a security problem privately, to [security@starwalk.tech](mailto:security@starwalk.tech) or through this repository's Security tab. [SECURITY.md](SECURITY.md) has the details.
+StarWalk Horizon has no release yet. The design, the contracts, the plans and the code are public so that people can review them before a release. Report a security problem privately, to [security@starwalk.tech](mailto:security@starwalk.tech) or through this repository's Security tab. [SECURITY.md](SECURITY.md) has the details.
 
 ## License
 

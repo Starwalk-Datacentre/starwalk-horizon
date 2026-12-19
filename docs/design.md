@@ -293,3 +293,36 @@ Domains and public certificates for apps (phase 3), builds (phase 5), people and
 | Single machine mode, root on the machine | Everything on it, because Horizon and the node are the same machine. The claim for this setup says so |
 | A software key, on a node that allows it | A stolen or infected laptop can sign for that node. Horizon still cannot |
 | A taken Horizon host that minted node certificates (14.4) | Nothing against nodes: they act on signed intents only |
+
+## 15. What is not Rust
+
+Everything we write is Rust: the product, the tests, the checks and the generators (Rohan, 19 Dec 2026). This section lists what is not, so that nothing is hidden. Rohan agreed the three exceptions in 15.1 on 19 Dec 2026: asked "Are the three exceptions fine?", he answered "Approve all three".
+
+### 15.1 The three exceptions
+
+| What | Where it is used | Why it is not Rust | What keeps it small |
+|---|---|---|---|
+| The installer stubs `get.sh` and `node-install.sh` | The first command on a new machine | A bare machine has nothing else to start with, and one link is how people install | A few lines of POSIX shell that download the Rust installer, check it and start it. All the logic is Rust. The script is short enough to read before it is run (14.2) |
+| SQLite | Horizon's two databases, in the web and parse programs only | The stores written in Rust are years younger, and a damaged record of what is deployed costs more than a rare bug in a C library that needs SQL or a database file we never take from outside | Defensive mode, no trusted schema, no symlinks, bound parameters only, one storage module. The web process opens the database that the parse process writes read only |
+| HTML and CSS in the browser | The web UI (section 8) | A browser runs HTML and CSS. JavaScript and WebAssembly would add a second language and a larger attack surface | Pages are rendered on the server, with a strict content security policy, no script and no WebAssembly |
+
+### 15.2 Not ours, and agreed before
+
+| What | Why |
+|---|---|
+| AWS-LC, the C library under `aws-lc-rs` | The one crypto library, as in core |
+| OpenSSH on the admin's machine | `sw` signs by running `ssh-keygen`, which supports hardware keys. Our own verifier is Rust, and it is checked against OpenSSH |
+| systemd and Podman on the node | The node drives them with fixed verbs and root owned templates. We do not rebuild them |
+| Apps | They run in containers and can be written in any language |
+| `cargo-deny`, `cargo-audit`, `cosign` and the GitHub workflow files | Tools and configuration of the build, not code in the product |
+
+Not decided yet: the edge proxy of phase 3 (domains and certificates for apps). It gets its own plan, and it is added to 15.1 if it is not Rust.
+
+### 15.3 What an attacker gets
+
+| If this happens | They get |
+|---|---|
+| A memory bug in SQLite is used against the web or the parse process | Code in that one process: no CA key, no node key and no way to run anything on a node. It sees Horizon's own data, which holds ciphertext of secrets. SQL never comes from outside and a database file is never taken from outside, so the bug has little to reach |
+| A memory bug in AWS-LC | The same as in core. The signature checks are tested against OpenSSH and fuzzed |
+| A mistake in an installer stub | A wrong install on the machine being installed, at install time. A swapped download is covered in 14.9 |
+| Script in the browser | There is none. Text from a node cannot become a script, because no script runs |

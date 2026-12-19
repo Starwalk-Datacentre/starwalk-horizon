@@ -9,4 +9,84 @@ publish = false
 [package.metadata]
 cargo-fuzz = true
 
+[dependencies]
+# Test only (docs/phase1-plan.md section 4): libFuzzer through cargo-fuzz. It is never in a release.
+libfuzzer-sys = "0.4"
+# The crates under test. Each target is one call to a public function of one of them.
+sw-text = { path = "../crates/sw-text" }
+sw-sig = { path = "../crates/sw-sig" }
+sw-docs = { path = "../crates/sw-docs" }
+
+# Step 1.1, contracts C1 to C4 and C10. The targets of later steps are added with the crates they test.
+
+[[bin]]
+name = "text_parse"
+path = "fuzz_targets/text_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sshsig_armor"
+path = "fuzz_targets/sshsig_armor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sshsig_blob"
+path = "fuzz_targets/sshsig_blob.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "intent_parse"
+path = "fuzz_targets/intent_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_parse"
+path = "fuzz_targets/policy_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "owner_parse"
+path = "fuzz_targets/owner_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hcall_parse"
+path = "fuzz_targets/hcall_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icall_parse"
+path = "fuzz_targets/icall_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nodestate_parse"
+path = "fuzz_targets/nodestate_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "internal_docs"
+path = "fuzz_targets/internal_docs.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

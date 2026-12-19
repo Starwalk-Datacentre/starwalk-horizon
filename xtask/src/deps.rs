@@ -1,0 +1,123 @@
+//! The second reader must stay independent of the product. crates/sw-ref may depend on aws-lc-rs
+//! and on nothing else, and no product crate may depend on sw-ref. A second reading that shares
+//! code with the first is not a second reading (docs/phase1-plan.md, step 1.1).
+//!
+//! It reads the Cargo.toml files as text: it finds the names in the dependency tables.
+
+use crate::out::{say, warn};
+use std::fs;
+use std::path::Path;
+
+/// What the second reader may depend on: raw primitives, from the one crypto library.
+const ALLOWED: &[&str] = &["aws-lc-rs"];
+
+const READER: &str = "sw-ref";
+
+pub(crate) fn run() -> u8 {
+    let mut problems = Vec::new();
+
+    match fs::read_to_string(Path::new("crates").join(READER).join("Cargo.toml")) {
+        Ok(text) => {
+            for dep in dependency_names(&text) {
+                if !ALLOWED.contains(&dep.as_str()) {
+                    problems.push(format!(
+                        "crates/{READER} depends on {dep}: only {} may be used",
+                        ALLOWED.join(", ")
+                    ));
+                }
+            }
+        }
+        Err(e) => problems.push(format!("cannot read crates/{READER}/Cargo.toml: {e}")),
+    }
+
+    let mut manifests = vec!["xtask/Cargo.toml".to_string()];
+    if let Ok(entries) = fs::read_dir("crates") {
+        for entry in entries.flatten() {
+            if entry.file_name() != READER
+                && let Some(path) = entry.path().join("Cargo.toml").to_str()
+            {
+                manifests.push(path.to_string());
+            }
+        }
+    }
+    manifests.sort();
+    for manifest in &manifests {
+        if let Ok(text) = fs::read_to_string(manifest)
+            && dependency_names(&text).iter().any(|d| d == READER)
+        {
+            problems.push(format!(
+                "{manifest} depends on {READER}: a product crate must not"
+            ));
+        }
+    }
+
+    for problem in &problems {
+        warn(problem);
+    }
+    if problems.is_empty() {
+        say(&format!(
+            "{READER} depends on aws-lc-rs only, and no product crate depends on it"
+        ));
+        0
+    } else {
+        1
+    }
+}
+
+/// The names in the dependency tables of a Cargo.toml: `[dependencies]`, `[dev-dependencies]`,
+/// `[build-dependencies]`, their target specific forms, and `[dependencies.name]` tables.
+fn dependency_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut in_table = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(header) = line.strip_prefix('[') {
+            let header = header.trim_end_matches(']').trim_start_matches('[').trim();
+            in_table = false;
+            for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                if header == kind || header.ends_with(&format!(".{kind}")) {
+                    in_table = true;
+                } else if let Some((_, name)) = header.rsplit_once(&format!("{kind}.")) {
+                    names.push(name.trim_matches('"').to_string());
+                }
+            }
+        } else if in_table && let Some((key, _)) = line.split_once('=') {
+            let key = key.trim();
+            let name = key.split('.').next().unwrap_or(key).trim_matches('"');
+            if !name.is_empty() {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dependency_names;
+
+    #[test]
+    fn names_in_every_kind_of_table() {
+        let toml = "[package]\nname = \"x\"\n\n[dependencies]\naws-lc-rs.workspace = true\nsw-text = { path = \"../sw-text\" }\n\n\
+                    [dev-dependencies]\n# a comment\nother = \"1\"\n\n[target.'cfg(unix)'.dependencies]\nrustix = \"1\"\n\n\
+                    [build-dependencies.cc]\nversion = \"1\"\n\n[lints]\nworkspace = true\n";
+        let names = dependency_names(toml);
+        for expected in ["aws-lc-rs", "sw-text", "other", "rustix", "cc"] {
+            assert!(
+                names.iter().any(|n| n == expected),
+                "{expected} in {names:?}"
+            );
+        }
+        assert!(!names.iter().any(|n| n == "name" || n == "workspace"));
+    }
+
+    #[test]
+    fn a_manifest_without_dependencies() {
+        assert!(
+            dependency_names("[package]\nname = \"x\"\n[lints]\nworkspace = true\n").is_empty()
+        );
+    }
+}

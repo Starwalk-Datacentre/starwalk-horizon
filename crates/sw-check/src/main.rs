@@ -1,0 +1,127 @@
+//! `sw-check`: run the product's readers over files. A development tool, never released.
+//!
+//! `sw-check vectors [folder]` compares the product with the second reader's cases. The folder is
+//! `tests/vectors` of this repository when none is given. Exit status 0 when every case agrees.
+//!
+//! `sw-check refusals` shows the example intent accepted, and then refused once for each of the 21
+//! reasons of C2 5. Exit status 0 when each gives its own code.
+//!
+//! `sw-check intent [--now <seconds>] <node> <policy> <intent> [<signature>]...` decides one intent
+//! as a node with an empty state would. `sw-check bundle [--in-force <policy>] <node> <owner>
+//! <policy> [<signature>]...` decides one bundle. Exit status 0 when accepted, 1 when not.
+
+use std::io::{Write, stderr, stdout};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use sw_check::{apply, refusals, vectors};
+
+const USAGE: &str = "usage: sw-check vectors [folder]
+       sw-check refusals
+       sw-check intent [--now <seconds>] <node> <policy> <intent> [<signature>]...
+       sw-check bundle [--in-force <policy>] <node> <owner> <policy> [<signature>]...";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["vectors"] => run_vectors(None),
+        ["vectors", folder] => run_vectors(Some(folder)),
+        ["refusals"] => run_refusals(),
+        ["intent", rest @ ..] => report(apply::intent_from_files(rest)),
+        ["bundle", rest @ ..] => report(apply::bundle_from_files(rest)),
+        _ => usage(),
+    }
+}
+
+fn usage() -> ExitCode {
+    let _ = writeln!(stderr(), "{USAGE}");
+    ExitCode::from(2)
+}
+
+/// Prints what a decision said. Accepted is 0, anything else 1, and bad arguments 2.
+fn report(answer: Result<apply::Answer, apply::Failed>) -> ExitCode {
+    match answer {
+        Ok(answer) => {
+            let mut out = stdout().lock();
+            for line in &answer.lines {
+                let _ = writeln!(out, "{line}");
+            }
+            if answer.accepted {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(apply::Failed::Usage) => usage(),
+        Err(error) => {
+            let _ = writeln!(stderr(), "{error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run_refusals() -> ExitCode {
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/contracts/examples");
+    let table = match refusals::run(&examples) {
+        Ok(table) => table,
+        Err(error) => {
+            let _ = writeln!(stderr(), "{}: {error}", examples.display());
+            return ExitCode::from(2);
+        }
+    };
+    let mut out = stdout().lock();
+    for shown in &table {
+        let marked = if shown.test_keys { " (test keys)" } else { "" };
+        let _ = writeln!(out, "{:<20} {}{marked}", shown.got, shown.change);
+    }
+    if refusals::all_shown(&table) {
+        let _ = writeln!(out, "accepted, and each of the 21 refusals of C2 5.");
+        ExitCode::SUCCESS
+    } else {
+        let _ = writeln!(out, "something above is not what it was meant to be.");
+        ExitCode::FAILURE
+    }
+}
+
+fn run_vectors(folder: Option<&str>) -> ExitCode {
+    let folder = folder.map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors"),
+        PathBuf::from,
+    );
+    let report = match vectors::run(&folder) {
+        Ok(report) => report,
+        Err(error) => {
+            let _ = writeln!(stderr(), "{}: {error}", folder.display());
+            return ExitCode::from(2);
+        }
+    };
+    let mut out = stdout().lock();
+    for mismatch in &report.mismatches {
+        let _ = writeln!(
+            out,
+            "differs: {}/{}: second reader `{}`, product `{}`",
+            mismatch.group, mismatch.case, mismatch.expected, mismatch.got
+        );
+    }
+    for case in &report.not_expressible {
+        let _ = writeln!(out, "not read, the product cannot express it: {case}");
+    }
+    for group in &report.unknown {
+        let _ = writeln!(out, "a group that sw-check does not know: {group}");
+    }
+    let later: usize = report.later.values().sum();
+    let _ = writeln!(
+        out,
+        "{} cases read in {} groups, {} differ. {later} cases in {} groups wait for later steps.",
+        report.total(),
+        report.checked.len(),
+        report.mismatches.len(),
+        report.later.len()
+    );
+    if report.mismatches.is_empty() && report.unknown.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

@@ -1,0 +1,368 @@
+//! The product against the second reader (docs/phase1-plan.md step 1.1): every case in
+//! `tests/vectors/` is read by the product's code, and its verdict is compared with the one that
+//! `sw-ref` wrote down. `tests/vectors/README.md` states the shape of a case.
+//!
+//! Nothing here reads the second reader's code. The verdict files are plain text.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use sw_docs::hcall::{Direction, Hcall, Verb};
+use sw_docs::icall::{self, Icall, Op};
+use sw_docs::{
+    Intent, IssuerState, NodeKey, NodeRecord, NodeSerials, NodeState, OwnerFile, Policy,
+};
+use sw_policy::{bundle, intent};
+use sw_sig::{Namespace, Require, armor, check_blob, sha256, verify};
+use sw_text::{PublicKey, Refusal};
+
+/// The groups that no product code reads yet, each with the step of the plan that adds it.
+pub const LATER: [(&str, &str); 24] = [
+    ("bye", "1.2"),
+    ("challenge", "1.5"),
+    ("config", "1.4"),
+    ("csr", "1.2"),
+    ("denylist", "1.4"),
+    ("enrol", "1.5"),
+    ("error", "1.5"),
+    ("frame", "1.2"),
+    ("hello", "1.2"),
+    ("keys", "1.5"),
+    ("lframe", "1.2"),
+    ("logs", "1.2"),
+    ("nodeconf", "1.5"),
+    ("person", "1.4"),
+    ("proposals", "1.5"),
+    ("read", "1.2"),
+    ("receipt", "1.2"),
+    ("receipt-position", "1.4"),
+    ("report", "1.2"),
+    ("session", "1.5"),
+    ("stored", "1.2"),
+    ("welcome", "1.2"),
+    ("work", "1.2"),
+    ("workack", "1.2"),
+];
+
+/// The files of one case, by their endings.
+pub type Files = BTreeMap<String, Vec<u8>>;
+
+/// A case where the two readings differ.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mismatch {
+    /// The group folder.
+    pub group: String,
+    /// The case's name.
+    pub case: String,
+    /// The verdict of the second reader.
+    pub expected: String,
+    /// The verdict of the product.
+    pub got: String,
+}
+
+/// What a run over the vectors found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// The number of cases the product read, by group.
+    pub checked: BTreeMap<String, usize>,
+    /// The cases where the two differ.
+    pub mismatches: Vec<Mismatch>,
+    /// The cases that the product's interface cannot express, as `group/case`. A signature case
+    /// that expects a namespace which C1 6.1 does not have is one: the product takes a namespace
+    /// from that list only.
+    pub not_expressible: Vec<String>,
+    /// The groups that are read in a later step, with their number of cases.
+    pub later: BTreeMap<String, usize>,
+    /// Folders that are in neither list: a new group must be put in one.
+    pub unknown: Vec<String>,
+}
+
+impl Report {
+    /// The number of cases the product read.
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.checked.values().sum()
+    }
+}
+
+/// Reads every case below `dir`.
+///
+/// # Errors
+/// An error of the file system.
+pub fn run(dir: &Path) -> io::Result<Report> {
+    let mut report = Report::default();
+    let mut groups = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            groups.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    groups.sort();
+
+    for group in groups {
+        let cases = read_group(&dir.join(&group))?;
+        if LATER.iter().any(|(name, _)| *name == group) {
+            report.later.insert(group, cases.len());
+            continue;
+        }
+        if !is_covered(&group) {
+            report.unknown.push(group);
+            continue;
+        }
+        for (case, files) in &cases {
+            let Some(got) = verdict(&group, files) else {
+                report.not_expressible.push(format!("{group}/{case}"));
+                continue;
+            };
+            let expected = files
+                .get("verdict")
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                .unwrap_or_default();
+            *report.checked.entry(group.clone()).or_default() += 1;
+            if expected != format!("{got}\n") {
+                report.mismatches.push(Mismatch {
+                    group: group.clone(),
+                    case: case.clone(),
+                    expected: expected.trim_end().to_owned(),
+                    got,
+                });
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// The groups that the product reads today.
+fn is_covered(group: &str) -> bool {
+    matches!(
+        group,
+        "intent"
+            | "policy"
+            | "owner"
+            | "nodestate"
+            | "nodekey"
+            | "noderecord"
+            | "issuerstate"
+            | "nodeserials"
+            | "hcall"
+            | "hcall-answer"
+            | "icall"
+            | "icall-answer"
+            | "sshsig"
+            | "sshsig-file"
+            | "sshsig-blob"
+            | "bundle"
+            | "intent-signed"
+    )
+}
+
+/// The cases of a group: every file that has a `.verdict` beside it, by name.
+fn read_group(dir: &Path) -> io::Result<BTreeMap<String, Files>> {
+    let mut cases: BTreeMap<String, Files> = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some((case, ending)) = name.rsplit_once('.') {
+            let bytes = fs::read(entry.path())?;
+            cases
+                .entry(case.to_owned())
+                .or_default()
+                .insert(ending.to_owned(), bytes);
+        }
+    }
+    cases.retain(|_, files| files.contains_key("verdict"));
+    Ok(cases)
+}
+
+fn file<'a>(files: &'a Files, ending: &str) -> &'a [u8] {
+    files.get(ending).map_or(&[], Vec::as_slice)
+}
+
+fn refused(code: Refusal) -> String {
+    format!("refuse {code}")
+}
+
+fn accepted(bytes: &[u8]) -> String {
+    match sha256(bytes) {
+        Ok(digest) => {
+            let mut line = String::from("accept sha256:");
+            for byte in digest {
+                line.push_str(&format!("{byte:02x}"));
+            }
+            line
+        }
+        Err(code) => refused(code),
+    }
+}
+
+/// The product's verdict line for one case, or `None` when its interface cannot express the case.
+#[must_use]
+pub fn verdict(group: &str, files: &Files) -> Option<String> {
+    let input = file(files, "in");
+    Some(match group {
+        "sshsig" => signature(files)?,
+        "bundle" => bundle(files),
+        "intent-signed" => signed_intent(files),
+        "sshsig-file" => match armor::decode(input) {
+            Ok(blob) => accepted(&blob),
+            Err(code) => refused(code),
+        },
+        "sshsig-blob" => match check_blob(input) {
+            Ok(()) => accepted(input),
+            Err(code) => refused(code),
+        },
+        _ => {
+            let verb = String::from_utf8_lossy(file(files, "verb"));
+            let verb = verb.trim_end_matches('\n');
+            // A verb that no call has: the frame refuses its type byte before the document is
+            // read (C10 3.2), which is step 1.2.
+            if group.starts_with("hcall") && Verb::ALL.iter().all(|v| v.name() != verb) {
+                return None;
+            }
+            if group.starts_with("icall") && Op::ALL.iter().all(|o| o.name() != verb) {
+                return None;
+            }
+            match canonical(group, input, verb) {
+                Ok(bytes) => accepted(&bytes),
+                Err(code) => refused(code),
+            }
+        }
+    })
+}
+
+/// The signature files of a case, `.sig1` and on.
+fn signature_files(files: &Files) -> Vec<&[u8]> {
+    (1..=9)
+        .filter_map(|n| files.get(&format!("sig{n}")).map(Vec::as_slice))
+        .collect()
+}
+
+/// The trusted keys of a `.keys` file, as blobs. `None` when a line is not a key.
+fn key_blobs(files: &Files) -> Option<Vec<Vec<u8>>> {
+    String::from_utf8_lossy(file(files, "keys"))
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| PublicKey::parse(line).ok().map(|key| key.blob().to_vec()))
+        .collect()
+}
+
+/// A bundle case: steps 1 to 4 of C4 5, with the node's owner file and name.
+fn bundle(files: &Files) -> String {
+    let node = String::from_utf8_lossy(file(files, "node"));
+    // The owner file is the node's own, so a bad one is its own fault.
+    let Ok(owner) = OwnerFile::parse(file(files, "owner")) else {
+        return refused(Refusal::Internal);
+    };
+    match bundle::check(
+        file(files, "in"),
+        &signature_files(files),
+        &owner,
+        node.trim_end_matches('\n'),
+    ) {
+        Ok((policy, _)) => match policy.to_bytes() {
+            Ok(bytes) => accepted(&bytes),
+            Err(code) => refused(code),
+        },
+        Err((code, _)) => format!("refuse {code}"),
+    }
+}
+
+/// A signed intent: steps 1 to 4 of C2 5, with the signer keys of a policy.
+fn signed_intent(files: &Files) -> String {
+    let Some(keys) = key_blobs(files) else {
+        return refused(Refusal::Internal);
+    };
+    let keys: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
+    match intent::check(file(files, "in"), &signature_files(files), &keys, true) {
+        Ok(intent) => match intent.to_bytes() {
+            Ok(bytes) => accepted(&bytes),
+            Err(code) => refused(code),
+        },
+        Err(code) => format!("refuse {code}"),
+    }
+}
+
+/// A signature case: C1 6.4 with the keys and the namespace of the case.
+fn signature(files: &Files) -> Option<String> {
+    let namespace = Namespace::ALL
+        .into_iter()
+        .find(|n| n.as_str().as_bytes() == file(files, "ns"))?;
+    let mut keys = Vec::new();
+    for line in String::from_utf8_lossy(file(files, "keys")).lines() {
+        if line.is_empty() {
+            continue;
+        }
+        match PublicKey::parse(line) {
+            Ok(key) => keys.push(key.blob().to_vec()),
+            // The trusted keys are the reader's own state, so a bad one is its own fault.
+            Err(_) => return Some(refused(Refusal::Internal)),
+        }
+    }
+    let result = verify(
+        file(files, "sig"),
+        file(files, "msg"),
+        namespace,
+        &keys,
+        Require::Any,
+    );
+    Some(match result {
+        Ok(verified) => match (verified.flags, verified.counter) {
+            (Some(flags), Some(counter)) => format!("accept flags={flags} counter={counter}"),
+            _ => "accept".to_owned(),
+        },
+        Err(code) => refused(code),
+    })
+}
+
+/// Reads a document with the product's parser and writes it again: the canonical bytes.
+fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> {
+    match group {
+        "intent" => Intent::parse(input)?.to_bytes(),
+        "policy" => Policy::parse(input)?.to_bytes(),
+        "owner" => OwnerFile::parse(input)?.to_bytes(),
+        "nodestate" => {
+            let state = NodeState::parse(input)?;
+            // The helper checks each app's user against the hash of its name (G11).
+            state.check_users(|name| sha256(name).unwrap_or_default())?;
+            state.to_bytes()
+        }
+        "nodekey" => NodeKey::parse(input)?
+            .to_bytes()
+            .map(|secret| secret.expose().to_vec()),
+        "noderecord" => NodeRecord::parse(input)?.to_bytes(),
+        "issuerstate" => IssuerState::parse(input)?.to_bytes(),
+        "nodeserials" => NodeSerials::parse(input)?.to_bytes(),
+        "hcall" | "hcall-answer" => {
+            let direction = if group == "hcall" {
+                Direction::Request
+            } else {
+                Direction::Answer
+            };
+            let verb = Verb::ALL
+                .into_iter()
+                .find(|v| v.name() == verb)
+                .ok_or(Refusal::Internal)?;
+            let call = Hcall::parse(input)?;
+            call.check(verb, direction)?;
+            call.to_bytes()
+        }
+        "icall" | "icall-answer" => {
+            let direction = if group == "icall" {
+                icall::Direction::Request
+            } else {
+                icall::Direction::Answer
+            };
+            let op = Op::ALL
+                .into_iter()
+                .find(|op| op.name() == verb)
+                .ok_or(Refusal::Internal)?;
+            let call = Icall::parse(input)?;
+            call.check(op, direction)?;
+            call.to_bytes()
+        }
+        _ => Err(Refusal::Internal),
+    }
+}

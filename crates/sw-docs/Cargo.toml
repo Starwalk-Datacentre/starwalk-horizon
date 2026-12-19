@@ -1,0 +1,15 @@
+[package]
+name = "sw-docs"
+description = "The documents of contracts C2 to C4 and C10 (intents, node policies, owner files, policy bundles, the internal calls and state files): one schema each on top of sw-text, with the rules that belong to a document on its own."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+
+[lints]
+workspace = true

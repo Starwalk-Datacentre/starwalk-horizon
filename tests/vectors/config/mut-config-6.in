@@ -1,0 +1,10 @@
+format = starwalk-config
+version = 1
+org = example-org
+address = 10.0.0.5
+people_port = 8443
+agent_port = 9443
+mode = single
+node = tis-machine
+software_keys = no
+created = 1797603000

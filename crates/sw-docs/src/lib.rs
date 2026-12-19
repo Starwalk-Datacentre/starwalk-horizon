@@ -1,0 +1,30 @@
+//! The documents of contracts C2 to C4 and C10, on top of `sw-text`.
+//!
+//! One schema for each document, a typed value for each, and the rules that are decided from the
+//! bytes of one document alone. What needs state, a clock or a policy is decided in `sw-policy`.
+//!
+//! Every reader here is strict as `sw-text` is: the bytes must be the one canonical form, and a
+//! refusal is a fixed code of C1 section 7 (`sw_text::Refusal`) that never holds text from the
+//! sender. A rule that the bytes break is `bad_format`. Each type has `parse` and `to_bytes`, and
+//! what `parse` accepts, `to_bytes` gives back byte for byte.
+
+pub mod bundle;
+mod common;
+pub mod fuzz;
+pub mod hcall;
+pub mod icall;
+pub mod intent;
+pub mod internal;
+pub mod nodestate;
+pub mod owner;
+pub mod policy;
+
+pub use bundle::Bundle;
+pub use common::Secret;
+pub use hcall::{Door, Hcall, Verb};
+pub use icall::{Icall, Op};
+pub use intent::{Action, Deploy, Intent};
+pub use internal::{IssuerState, NodeKey, NodeRecord, NodeSerials, RecordState};
+pub use nodestate::{AppRecord, NodeState, Open, Seen};
+pub use owner::OwnerFile;
+pub use policy::{AppPin, Environment, Policy, Signer, Star};

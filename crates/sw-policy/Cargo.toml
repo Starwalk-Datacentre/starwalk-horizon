@@ -1,0 +1,20 @@
+[package]
+name = "sw-policy"
+description = "The node's decisions as pure functions: the order of the checks, the refusal codes, quorum, replay, and the rules of policies and bundles (contracts C2, C3, C4 and C10)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-docs = { path = "../sw-docs" }
+sw-sig = { path = "../sw-sig" }
+sw-text = { path = "../sw-text" }
+
+[dev-dependencies]
+sw-testkit = { path = "../sw-testkit" }
+
+[lints]
+workspace = true

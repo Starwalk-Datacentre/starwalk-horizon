@@ -1,0 +1,17 @@
+format = starwalk-intent
+version = 1
+id = 7k2f9qxm4a8b6c3d5e1g0h2j4n
+node = app-1
+app = shop
+environment = production
+generation = 42
+created = 1797603410
+expires = 1797607010
+proposer = admin-dev
+action = deploy
+reason = Release 2026.12.3: checkout fix
+image = r.io/shop/@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+port = 8080
+health = http:/healthz
+health_wait = 30
+memory_mb = 256

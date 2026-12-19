@@ -43,6 +43,7 @@ Working names, until the founder confirms them. The libraries live under `crates
 | `sw-pki` | The certificate profiles and issuing | C7 3 and 4 | issuer |
 | `sw-ui` | The HTML parts and the stylesheet of the design, no script | design | web, setup |
 | `sw-testkit` | A software authenticator, document builders, a fake Horizon, a fake node, the hostile Horizon. Tests only, never in a release | all | tests |
+| `sw-ref` | The second reader: a separate Rust reading of the contracts, written from their text, that shares no code with the product. It also makes the worked examples and the test vectors. Tests only, never in a release. It depends on `aws-lc-rs` and on nothing else, and `cargo xtask deps` checks that | all | tests |
 
 | Program | Runs as | Contracts |
 |---|---|---|
@@ -56,14 +57,14 @@ Working names, until the founder confirms them. The libraries live under `crates
 | `starwalk-node` | `swn-agent` | C5, C6 |
 | `starwalk-node-priv` | Root, started by systemd for each connection | C2 to C6, C9 9 |
 
-Scripts: `get.sh`, `node-install.sh`, the budgets script, and `tests/ci.sh`, which runs locally what CI runs.
+Everything we write is Rust (Rohan, 19 Dec 2026). The checks of the repository are in `xtask/`, which has no dependencies: `cargo xtask ci` runs locally what CI runs, and `docs-style`, `no-secrets`, `names`, `budgets` and `deps` are its parts. The only scripts are the two installer stubs, `get.sh` and `node-install.sh`: a few lines of POSIX shell that download the Rust installer, check it and start it. Rohan agreed this exception, with SQLite and a browser side of HTML and CSS only, on 19 Dec 2026 (`docs/design.md` section 15).
 
 ```
-crates/             the libraries and programs above
+crates/             the libraries and programs above, and sw-ref, the second reader
+xtask/              the checks of the repository, in Rust, no dependencies
 fuzz/               one fuzz target for each fuzz name in the contracts
-tests/reference/    the phase 0 Python tools, kept as the second reading
-tests/vectors/      inputs with the verdicts the reference gives, used by every Rust test
-tests/rust/         budgets.sh and the checks CI runs
+tests/vectors/      inputs with the verdicts the second reader gives, used by every Rust test
+tests/rust/         names.tsv, the table of the tests and fuzz targets that the contracts name
 tests/lab/          the scripts that make the Linux machines for testing
 packaging/          release tarball, installer scripts, unit files, templates
 .github/workflows/  rust.yml and release.yml, actions pinned by commit as core does
@@ -92,7 +93,7 @@ A proposal. The PKI rows are confirmed or changed by spikes S2 and S3. Everythin
 
 **No second crypto library is needed for the access package.** `aws-lc-rs` 1.20 has Triple DES behind its opt in `legacy-des` feature, and SHA-1 and HMAC-SHA1 without a feature. `sw-pkcs12` is our own small writer and reader on those, and only that crate turns the feature on, and the node programs must never carry it. Cargo unifies the features of one build, so every program is built on its own, with `cargo build -p <program>`, and the budgets script measures each one that way. Spike S3 confirmed the profile: macOS 27.2.1 imports the file, OpenSSL 4.1.1 and LibreSSL 3.3.6 read it, a reader of about 420 lines refused every hostile file in 100,600 mutations with no panic, and a read takes 29 ms. The alternative, the `p12-keystore` crate, uses RustCrypto's `des` and `cbc` and would need a written exception. Spike S3 counted it: `p12-keystore` would add 83 locked packages against 14, among them release candidates.
 
-Test only: `libfuzzer-sys` through `cargo-fuzz`. There is no test framework crate. Tests use `std` and a seeded mutation helper in `sw-testkit`.
+Test only: `libfuzzer-sys` through `cargo-fuzz`. There is no test framework crate. The second reader, `sw-ref`, may use `aws-lc-rs` and nothing else. The checks in `xtask` use `std` only. Tests use `std` and a seeded mutation helper in `sw-testkit`.
 
 All programs are static musl binaries, built natively on x86_64 and aarch64 in CI, as core does. The node programs get `aws-lc-rs`, `rustls`, `rustix`, `zeroize`, `lexopt` and `std`, which keeps them near core's budget.
 
@@ -115,17 +116,17 @@ Size is effort relative to the other steps. It is not a time. A step ends when i
 **Builds.**
 - A local git repository in this folder. Rohan adds the remote later. `.gitignore` has no rule for `*.pem`, because `docs/contracts/examples/access/` holds public certificates, and a check refuses any file with a private key. `.gitattributes` marks `docs/contracts/examples/**` as `-text`, as the contracts index asks.
 - The workspace in core's shape: resolver 3, edition 2024, Rust 1.100.1 pinned in `rust-toolchain.toml`, the lints of `CLAUDE.md` as workspace lints, the `release` profile with abort on panic and the small `release-agent` profile, `clippy.toml`, `deny.toml` (bans OpenSSL bindings, `native-tls` and `ring`, allows only crates.io), the `fuzz/` crate.
-- `tests/ci.sh`, `tests/rust/budgets.sh`, `tests/rust/names.sh` and `rust.yml`, written now and run locally until the repository is on GitHub (the release workflow follows in 1.6). `names.sh` reads the test lists in the contracts and fails when a named test does not exist. Where core's CI is loose, ours is tighter: checkouts with `persist-credentials: false`, every tool pinned by version (cargo-fuzz and cosign included), and release tarballs that are reproducible (sorted, fixed time and owner).
-- `tests/reference/` (the Python reference tools from phase 0, which now live only in a scratch folder, so the contracts index line "kept out of this repo" changes) and `tests/vectors/` (a few thousand mutated documents per contract with the reference verdicts). `sw-testkit` with the software authenticator, and test certificates made with `rcgen`, so the fake Horizon does not wait for `sw-pki`.
+- `cargo xtask ci` with its parts `budgets`, `names`, `docs-style`, `no-secrets` and `deps`, and `rust.yml` (the release workflow follows in 1.6). They were first written as shell and Python scripts, and became Rust on 19 Dec 2026, when Rohan decided that everything we write is Rust. `names` reads the test lists in the contracts and fails when a named test does not exist. Where core's CI is loose, ours is tighter: checkouts with `persist-credentials: false`, every tool pinned by version (cargo-fuzz and cosign included), and release tarballs that are reproducible (sorted, fixed time and owner).
+- `tests/vectors/` (a few thousand mutated documents per contract with the verdicts of the second reader, which step 1.1 builds). `sw-testkit` with the software authenticator, and test certificates made with `rcgen`, so the fake Horizon does not wait for `sw-pki`.
 - Five spikes. Each is throwaway code and a written result in `docs/spikes/`, no more than two pages:
   - **S1, rootless Podman from a root helper**, on Debian 13 and Ubuntu 24.04: how a system user runs a container from root owned templates, the memory and CPU limits, the health check, publishing on loopback only, the switch and the rollback, the registry allowlist, removal, and how one root helper serves a report while a long deploy runs. Research on 19 Dec says to expect this: Debian 13 ships Podman 5.4.2 with pasta and Ubuntu 24.04 ships 4.9.3 with slirp4netns, so the two differ. The likeliest design is Quadlet unit files that root places under `/etc/containers/systemd/users/<uid>/`, with lingering switched on for each app user. Memory and CPU limits go through `PodmanArgs` because Quadlet's `Memory=` needs Podman 5.5. Ubuntu 24.04 restricts user namespaces through AppArmor and has profiles by path, so the helper must call `/usr/bin/podman` exactly. A user's own containers policy overrides the system one, so the helper checks the registry itself and keeps that directory root owned. Containers may reach the host by default under pasta. All of this is reasoned or read from documents, and S1 tests each point on real machines. Result (19 Dec 2026, `docs/spikes/S1-rootless-podman.md` and `S1-recipe.txt`): plain user units, every Podman call through the user's manager, a slice bound set by root, a health check by the helper that survives the port forwarder, and a switch with a gap of 61 to 162 ms for a small app. It worked on both machines. An idle user manager costs 5.5 MiB and a small container 43 to 71 MiB, so 20 apps cost about 1 GiB.
   - **S2, mutual TLS and certificates**: rustls on AWS-LC with the C7 profiles. Build the certificates of `docs/contracts/examples/access/` in Rust and compare them with the OpenSSL ones, including the name constraints, the URI constraint as raw DER, and the 128 bit serial. Read the serial and name from a client certificate.
   - **S3, the access package**: write the legacy PKCS#12 profile on `aws-lc-rs` with `legacy-des`, import it on macOS, and read it back in `sw`.
-  - **S4, the real security key**: Rohan runs `docs/spikes/s4-run.sh`, which makes one throwaway credential and three signatures, with four touches. The signatures verify with OpenSSH and with the Python reference, and the Rust verifier is checked against the same files in 1.1. Only the public key and the signatures are kept. This is the touch promised in phase 0. On a Mac it needs OpenSSH from Homebrew, because Apple's own `ssh-keygen` cannot use a security key (found at the first run, 19 Dec 2026).
+  - **S4, the real security key**: Rohan runs `docs/spikes/s4-run.sh`, which makes one throwaway credential and three signatures, with four touches. The signatures verify with OpenSSH and with the second reader, and the product's verifier is checked against the same files in 1.1. Only the public key and the signatures are kept. This is the touch promised in phase 0. On a Mac it needs OpenSSH from Homebrew, because Apple's own `ssh-keygen` cannot use a security key (found at the first run, 19 Dec 2026).
   - **S5, sealing the CA keys** with `systemd-creds` when the issuer is an unprivileged user: who encrypts, who decrypts, and what happens on a host with systemd older than 250.
 - **Batch D of the contracts** (section 6): the revisions and the new internal contract, written, checked as phase 0 checked its batches, and shown to Rohan. He approves them before 1.1 starts.
 
-**Proves.** The CI commands run clean on an empty workspace on this Mac and on a Linux VM. The budgets script runs on a hello world binary. Each spike answers its question, or the decision list changes. Batch D passes the phase 0 checks.
+**Proves.** The CI commands run clean on an empty workspace on this Mac and on a Linux VM. The budgets check runs on a hello world binary. Each spike answers its question, or the decision list changes. Batch D passes the phase 0 checks.
 
 **Rohan sees.** The five results and batch D. I then update this plan with what the spikes found, and show it before 1.1 starts.
 
@@ -133,9 +134,11 @@ Size is effort relative to the other steps. It is not a time. A step ends when i
 
 ### 1.1 Verify
 
-**Builds.** `sw-text`, `sw-sig`, `sw-docs` (the documents of C2 to C4 and of the new contract), `sw-policy` (the node's decisions for intents, policies and bundles, written against traits for files, state and the clock, so they run on this Mac), and a development tool, `sw-check`, that applies them to files.
+**Builds.** `sw-text`, `sw-sig`, `sw-docs` (the documents of C2 to C4 and of the new contract), `sw-policy` (the node's decisions for intents, policies and bundles, written against traits for files, state and the clock, so they run on this Mac), and a development tool, `sw-check`, that applies them to files. Also `sw-ref`, the second reader, which replaces the Python tools of phase 0.
 
-**Proves.** The 26 named tests of C1 to C4 pass in their logic form (6 of them fuzz targets: `text_parse`, `sshsig_armor`, `sshsig_blob`, `intent_parse`, `policy_parse`, `owner_parse`). The parts of `policy_file`, `bundle_install` and `replay` that need real files, owners and restarts run in 1.2 on Linux, and the command behind `approval_view` is built in 1.5. Rust and the Python reference agree on every vector: accept or refuse, and the canonical bytes. `ssh-keygen -Y verify` agrees with our verifier on every signature vector, and on the real key signatures from S4. Each fuzz target has run 30 minutes.
+**Proves.** The 26 named tests of C1 to C4 pass in their logic form (6 of them fuzz targets: `text_parse`, `sshsig_armor`, `sshsig_blob`, `intent_parse`, `policy_parse`, `owner_parse`). The parts of `policy_file`, `bundle_install` and `replay` that need real files, owners and restarts run in 1.2 on Linux, and the command behind `approval_view` is built in 1.5. The product and the second reader agree on every vector: accept or refuse, and the canonical bytes. `ssh-keygen -Y verify` agrees with our verifier on every signature vector, and on the real key signatures from S4. Each fuzz target has run 30 minutes.
+
+**The second reader.** Rohan decided on 19 Dec 2026 that everything we write is Rust, so the Python tools of phase 0 are ported to `crates/sw-ref` and then deleted. A second reading is only worth something if it shares nothing with the first. So `sw-ref` depends on `aws-lc-rs` for raw hashes and for signing from fixed test seeds, and on nothing else. It is written from the contract text, not from the product, and `cargo xtask deps` fails the build if it ever depends on a product crate. The port is proven by building every worked example in `docs/contracts/examples/` again, byte for byte. Two outside checks stay independent of both readers: `ssh-keygen -Y verify` on every signature, and OpenSSL and LibreSSL on the certificates. The vectors are plain files in `tests/vectors/`, so any implementation can use them. The cost of the change: the second reader is now the same language as the first, and its independence rests on that rule and on the outside checks.
 
 **Rohan sees.** The test list with results. `sw-check` run on the example intent and policy: accepted with two signers, then the same intent refused once for each of the 21 reasons, with its code.
 
@@ -226,11 +229,11 @@ Tools this Mac lacks, which the plan needs: `cargo-deny`, `cargo-audit`, `cargo-
 
 ## 8. How each step is checked
 
-1. **Contract tests by name.** Each step's list passes, with the names the contract gives. `tests/rust/names.sh` fails the build when a name has no test.
-2. **Two readings.** Every parser is run on the vector files, and Rust and the Python reference must agree on every input: accept or refuse, and the canonical bytes. `ssh-keygen -Y verify` must agree on every signature.
+1. **Contract tests by name.** Each step's list passes, with the names the contract gives. `cargo xtask names` fails the build when a name has no test.
+2. **Two readings.** Every parser is run on the vector files, and The product and the second reader (`sw-ref`) must agree on every input: accept or refuse, and the canonical bytes. `ssh-keygen -Y verify` must agree on every signature.
 3. **Fuzz.** Every target runs 60 seconds in CI on each change. Each runs at least 4 hours before 1.5 is signed off. A crash fails the step. The corpus is kept.
 4. **Lints and supply chain.** `cargo fmt --check`, `clippy -D warnings`, `cargo test --locked`, `cargo deny check`, `cargo audit --deny warnings`.
-5. **Budgets,** by `tests/rust/budgets.sh`, on the static binaries, as core does. Proposed, and final after step 1.2 measures them: `starwalk-node` and `starwalk-node-priv` 3 MiB each (core's numbers), `sw` and `swh` 8 MiB each, each Horizon program 12 MiB, and 10 ms for `version`. The number of crates in the node programs is measured at 1.2 and then may only go down. A rise needs a written reason.
+5. **Budgets,** by `cargo xtask budgets`, on the static binaries, as core does. Proposed, and final after step 1.2 measures them: `starwalk-node` and `starwalk-node-priv` 3 MiB each (core's numbers), `sw` and `swh` 8 MiB each, each Horizon program 12 MiB, and 10 ms for `version`. The number of crates in the node programs is measured at 1.2 and then may only go down. A rise needs a written reason.
 6. **Real machines.** The Linux and journey tests run on VMs and lab servers, not only in CI.
 7. **The hostile Horizon.** A test tool that speaks C5 with valid certificates and tries, one test each: every intent and bundle refusal code through the real helper; oversize, truncated, out of order and slow frames; a repeated `WORK`; a replaced session; withheld, reordered and replayed receipts and reports (which `sw-journal` must catch as `gap`, `restart`, `stale` or `forged`); an intent shown to `sw` that differs from the one relayed. Its twin, a hostile node, sends Horizon junk frames, oversize logs, control characters, forged signatures, a wrong node name and floods.
 8. **The attacker pass on code.** At the end of each step I ask the attacker questions of the code that exists, and write the answers where the contracts' tables say they hold. If they do not, I revise the contract.
@@ -269,7 +272,7 @@ Everything in phases 2 to 7 of the roadmap: the CA inside, domains and the edge 
 - **Breadth.** Fifteen pages is a lot of interface. Section 9 is the line.
 - **Code meets a contract flaw.** A dated revision, as above. Phase 0 was written so that this is cheap.
 - **Memory.** 8 GiB limits the local VMs to two of about 2 GiB. The lab servers carry the rest.
-- **CI needs the repository on GitHub.** It exists since 19 Dec 2026, and the first run passed. `tests/ci.sh` runs the same checks locally.
+- **CI needs the repository on GitHub.** It exists since 19 Dec 2026, and the first run passed. `cargo xtask ci` runs the same checks locally.
 - **The spikes may change this plan.** I update it after 1.0 and show it before 1.1.
 
 If something has to give, this is the order, and security is never on the list: the thin pages shrink to plain lists, then `backup` and `restore` move to a later release, then the doctor's checks beyond the basics, then the automated two machine journey (it stays manual). Never cut: the contract tests, the fuzz targets, the refusal tests, the hostile Horizon, the budgets, `cargo deny` and `cargo audit`.
@@ -284,6 +287,7 @@ If something has to give, this is the order, and security is never on the list: 
 | 4 | **Git.** I run `git init` here (local only). I stage and he signs the commits. A GitHub repository when he settles question 7, for CI | Yes |
 | 5 | **The sample app.** `traefik/whoami`, a small web server that echoes the request, pinned by digest, from Docker Hub. I checked on 18 Dec 2026 that it exists for amd64, arm64 and arm v7 and is about 5 MB compressed. The first policy allows `docker.io` | Yes. It needs no account, and CI publishes nothing. The release pins the digest that is current when it is cut |
 | 6 | **Defaults taken with the plan unless he objects:** the pages of section 9, the strict policy with class based styles and self hosted fonts, the budgets of section 8, 4 hours of fuzzing per target, no code shared with core in this phase, and no second crypto library for the package (section 4) | Yes |
+| 7 | **What is not Rust.** Everything is Rust, with these proposed exceptions: (a) the installer stubs `get.sh` and `node-install.sh`, a few lines of POSIX shell that only download, check and start the Rust installer, because a bare machine has nothing else to start with and one link is the adoption lever; (b) SQLite, a C library, for Horizon's two databases, linked into the web and parse programs only and kept behind one storage module; (c) the browser side is HTML and CSS only, with no JavaScript and no WebAssembly. Already agreed: AWS-LC as core has it, OpenSSH to sign on the admin's machine, and Podman and systemd on the node, which we drive and do not rebuild | Yes to all three. The pure Rust stores are years younger than SQLite, and a damaged record of what is deployed costs more than a rare C bug that needs SQL or a database file we never take from outside. Answered 19 Dec 2026: "Approve all three" |
 
 ## 13. Names
 

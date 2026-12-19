@@ -1,0 +1,5 @@
+format = starwalk-nodeconf
+version = 1
+node = app-3
+horizon = 10.	.0.5
+agent_port = 9443

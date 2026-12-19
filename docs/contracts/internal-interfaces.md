@@ -281,7 +281,7 @@ The web process writes it when a node is enrolled, enrolled again (`replace`) or
 
 ## 10. Worked example
 
-The files are in `examples/internal/`, made by `tests/reference/examples-tools/batchd.py` from fixed test seeds. Every key in them is a test value. The `report` call to the helper is `frame-report.bin`, 68 bytes:
+The files are in `examples/internal/`, made from fixed test seeds. `cargo run -p sw-ref -- examples --check` makes them again byte for byte. Every key in them is a test value. The `report` call to the helper is `frame-report.bin`, 68 bytes:
 
 ```
 04 01 0000003e   then 62 bytes: the call document
@@ -396,7 +396,7 @@ Names only, in `tests/rust/names.tsv`. The parsers are built in step 1.1, the he
 
 ## 13. Checks
 
-Run on 19 Dec 2026 on this Mac, with Python 3.9.6 and the standard library only. Nothing was run on Linux.
+Run on 19 Dec 2026 on this Mac, with Python 3.9.6 and the standard library only. Nothing was run on Linux. The tools named below are the ones that ran that day. They have since been replaced by Rust: `cargo run -p sw-ref -- checks` and `cargo xtask ci`.
 
 - `python3 -I tests/reference/examples-tools/batchd.py`, exit 0. The 16 example documents are canonical under `tests/reference/swtext.py` and write back to the same bytes. The four calls to the helper, the six calls to the issuer and the two example answers meet the rules of their verbs. 27 bad variants are refused with the code this contract gives: an unknown version (`bad_version`), a missing, extra or malformed key, a value over a limit, an open record that is not whole, a removed app that has a port, sections out of order, a revoke of a node that carries a serial, a revoke of a person that carries none, and a `previous` serial that has no date or equals the current one (`bad_format`). 10 bad frames are refused as listed in 3.2: the wrong door, an unknown type, no part, 33 parts, a zero length part, a part over its limit, a trailing byte, a short body. The issuer's table of callers refuses `swh-agent` for `revoke`, `swh-web` for `export-keys` and everyone but `swh-setup` for `init`. 24000 random mutations of the documents: 23508 refused, 492 accepted, and every accepted one is canonical. 12000 of the frames: 9984 refused, 2016 accepted, and every accepted one packs again to the same bytes (the accepted ones changed bytes inside a part). The largest state that the caps allow is 1971 lines and 35817 bytes, inside the 2048 lines of C1. The tool builds the frames, and the hex in section 10 is what it prints. Lines 4 and 5 of receipt 2 of C6, read by position, give 1797599000 and 2.
 - The check that every `C<n> <section>` in the contracts points at a heading that exists: 220 references, 0 broken.

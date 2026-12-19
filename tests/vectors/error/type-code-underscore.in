@@ -1,0 +1,4 @@
+format = starwalk-error
+version = 1
+code = not_found
+retry = 60

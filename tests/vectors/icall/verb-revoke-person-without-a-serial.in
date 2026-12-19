@@ -1,0 +1,5 @@
+format = starwalk-icall
+version = 1
+kind = person
+who = admin-old
+reason = revoked

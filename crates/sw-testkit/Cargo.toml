@@ -1,0 +1,18 @@
+[package]
+name = "sw-testkit"
+description = "Test support only: a software stand-in for a security key, and the signature files that OpenSSH would write with it. It is never in a release."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Signing from a fixed test seed, and SHA-2 for the signed data.
+aws-lc-rs.workspace = true
+sw-sig = { path = "../sw-sig" }
+sw-text = { path = "../sw-text" }
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 name: rust
 
 # Lint, tests, supply chain checks and the static builds with their budgets (docs/phase1-plan.md).
-# The same checks run locally with tests/ci.sh. The release workflow comes in step 1.6.
+# The same checks run locally with `cargo xtask ci`. The release workflow comes in step 1.6.
 
 on:
   push:
@@ -26,10 +26,11 @@ jobs:
           persist-credentials: false
       - name: toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
-      - name: no private keys, docs style
+      - name: no private keys, docs style, the second reader stays independent
         run: |
-          tests/rust/no-secrets.sh
-          python3 -I tests/rust/docs-style.py
+          cargo xtask no-secrets
+          cargo xtask docs-style
+          cargo xtask deps
       - name: rustfmt
         run: cargo fmt --all --check
       - name: clippy
@@ -46,7 +47,7 @@ jobs:
       - name: unit tests
         run: cargo test --locked --workspace --all-features
       - name: named tests (report)
-        run: tests/rust/names.sh --report
+        run: cargo xtask names --report
 
   supply-chain:
     runs-on: ubuntu-24.04
@@ -84,4 +85,4 @@ jobs:
       - name: release build
         run: cargo build --locked --release --target ${{ matrix.target }} --workspace
       - name: size, start-up and static linking budgets
-        run: bash tests/rust/budgets.sh target/${{ matrix.target }}/release
+        run: cargo xtask budgets target/${{ matrix.target }}/release

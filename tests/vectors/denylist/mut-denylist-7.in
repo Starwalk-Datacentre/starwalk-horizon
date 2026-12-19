@@ -1,0 +1,16 @@
+format = starwalk-denylist
+version = 1
+updated = 1797603000
+
+[serial 3c7e9a1f5b2d48e0a6c1
+9f4b7e2a053]
+kind = person
+who = admin-old
+time = 1797000000
+reason = revoked
+
+[serial 9d4b1e7a0c3f52b8e6a1d7c4f0b93a2e]
+kind = node
+who = app-2
+time = 1797500000
+reason = replaced

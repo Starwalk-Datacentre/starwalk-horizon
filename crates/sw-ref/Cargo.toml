@@ -1,0 +1,21 @@
+[package]
+name = "sw-ref"
+description = "The second reader. Tests only: a separate reading of the contracts that shares no code with the product, and the generator of the worked examples and the test vectors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sw-ref"
+path = "src/main.rs"
+
+# It must never depend on a product crate (sw-*): that is the point of a second reader.
+# `cargo xtask deps` checks it. aws-lc-rs gives it the raw primitives (hashes, signing from a fixed seed) and nothing else.
+[dependencies]
+aws-lc-rs.workspace = true
+
+[lints]
+workspace = true

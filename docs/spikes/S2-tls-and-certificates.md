@@ -47,6 +47,18 @@ Resolved by cargo: rustc 1.100.1, rcgen 0.14.12, rustls 0.23.49 (no `tls12` feat
 
 `cargo deny` and `cargo audit` (not installed). Windows, Firefox, Chrome. Linux and musl static builds, so sizes are macOS arm64 only. What rustls does on a resumed session (off here). A certificate that ends while a connection is open. The 253 character limit of `<name>.<address>`.
 
+## Again on x86_64, with Linux clients, 20 Dec 2026
+
+Debian 13 on x86_64, built for `x86_64-unknown-linux-musl`.
+
+- The mutual TLS matrix: 28 cases on an address and 28 on a name, none unexpected.
+- The three serial readers: no panic on about 4100 damaged inputs each.
+- A real login: the key of an access package (S3), held by NSS, over TLS 1.3. A client with no certificate and a TLS 1.2 client were refused.
+- NSS 3.110 (Debian 13) and 3.98 (Ubuntu 24.04), and OpenSSL 3.5.10 and 3.0.13, accept a server certificate from the access CA only for its address and for names under `.invalid`. Another address, a DNS name, IPv6, an email, a URI and a name in the common name alone were refused.
+- OpenSSL's default serial is 159 bits, and our reader refuses it as C7 4 says. The issuer makes its own serials.
+- Sizes of the node style TLS client: 3.6 MiB at the release profile, 2.1 MiB at `release-agent`, 2.0 MiB with all code at level z. On the Mac above they were 2.47 and 1.53 MiB. The node budget is 3 MiB, so on x86_64 about 1 MiB is left for the rest of a node program.
+
+
 ## What an attacker gets
 
 | If this goes wrong | An attacker gets |

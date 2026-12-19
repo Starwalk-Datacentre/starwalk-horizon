@@ -1,0 +1,21 @@
+format = starwalk-nodestate
+version = 1
+node = app-1
+epoch = 1797599000
+seq = 1600
+bundle_version = 7
+bundle_digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+quarantine_until = 1797603000
+created = 1797599000
+
+[app app-000]
+environment = production
+generation = 4294967295
+port = 20000
+user = swa-d8d7ad708e82780a
+
+[app app-001]
+environment = production
+generation = 4294967295
+port = 20001
+user = swa-aa743835280bf704

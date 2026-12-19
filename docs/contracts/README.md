@@ -78,7 +78,7 @@ Used in the contracts until the founder confirms them. A change is a mechanical 
 **Batch A**
 
 - **The attacker pass.** Every field and message of C1 to C4 was asked three ways: a taken Horizon, a taken node, a hostile network. The answers are the tables at the end of each document.
-- **The two readings pass.** A throwaway reference parser was written for the format in C1. It now lives in `tests/reference/`. The three example documents are canonical under it. 12,000 random mutations of them were tried: 11,764 were refused, 236 were accepted, and every accepted one was byte for byte what the writer produces.
+- **The two readings pass.** A throwaway reference parser was written for the format in C1, in Python. Its Rust successor is `sw-ref`, in `crates/sw-ref/`. The three example documents are canonical under it. 12,000 random mutations of them were tried: 11,764 were refused, 236 were accepted, and every accepted one was byte for byte what the writer produces.
 - **The consistency pass.** Every field table in C2 and C3 and the owner table in C4 was compared with the reference parser's schema: names, types and which are required. The refusal codes used in the documents were compared with the ones defined. They match.
 - **The examples pass.** The examples in `examples/` were made with a software stand-in for a security key, and OpenSSH's `ssh-keygen -Y verify` accepts every signature. The stand-in's Ed25519 was first checked against the RFC 8032 test vector.
 

@@ -1,0 +1,548 @@
+#![cfg(test)]
+//! What a node does with its files and its state: `policy_file` and `policy_fallback` (C3),
+//! `loss_table` and `stored_answer` (C10), and `approval_view` (C2 7).
+
+mod common;
+
+use common::{NOW, change, empty_state, example, intent_text, policy_text};
+use sw_docs::{AppRecord, NodeState, Open, Seen};
+use sw_policy::files::{
+    Facts, Folder, Kind, MAX_POLICY_BYTES, Opened, PolicyFiles, Unusable, load, usable,
+};
+use sw_policy::state::{Journal, Owed, Start, action_ended, recover};
+use sw_policy::stored::{Verdict, stored};
+use sw_policy::view::{Help, approval};
+use sw_policy::{Code, Reading};
+
+fn facts(len: u64) -> Facts {
+    Facts {
+        kind: Kind::File,
+        uid: 0,
+        gid: 0,
+        mode: 0o644,
+        len,
+    }
+}
+
+const FOLDERS: [Folder; 3] = [
+    Folder {
+        uid: 0,
+        mode: 0o755,
+    },
+    Folder {
+        uid: 0,
+        mode: 0o755,
+    },
+    Folder {
+        uid: 0,
+        mode: 0o700,
+    },
+];
+
+#[test]
+fn policy_file() {
+    let good = facts(940);
+    let check = |facts: Facts, folders: &[Folder]| usable(&facts, folders, MAX_POLICY_BYTES);
+    assert_eq!(check(good, &FOLDERS), Ok(()));
+    assert_eq!(
+        check(
+            Facts {
+                mode: 0o600,
+                ..good
+            },
+            &FOLDERS
+        ),
+        Ok(())
+    );
+    // A link, and anything that is not a file.
+    let link = Facts {
+        kind: Kind::Link,
+        ..good
+    };
+    assert_eq!(check(link, &FOLDERS), Err(Unusable::NotAFile));
+    let folder = Facts {
+        kind: Kind::Other,
+        ..good
+    };
+    assert_eq!(check(folder, &FOLDERS), Err(Unusable::NotAFile));
+    // Someone else's file.
+    assert_eq!(
+        check(Facts { uid: 1000, ..good }, &FOLDERS),
+        Err(Unusable::NotRootOwned)
+    );
+    assert_eq!(
+        check(Facts { gid: 1000, ..good }, &FOLDERS),
+        Err(Unusable::NotRootOwned)
+    );
+    // A file that the group or others may write.
+    for mode in [0o664, 0o646, 0o666, 0o662] {
+        assert_eq!(
+            check(Facts { mode, ..good }, &FOLDERS),
+            Err(Unusable::Writable),
+            "{mode:o}"
+        );
+    }
+    // A folder above it that is writable or not root's.
+    for (at, changed) in [
+        (
+            0,
+            Folder {
+                uid: 0,
+                mode: 0o777,
+            },
+        ),
+        (
+            1,
+            Folder {
+                uid: 0,
+                mode: 0o775,
+            },
+        ),
+        (
+            2,
+            Folder {
+                uid: 1000,
+                mode: 0o700,
+            },
+        ),
+    ] {
+        let mut folders = FOLDERS;
+        folders[at] = changed;
+        assert_eq!(check(good, &folders), Err(Unusable::Folder), "{at}");
+    }
+    // One byte over the limit.
+    assert_eq!(check(facts(MAX_POLICY_BYTES), &FOLDERS), Ok(()));
+    assert_eq!(
+        check(facts(MAX_POLICY_BYTES + 1), &FOLDERS),
+        Err(Unusable::TooLarge)
+    );
+}
+
+struct Files {
+    policy: Option<(Facts, Vec<u8>)>,
+    last_good: Option<Vec<u8>>,
+}
+
+impl PolicyFiles for Files {
+    fn policy(&self) -> Option<Opened> {
+        self.policy.as_ref().map(|(facts, bytes)| Opened {
+            facts: *facts,
+            folders: FOLDERS.to_vec(),
+            bytes: bytes.clone(),
+        })
+    }
+
+    fn last_good(&self) -> Option<Vec<u8>> {
+        self.last_good.clone()
+    }
+}
+
+#[test]
+fn policy_fallback() {
+    let good = policy_text().into_bytes();
+    let older = change(&policy_text(), "policy_version = 7", "policy_version = 6").into_bytes();
+    let broken = b"not a policy\n".to_vec();
+    let file = |bytes: &[u8]| Some((facts(bytes.len() as u64), bytes.to_vec()));
+
+    // A good file is used and kept as the last good copy.
+    let loaded = load(
+        "app-1",
+        &Files {
+            policy: file(&good),
+            last_good: Some(older.clone()),
+        },
+    );
+    assert_eq!(loaded.in_force.unwrap().bytes, good);
+    assert!(!loaded.invalid);
+    assert!(loaded.keep_as_last_good);
+
+    // A file that cannot be used, with a last good copy: the copy stays in force and the node
+    // says the file is invalid. Broken text, a writable file, a missing file, another node's
+    // policy.
+    let writable = Some((
+        Facts {
+            mode: 0o666,
+            ..facts(good.len() as u64)
+        },
+        good.clone(),
+    ));
+    let another = change(&policy_text(), "applies_to = app-1", "applies_to = app-2").into_bytes();
+    for policy in [file(&broken), writable, None, file(&another)] {
+        let loaded = load(
+            "app-1",
+            &Files {
+                policy,
+                last_good: Some(older.clone()),
+            },
+        );
+        assert_eq!(loaded.in_force.map(|f| f.bytes), Some(older.clone()));
+        assert!(loaded.invalid);
+        assert!(!loaded.keep_as_last_good);
+    }
+
+    // With no last good copy there is no policy, and so no way to accept an intent.
+    for last_good in [None, Some(broken.clone())] {
+        let loaded = load(
+            "app-1",
+            &Files {
+                policy: file(&broken),
+                last_good,
+            },
+        );
+        assert_eq!(loaded.in_force, None);
+        assert!(loaded.invalid);
+    }
+}
+
+/// A journal with receipts for some intents and some digests.
+struct Kept {
+    epoch: u32,
+    intents: Vec<String>,
+    digests: Vec<[u8; 32]>,
+}
+
+impl Journal for Kept {
+    fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    fn has_intent(&self, id: &str) -> bool {
+        self.intents.iter().any(|i| i == id)
+    }
+
+    fn has_digest(&self, digest: &[u8; 32]) -> bool {
+        self.digests.contains(digest)
+    }
+}
+
+fn running_state() -> NodeState {
+    let mut state = empty_state();
+    state.epoch = 500;
+    state.seq = 1600;
+    let record = |name: &str, user: &str, port: u16, id: &str| AppRecord {
+        name: name.to_owned(),
+        environment: "production".to_owned(),
+        generation: 3,
+        port: Some(port),
+        user: user.to_owned(),
+        removed: None,
+        open: Some(Open {
+            id: id.to_owned(),
+            digest: [3; 32],
+            action: "deploy".to_owned(),
+        }),
+    };
+    state.apps = vec![
+        record(
+            "blog",
+            "swa-def53e95f1fc7a2a",
+            20_001,
+            "1m3k5p7r9t2v4x6z1a3c5e7g9j",
+        ),
+        record(
+            "shop",
+            "swa-8d9001d32c6a703d",
+            20_000,
+            "2m3k5p7r9t2v4x6z1a3c5e7g9j",
+        ),
+    ];
+    state.bundle = Some((7, [9; 32]));
+    state.seen = vec![Seen {
+        id: "1m3k5p7r9t2v4x6z1a3c5e7g9j".to_owned(),
+        expires: NOW + 100,
+    }];
+    state
+}
+
+#[test]
+fn loss_table() {
+    let clock = Reading {
+        now: NOW,
+        synchronised: true,
+    };
+    let policy = common::policy(&policy_text());
+    let journal = Kept {
+        epoch: 500,
+        intents: vec!["1m3k5p7r9t2v4x6z1a3c5e7g9j".to_owned()],
+        digests: Vec::new(),
+    };
+
+    // Good journal, good state: reconcile. The open record with a receipt is only cleared, the
+    // one without is interrupted, and a bundle with no receipt is installed when its file is in
+    // place.
+    let recovered = recover(
+        Start {
+            node: "app-1",
+            journal: Some(&journal),
+            state: Some(running_state()),
+            policy: Some(&policy),
+            policy_digest: Some([9; 32]),
+        },
+        &clock,
+    );
+    assert!(!recovered.journal_reset);
+    assert_eq!(recovered.state.epoch, 500);
+    assert!(recovered.state.apps.iter().all(|a| a.open.is_none()));
+    assert_eq!(
+        recovered.owed,
+        vec![
+            Owed::Interrupted {
+                app: "shop".to_owned(),
+                id: "2m3k5p7r9t2v4x6z1a3c5e7g9j".to_owned(),
+                digest: [3; 32],
+                generation: 3,
+            },
+            Owed::Installed { digest: [9; 32] },
+        ]
+    );
+    // The same with the old file still in place: the bundle was interrupted.
+    let recovered = recover(
+        Start {
+            node: "app-1",
+            journal: Some(&journal),
+            state: Some(running_state()),
+            policy: Some(&policy),
+            policy_digest: Some([8; 32]),
+        },
+        &clock,
+    );
+    assert_eq!(
+        recovered.owed.last(),
+        Some(&Owed::BundleInterrupted { digest: [9; 32] })
+    );
+
+    // Good journal, lost state: a new state with the journal's epoch, and the wait.
+    let recovered = recover(
+        Start {
+            node: "app-1",
+            journal: Some(&journal),
+            state: None,
+            policy: Some(&policy),
+            policy_digest: Some([9; 32]),
+        },
+        &clock,
+    );
+    assert_eq!(recovered.state.epoch, 500);
+    assert_eq!(recovered.state.quarantine_until, Some(NOW + 3660));
+    assert!(recovered.state.apps.is_empty() && recovered.owed.is_empty());
+    assert!(recovered.state.to_bytes().is_ok());
+
+    // Lost journal, good state: a new epoch, the larger of the clock and the old one plus 1.
+    let recovered = recover::<Kept>(
+        Start {
+            node: "app-1",
+            journal: None,
+            state: Some(running_state()),
+            policy: Some(&policy),
+            policy_digest: Some([9; 32]),
+        },
+        &clock,
+    );
+    assert!(recovered.journal_reset);
+    assert_eq!(recovered.state.epoch, u32::try_from(NOW).unwrap());
+    assert_eq!(recovered.state.apps.len(), 2);
+    assert_eq!(recovered.owed.len(), 3, "no receipt is left to read");
+    let mut ahead = running_state();
+    ahead.epoch = u32::MAX - 1;
+    let recovered = recover::<Kept>(
+        Start {
+            node: "app-1",
+            journal: None,
+            state: Some(ahead),
+            policy: None,
+            policy_digest: None,
+        },
+        &clock,
+    );
+    assert_eq!(recovered.state.epoch, u32::MAX);
+
+    // Both lost.
+    let recovered = recover::<Kept>(
+        Start {
+            node: "app-1",
+            journal: None,
+            state: None,
+            policy: None,
+            policy_digest: None,
+        },
+        &clock,
+    );
+    assert!(recovered.journal_reset);
+    assert_eq!(recovered.state.epoch, u32::try_from(NOW).unwrap());
+    // With no policy the node waits the longest a policy allows.
+    assert_eq!(recovered.state.quarantine_until, Some(NOW + 86_460));
+
+    // Last, what has expired is dropped: an id past its time, a removed app after its day.
+    let mut state = running_state();
+    state.apps.iter_mut().for_each(|a| a.open = None);
+    state.bundle = None;
+    state.seen[0].expires = NOW - 61;
+    state.apps[0].port = None;
+    state.apps[0].removed = Some(NOW - 86_461);
+    let recovered = recover(
+        Start {
+            node: "app-1",
+            journal: Some(&journal),
+            state: Some(state),
+            policy: Some(&policy),
+            policy_digest: None,
+        },
+        &clock,
+    );
+    assert!(recovered.state.seen.is_empty());
+    assert_eq!(recovered.state.apps.len(), 1);
+
+    // An ended removal marks the app removed and frees its port; a failed one does not.
+    let mut state = running_state();
+    state.apps[1].open = state.apps[1].open.take().map(|open| Open {
+        action: "remove".to_owned(),
+        ..open
+    });
+    let mut failed = state.clone();
+    assert!(action_ended(&mut failed, "shop", false, NOW));
+    assert_eq!(failed.apps[1].port, Some(20_000));
+    assert_eq!(failed.apps[1].removed, None);
+    assert!(action_ended(&mut state, "shop", true, NOW));
+    assert_eq!(state.apps[1].port, None);
+    assert_eq!(state.apps[1].removed, Some(NOW));
+    assert!(!action_ended(&mut state, "shop", true, NOW));
+    assert!(!action_ended(&mut state, "nothing", true, NOW));
+}
+
+#[test]
+fn stored_answer() {
+    let case = |held, epoch, rseq| {
+        let answer = stored(held, epoch, rseq);
+        (answer.verdict, answer.epoch, answer.rseq)
+    };
+    let held = Some((5, 10));
+    // The next one, and the first of a later epoch.
+    assert_eq!(case(held, 5, 11), (Verdict::Store, 5, 11));
+    assert_eq!(case(held, 6, 1), (Verdict::Store, 6, 1));
+    assert_eq!(case(held, 900, 1), (Verdict::Store, 900, 1));
+    // Already held.
+    assert_eq!(case(held, 5, 10), (Verdict::Have, 5, 10));
+    assert_eq!(case(held, 5, 1), (Verdict::Have, 5, 10));
+    // A receipt is missing.
+    assert_eq!(case(held, 5, 12), (Verdict::Gap, 5, 10));
+    assert_eq!(case(held, 6, 2), (Verdict::Gap, 5, 10));
+    // An older epoch.
+    assert_eq!(case(held, 4, 1), (Verdict::OlderEpoch, 5, 10));
+    assert_eq!(case(held, 4, 11), (Verdict::OlderEpoch, 5, 10));
+    // Nothing held yet, or a position that could not be read, counts as 0 and 0.
+    assert_eq!(case(None, 5, 1), (Verdict::Store, 5, 1));
+    assert_eq!(case(None, 5, 2), (Verdict::Gap, 0, 0));
+    // No number follows the last one.
+    assert_eq!(
+        case(Some((5, u32::MAX)), 5, u32::MAX),
+        (Verdict::Have, 5, u32::MAX)
+    );
+}
+
+#[test]
+fn approval_view() {
+    let intent = intent_text();
+    let help = Help {
+        policy_version: Some(7),
+        signers: Some(2),
+        signed: &["admin-dev"],
+        seconds_left: 3599,
+        signer: "admin-lead",
+    };
+    let shown = approval(intent.as_bytes(), &help, 80).unwrap();
+    assert_eq!(shown, EXPECTED);
+    // The view holds the intent in full: every line of it, joined where it was wrapped.
+    let joined = shown.replace(" \\\n  ", "");
+    for line in intent.lines() {
+        assert!(joined.lines().any(|l| l == line), "{line}");
+    }
+    // A width below the smallest is raised to it, and every line stays inside.
+    let narrow = approval(intent.as_bytes(), &help, 1).unwrap();
+    assert!(narrow.lines().all(|l| l.chars().count() <= 80));
+    let intent_part = narrow
+        .split_once("sha256:")
+        .and_then(|(_, rest)| rest.split_once("\n\n"))
+        .and_then(|(_, rest)| rest.split_once("\n\n"))
+        .map(|(part, _)| part)
+        .unwrap();
+    assert!(intent_part.lines().all(|l| l.len() <= 40), "{intent_part}");
+
+    // A wrapped piece can never pass for a line of the intent: it is indented.
+    let sly = change(
+        &intent,
+        "reason = Release 2026.12.3: checkout fix",
+        "reason = a long reason that goes on and on until the edge node = app-9",
+    );
+    let shown = approval(sly.as_bytes(), &help, 40).unwrap();
+    assert!(!shown.lines().any(|l| l == "node = app-9"), "{shown}");
+    assert_eq!(
+        shown.lines().filter(|l| l.starts_with("node = ")).count(),
+        1
+    );
+
+    // A removal, one signer, nobody yet, less than a minute, and no report.
+    let remove = example("intent")
+        .split("image = ")
+        .next()
+        .unwrap()
+        .replace("action = deploy", "action = remove");
+    let shown = approval(
+        remove.as_bytes(),
+        &Help {
+            policy_version: None,
+            signers: None,
+            signed: &[],
+            seconds_left: 59,
+            signer: "admin-dev",
+        },
+        80,
+    )
+    .unwrap();
+    assert!(shown.starts_with("Proposal 7k2f9qxm: remove shop from app-1 (production)\n"));
+    assert!(shown.contains("Help: app-1 has not reported how many signers it asks for.\n"));
+    assert!(shown.contains("Signed so far: nobody. Expires in less than a minute.\n"));
+    let one = Help {
+        signers: Some(1),
+        seconds_left: 61,
+        ..help
+    };
+    let shown = approval(intent.as_bytes(), &one, 80).unwrap();
+    assert!(shown.contains("which asks for 1 signer in production.\n"));
+    assert!(shown.contains("Expires in 1 minute.\n"));
+
+    // Bytes that are not the canonical form are not shown at all.
+    let crooked = change(&intent, "node = app-1", "node =  app-1");
+    assert_eq!(
+        approval(crooked.as_bytes(), &help, 80),
+        Err(Code::BadFormat)
+    );
+}
+
+const EXPECTED: &str = "\
+Proposal 7k2f9qxm: deploy shop to app-1 (production)
+Request digest 4ab5aa\u{2026}fdfe
+sha256:4ab5aa23a53abeef62e9ce7efdee6476f86e60db5ca7f2e86aee9c1c0bcafdfe
+
+format = starwalk-intent
+version = 1
+id = 7k2f9qxm4a8b6c3d5e1g0h2j4n
+node = app-1
+app = shop
+environment = production
+generation = 42
+created = 1797603410
+expires = 1797607010
+proposer = admin-dev
+action = deploy
+reason = Release 2026.12.3: checkout fix
+image = registry.example.com/shop@sha256:3f9a41c21e7b05d4aa6e90b2c7d8e1f45a6b7 \\
+  c8d9e0f1a2b3c4d5e6f708192a3
+port = 8080
+health = http:/healthz
+health_wait = 30
+memory_mb = 256
+
+Help: app-1 reported policy v7, which asks for 2 signers in production.
+Signed so far: admin-dev. Expires in 59 minutes.
+Touch your key to sign as admin-lead, or press Ctrl-C.
+";

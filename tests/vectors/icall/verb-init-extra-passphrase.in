@@ -1,0 +1,5 @@
+format = starwalk-icall
+version = 1
+org = example-org
+address = 10.0.0.5
+passphrase = lantern-copper-meadow-quartz-harbor

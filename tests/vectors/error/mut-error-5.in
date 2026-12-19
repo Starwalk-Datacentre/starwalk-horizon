@@ -1,0 +1,4 @@
+format = starwalk-rror
+version = 1
+code = rate
+retry = 60

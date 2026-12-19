@@ -1,0 +1,60 @@
+format = starwalk-policy
+version = 1
+policy_version = 7
+applies_to = app-1
+max_validity = 3600
+registries = registry.example.com
+memory_mb_per_app = 512
+cpu_millis_per_app = 2000
+apps_max = 20
+power_config = no
+power_self_update = no
+power_software_keys = no
+
+[environment e00]
+signers = 1
+
+[environment e01]
+signers = 1
+
+[environment e02]
+signers = 1
+
+[environment e03]
+signers = 1
+
+[environment e04]
+signers = 1
+
+[environment e05]
+signers = 1
+
+[environment e06]
+signers = 1
+
+[environment e07]
+signers = 1
+
+[environment e08]
+signers = 1
+
+[environment e09]
+signers = 1
+
+[environment e10]
+signers = 1
+
+[environment e11]
+signers = 1
+
+[environment e12]
+signers = 1
+
+[environment e13]
+signers = 1
+
+[environment e14]
+signers = 1
+
+[environment production]
+signers = 1

@@ -96,6 +96,11 @@ The copy at cp0 and cp1 is the harness's own buffer. The IVs are stale `Digest` 
 - Builds for the `linux-musl` targets and x86_64. Only macOS arm64 and Debian 13 aarch64 (glibc) were built.
 - A memory scan on macOS: `gcore` answered "insufficient privilege".
 
+## Again on x86_64, with NSS, 20 Dec 2026
+
+Debian 13 on x86_64, built for `x86_64-unknown-linux-musl`: the 13 tests pass. A package written there imported with `pk12util`, key and all, into NSS 3.110 (Debian 13) and NSS 3.98 (Ubuntu 24.04). NSS is what Chrome and Firefox use on Linux, and it judged the person certificate valid for a TLS client. OpenSSL 3.5.10 and 3.0.13 read the package without `-legacy`. Not tested: the import screens of the browsers, and Windows.
+
+
 ## What an attacker gets
 
 | If this goes wrong | An attacker gets |

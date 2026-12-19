@@ -1,0 +1,5 @@
+format = starwalk-receipt
+version = 1
+name = app-1
+epoch = 7
+rseq = 3

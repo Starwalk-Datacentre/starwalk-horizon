@@ -1,0 +1,51 @@
+//! The checks and generators of this repository, in Rust (CLAUDE.md: everything we write is Rust).
+//!
+//! Run them as `cargo xtask <command>`. The standard library only: it builds in a second and has
+//! nothing to audit. Each command does what a shell or Python script did before, and its file says so.
+
+mod budgets;
+mod ci;
+mod deps;
+mod docs_style;
+mod names;
+mod out;
+mod secrets;
+
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: cargo xtask <command>
+  ci [--fast]                      everything CI runs, in order, stopping at the first failure
+  docs-style                       the writing rules for the docs
+  no-secrets                       no private key in the tree
+  names [--step 1.N] [--report]    every test and fuzz name that the contracts give must exist
+  budgets <dir>                    size and static link budgets of the release binaries in <dir>
+  deps                             the second reader stays independent of the product crates";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (command, rest) = match args.split_first() {
+        Some((command, rest)) => (command.as_str(), rest),
+        None => {
+            out::warn(USAGE);
+            return ExitCode::from(64);
+        }
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    if std::env::set_current_dir(&root).is_err() {
+        out::warn("cannot enter the repository folder");
+        return ExitCode::from(2);
+    }
+    let code = match command {
+        "ci" => ci::run(rest),
+        "docs-style" => docs_style::run(),
+        "no-secrets" => secrets::run(),
+        "names" => names::run(rest),
+        "budgets" => budgets::run(rest),
+        "deps" => deps::run(),
+        _ => {
+            out::warn(USAGE);
+            64
+        }
+    };
+    ExitCode::from(code)
+}

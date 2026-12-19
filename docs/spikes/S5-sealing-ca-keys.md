@@ -33,6 +33,11 @@ Run on 19 Dec 2026 on Debian 13 in a Lima virtual machine (systemd 257.13, no TP
 
 Systemd older than 255 (the 247 and 250 dates come from release notes), a TPM, a reboot, the real issuer, and the root socket (the pull is a design, not code). Ubuntu 24.04.5 (systemd 255.4) gave the same results for all of it, with one difference in wording: an unprivileged `systemd-creds encrypt` stops with "Permission denied" on the host key and not with `InteractiveAuthenticationRequired`.
 
+## Again on x86_64, 20 Dec 2026
+
+Debian 13 on x86_64 with systemd 257, in a virtual machine with no TPM device: the same results. Only root sealed, the service read its key in memory only, a changed byte, a missing file and a file sealed under another name each stopped the unit with status 243, and the plain file fallback worked. Still not tested: a TPM, and systemd older than 255.
+
+
 ## What an attacker gets
 
 | If this goes wrong | An attacker gets |

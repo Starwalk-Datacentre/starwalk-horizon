@@ -1,0 +1,9 @@
+format = starwalk-noderecord
+version = 1
+node = app-1
+report_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILuzMYltm
+Y1OIbmW8lqVJZ5ffUDnWEGXHCWigqCHfIX
+state = active
+enrolled = 1797599000
+by = admin-ops
+changed = 1797599000

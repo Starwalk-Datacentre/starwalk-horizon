@@ -1,0 +1,783 @@
+format = starwalk-policy
+version = 1
+policy_version = 7
+applies_to = app-1
+max_validity = 3600
+registries = registry.example.com
+memory_mb_per_app = 512
+cpu_millis_per_app = 2000
+apps_max = 20
+power_config = no
+power_self_update = no
+power_software_keys = no
+
+[environment production]
+signers = 1
+
+[app a000]
+environment = production
+
+[app a001]
+environment = production
+
+[app a002]
+environment = production
+
+[app a003]
+environment = production
+
+[app a004]
+environment = production
+
+[app a005]
+environment = production
+
+[app a006]
+environment = production
+
+[app a007]
+environment = production
+
+[app a008]
+environment = production
+
+[app a009]
+environment = production
+
+[app a010]
+environment = production
+
+[app a011]
+environment = production
+
+[app a012]
+environment = production
+
+[app a013]
+environment = production
+
+[app a014]
+environment = production
+
+[app a015]
+environment = production
+
+[app a016]
+environment = production
+
+[app a017]
+environment = production
+
+[app a018]
+environment = production
+
+[app a019]
+environment = production
+
+[app a020]
+environment = production
+
+[app a021]
+environment = production
+
+[app a022]
+environment = production
+
+[app a023]
+environment = production
+
+[app a024]
+environment = production
+
+[app a025]
+environment = production
+
+[app a026]
+environment = production
+
+[app a027]
+environment = production
+
+[app a028]
+environment = production
+
+[app a029]
+environment = production
+
+[app a030]
+environment = production
+
+[app a031]
+environment = production
+
+[app a032]
+environment = production
+
+[app a033]
+environment = production
+
+[app a034]
+environment = production
+
+[app a035]
+environment = production
+
+[app a036]
+environment = production
+
+[app a037]
+environment = production
+
+[app a038]
+environment = production
+
+[app a039]
+environment = production
+
+[app a040]
+environment = production
+
+[app a041]
+environment = production
+
+[app a042]
+environment = production
+
+[app a043]
+environment = production
+
+[app a044]
+environment = production
+
+[app a045]
+environment = production
+
+[app a046]
+environment = production
+
+[app a047]
+environment = production
+
+[app a048]
+environment = production
+
+[app a049]
+environment = production
+
+[app a050]
+environment = production
+
+[app a051]
+environment = production
+
+[app a052]
+environment = production
+
+[app a053]
+environment = production
+
+[app a054]
+environment = production
+
+[app a055]
+environment = production
+
+[app a056]
+environment = production
+
+[app a057]
+environment = production
+
+[app a058]
+environment = production
+
+[app a059]
+environment = production
+
+[app a060]
+environment = production
+
+[app a061]
+environment = production
+
+[app a062]
+environment = production
+
+[app a063]
+environment = production
+
+[app a064]
+environment = production
+
+[app a065]
+environment = production
+
+[app a066]
+environment = production
+
+[app a067]
+environment = production
+
+[app a068]
+environment = production
+
+[app a069]
+environment = production
+
+[app a070]
+environment = production
+
+[app a071]
+environment = production
+
+[app a072]
+environment = production
+
+[app a073]
+environment = production
+
+[app a074]
+environment = production
+
+[app a075]
+environment = production
+
+[app a076]
+environment = production
+
+[app a077]
+environment = production
+
+[app a078]
+environment = production
+
+[app a079]
+environment = production
+
+[app a080]
+environment = production
+
+[app a081]
+environment = production
+
+[app a082]
+environment = production
+
+[app a083]
+environment = production
+
+[app a084]
+environment = production
+
+[app a085]
+environment = production
+
+[app a086]
+environment = production
+
+[app a087]
+environment = production
+
+[app a088]
+environment = production
+
+[app a089]
+environment = production
+
+[app a090]
+environment = production
+
+[app a091]
+environment = production
+
+[app a092]
+environment = production
+
+[app a093]
+environment = production
+
+[app a094]
+environment = production
+
+[app a095]
+environment = production
+
+[app a096]
+environment = production
+
+[app a097]
+environment = production
+
+[app a098]
+environment = production
+
+[app a099]
+environment = production
+
+[app a100]
+environment = production
+
+[app a101]
+environment = production
+
+[app a102]
+environment = production
+
+[app a103]
+environment = production
+
+[app a104]
+environment = production
+
+[app a105]
+environment = production
+
+[app a106]
+environment = production
+
+[app a107]
+environment = production
+
+[app a108]
+environment = production
+
+[app a109]
+environment = production
+
+[app a110]
+environment = production
+
+[app a111]
+environment = production
+
+[app a112]
+environment = production
+
+[app a113]
+environment = production
+
+[app a114]
+environment = production
+
+[app a115]
+environment = production
+
+[app a116]
+environment = production
+
+[app a117]
+environment = production
+
+[app a118]
+environment = production
+
+[app a119]
+environment = production
+
+[app a120]
+environment = production
+
+[app a121]
+environment = production
+
+[app a122]
+environment = production
+
+[app a123]
+environment = production
+
+[app a124]
+environment = production
+
+[app a125]
+environment = production
+
+[app a126]
+environment = production
+
+[app a127]
+environment = production
+
+[app a128]
+environment = production
+
+[app a129]
+environment = production
+
+[app a130]
+environment = production
+
+[app a131]
+environment = production
+
+[app a132]
+environment = production
+
+[app a133]
+environment = production
+
+[app a134]
+environment = production
+
+[app a135]
+environment = production
+
+[app a136]
+environment = production
+
+[app a137]
+environment = production
+
+[app a138]
+environment = production
+
+[app a139]
+environment = production
+
+[app a140]
+environment = production
+
+[app a141]
+environment = production
+
+[app a142]
+environment = production
+
+[app a143]
+environment = production
+
+[app a144]
+environment = production
+
+[app a145]
+environment = production
+
+[app a146]
+environment = production
+
+[app a147]
+environment = production
+
+[app a148]
+environment = production
+
+[app a149]
+environment = production
+
+[app a150]
+environment = production
+
+[app a151]
+environment = production
+
+[app a152]
+environment = production
+
+[app a153]
+environment = production
+
+[app a154]
+environment = production
+
+[app a155]
+environment = production
+
+[app a156]
+environment = production
+
+[app a157]
+environment = production
+
+[app a158]
+environment = production
+
+[app a159]
+environment = production
+
+[app a160]
+environment = production
+
+[app a161]
+environment = production
+
+[app a162]
+environment = production
+
+[app a163]
+environment = production
+
+[app a164]
+environment = production
+
+[app a165]
+environment = production
+
+[app a166]
+environment = production
+
+[app a167]
+environment = production
+
+[app a168]
+environment = production
+
+[app a169]
+environment = production
+
+[app a170]
+environment = production
+
+[app a171]
+environment = production
+
+[app a172]
+environment = production
+
+[app a173]
+environment = production
+
+[app a174]
+environment = production
+
+[app a175]
+environment = production
+
+[app a176]
+environment = production
+
+[app a177]
+environment = production
+
+[app a178]
+environment = production
+
+[app a179]
+environment = production
+
+[app a180]
+environment = production
+
+[app a181]
+environment = production
+
+[app a182]
+environment = production
+
+[app a183]
+environment = production
+
+[app a184]
+environment = production
+
+[app a185]
+environment = production
+
+[app a186]
+environment = production
+
+[app a187]
+environment = production
+
+[app a188]
+environment = production
+
+[app a189]
+environment = production
+
+[app a190]
+environment = production
+
+[app a191]
+environment = production
+
+[app a192]
+environment = production
+
+[app a193]
+environment = production
+
+[app a194]
+environment = production
+
+[app a195]
+environment = production
+
+[app a196]
+environment = production
+
+[app a197]
+environment = production
+
+[app a198]
+environment = production
+
+[app a199]
+environment = production
+
+[app a200]
+environment = production
+
+[app a201]
+environment = production
+
+[app a202]
+environment = production
+
+[app a203]
+environment = production
+
+[app a204]
+environment = production
+
+[app a205]
+environment = production
+
+[app a206]
+environment = production
+
+[app a207]
+environment = production
+
+[app a208]
+environment = production
+
+[app a209]
+environment = production
+
+[app a210]
+environment = production
+
+[app a211]
+environment = production
+
+[app a212]
+environment = production
+
+[app a213]
+environment = production
+
+[app a214]
+environment = production
+
+[app a215]
+environment = production
+
+[app a216]
+environment = production
+
+[app a217]
+environment = production
+
+[app a218]
+environment = production
+
+[app a219]
+environment = production
+
+[app a220]
+environment = production
+
+[app a221]
+environment = production
+
+[app a222]
+environment = production
+
+[app a223]
+environment = production
+
+[app a224]
+environment = production
+
+[app a225]
+environment = production
+
+[app a226]
+environment = production
+
+[app a227]
+environment = production
+
+[app a228]
+environment = production
+
+[app a229]
+environment = production
+
+[app a230]
+environment = production
+
+[app a231]
+environment = production
+
+[app a232]
+environment = production
+
+[app a233]
+environment = production
+
+[app a234]
+environment = production
+
+[app a235]
+environment = production
+
+[app a236]
+environment = production
+
+[app a237]
+environment = production
+
+[app a238]
+environment = production
+
+[app a239]
+environment = production
+
+[app a240]
+environment = production
+
+[app a241]
+environment = production
+
+[app a242]
+environment = production
+
+[app a243]
+environment = production
+
+[app a244]
+environment = production
+
+[app a245]
+environment = production
+
+[app a246]
+environment = production
+
+[app a247]
+environment = production
+
+[app a248]
+environment = production
+
+[app a249]
+environment = production
+
+[app a250]
+environment = production
+
+[app a251]
+environment = production
+
+[app a252]
+environment = production
+
+[app a253]
+environment = production
+
+[app a254]
+environment = production
+
+[app a255]
+environment = production

@@ -1,0 +1,5 @@
+format = starwalk-nodeconf
+version = 1
+node = 3pp-3
+horizon = 10.0.0.5
+agent_port = 9443

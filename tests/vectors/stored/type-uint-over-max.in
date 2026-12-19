@@ -1,0 +1,4 @@
+format = starwalk-stored
+version = 1
+epoch = 4294967296
+rseq = 2

@@ -1,0 +1,7 @@
+format = starwalk-nodeserials
+version = 1
+node = app-2
+serial = 000000000000000000000000000000000
+issued = 1797500000
+previous = 5c1e7b4d0a93f2e86d1b3c5a7f409a02
+previous_issued = 1793700000

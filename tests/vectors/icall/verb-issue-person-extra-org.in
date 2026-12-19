@@ -1,0 +1,4 @@
+format = starwalk-icall
+version = 1
+org = example-org
+name = admin-ops

@@ -1,0 +1,6 @@
+format = starwalk-welcom
+version = 1
+protocol = 1
+time = 1797603701
+ping = 30
+idle = 90

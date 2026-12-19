@@ -1,0 +1,17 @@
+[package]
+name = "sw-sig"
+description = "SSHSIG reading and verification (contract C1 section 6): armor, the signature blob, hardware and software keys."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+# The refusal codes of C1 section 7 are defined once, in sw-text, and used here.
+sw-text = { path = "../sw-text" }
+
+[lints]
+workspace = true

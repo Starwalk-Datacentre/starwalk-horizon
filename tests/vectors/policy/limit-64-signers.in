@@ -1,0 +1,335 @@
+format = starwalk-policy
+version = 1
+policy_version = 7
+applies_to = app-1
+max_validity = 3600
+registries = registry.example.com
+memory_mb_per_app = 512
+cpu_millis_per_app = 2000
+apps_max = 20
+power_config = no
+power_self_update = no
+power_software_keys = no
+
+[environment production]
+signers = 1
+
+[signer s00]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s01]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIIE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOUAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s02]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIO1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s03]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIMqTrBcFGHBx1nuDx/8O/oEI6OxFMFdddyaHkzPb2r58AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s04]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIG56HN0psLeP0Tr0xVmP7/TvKpcWbjym8uT7/M2AUFvxAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s05]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8XAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s06]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIsAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s07]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIBOY9ixtGkV8UbpqS189vS9p/KkyFiGNyJl+QWvRfZPKAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s08]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIP0XJDhaoMdbZPt4zWAvodmR/ev3axPFjtcC6sg16fYYAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s09]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIEOnLnFEAXYt9mtowm373yaCquyfJHTspGE+QkoPuv08AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s10]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGa+fjMsekUzMr2dCn99sFX1xe8aBq2mbZizn7aBDEc6AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s11]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAtROtm0kkAVygkC7QeQRNOsXb7CMG8GlIwQ2o62458tAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s12]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJGiigt0OBWTpNlGlXkgiSavyK2CyIObdkQ1m566mks6AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s13]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAvu9anmeeaj4TT+J4N7/zLHy19dROoJvLDlQrrWpMDMAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s14]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINm/IUh0ioXInaWq2O4LD8LRBf051BpMeWU2NU8K4pAMAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s15]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFycbfJhycuEBHV3aq782US0BTKPqyj5s6le9ASQ096EAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s16]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s17]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAICBAQONkwQ8r7Jwf5QChzUwkfInWUKAe1+gsq6hnh3whAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s18]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGbNYIuSi4jlDg7+qjP68cQ87+BylLC4fp/gq6ajz3YzAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s19]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAICCCi/XFvcrLaEhjM2wgL7VZnaSL5VlmFXQhcHBb7Kn3AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s20]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINVCB9oZSXfc9Grb/sK8LnW1LVqKQhhP7f3AACTw4+jaAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s21]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFEcNKGiy1Id8WuyRrjejnmXziNcfnayKj11A6JIGd2KAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s22]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDHevlXTfHInaLE3ExyqYIcICy4LYLlL14XRRXXPpJi8AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s23]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFNHCWJVim4IOQIq5lxrJyOzJ3LlwMX0d2y45qPhC6LzAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s24]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDHzMi1JI9NsQcEJvbAJkZMYe+2ZlCCW5JJqJMd+/Q0vAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s25]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGTDCBX/JtXEr/jhEnSjjtbdBVMEnaTBA3KpV1t6d2kJAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s26]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB4qE3x/4iefnX8GRAMKDpwLRfeB3Oca5FGcD0OEAxZUAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s27]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAILQIjNO4li5kqKw3FvuG/H564dAl8etWIVWrZjYRsswoAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s28]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOjaY6QMpofIfPzgXLJKeGx+dcxJxw21Vz8Cbxxqhs6qAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s29]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKzbDil0PwzLhobQoQTLluBavv7BU4dl51lYaffcjEmqAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s30]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIEMEa/5AkrPpSZTq2hXcwg2Kqge2WP05VOuODvuL3KXeAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s31]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIE7TL2O/NfDu78sl8oouH73Ic64oNWcbDJRg9fEuRVaoAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s32]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIIhLiFf06qFhPGFQTbNNS+rzRlF6DjHePN3U2bQgHZ0LAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s33]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKCapfR6Z1mAL/lV+NwtKhSlyZ0jvpf4ZBJ/+Tg0VaTwAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s34]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHT4XNo00cJ8RiFIRzHpFXnD2cbPwNlLKBqhHpFiBYqpAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s35]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFiTZgSr2hEryUkzVpyC+NDMDd+So/gyny9Ej39ISllMAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s36]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIL7X0qtmjaPvrWE5mPBver94dfOmt2d6nzzpR9d9d2CmAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s37]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJEJ21X3l5ejlkYvuJXCrc6n6Gg8LzBWwHpUdRVVN7c+AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s38]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIO5F7LmsoBoKvYPvVt2YXIyHTm5/SuvO3yC9jYjCoK3XAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s39]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOkutgVP6bxoKhvPO3WfZas4pM+9gcTR8zQuTMnN7YsLAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s40]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPpINBR/bmkMNpPv9hM2BGQDzYrioU8xs8QHNYVpI5VlAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s41]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIBl/ayPhbIUyxqvIOPrNXqeJvgx2spIDNAOb+os9No1hAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s42]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIEUIoHqpQXB/PrLblMiJeoCywRl0drbeITrCc999hsT/AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s43]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJR1xs8O2jQFdSjYaUeB7Mkq1jnX4r0ndh7T73SSS+sHAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s44]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKh7ipm9iKaWhsmUqAtinYFUhxqilVQINMAdefT5FlAvAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s45]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFuGScDPzb54pf+WLt+kiRTf1FryKv41jeH03X5FZ9XKAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s46]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIG4ywZdB8K+CYGEq6Z/RPYo4lEci4Ilk3SOXOPVSphU7AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s47]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIBukB1t3yeP7Ps3hXNr1Ih88EDc+Yj97Dh73Y2awr3E3AAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s48]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIEgHWll+choVbi4Hmd5cwMUyTcbn6vHN1GJQho7FMhXdAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s49]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIF4hLAmA5LOfwJchE0qgIQk3Tt/SYMDT0Dy1AcjWVFepAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s50]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIBfLefsrQSDysexl5BmNbgiyjoE/6wHkpACDm4XhgIDOAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s51]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOss8Tv3rjpfYUFoofsJJy05dx7EuFI3J4FeRmyvjuFjAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s52]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKbSRV6jpXcaup/LA3kkEUyS+fMlBJ9rQmnnOdkEi7hpAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s53]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGj0tgF9D4dqVcgKgrg4ilSq0mTTZyaeLei+B5yTW1+WAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s54]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAICyEithmTuZR5IlsE6hKiaKWSspet3qLiB5g3tXIG06dAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s55]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHbYGzO6ch34m44LDvJsNOty6XiVEER5jNYIpPbb8ubWAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s56]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIC8Keyn1NlIAXNRyCj/nrNCMhaTinNb0jRkF4nbaxv/vAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s57]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIANSioTPNfM9vvGzIZLZNRROnWIzhNCwecpofAAQm4GWAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s58]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIM8bN+hdwArulPEBCLN/FR4qN7OuKgyud1Ifg0iNucTXAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s59]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFUm90KUFxGzvFMLpE/29tqw8Ktxr4MvQaf+O5/a7ZxgAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s60]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHDfniJ5rb7G0SvykhGEySIusk7YUgBb9kATn1LlnNmuAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s61]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPlcal3/Ax+sexpqVLZhDK64Ozn36KZr4W/1+qSlEe0tAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s62]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAID8N2oHmq7zF8Xw1nfhRcXd2nS3/89TOlC586agt+w2yAAAABHNzaDo=
+apps = *
+actions = deploy,remove
+
+[signer s63]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGd6dNlk5KhP+lAlqLVTe1xKN61tFG6FR4Osc0aEogfEAAAABHNzaDo=
+apps = *
+actions = deploy,remove

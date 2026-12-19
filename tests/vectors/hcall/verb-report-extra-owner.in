@@ -1,0 +1,4 @@
+format = starwalk-hcall
+version = 1
+cert_expires = 1800195000
+owner = yes

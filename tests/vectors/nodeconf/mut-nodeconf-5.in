@@ -1,0 +1,6 @@
+format = starwalk-nodeconf
+version = 1
+node = app-3
+horizon = 10.0.0.5
+a
+ent_port = 9443

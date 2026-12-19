@@ -1,0 +1,4 @@
+format = starwalk-keys
+version = 1
+person = admin-ops
+key_1 = ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC7

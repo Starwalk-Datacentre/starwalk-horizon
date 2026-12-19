@@ -1,0 +1,4 @@
+format = starwalk-owner
+version = 1
+required = 1
+key_1 = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILuzMYltmBY1OIbmW8lqVJZ5ffUDnWEGXHCWigqCHfIX

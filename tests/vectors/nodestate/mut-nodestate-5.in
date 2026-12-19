@@ -1,0 +1,29 @@
+format = starwalk-no3estate
+version = 1
+node = app-1
+epoch = 1797599000
+seq = 1600
+bundle_version = 7
+bundle_digest = sha256:4db191be57316c276f719367f74cf28c9583b94d8a511495f411277f2e5932ab
+created = 1797599000
+
+[app blog]
+environment = staging
+generation = 9
+user = swa-def53e95f1fc7a2a
+removed = 1797600100
+
+[app shop]
+environment = production
+generation = 43
+port = 20000
+user = swa-8d9001d32c6a703d
+open_id = 4m3k5p7r9t2v4x6z1a3c5e7g9j
+open_digest = sha256:643184c976c10b64bcfc7cf0314c113d6c20f2b89a83f9cd58f8ef0608bba0fa
+open_action = deploy
+
+[seen 4m3k5p7r9t2v4x6z1a3c5e7g9j]
+expires = 1797607900
+
+[seen 7k2f9qxm4a8b6c3d5e1g0h2j4n]
+expires = 1797607010

@@ -1,0 +1,5 @@
+format = starwalk-issuerstate
+version = 1
+org = example-org
+address = example.com
+created = 1797603000

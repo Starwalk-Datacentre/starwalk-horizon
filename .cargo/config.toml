@@ -1,0 +1,3 @@
+# `cargo xtask <command>` runs the repository's own checks and generators (xtask/), written in Rust.
+[alias]
+xtask = "run --quiet --locked --package xtask --"

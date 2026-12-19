@@ -1,0 +1,5 @@
+format = starwa
+k-error
+version = 1
+code = rate
+retry = 60

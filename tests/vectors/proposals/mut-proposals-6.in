@@ -1,0 +1,15 @@
+format = starwalk-proposals
+version = 1
+time = 1797603450
+
+[proposal 7kf9qxm]
+id = 7k2f9qxm4a8b6c3d5e1g0h2j4n
+node = app-1
+app = shop
+environment = production
+action = deploy
+proposer = admin-dev
+created = 1797603410
+expires = 1797607010
+digest = sha256:4ab5aa23a53abeef62e9ce7efdee6476f86e60db5ca7f2e86aee9c1c0bcafdfe
+signatures = 1

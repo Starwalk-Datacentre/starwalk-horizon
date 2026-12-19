@@ -52,6 +52,24 @@ Firewall rules by uid. `CONTAINERS_STORAGE_CONF`. A registry that lies about a d
 | Boot to first answer | 4.96 s | 8.54 s |
 | `uidmap`, `dbus-user-session` on the image | both | `dbus-user-session` only |
 
+## Again on x86_64, 20 Dec 2026
+
+A virtual machine on x86_64: Debian 13, Podman 5.4.2, 12 CPUs, 8 GiB, 2.5 GiB of swap. The registry test also ran with Ubuntu 24.04's Podman 4.9.3, in a container.
+
+| Question | Result |
+|---|---|
+| `useradd --add-subids-for-system` on Debian 13? | Worked. 20 users got 20 blocks. |
+| Many apps? | 20 apps answered. Making them took 228 s. Available memory fell by 674 MiB, 33 MiB each, well under the estimate above. |
+| Who holds an app's port? | The app's own user. |
+| How long is an app down when its unit restarts? | 150 to 215 ms over five restarts on an idle machine. 3.3 s once while the machine was fully loaded. |
+| Is the host's loopback closed? | Yes: by `host.containers.internal`, by the container's own loopback and by the host's address. A service on `0.0.0.0` was reached, as before. |
+| Does a registry that lies about a digest get through? | No, with both Podman versions. A swapped index, platform manifest, config or layer was each refused for its digest. The honest image was pulled. |
+| Does `--memory` bound an app on a node with swap? | **No.** `--memory=64m` let a container hold 100 MiB of data: 63 in memory and 37 in swap. With `--memory-swap=64m`, or `MemorySwapMax=0` on the user's slice, it was killed at 64 MiB. |
+| Do slice settings go with the user? | **No.** A setting made with `--runtime` outlived `userdel`, and the next user with the same uid got it. `systemctl revert user-<uid>.slice` clears both kinds. |
+
+What the contract must change, not yet approved: C9 9 should pass `--memory-swap` equal to `--memory`, put `MemorySwapMax=0` on the slice, and remove the slice settings with `systemctl revert`. Not tested here: the switch with its canary, the slice settings across a reboot, a large image.
+
+
 ## What an attacker gets
 
 | If this happens | They get |
@@ -61,6 +79,8 @@ Firewall rules by uid. `CONTAINERS_STORAGE_CONF`. A registry that lies about a d
 | A tag, a look-alike registry or one not in the policy | A refusal by the helper before any file is written |
 | An app container connects to a loopback service on the node | Not reached with the defaults tested. Services on 0.0.0.0 are reachable |
 | Another user holds the app's port | A refusal by the uid check |
+| A registry that answers a pinned digest with other content | A refusal by Podman, at the index, manifest, config or layer |
+| An app on a node with swap, limited by `--memory` alone | Up to twice its ceiling, partly in swap, which other apps then lack |
 | A port forwarder answers before the app is up | A bare connect test passes. The hold and status line checks do not |
 | An image that eats memory, CPU or processes | Killed or throttled at the container limit and at the slice bound |
 | Another `podman` binary on an Ubuntu node | It loses its user namespace capabilities and fails. The helper and units use `/usr/bin/podman` |

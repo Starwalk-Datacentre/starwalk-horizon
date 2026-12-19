@@ -1,10 +1,10 @@
 # StarWalk Horizon, phase 1 (docs/phase1-plan.md). One workspace, the shape of starwalk-ca's.
-# Crates are added step by step. This file lists none of the planned dependencies yet:
-# each one is added with the crate that needs it, and its reason is in docs/phase1-plan.md section 4.
+# Crates are added step by step. Each dependency is added with the crate that needs it,
+# and its reason is in docs/phase1-plan.md section 4 and in HANDOFF or the commit message.
 
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -13,6 +13,11 @@ rust-version = "1.100"
 license = "Apache-2.0"
 repository = "https://github.com/Starwalk-Datacentre/starwalk-horizon"
 publish = false
+
+[workspace.dependencies]
+# The one crypto library (CLAUDE.md). Step 1.1: signature checks in sw-sig, and raw primitives
+# (hashes, signing from a fixed test seed) in the second reader sw-ref.
+aws-lc-rs = "1.20"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

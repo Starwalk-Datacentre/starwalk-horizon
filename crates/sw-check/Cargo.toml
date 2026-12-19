@@ -1,0 +1,24 @@
+[package]
+name = "sw-check"
+description = "A development tool that applies the product's readers and decisions to files, and compares them with the second reader's test vectors. It is in no release."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sw-check"
+path = "src/main.rs"
+
+# The product crates only. It never depends on sw-ref: it reads the files that sw-ref made.
+[dependencies]
+sw-docs = { path = "../sw-docs" }
+sw-policy = { path = "../sw-policy" }
+sw-sig = { path = "../sw-sig" }
+sw-testkit = { path = "../sw-testkit" }
+sw-text = { path = "../sw-text" }
+
+[lints]
+workspace = true
