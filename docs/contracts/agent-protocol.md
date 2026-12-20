@@ -1,6 +1,6 @@
 # C5 Agent protocol
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses the rules in `conventions.md` (C1), the intent in `intent.md` (C2), the policy in `node-policy.md` (C3) and the bundle in `policy-bundle.md` (C4). Reports, receipts and logs are in `reports-and-receipts.md` (C6).
 
@@ -22,7 +22,7 @@ Nothing on this connection gives Horizon authority. Work is signed by people (C2
 
 ## 3. The connection
 
-- The node connects to the address and port it saved at enrolment. The default port is 9443 (C9).
+- The node connects to the address and port it saved at enrolment. The default port is 9443 (C9). Where that address is a name with several IP addresses, the node tries each of them.
 - TLS 1.3 only. No older version, no early data, no renegotiation. ALPN is `starwalk-agent/1`.
 - Both sides present certificates that chain to the agent CA (C7). Keys are Ed25519.
 - The node checks Horizon's chain against the root it saved at enrolment, that the address it dialled is in the certificate, `serverAuth`, and the dates.
@@ -109,7 +109,7 @@ Each is StarWalk text (C1) and ends at the part boundary. Every one is at most 4
 |---|---|---|
 | `id` | `id` | The `id` of the work |
 | `status` | `code` | `received`, `duplicate` or `refused` |
-| `code` | `code` | Only with `refused`: `too_large`, `bad_format`, `busy` or `internal` |
+| `code` | `code` | With `refused`, and only then: `too_large`, `bad_format`, `busy` or `internal` |
 
 **`starwalk-read`**, Horizon to node:
 
@@ -117,7 +117,7 @@ Each is StarWalk text (C1) and ends at the part boundary. Every one is at most 4
 |---|---|---|
 | `id` | `id` | A fresh id |
 | `kind` | `code` | `report` or `logs` |
-| `app` | `name` | Only with `logs` |
+| `app` | `name` | With `logs`, and only then |
 | `lines` | `uint` | Only with `logs`. 1 to 1000 |
 | `since` | `time` | Only with `logs`. Not older than 7 days |
 
@@ -142,7 +142,7 @@ Each is StarWalk text (C1) and ends at the part boundary. Every one is at most 4
 1. TCP and TLS, within 10 seconds.
 2. The node sends `HELLO` within 10 seconds after that. Horizon checks `node` against the certificate and that `protocols` has a version it speaks. If not, `BYE` with `denied` or `bad_version`.
 3. Horizon answers `WELCOME`.
-4. The node sends a `REPORT` within 10 seconds, then one every 30 seconds, never closer than 10 seconds apart.
+4. The node sends a `REPORT` within 10 seconds, then one 30 seconds after the last. A report that a `READ` asks for is sent at once, but not within 2 seconds of the one before.
 5. A side that has heard nothing for `ping` seconds sends `PING`, and the other answers `PONG`. A side that has heard nothing for `idle` seconds sends `BYE` with `idle` and closes.
 6. Horizon sends `WORK` when it has work for the node, and `READ` when someone asked for a report or for logs.
 7. The node answers each `WORK` with `WORKACK` within 10 seconds. The decision comes later, as a `RECEIPT`. Horizon answers each `RECEIPT` with `STORED`.
@@ -157,8 +157,9 @@ Delivery is at least once in both directions. Everything that can arrive twice i
 
 - **Horizon keeps work open** until it has stored a receipt for it. After a reconnect it sends open work again.
 - **The node keeps each receipt** until a `STORED` covers it. After a reconnect it sends again every receipt after `stored` (from Horizon's `STORED`, repeated in `HELLO`), in `rseq` order. A `STORED` that is lower than the node's own record is believed, and the node sends again from there (C10 9.3).
-- **A duplicate.** The agent computes the SHA-256 of the item itself, never the `digest` in Horizon's header, and asks the helper (`find`, C10 4.2) for a receipt with that digest, for an intent and for a bundle alike. If there is one, the agent replies `WORKACK` with `duplicate` and sends the stored receipt again if it is not yet confirmed. It does not pass a duplicate to the helper for a new decision. If the journal has no receipt for it, the helper decides as usual, and C2 refuses a replay.
+- **A duplicate.** The agent computes the SHA-256 of the item itself, never the `digest` in Horizon's header, and asks the helper (`find`, C10 4.2) for a receipt with that digest, for an intent and for a bundle alike. If there is one, the agent replies `WORKACK` with `duplicate` and sends the stored receipt again if it is not yet confirmed. `find` gives no receipt for a local event, or for a refusal that could end differently for the same bytes (C10 4.2). Such an item goes to the helper, which decides it again. It does not pass a duplicate to the helper for a new decision. If the journal has no receipt for it, the helper decides as usual, and C2 refuses a replay.
 - **A busy helper.** The helper decides at most 10 items a minute. Beyond that the agent replies `WORKACK` with `refused` and `busy`, and Horizon tries again later. The same holds when the helper answers `busy` or `internal` for any other reason (C10 5).
+- **A receipt goes before the report that names it.** Before it sends a report, the agent asks the helper for every receipt it does not hold and sends the ones Horizon has not stored. The helper writes some receipts on its own, such as for an edit of the policy. Without this rule `sw` would show a `gap` that is not there (C6 9).
 - **A refusal by the agent.** The agent refuses at its own level only on size and framing (`too_large`, `bad_format`). That is a transport refusal and is not in the journal. A decision on an intent or a bundle is always the helper's, and is always a signed receipt (C6).
 
 The agent hands the helper the item and the signature files exactly as they arrived. It does not parse the item.
@@ -178,7 +179,7 @@ A node certificate has a fixed lifetime, 90 days (C7), and the node renews it ov
 2. It sends `RENEW`: a `starwalk-csr` with the new public key, and a signature file made with that new key, namespace `starwalk-csr`. The signature proves the node holds the key.
 3. Horizon checks that `node` is the session's node and that `time` is recent. It verifies the proof against the key **in the document**. This is the one place a document is parsed before its signature is checked, because the key to check against is inside it. The document is at most 4096 bytes and arrives on an authenticated session, and nothing is done until the proof verifies.
 4. The issuer makes the certificate from the key and the node's name, with a fixed profile (C7), and the listener sends `CERT`.
-5. The node writes the new key and certificate together, atomically, and uses them from its next connection. A `CERT` that does not match the key is ignored.
+5. The node writes the new key and certificate together, atomically, and uses them from its next connection. A `CERT` is ignored if it does not match the key, or if the root saved at enrolment did not sign it, as a client certificate that is in date.
 
 The agent does all of this alone. The helper takes no part, because the TLS key is the agent's own. The new key waits in `pending.pem` until the pair is installed by one rename (C10 7).
 
@@ -196,7 +197,7 @@ When starwalk-ca is connected, certificates come from it and `RENEW` is not used
 | `HELLO` after the handshake | 10 seconds |
 | Body of a frame after its header | 30 seconds |
 | Quiet before `PING` | 30 seconds. Closed after 90 |
-| `REPORT` | One every 30 seconds, never closer than 10 |
+| `REPORT` | One 30 seconds after the last. One that a `READ` asks for, at least 2 seconds after the last |
 | `LOGS` | One at a time, 2 seconds apart, at most 1000 lines |
 | Work decided by the helper | 10 items a minute |
 | Frames from one node | 100 a minute, or `BYE` with `rate` |

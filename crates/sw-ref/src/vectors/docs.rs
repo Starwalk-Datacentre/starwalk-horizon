@@ -1550,7 +1550,7 @@ fn rule_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
             true,
         ),
         (
-            "amb-signer-key-3-without-key-2",
+            "signer-key-3-without-key-2",
             sub(
                 &policy,
                 &lead_line,
@@ -1559,7 +1559,7 @@ fn rule_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
             false,
         ),
         (
-            "amb-signer-key-4-without-key-3",
+            "signer-key-4-without-key-3",
             sub(
                 &policy,
                 &lead_line,
@@ -1664,7 +1664,7 @@ fn rule_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         ("required-3-of-3", three(3), true),
         ("required-4-of-3", three(4), false),
         (
-            "amb-key-3-without-key-2",
+            "key-3-without-key-2",
             format!("{owner}key_3 = {k_dev}\n"),
             false,
         ),
@@ -2131,10 +2131,10 @@ fn c5_c6_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     }
     ok_or_bad(
         &mut g,
-        "amb-rule-refused-without-a-code",
+        "rule-refused-without-a-code",
         &ack("refused", ""),
         None,
-        true,
+        false,
     )?;
     let read = |kind: &str, extra: &str| {
         format!(
@@ -2159,10 +2159,10 @@ fn c5_c6_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     )?;
     ok_or_bad(
         &mut g,
-        "amb-rule-logs-without-an-app",
+        "rule-logs-without-an-app",
         &read("logs", ""),
         None,
-        true,
+        false,
     )?;
     for (name, extra) in [
         ("app", "app = shop\n"),

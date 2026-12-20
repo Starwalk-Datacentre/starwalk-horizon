@@ -259,19 +259,18 @@ fn run() -> Result<(), String> {
         "deploy, one signature",
         &mut kept,
     )?;
-    let next = intent(2, 2)?;
     send(
         &mut session,
         WorkKind::Intent,
-        &next,
+        &item,
         &[1, 2],
-        "deploy, two signatures",
+        "the same, now with two signatures",
         &mut kept,
     )?;
     send(
         &mut session,
         WorkKind::Intent,
-        &next,
+        &item,
         &[1, 2],
         "the same again",
         &mut kept,
@@ -279,15 +278,15 @@ fn run() -> Result<(), String> {
     send(
         &mut session,
         WorkKind::Intent,
-        &intent(3, 2)?,
+        &intent(2, 1)?,
         &[1, 2],
-        "generation 2 again",
+        "generation 1 again",
         &mut kept,
     )?;
     send(
         &mut session,
         WorkKind::Intent,
-        &intent(4, 3)?,
+        &intent(3, 2)?,
         &[99, 98],
         "signed by strangers",
         &mut kept,

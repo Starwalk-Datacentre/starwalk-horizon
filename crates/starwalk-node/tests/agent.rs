@@ -239,7 +239,8 @@ impl Node {
         // helper rightly refuses (C3 4).
         for folder in ["", "run", "etc", "state", "agent"] {
             std::fs::create_dir_all(base.join(folder)).unwrap();
-            std::fs::set_permissions(base.join(folder), std::fs::Permissions::from_mode(0o755))
+            let mode = if folder == "state" { 0o700 } else { 0o755 };
+            std::fs::set_permissions(base.join(folder), std::fs::Permissions::from_mode(mode))
                 .unwrap();
         }
         let meta = std::fs::metadata(&base).unwrap();

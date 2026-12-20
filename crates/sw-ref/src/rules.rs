@@ -38,7 +38,7 @@ pub fn check_bye(raw: &[u8]) -> Result<Doc, Refuse> {
     Ok(doc)
 }
 
-/// A `starwalk-workack`: a `code` only with `refused`, and one of the four words of C5 5.
+/// A `starwalk-workack`: a `code` with `refused` and only then, one of the four words of C5 5.
 ///
 /// # Errors
 ///
@@ -49,12 +49,13 @@ pub fn check_workack(raw: &[u8]) -> Result<Doc, Refuse> {
         (Some("refused"), Some(code)) if !WORKACK_CODES.contains(&code) => {
             Err(Refuse::bad("a code that workack does not carry"))
         }
+        (Some("refused"), None) => Err(Refuse::bad("refused without a code")),
         (Some("refused"), _) | (_, None) => Ok(doc),
         _ => Err(Refuse::bad("a code with a status that is not refused")),
     }
 }
 
-/// A `starwalk-read`: `app`, `lines` and `since` only with `logs` (C5 5).
+/// A `starwalk-read`: `app` with `logs` and only then, `lines` and `since` only with it (C5 5).
 ///
 /// # Errors
 ///
@@ -64,6 +65,9 @@ pub fn check_read(raw: &[u8]) -> Result<Doc, Refuse> {
     if doc.get("kind") == Some("report") && (doc.has("app") || doc.has("lines") || doc.has("since"))
     {
         return Err(Refuse::bad("app, lines and since go with logs only"));
+    }
+    if doc.get("kind") == Some("logs") && !doc.has("app") {
+        return Err(Refuse::bad("logs of no app"));
     }
     Ok(doc)
 }
@@ -115,6 +119,10 @@ mod tests {
         assert_eq!(code(check_workack(ack("received", "").as_bytes())), None);
         assert_eq!(code(check_workack(ack("refused", "busy").as_bytes())), None);
         assert_eq!(
+            code(check_workack(ack("refused", "").as_bytes())),
+            Some(Code::BadFormat)
+        );
+        assert_eq!(
             code(check_workack(ack("refused", "rate").as_bytes())),
             Some(Code::BadFormat)
         );
@@ -137,6 +145,10 @@ mod tests {
                 read("app = shop\nlines = 5\n", "logs").as_bytes()
             )),
             None
+        );
+        assert_eq!(
+            code(check_read(read("", "logs").as_bytes())),
+            Some(Code::BadFormat)
         );
     }
 }

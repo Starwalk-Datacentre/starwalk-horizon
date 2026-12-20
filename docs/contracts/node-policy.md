@@ -1,6 +1,6 @@
 # C3 Node policy
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses the rules in `conventions.md` (C1) and the intent in `intent.md` (C2).
 
@@ -60,7 +60,7 @@ Every power is written out. A file with a missing power is refused: there are no
 | Key | Type | Required | Rule |
 |---|---|---|---|
 | `key_1` | `pubkey` | yes | A key this person signs with |
-| `key_2`, `key_3`, `key_4` | `pubkey` | no | More keys, used in order: `key_2` only if `key_1` is there |
+| `key_2`, `key_3`, `key_4` | `pubkey` | no | More keys, used in order: each only if the one before it is there |
 | `apps` | `star(list(name))` | yes | The apps this person may sign for |
 | `actions` | `star(list(name))` | yes | The actions this person may sign for. `deploy` and `remove` in version 1 |
 

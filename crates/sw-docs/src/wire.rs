@@ -325,7 +325,7 @@ pub struct WorkAck {
     pub id: String,
     /// What became of it.
     pub status: WorkStatus,
-    /// Why it was refused. Only with `refused`.
+    /// Why it was refused: with `refused`, and only then.
     pub code: Option<String>,
 }
 
@@ -361,13 +361,10 @@ impl WorkAck {
     }
 
     fn check(&self) -> Result<(), Refusal> {
-        match &self.code {
-            None => Ok(()),
-            Some(code) => {
-                rule(self.status == WorkStatus::Refused)?;
-                one_of(code, &WORKACK_CODES)
-            }
-        }
+        rule((self.status == WorkStatus::Refused) == self.code.is_some())?;
+        self.code
+            .as_ref()
+            .map_or(Ok(()), |code| one_of(code, &WORKACK_CODES))
     }
 
     /// Writes the work answer.
@@ -391,7 +388,7 @@ pub struct Read {
     pub id: String,
     /// `true` for logs, `false` for a report.
     pub logs: bool,
-    /// The app, only with logs.
+    /// The app: with logs, and only then.
     pub app: Option<String>,
     /// How many lines, 1 to 1000, only with logs.
     pub lines: Option<u32>,
@@ -434,7 +431,8 @@ impl Read {
     }
 
     fn check(&self) -> Result<(), Refusal> {
-        rule(self.logs || (self.app.is_none() && self.lines.is_none() && self.since.is_none()))?;
+        rule(self.logs == self.app.is_some())?;
+        rule(self.logs || (self.lines.is_none() && self.since.is_none()))?;
         match self.lines {
             Some(lines) => in_range(lines, 1, 1000),
             None => Ok(()),
@@ -614,6 +612,24 @@ mod tests {
         for (lines, ok) in [("1", true), ("1000", true), ("0", false), ("1001", false)] {
             let text = format!("{base}kind = logs\napp = shop\nlines = {lines}\n");
             assert_eq!(Read::parse(text.as_bytes()).is_ok(), ok, "lines {lines}");
+        }
+        let no_app = format!("{base}kind = logs\n");
+        assert_eq!(Read::parse(no_app.as_bytes()), Err(Refusal::BadFormat));
+    }
+
+    #[test]
+    fn a_work_answer_has_a_code_only_when_refused() {
+        let base = "format = starwalk-workack\nversion = 1\nid = 3q8d5n1w7r2t4y6b9c0e2f4g6h\n";
+        for (rest, ok) in [
+            ("status = received\n", true),
+            ("status = duplicate\n", true),
+            ("status = refused\ncode = busy\n", true),
+            ("status = refused\n", false),
+            ("status = received\ncode = busy\n", false),
+            ("status = refused\ncode = expired\n", false),
+        ] {
+            let text = format!("{base}{rest}");
+            assert_eq!(WorkAck::parse(text.as_bytes()).is_ok(), ok, "{rest}");
         }
     }
 

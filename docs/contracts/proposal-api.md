@@ -1,6 +1,6 @@
 # C8 Proposal API
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `intent.md` (C2), `agent-protocol.md` (C5), `reports-and-receipts.md` (C6) and `access.md` (C7).
 
@@ -147,9 +147,9 @@ A taken Horizon can skip all of this. The node checks everything again (C2 5).
 
 1. **SSH.** `sw` connects with the system's `ssh`, shows the host key fingerprint, and goes on only when the admin confirms it, or when `--host-key-fp` matches (as core's `ca node add`).
 2. **Install.** If the node has no StarWalk software, `sw` sends it the release files it has already verified on the admin's machine (C9), and runs the node installer as root.
-3. **Begin.** `sw` runs `starwalk-node-priv enrol-begin <node>` as root, with `--replace` when the node is already enrolled. The helper makes the node's report key, which stays in its own root only folder, and the node's new TLS key, which it writes into the agent's own folder (C9 9). It prints two parts: a `starwalk-enrol` document and its signature, made with the new TLS key, namespace `starwalk-csr` (the proof of holding it).
+3. **Begin.** `sw` runs `starwalk-node-priv enrol-begin <node>` as root, with `--replace` when the node is already enrolled. The helper makes the node's report key, which stays in its own root only folder, and the node's new TLS key, which it writes into the agent's own folder (C9 9). It prints two parts on standard output, one after the other: a `starwalk-enrol` document and then its signature file, made with the new TLS key, namespace `starwalk-csr` (the proof of holding it).
 4. **Ask.** `sw` sends them with `POST /api/v1/nodes`. Horizon checks the proof against the key in the document (the same exception as C5 9), asks the issuer for a node certificate, records the node, its report key and the Admin who enrolled it, and answers three parts: a `starwalk-nodeconf`, the certificate and the agent CA root.
-5. **Finish.** `sw` makes the first policy (C3 8) and the owner file (C4 3) from the admin's security key, the one named with `--key` or else the one registered for them. By default that key is the owner key as well. An admin who keeps a separate owner key names it with `--owner-key`. It pipes to `starwalk-node-priv enrol-finish`, as root, a list of parts: the `starwalk-nodeconf`, the certificate, the root, the owner file and the policy. With no security key it sends no owner file, and a policy with no signer (C3 8). The helper checks them under C3 and C4, installs them, and starts the agent. It accepts these verbs from root only.
+5. **Finish.** `sw` makes the first policy (C3 8) and the owner file (C4 3) from the admin's security key, the one named with `--key` or else the one registered for them. By default that key is the owner key as well. An admin who keeps a separate owner key names it with `--owner-key`. It writes to the standard input of `starwalk-node-priv enrol-finish`, as root, one `enrol-finish` request frame (C10 4.2): the call, the `starwalk-nodeconf`, the certificate, the root, the owner file and the policy. With no security key it sends no owner file, and a policy with no signer (C3 8). The helper checks them under C3 and C4, installs them, and starts or restarts the agent. It accepts these verbs from root only.
 6. **Wait and pin.** `sw` waits until the node's first report arrives, and pins the report key from the `starwalk-enrol` document (C6 9).
 
 **Enrolling a node again.** A name that is already enrolled is refused as `conflict`. An Admin who must enrol the same node again, because its certificate ended or its keys were lost, adds `--replace` to `sw node add`, which sends the call as `POST /api/v1/nodes?replace=1`. Horizon keeps the node's records and replaces its certificate and report key. If the report key is new, every `sw` that had pinned the old one says so (C6 9). The node keeps its app records, and its journal starts a new epoch (C10 4.2).
@@ -187,6 +187,8 @@ A taken Horizon can skip all of this. The node checks everything again (C2 5).
 | 500 | `internal` | |
 
 The body is a `starwalk-error`: `code` and, for `rate`, `retry`. Never any text from the caller.
+
+A reader takes any `code` in a `starwalk-error`. Each contract lists the codes that its answers carry. A code that the reader does not know is shown as it is and changes nothing.
 
 **`starwalk-error`**
 

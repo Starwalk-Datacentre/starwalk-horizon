@@ -165,9 +165,14 @@ impl Node {
             gid: meta.gid(),
         };
         let layout = Layout::under(&base, me);
-        for folder in [&layout.etc_dir, &layout.state_dir, &layout.agent_dir] {
+        // The modes of C9 9: the helper's own folder is its owner's alone.
+        for (folder, mode) in [
+            (&layout.etc_dir, 0o755),
+            (&layout.state_dir, 0o700),
+            (&layout.agent_dir, 0o700),
+        ] {
             std::fs::create_dir_all(folder).unwrap();
-            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
         }
         Node {
             base,
@@ -652,6 +657,43 @@ fn bundle_duplicate() {
     assert_eq!(node.report().rseq, 2);
 }
 
+/// C10 4.2: what was refused for its signatures, or by the clock, is decided again when it comes
+/// again. What was refused for what it says is answered with the receipt already written.
+#[test]
+fn refusals_that_may_pass_are_decided_again() {
+    let mut node = Node::enrolled();
+    let item = intent(1, "shop", 1, deploy());
+    node.system.synced.store(false, Ordering::SeqCst);
+    node.restart();
+    let unsynced = node.decide(&item, &both(), "intent").unwrap();
+    assert_eq!(node.receipt(&unsynced).code, "clock");
+    assert_eq!(node.find(&item), Err("not_found".to_owned()));
+    node.system.synced.store(true, Ordering::SeqCst);
+    node.restart();
+    let short = node.decide(&item, &[lead()], "intent").unwrap();
+    assert_eq!(node.receipt(&short).code, "not_enough_signers");
+    assert_eq!(node.find(&item), Err("not_found".to_owned()));
+    // With the signature that was missing: accepted, and found from then on.
+    assert_eq!(node.decide(&item, &both(), "intent").unwrap().len(), 1);
+    assert_eq!(node.await_receipt(&item).result, "failed");
+    // A generation that is not higher is refused, and that refusal stays.
+    let stale = intent(2, "shop", 1, deploy());
+    node.decide(&stale, &both(), "intent").unwrap();
+    assert_eq!(node.find(&stale).unwrap().code, "old_generation");
+    // A bundle too: signed by one who is no owner, and then by the owner.
+    let bundle = policy(5).to_bytes().unwrap();
+    let not_owner = node.decide(&bundle, &[lead()], "bundle").unwrap();
+    assert_eq!(node.receipt(&not_owner).code, "unknown_signer");
+    assert_eq!(node.find(&bundle), Err("not_found".to_owned()));
+    let by_owner = node.decide(&bundle, &[owner_key()], "bundle").unwrap();
+    assert_eq!(node.receipt(&by_owner).result, "installed");
+    // The same index after a restart, which reads it from the journal.
+    node.restart();
+    assert_eq!(node.find(&item).unwrap().result, "failed");
+    assert_eq!(node.find(&stale).unwrap().code, "old_generation");
+    assert_eq!(node.find(&bundle).unwrap().result, "installed");
+}
+
 #[test]
 fn helper_reader_path() {
     let node = Node::enrolled();
@@ -820,19 +862,23 @@ fn helper_files() {
     };
     assert!(server::serve(options, listen("a"), listen("b")).is_err());
 
-    // Nor does a helper start on a folder that others can write.
+    // Nor does a helper start on a folder that anyone but its owner can read or write.
     node.stop();
     let state = &node.layout.state_dir;
-    std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o777)).unwrap();
-    let options = Options {
-        layout: node.layout.clone(),
-        system: node.system.clone(),
-        actions: node.gate.clone(),
-        version: (0, 1, 0),
-        log: quiet_log,
-        timing: Timing::default(),
-    };
-    assert!(server::serve(options, listen("c"), listen("d")).is_err());
+    for mode in [0o755, 0o750, 0o701, 0o777] {
+        std::fs::set_permissions(state, std::fs::Permissions::from_mode(mode)).unwrap();
+        let options = Options {
+            layout: node.layout.clone(),
+            system: node.system.clone(),
+            actions: node.gate.clone(),
+            version: (0, 1, 0),
+            log: quiet_log,
+            timing: Timing::default(),
+        };
+        let agent = listen(&format!("c{mode:o}"));
+        let root = listen(&format!("d{mode:o}"));
+        assert!(server::serve(options, agent, root).is_err(), "{mode:o}");
+    }
 }
 
 #[test]

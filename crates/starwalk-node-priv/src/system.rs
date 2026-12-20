@@ -123,7 +123,8 @@ mod linux {
 
     impl Linux {
         /// The container runtime. Podman is never run as the helper's own child (C9 9): systemd
-        /// runs it, outside the helper's sandbox, whose system call filter stops Podman 4.9.3.
+        /// runs it, as a throwaway user and outside the helper's sandbox, whose system call
+        /// filter stops Podman 4.9.3.
         fn runtime(&self) -> String {
             if !std::path::Path::new("/usr/bin/podman").exists() {
                 return "no Podman".to_owned();
@@ -143,6 +144,15 @@ mod linux {
                     "--wait",
                     "--pipe",
                     "--collect",
+                    // A throwaway user with a home, which Podman wants, and a limit on time.
+                    "-p",
+                    "DynamicUser=yes",
+                    "-p",
+                    "PrivateTmp=yes",
+                    "-p",
+                    "RuntimeMaxSec=10",
+                    "-E",
+                    "HOME=/tmp",
                     "/usr/bin/podman",
                     "--version",
                 ],

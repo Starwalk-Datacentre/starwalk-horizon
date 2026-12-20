@@ -34,7 +34,8 @@ pub struct Entry {
     pub rseq: u32,
     /// The SHA-256 of the receipt's bytes.
     pub digest: [u8; 32],
-    /// The item it decided on, or `None` for a local event.
+    /// The item that this receipt answers for: `None` for a local event, and for a refusal that
+    /// could end differently for the same bytes (C10 4.2).
     pub item: Option<[u8; 32]>,
     /// Where its frame starts in the file.
     pub offset: u64,
@@ -235,7 +236,7 @@ impl Index {
         }
     }
 
-    /// The newest receipt of the item with this SHA-256 (C10 4.2).
+    /// The newest receipt that answers for the item with this SHA-256 (C10 4.2).
     #[must_use]
     pub fn find(&self, item: &[u8; 32]) -> Option<&Entry> {
         self.by_item.get(item).and_then(|&i| self.entries.get(i))
@@ -266,7 +267,8 @@ mod tests {
     fn receipt(epoch: u32, rseq: u32) -> Vec<u8> {
         format!(
             "format = starwalk-receipt\nversion = 1\nnode = app-1\nepoch = {epoch}\nrseq = {rseq}\n\
-             prev = sha256:{zeros}\ntime = 1\nkind = intent\ndigest = sha256:{zeros}\n",
+             prev = sha256:{zeros}\ntime = 1\nkind = intent\ndigest = sha256:{zeros}\n\
+             result = applied\ncode = ok\n",
             zeros = "0".repeat(64)
         )
         .into_bytes()

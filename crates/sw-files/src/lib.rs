@@ -39,13 +39,15 @@ fn nofollow() -> OpenOptions {
     options
 }
 
-/// Opens a file for reading, never through a link. `None` when there is none.
+/// Opens a regular file for reading, never through a link and never waiting (C10 3.3). `None`
+/// when there is none.
 ///
 /// # Errors
-/// The file system failed, or the name is a link.
+/// The file system failed, or the name is a link or not a regular file.
 pub fn open(path: &Path) -> io::Result<Option<File>> {
     match nofollow().read(true).open(path) {
-        Ok(file) => Ok(Some(file)),
+        Ok(file) if file.metadata()?.is_file() => Ok(Some(file)),
+        Ok(_) => Err(io::Error::other("not a regular file")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -59,9 +61,6 @@ pub fn read(path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
     let Some(file) = open(path)? else {
         return Ok(None);
     };
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("not a regular file"));
-    }
     let mut bytes = Vec::new();
     file.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max {
@@ -151,7 +150,7 @@ pub fn set_owner(file: &File, owner: Owner) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Owner, read, replace};
+    use super::{Owner, open, read, replace};
 
     #[test]
     fn a_file_is_replaced_whole_and_never_followed() {
@@ -175,7 +174,9 @@ mod tests {
         assert!(made.success());
         let (done, finished) = std::sync::mpsc::channel();
         let looked = pipe.clone();
-        std::thread::spawn(move || done.send(read(&looked, 100).is_err()));
+        std::thread::spawn(move || {
+            done.send(read(&looked, 100).is_err() && open(&looked).is_err())
+        });
         let answer = finished.recv_timeout(std::time::Duration::from_secs(5));
         assert_eq!(answer, Ok(true), "a pipe is refused at once");
         std::fs::remove_dir_all(&dir).unwrap();

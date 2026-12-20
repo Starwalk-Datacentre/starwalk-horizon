@@ -18,6 +18,7 @@ use sw_docs::{
 };
 use sw_journal::journal::{self, Entry, Index, Unreadable};
 use sw_journal::logs::Cleaned;
+use sw_journal::position;
 use sw_policy::files::{self, InForce, Opened, PolicyFiles, usable};
 use sw_policy::state::{self as rules, Journal, Owed, Start};
 use sw_policy::{Code, Reading, Signature, Weight, bundle, intent};
@@ -639,9 +640,9 @@ impl Writer {
         let layout = parts.layout.clone();
         let log = parts.log;
         std::fs::create_dir_all(&layout.state_dir)?;
-        // Its files are trusted only in a folder that only root can change (C10 3.3).
+        // Its files are trusted only in a folder that is root's alone (C10 3.3 and 6).
         let folder = std::fs::symlink_metadata(&layout.state_dir)?;
-        if !folder.is_dir() || folder.uid() != layout.root.uid || folder.mode() & 0o022 != 0 {
+        if !folder.is_dir() || folder.uid() != layout.root.uid || folder.mode() & 0o077 != 0 {
             return Err(io::Error::other("the helper's folder is not root's alone"));
         }
         let lock = take_lock(&layout)?;
@@ -902,7 +903,8 @@ impl Writer {
             epoch: next.epoch,
             rseq: next.rseq,
             digest: sha256(&bytes).map_err(|_| "internal")?,
-            item: (receipt.kind != ReceiptKind::Local).then_some(receipt.digest),
+            // One rule for what answers for an item, here and when the journal is read.
+            item: position::item(&bytes).map_err(|_| "internal")?,
             offset: self.journal_len,
             length,
         };

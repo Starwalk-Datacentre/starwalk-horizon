@@ -77,13 +77,7 @@ Other names say what they test.
 
 ## Readings the text does not settle
 
-The product and the second reader were compared, and these are the places where the contract is still silent or can be read two ways. Revision 5 (`conventions.md` section 11) wrote the others into the contracts. Where both have a reader, both read these the same way. A case that rests on one starts with `amb-`, and a `mut-` case may rest on one without saying so.
-
-- `key_3` needs `key_2`, and `key_4` needs `key_3`, in a policy and in the owner file. The text says that the keys are used in order.
-- A `workack` that says `refused` is accepted without a `code`. The text says that a `code` comes only with `refused`.
-- A `read` of `logs` is accepted without an `app`. The text says that `app` comes only with `logs`.
-- For a receipt position, the receipt ends in LF and is at most 16384 bytes.
-- An `ERROR` answer on a local socket is at most 1024 bytes. C10 4.5 gives no limit for it, and a `starwalk-error` needs far less.
+None at present. Where the product and the second reader were compared and the text did not settle a reading, revisions 5 and 6 (`conventions.md` section 11) wrote it into the contracts. A case that rests on a new one starts with `amb-`, and a `mut-` case may rest on one without saying so.
 
 ## What is not here
 

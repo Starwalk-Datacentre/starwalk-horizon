@@ -50,9 +50,25 @@ pub fn read(receipt: &[u8]) -> Result<Position, Refusal> {
     Ok(Position { epoch, rseq })
 }
 
-/// The item that a receipt decided on: its `digest`, line 9, which every receipt has after its
-/// required keys `node` to `kind`. `None` for a `local` receipt, whose digest names the policy in
-/// force and no item.
+/// The refusals that could end differently for the same bytes (C10 4.2): the first seven are
+/// about the signatures, the last three about the node at that moment.
+const PASSING: [&[u8]; 10] = [
+    b"bad_signature",
+    b"unknown_signer",
+    b"key_type_denied",
+    b"touch_required",
+    b"verify_required",
+    b"scope_denied",
+    b"not_enough_signers",
+    b"clock",
+    b"not_yet",
+    b"internal",
+];
+
+/// The item that a receipt answers for when the node is asked about it again (C10 4.2): its
+/// `digest`, line 9, which every receipt has after its required keys `node` to `kind`. `None`
+/// for a `local` receipt, whose digest names the policy in force and no item, and for a refusal
+/// that could end differently for the same bytes, so that such an item is decided again.
 ///
 /// # Errors
 /// `bad_format` for any other form.
@@ -73,8 +89,16 @@ pub fn item(receipt: &[u8]) -> Result<Option<[u8; 32]>, Refusal> {
         Ok(Value::Digest(d)) => d,
         _ => return Err(Refusal::BadFormat),
     };
+    // `ref` is optional and stands before `result` and `code` (C6 5).
+    let mut line = next()?;
+    if line.starts_with(b"ref = ") {
+        line = next()?;
+    }
+    let result = line.strip_prefix(b"result = ").ok_or(Refusal::BadFormat)?;
+    let code = next()?.strip_prefix(b"code = ").ok_or(Refusal::BadFormat)?;
+    let passing = result == b"refused" && PASSING.contains(&code);
     match kind {
-        b"kind = intent" | b"kind = bundle" => Ok(Some(digest)),
+        b"kind = intent" | b"kind = bundle" => Ok((!passing).then_some(digest)),
         b"kind = local" => Ok(None),
         _ => Err(Refusal::BadFormat),
     }
@@ -126,10 +150,69 @@ mod tests {
         let receipt = std::fs::read(path("receipt2")).unwrap();
         let digest = sw_docs::Receipt::parse(&receipt).unwrap().digest;
         assert_eq!(super::item(&receipt), Ok(Some(digest)));
-        let local = String::from_utf8(receipt)
-            .unwrap()
-            .replace("kind = intent", "kind = local");
+        let receipt = String::from_utf8(receipt).unwrap();
+        let local = receipt.replace("kind = intent", "kind = local");
         assert_eq!(super::item(local.as_bytes()), Ok(None));
+    }
+
+    /// C10 4.2: a refusal that could end differently for the same bytes answers for nothing,
+    /// and every other receipt answers for its item, with a `ref` or without one.
+    #[test]
+    fn a_refusal_that_may_pass_answers_for_no_item() {
+        let path = format!(
+            "{}/../../docs/contracts/examples/wire/receipt2",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let applied = std::fs::read_to_string(path).unwrap();
+        let digest = sw_docs::Receipt::parse(applied.as_bytes()).unwrap().digest;
+        let ended = |result: &str, code: &str| {
+            applied.replace(
+                "result = applied\ncode = ok",
+                &format!("result = {result}\ncode = {code}"),
+            )
+        };
+        assert_ne!(
+            ended("refused", "clock"),
+            applied,
+            "the example has changed"
+        );
+        let without_ref: String = applied
+            .lines()
+            .filter(|l| !l.starts_with("ref = "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        for code in [
+            "bad_signature",
+            "unknown_signer",
+            "key_type_denied",
+            "touch_required",
+            "verify_required",
+            "scope_denied",
+            "not_enough_signers",
+            "clock",
+            "not_yet",
+            "internal",
+        ] {
+            let refused = ended("refused", code);
+            assert_eq!(super::item(refused.as_bytes()), Ok(None), "{code}");
+        }
+        for (result, code) in [
+            ("refused", "expired"),
+            ("refused", "wrong_node"),
+            ("refused", "replayed"),
+            ("refused", "old_generation"),
+            ("refused", "policy_denied"),
+            ("refused", "too_large"),
+            ("refused", "bad_format"),
+            ("refused", "state_lost"),
+            // An action that was accepted and failed is no refusal.
+            ("failed", "internal"),
+            ("applied", "ok"),
+        ] {
+            let receipt = ended(result, code);
+            assert_eq!(super::item(receipt.as_bytes()), Ok(Some(digest)), "{code}");
+        }
+        assert_eq!(super::item(without_ref.as_bytes()), Ok(Some(digest)));
     }
 
     #[test]

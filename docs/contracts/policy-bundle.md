@@ -1,6 +1,6 @@
 # C4 Policy bundle
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `intent.md` (C2) and `node-policy.md` (C3).
 
@@ -30,7 +30,7 @@ Format name `starwalk-owner`, version 1. At most 2048 bytes.
 |---|---|---|---|
 | `required` | `uint` | yes | 1 to 3. How many different owner keys must sign a bundle |
 | `key_1` | `pubkey` | yes | An owner key |
-| `key_2`, `key_3` | `pubkey` | no | More owner keys, used in order. `required` is not more than the number of keys |
+| `key_2`, `key_3` | `pubkey` | no | More owner keys, used in order. Each only if the one before it is there. `required` is not more than the number of keys |
 
 Owner keys are hardware keys (`sk-ssh-ed25519@openssh.com`). A software owner key is refused, with no power to allow it. The file is checked on disk like the policy (C3 section 4). The example is in C1 section 3.7. A key appears once in the file.
 
@@ -53,13 +53,13 @@ The helper checks in this order and stops at the first refusal. The result goes 
 | 5 | `policy_version` is higher than the highest bundle version this node has accepted, and higher than the policy in force | `old_version` |
 | 6 | No power is widened. Each `power_*` that is `yes` in the bundle is already `yes` in the policy in force | `power_widened` |
 | 7 | Install. Record the version and the digest in the node's state (C10 6.1). Write a temporary file next to `policy` with the checks of C3 section 4. Flush it. Keep the old file as `policy.prev`. Rename the new one into place. Update `policy.last-good` | |
-| 8 | Reload, and write a receipt `policy_installed` with the version, the policy's digest and the fingerprints of the owner keys that signed | |
+| 8 | Reload, and write a receipt with the result `installed` and the code `ok` (C6 5): the policy's version and digest, and a section for each signature | |
 
 **Signatures (step 2).** An owner signature counts only if the touch flag is set. When no signature counts and one failed to verify, the refusal is the reason of the first that failed. In every other case of too few keys, no signature included, it is `not_enough_signers`.
 
 A bundle has no expiry and no clock check. Its protection against replay is its version.
 
-**A duplicate.** Delivery is at least once (C5 7), so the same bundle can arrive twice. A bundle whose bytes have the digest of the bundle last accepted is a duplicate and not a refusal: the helper answers with the receipt it already wrote, writes no new one, and does not run step 5 for it. A bundle with the same version and other bytes is `old_version`.
+**A duplicate.** Delivery is at least once (C5 7), so the same bundle can arrive twice. A bundle whose bytes have the digest of the bundle last accepted is a duplicate and not a refusal: the helper answers with the receipt it already wrote, writes no new one, and does not run step 5 for it. A bundle with the same version and other bytes is `old_version`. If the journal no longer holds that receipt, because it was lost, the helper writes an `installed` one again.
 
 Step 5 uses two floors on purpose. If the node's state is lost, the recorded version is lost, but the policy in force is on disk and still sets a floor. An old bundle cannot bring back a signer that a later one removed.
 

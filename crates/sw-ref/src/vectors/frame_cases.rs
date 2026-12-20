@@ -390,14 +390,9 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
             if !meets(&line, want) {
                 return Err(format!("lframe/{table_name}-{case} came out as: {line}"));
             }
-            // C10 4.5 names no limit for an `ERROR` answer, so the case past it is a reading.
-            let unsettled = table_name == "answer"
-                && case.starts_with("error-limit-")
-                && case.ends_with("-is-too-large");
-            let prefix = if unsettled { "amb-" } else { "" };
             set.add(
                 "lframe",
-                &format!("{prefix}{table_name}-{case}"),
+                &format!("{table_name}-{case}"),
                 vec![
                     ("in", data),
                     ("table", format!("{table_name}\n").into_bytes()),
@@ -572,7 +567,7 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
             "two-spaces-after-epoch",
             head5.replace("epoch = 7", "epoch  = 7"),
         ),
-        ("amb-no-final-lf", head5.trim_end_matches('\n').to_string()),
+        ("no-final-lf", head5.trim_end_matches('\n').to_string()),
         (
             "fewer-than-five-lines",
             "format = starwalk-receipt\nversion = 1\nnode = app-1\nepoch = 7\n".to_string(),
