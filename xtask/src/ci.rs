@@ -85,17 +85,19 @@ pub(crate) fn run(args: &[String]) -> u8 {
 
 /// The programs that ship, each with its build profile. Each is built on its own, so that no
 /// feature of one reaches another (spike S3), and the node programs with the size profile.
-const PROGRAMS: [(&str, &str); 7] = [
+pub(crate) const PROGRAMS: [(&str, &str); 9] = [
     ("release", "sw-cli"),
     ("release", "starwalk-horizon-issuer"),
     ("release", "starwalk-horizon-agent"),
     ("release", "starwalk-horizon-parse"),
     ("release", "starwalk-horizon-web"),
+    ("release", "starwalk-horizon-setup"),
+    ("release", "swh"),
     ("release-agent", "starwalk-node"),
     ("release-agent", "starwalk-node-priv"),
 ];
 
-fn release(target: Option<&str>) -> u8 {
+pub(crate) fn release(target: Option<&str>) -> u8 {
     PROGRAMS
         .iter()
         .map(|(profile, package)| {
@@ -123,7 +125,7 @@ enum Step {
 /// musl target of this machine, as CI's static job builds it (rust-toolchain.toml lists both).
 /// Once a program compiles C this needs `musl-gcc`: on Debian, the package `musl-tools`.
 /// Elsewhere it is the host.
-fn static_target() -> Option<&'static str> {
+pub(crate) fn static_target() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
         ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),

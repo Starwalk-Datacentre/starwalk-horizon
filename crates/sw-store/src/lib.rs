@@ -21,7 +21,7 @@ use std::time::Duration;
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
-pub use people::{Certificate, People, Role, State};
+pub use people::{Certificate, First, People, Person, Role, Session, State};
 pub use view::{Put, ReceiptRow, View};
 
 /// Why the storage did not do what was asked.

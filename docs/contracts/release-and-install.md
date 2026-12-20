@@ -1,6 +1,6 @@
 # C9 Release and install
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `node-policy.md` (C3), `policy-bundle.md` (C4), `access.md` (C7) and `proposal-api.md` (C8). The screens for this contract are in the design canvas: Install, Setup 1 to 6 and First run home. Core's install pages are the model: `docs/install.md` and `docs/verifying-releases.md` in starwalk-ca.
 
@@ -217,6 +217,7 @@ It is its own program. The always on web process has no setup route in it.
 | `role` | `code` | yes | `admin`, `operator`, `viewer` or `auditor`. Setup writes `admin` |
 | `hash` | `text` | yes | An argon2id PHC string (C7 7.2) |
 | `serial` | `name` | yes | The serial of the person's certificate: 32 lowercase hex characters |
+| `digest` | `digest` | yes | The SHA-256 of the whole certificate, as the issuer gave it (C7 12) |
 | `key_1` | `pubkey` | no | The signing key pasted in step 4. It becomes the person's first registered key (C8 4) |
 | `created` | `time` | yes | |
 
@@ -227,6 +228,7 @@ name = admin-ops
 role = admin
 hash = $argon2id$v=19$m=65536,t=3,p=1$SDgGvyIbYk/G9claBBjJBA$hvTKS2f8/svhV0RxYA8QIyuwRcOjTmLm+nhNEpgudBo
 serial = 5c1e7b4d0a93f2e86d1b3c5a7f409a02
+digest = sha256:280a7655f3abe9e60f977153e9f5509102e8c958a94e649fa29bd54c58ec3c5e
 key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=
 created = 1797603000
 ```

@@ -234,6 +234,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "person_parse"
+path = "fuzz_targets/person_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "inbox_read"
 path = "fuzz_targets/inbox_read.rs"
 test = false

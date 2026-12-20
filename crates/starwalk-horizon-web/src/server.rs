@@ -2,16 +2,18 @@
 //! then HTTP/1.1 by hyper (contract C7 7.1, plan section 4).
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use aws_lc_rs::hmac;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::server::{NoServerSessionStorage, WebPkiClientVerifier};
 use rustls::{RootCertStore, ServerConfig};
+use sw_docs::Config;
 use sw_horizon::{Identity, Layout, Watched};
 use sw_store::{People, View};
 use tokio::net::{TcpListener, TcpStream};
@@ -20,7 +22,9 @@ use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 
 use crate::door::{Client, Door};
-use crate::{http, queue};
+use crate::limits::{Downloads, Limits};
+use crate::state::{App, lock};
+use crate::{Clock, handover, http, queue};
 
 /// The most connections at once.
 const MOST_CONNECTIONS: usize = 256;
@@ -43,6 +47,8 @@ pub struct Timing {
     pub identity: Duration,
     /// How often the outbox is cleaned (C10 9.2).
     pub clean: Duration,
+    /// How often setup's hand over is looked for, until setup has finished.
+    pub handover: Duration,
 }
 
 impl Default for Timing {
@@ -55,6 +61,7 @@ impl Default for Timing {
             reload: seconds(4),
             identity: seconds(60),
             clean: seconds(5),
+            handover: seconds(1),
         }
     }
 }
@@ -63,8 +70,11 @@ impl Default for Timing {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub layout: Layout,
+    /// Horizon's config, `horizon.conf`.
+    pub config: Config,
     pub address: SocketAddr,
     pub timing: Timing,
+    pub clock: Clock,
     pub log: fn(&str),
 }
 
@@ -130,15 +140,35 @@ fn tls(layout: &Layout, identity: Arc<Identity>) -> Result<ServerConfig, String>
 pub fn start(options: Options) -> Result<Handle, String> {
     let Options {
         layout,
+        config,
         address,
         timing,
+        clock,
         log,
     } = options;
     let identity = Arc::new(Identity::load(layout.web_identity(), timing.identity, log)?);
-    let config = tls(&layout, identity)?;
+    let server = tls(&layout, identity)?;
     let people = People::open(&layout.app_db()).map_err(|e| format!("the people: {e}"))?;
+    let people = Arc::new(Mutex::new(people));
     let denylist = Arc::new(Watched::new(layout.denylist(), timing.reload, log));
-    let door = Arc::new(Door::new(denylist, people, log));
+    let mut secret = [0u8; 32];
+    aws_lc_rs::rand::fill(&mut secret).map_err(|_| "no random bytes".to_owned())?;
+    let app = Arc::new(App {
+        layout,
+        config,
+        door: Door::new(denylist, people.clone(), log),
+        people,
+        clock,
+        log,
+        forms: hmac::Key::new(hmac::HMAC_SHA256, &secret),
+        limits: Mutex::new(Limits::default()),
+        downloads: Mutex::new(Downloads::default()),
+        signing_in: tokio::sync::Mutex::new(()),
+        changing: tokio::sync::Mutex::new(()),
+        body_wait: timing.head,
+    });
+    // What setup left is there before the first connection.
+    handover::import(&app);
     let listener = std::net::TcpListener::bind(address).map_err(|e| format!("{address}: {e}"))?;
     listener
         .set_nonblocking(true)
@@ -157,11 +187,9 @@ pub fn start(options: Options) -> Result<Handle, String> {
         .spawn(move || {
             runtime.block_on(serve(
                 listener,
-                TlsAcceptor::from(Arc::new(config)),
-                door,
-                layout,
+                TlsAcceptor::from(Arc::new(server)),
+                app,
                 timing,
-                log,
                 stopped,
             ));
         })
@@ -176,12 +204,11 @@ pub fn start(options: Options) -> Result<Handle, String> {
 async fn serve(
     listener: std::net::TcpListener,
     acceptor: TlsAcceptor,
-    door: Arc<Door>,
-    layout: Layout,
+    app: Arc<App>,
     timing: Timing,
-    log: fn(&str),
     mut stop: watch::Receiver<bool>,
 ) {
+    let log = app.log;
     let listener = match TcpListener::from_std(listener) {
         Ok(listener) => listener,
         Err(why) => {
@@ -192,6 +219,8 @@ async fn serve(
     let room = Arc::new(Semaphore::new(MOST_CONNECTIONS));
     let mut tasks = JoinSet::new();
     let mut tidy = tokio::time::interval(timing.clean);
+    let mut setup = tokio::time::interval(timing.handover);
+    let mut sweep = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {
             _ = stop.changed() => break,
@@ -199,11 +228,11 @@ async fn serve(
                 Ok((socket, _)) => {
                     // Past the bound the connection is dropped before anything is read.
                     if let Ok(permit) = room.clone().try_acquire_owned() {
-                        let (acceptor, door) = (acceptor.clone(), door.clone());
+                        let (acceptor, app) = (acceptor.clone(), app.clone());
                         tasks.spawn(async move {
                             let _ = tokio::time::timeout(
                                 timing.connection,
-                                connection(socket, acceptor, door, timing),
+                                connection(socket, acceptor, app, timing),
                             )
                             .await;
                             drop(permit);
@@ -215,11 +244,26 @@ async fn serve(
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
             },
-            _ = tidy.tick() => clean(&layout, log),
+            _ = tidy.tick() => clean(&app.layout, log),
+            _ = setup.tick() => handover::import(&app),
+            _ = sweep.tick() => forget_old(&app),
             Some(_) = tasks.join_next() => {}
         }
     }
     tasks.shutdown().await;
+}
+
+/// Removes sessions that are over, wrong passwords too old to count, and packages no longer offered.
+fn forget_old(app: &App) {
+    let now = app.now();
+    let purged = app.people().purge(
+        now.saturating_sub(30 * 60),
+        now.saturating_sub(12 * 60 * 60),
+    );
+    if let Err(why) = purged {
+        (app.log)(&format!("the people: {why}"));
+    }
+    lock(&app.downloads).purge(now);
 }
 
 /// Takes answered and ended files out of the outbox, once `view.db` is there.
@@ -227,9 +271,7 @@ fn clean(layout: &Layout, log: fn(&str)) {
     if !layout.view_db().exists() {
         return;
     }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let now = Clock::default().now();
     let cleaned = View::open_read_only(&layout.view_db())
         .map_err(|e| e.to_string())
         .and_then(|view| queue::clean(layout, &view, now).map_err(|e| e.to_string()));
@@ -238,7 +280,7 @@ fn clean(layout: &Layout, log: fn(&str)) {
     }
 }
 
-async fn connection(socket: TcpStream, acceptor: TlsAcceptor, door: Arc<Door>, timing: Timing) {
+async fn connection(socket: TcpStream, acceptor: TlsAcceptor, app: Arc<App>, timing: Timing) {
     let _ = socket.set_nodelay(true);
     let Ok(Ok(stream)) = tokio::time::timeout(timing.handshake, acceptor.accept(socket)).await
     else {
@@ -249,17 +291,18 @@ async fn connection(socket: TcpStream, acceptor: TlsAcceptor, door: Arc<Door>, t
         .1
         .peer_certificates()
         .and_then(|chain| chain.first())
-        .and_then(|certificate| door.admit(certificate));
+        .and_then(|certificate| app.door.admit(certificate));
     // Not let in: the connection closes, and nothing is sent (C7 7.1).
     let Some(client) = client else {
         return;
     };
     let client: Arc<Client> = Arc::new(client);
     let service = service_fn(move |request: hyper::Request<Incoming>| {
-        let allowed = door.still(&client);
+        let allowed = app.door.still(&client);
+        let app = app.clone();
         async move {
             match allowed {
-                Some(client) => Ok(http::answer(&request, &client)),
+                Some(client) => Ok(http::handle(app, client, request).await),
                 // Cut off since it came in: the connection closes with no answer.
                 None => Err(Closed),
             }

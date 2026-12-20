@@ -1,0 +1,13 @@
+[Unit]
+Description=StarWalk Horizon issuer socket issuer.sock
+
+[Socket]
+ListenStream=/run/starwalk/issuer.sock
+SocketUser=root
+SocketGroup=swh-issuer-clients
+SocketMode=0660
+DirectoryMode=0755
+Service=starwalk-horizon-issuer.service
+
+[Install]
+WantedBy=sockets.target

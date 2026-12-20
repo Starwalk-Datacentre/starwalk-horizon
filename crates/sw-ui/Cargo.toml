@@ -1,0 +1,15 @@
+[package]
+name = "sw-ui"
+description = "The parts of Horizon's pages, rebuilt from the approved design with classes and no inline styles or script, so that the content security policy stays strict. It holds the stylesheet and the two fonts, which Horizon serves itself."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+maud.workspace = true
+
+[lints]
+workspace = true

@@ -9,3 +9,11 @@ The passphrases of access packages are drawn from the EFF long word list for pas
 Electronic Frontier Foundation at https://www.eff.org/dice and licensed under the Creative Commons Attribution 3.0
 United States licence (https://creativecommons.org/licenses/by/3.0/us/). The copy in
 crates/starwalk-horizon-issuer/words/eff_large_wordlist.txt is unmodified.
+
+The web pages use the Geist and Geist Mono typefaces, published by the Geist Project Authors at
+https://github.com/vercel/geist-font (release v1.10.0) and licensed under the SIL Open Font License 1.1. The files
+in crates/sw-ui/assets/geist/ are unmodified, and the licence text is beside them.
+
+The list of common passwords that sign in refuses is Pwdb_top-10000 from SecLists by Daniel Miessler,
+https://github.com/danielmiessler/SecLists, under the MIT licence. The copy is
+crates/sw-password/data/common-passwords.txt, unmodified, with the licence beside it.

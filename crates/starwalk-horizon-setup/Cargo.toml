@@ -1,0 +1,38 @@
+[package]
+name = "starwalk-horizon-setup"
+description = "The setup program of Horizon: the wizard on 127.0.0.1:7443 that asks the issuer for the first access package and hands Horizon over (contract C9 8)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-files = { path = "../sw-files" }
+sw-horizon = { path = "../sw-horizon" }
+sw-ui = { path = "../sw-ui" }
+sw-password = { path = "../sw-password" }
+aws-lc-rs.workspace = true
+zeroize.workspace = true
+maud.workspace = true
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+# The free space of a file system, for the disk check.
+rustix.workspace = true
+# Stops cleanly on SIGTERM, as the other programs do.
+signal-hook.workspace = true
+
+[dev-dependencies]
+# The tests' Horizon: the real issuer. Tests only.
+starwalk-horizon-issuer = { path = "../starwalk-horizon-issuer" }
+sw-pkcs12 = { path = "../sw-pkcs12" }
+sw-pki = { path = "../sw-pki" }
+sw-sig = { path = "../sw-sig" }
+
+[lints]
+workspace = true

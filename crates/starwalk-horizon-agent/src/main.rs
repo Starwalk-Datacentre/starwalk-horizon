@@ -36,6 +36,10 @@ fn serve() -> Result<(), String> {
     signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())
         .map_err(|e| format!("cannot catch SIGTERM: {e}"))?;
     say(&format!("listening on port {port}"));
+    // The unit is `Type=notify`: it is up once the port is open, and not before.
+    if let Err(why) = sw_horizon::notify::ready() {
+        say(&format!("cannot tell systemd that this is ready: {why}"));
+    }
     while !stop.load(Ordering::SeqCst) && !handle.ended() {
         std::thread::sleep(Duration::from_millis(100));
     }

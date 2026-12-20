@@ -1,0 +1,697 @@
+//! Sign in, activation, people, keys and renewal through a scripted browser (plan section 5, step 1.4c): C7
+//! `login`, `activation` and `renewal`, the rate limit, and the web process's side of C9 `setup_golive`. The
+//! certificates and packages come from the real issuer, over its socket.
+#![cfg(test)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+mod common;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use common::{Browser, Person, TLS13, World, now, sha256};
+use rustls::ClientConfig;
+use starwalk_horizon_issuer as issuer;
+use starwalk_horizon_web::{Clock, Timing};
+use sw_docs::{Icall, Op};
+use sw_store::{Role, State};
+
+/// A password that every rule lets through.
+const PASSWORD: &str = "tulip-orbit-quartz-lamp";
+/// The security key of the worked example of C9 8.
+const SECURITY_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=";
+
+/// A clock that the test moves forward.
+fn movable() -> (Clock, Arc<AtomicU64>) {
+    let offset = Arc::new(AtomicU64::new(0));
+    let by = offset.clone();
+    (
+        Clock::new(move || now() + by.load(Ordering::SeqCst)),
+        offset,
+    )
+}
+
+struct Answer {
+    status: u16,
+    head: String,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    fn header(&self, name: &str) -> Option<String> {
+        self.head.lines().find_map(|line| {
+            let (key, value) = line.split_once(": ")?;
+            key.eq_ignore_ascii_case(name).then(|| value.to_owned())
+        })
+    }
+}
+
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' => char::from(b).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// A browser with one person's certificate, and its cookie.
+struct Visitor {
+    address: SocketAddr,
+    config: Arc<ClientConfig>,
+    cookie: Option<String>,
+}
+
+impl Visitor {
+    fn new(world: &World, address: SocketAddr, person: &Person) -> Visitor {
+        Visitor {
+            address,
+            config: world.client(Some(person), TLS13),
+            cookie: None,
+        }
+    }
+
+    /// One request on a connection of its own. `None` when the server sent nothing and closed.
+    fn send(&mut self, method: &str, path: &str, body: Option<&str>) -> Option<Answer> {
+        let mut browser = Browser::connect(self.address, self.config.clone())?;
+        let mut request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+        if let Some(cookie) = &self.cookie {
+            request.push_str(&format!("Cookie: {cookie}\r\n"));
+        }
+        if let Some(body) = body {
+            request.push_str(&format!(
+                "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ));
+        } else {
+            request.push_str("\r\n");
+        }
+        let got = browser.ask_bytes(request.as_bytes())?;
+        let at = got.windows(4).position(|w| w == b"\r\n\r\n")?;
+        let head = String::from_utf8_lossy(&got[..at]).into_owned();
+        let status = head.split(' ').nth(1)?.parse().ok()?;
+        let answer = Answer {
+            status,
+            head,
+            body: got[at + 4..].to_vec(),
+        };
+        if let Some(cookie) = answer.header("set-cookie") {
+            let value = cookie.split(';').next().unwrap().to_owned();
+            self.cookie = (!cookie.contains("Max-Age=0")).then_some(value);
+        }
+        Some(answer)
+    }
+
+    fn get(&mut self, path: &str) -> Answer {
+        self.send("GET", path, None).expect("an answer")
+    }
+
+    fn post(&mut self, path: &str, fields: &[(&str, &str)]) -> Answer {
+        let body = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={}", encode(value)))
+            .collect::<Vec<_>>()
+            .join("&");
+        self.send("POST", path, Some(&body)).expect("an answer")
+    }
+
+    /// The token of the sign in or activation form.
+    fn token(&mut self) -> String {
+        hidden(&self.get("/").text(), "t")
+    }
+
+    fn sign_in(&mut self, password: &str) -> Answer {
+        let token = self.token();
+        self.post("/sign-in", &[("t", &token), ("password", password)])
+    }
+
+    /// Signs in and gives the session's token for forms.
+    fn signed_in(&mut self) -> String {
+        let answer = self.sign_in(PASSWORD);
+        assert_eq!(answer.status, 303, "{}", answer.text());
+        hidden(&self.get("/").text(), "csrf")
+    }
+}
+
+/// The value of a hidden input.
+fn hidden(page: &str, name: &str) -> String {
+    let mark = format!("name=\"{name}\" value=\"");
+    let from = page
+        .find(&mark)
+        .unwrap_or_else(|| panic!("no {name} in {page}"))
+        + mark.len();
+    page[from..].split('"').next().unwrap().to_owned()
+}
+
+/// The values shown once on a page: the passphrase, then the activation code.
+fn secrets(page: &str) -> Vec<String> {
+    page.split("class=\"secret all\">")
+        .skip(1)
+        .map(|rest| rest.split('<').next().unwrap().to_owned())
+        .collect()
+}
+
+fn download_path(page: &str) -> String {
+    let from = page.find("href=\"/download/").expect("a download link") + 6;
+    page[from..].split('"').next().unwrap().to_owned()
+}
+
+/// Gives a person who is recorded a password, so that they are active.
+fn with_password(world: &World, name: &str) {
+    let hash = sw_password::hash(PASSWORD).unwrap();
+    assert!(world.people().set_password(name, &hash, now()).unwrap());
+}
+
+/// Downloads the package of a page and opens it with its passphrase.
+fn take_package(visitor: &mut Visitor, page: &str) -> Person {
+    let path = download_path(page);
+    let file = visitor.get(&path);
+    assert_eq!(file.status, 200, "{}", file.text());
+    assert!(
+        file.header("content-disposition")
+            .is_some_and(|d| d.starts_with("attachment; filename=\"starwalk-access-"))
+    );
+    // Once only.
+    assert_eq!(visitor.get(&path).status, 404);
+    let opened = sw_pkcs12::read(&file.body, &secrets(page)[0]).unwrap();
+    let serial = sw_pki::read_client(&opened.leaf_cert)
+        .unwrap()
+        .serial
+        .to_hex();
+    Person {
+        certificate: opened.leaf_cert.clone(),
+        key: opened.key_pkcs8.to_vec(),
+        serial,
+    }
+}
+
+/// An admin adds a person: their certificate from the package, and their code.
+fn add(
+    world: &World,
+    admin: &mut Visitor,
+    csrf: &str,
+    name: &str,
+    role: &str,
+) -> (Visitor, Person, String) {
+    let answer = admin.post(
+        "/add-person",
+        &[("csrf", csrf), ("name", name), ("role", role)],
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let page = answer.text();
+    let code = secrets(&page)[1].clone();
+    let person = take_package(admin, &page);
+    (Visitor::new(world, admin.address, &person), person, code)
+}
+
+fn activate(visitor: &mut Visitor, code: &str, password: &str) -> Answer {
+    let token = visitor.token();
+    visitor.post(
+        "/activate",
+        &[("t", &token), ("code", code), ("password", password)],
+    )
+}
+
+/// A Horizon with a signed in admin.
+fn horizon(
+    name: &str,
+) -> (
+    World,
+    starwalk_horizon_web::Handle,
+    Visitor,
+    String,
+    Arc<AtomicU64>,
+) {
+    let mut world = World::new(name);
+    world.serve_issuer();
+    let ops = world.person("admin-ops", true);
+    with_password(&world, "admin-ops");
+    let (clock, offset) = movable();
+    let web = world.web_at(Timing::default(), clock);
+    let mut admin = Visitor::new(&world, web.address(), &ops);
+    let csrf = admin.signed_in();
+    (world, web, admin, csrf, offset)
+}
+
+#[test]
+fn login() {
+    let mut world = World::new("login");
+    world.serve_issuer();
+    let ops = world.person("admin-ops", true);
+    let dev = world.person("admin-dev", true);
+    with_password(&world, "admin-ops");
+    with_password(&world, "admin-dev");
+    let (clock, offset) = movable();
+    let web = world.web_at(Timing::default(), clock);
+    let at = web.address();
+    let mut v = Visitor::new(&world, at, &ops);
+    let mut d = Visitor::new(&world, at, &dev);
+
+    let front = v.get("/");
+    assert_eq!(front.status, 200);
+    for words in ["Sign in", "Certificate accepted", "admin-ops", "days left"] {
+        assert!(front.text().contains(words), "{words}: {}", front.text());
+    }
+    // A form with no token, or with another certificate's, sends nothing.
+    assert_eq!(v.post("/sign-in", &[("password", PASSWORD)]).status, 403);
+    let devs = d.token();
+    assert_eq!(
+        v.post("/sign-in", &[("t", &devs), ("password", PASSWORD)])
+            .status,
+        403
+    );
+    assert!(v.cookie.is_none());
+
+    let wrong = v.sign_in("tulip-orbit-quartz-lump");
+    assert_eq!(wrong.status, 401);
+    assert!(wrong.text().contains("That did not work"));
+    let right = v.sign_in(PASSWORD);
+    assert_eq!(right.status, 303);
+    assert_eq!(right.header("location").as_deref(), Some("/"));
+    let cookie = right.header("set-cookie").unwrap();
+    for part in [
+        "__Host-swh_session=",
+        "Secure",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Path=/",
+    ] {
+        assert!(cookie.contains(part), "{cookie}");
+    }
+    let home = v.get("/");
+    assert!(
+        home.text().contains("Welcome, admin-ops"),
+        "{}",
+        home.text()
+    );
+
+    // A session belongs to the certificate that opened it: on another, it is removed.
+    let mut thief = Visitor::new(&world, at, &dev);
+    thief.cookie = v.cookie.clone();
+    let turned = thief.get("/");
+    assert!(turned.text().contains("You were signed out"));
+    assert!(thief.cookie.is_none());
+    assert!(v.get("/").text().contains("You were signed out"));
+
+    // A form of a session needs its token.
+    let csrf = v.signed_in();
+    assert_eq!(v.post("/sign-out", &[]).status, 403);
+    assert_eq!(
+        v.post("/sign-out", &[("csrf", &"0".repeat(64))]).status,
+        403
+    );
+    assert!(v.get("/").text().contains("Welcome"));
+    let out = v.post("/sign-out", &[("csrf", &csrf)]);
+    assert_eq!(out.status, 303);
+    assert!(v.cookie.is_none());
+    assert!(v.get("/").text().contains("Sign in"));
+
+    // Idle for 30 minutes ends it.
+    v.signed_in();
+    offset.fetch_add(30 * 60, Ordering::SeqCst);
+    assert!(v.get("/").text().contains("You were signed out"));
+    // And 12 hours in all, however much it is used.
+    v.signed_in();
+    for _ in 0..24 {
+        offset.fetch_add(29 * 60, Ordering::SeqCst);
+        assert!(v.get("/").text().contains("Welcome"));
+    }
+    offset.fetch_add(29 * 60, Ordering::SeqCst);
+    assert!(v.get("/").text().contains("You were signed out"));
+
+    // Five wrong passwords lock the login for 15 minutes, also against the right one.
+    for _ in 0..4 {
+        assert_eq!(d.sign_in("not-the-password").status, 401);
+    }
+    let fifth = d.sign_in("not-the-password");
+    assert_eq!(fifth.status, 429);
+    assert!(fifth.text().contains("Sign in is locked"));
+    assert_eq!(d.sign_in(PASSWORD).status, 429);
+    offset.fetch_add(15 * 60, Ordering::SeqCst);
+    assert_eq!(d.sign_in(PASSWORD).status, 303);
+
+    // A revoked person's session ends with their connection.
+    v.signed_in();
+    assert!(
+        world
+            .people()
+            .set_state("admin-ops", State::Revoked, now())
+            .unwrap()
+    );
+    assert!(v.send("GET", "/", None).is_none());
+}
+
+#[test]
+fn a_flood_of_wrong_passwords_is_slowed() {
+    let mut world = World::new("rate");
+    world.serve_issuer();
+    let names = [
+        "admin-one",
+        "admin-two",
+        "admin-three",
+        "admin-four",
+        "admin-five",
+    ];
+    let people: Vec<Person> = names.iter().map(|n| world.person(n, true)).collect();
+    for name in names {
+        with_password(&world, name);
+    }
+    let (clock, offset) = movable();
+    let web = world.web_at(Timing::default(), clock);
+    let mut visitors: Vec<Visitor> = people
+        .iter()
+        .map(|p| Visitor::new(&world, web.address(), p))
+        .collect();
+    for visitor in &mut visitors[..4] {
+        for _ in 0..5 {
+            assert_ne!(visitor.sign_in("not-the-password").status, 303);
+        }
+    }
+    let last = &mut visitors[4];
+    assert_eq!(last.sign_in("not-the-password").status, 401);
+    let slowed = last.sign_in(PASSWORD);
+    assert_eq!(slowed.status, 429);
+    assert!(slowed.text().contains("Too many attempts right now"));
+    offset.fetch_add(60, Ordering::SeqCst);
+    assert_eq!(last.sign_in(PASSWORD).status, 303);
+}
+
+#[test]
+fn activation() {
+    let (world, web, mut admin, csrf, offset) = horizon("activate");
+    let (mut kim, kims, code) = add(&world, &mut admin, &csrf, "admin-kim", "viewer");
+    let (mut lee, _, _) = add(&world, &mut admin, &csrf, "admin-lee", "operator");
+    assert_eq!(code.len(), 9);
+
+    let front = kim.get("/");
+    assert!(
+        front.text().contains("Activate your account"),
+        "{}",
+        front.text()
+    );
+    // The sign in form of a pending person opens nothing.
+    let token = kim.token();
+    let tried = kim.post("/sign-in", &[("t", &token), ("password", PASSWORD)]);
+    assert!(tried.text().contains("Activate your account"));
+    assert!(kim.cookie.is_none());
+
+    // A code on another person's certificate is wrong there.
+    let other = activate(&mut lee, &code, PASSWORD);
+    assert_eq!(other.status, 401);
+    assert!(other.text().contains("4 tries left"), "{}", other.text());
+    let wrong = activate(&mut kim, "AAAA-AAAA", PASSWORD);
+    assert!(wrong.text().contains("4 tries left"));
+
+    // The password rules, with the code right: the code stays good.
+    let common = sw_password::COMMON.lines().find(|l| l.len() >= 12).unwrap();
+    let refused = activate(&mut kim, &code, common);
+    assert_eq!(refused.status, 422);
+    assert!(
+        refused.text().contains("on the list of the 10,000"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(activate(&mut kim, &code, "short").status, 422);
+    assert_eq!(activate(&mut kim, &code, "admin-kim").status, 422);
+
+    let typed = code.to_lowercase().replace('-', "");
+    let done = activate(&mut kim, &typed, PASSWORD);
+    assert_eq!(done.status, 303, "{}", done.text());
+    assert!(kim.get("/").text().contains("Welcome, admin-kim"));
+    // Used once: the person is active, and no code is taken.
+    let mut again = Visitor::new(&world, web.address(), &kims);
+    let token = again.token();
+    let reused = again.post(
+        "/activate",
+        &[("t", &token), ("code", &code), ("password", PASSWORD)],
+    );
+    assert_eq!(reused.header("location").as_deref(), Some("/"));
+    assert!(again.cookie.is_none());
+
+    // Five wrong tries void the code, and the right one no longer works.
+    for _ in 0..4 {
+        activate(&mut lee, "BBBB-BBBB", PASSWORD);
+    }
+    let void = lee.get("/");
+    assert!(
+        void.text().contains("can no longer be used"),
+        "{}",
+        void.text()
+    );
+
+    // A code is good for 24 hours.
+    let (mut max, _, late) = add(&world, &mut admin, &csrf, "admin-max", "viewer");
+    offset.fetch_add(24 * 3600, Ordering::SeqCst);
+    let old = activate(&mut max, &late, PASSWORD);
+    assert_eq!(old.status, 403);
+    assert!(old.text().contains("can no longer be used"));
+}
+
+#[test]
+fn renewal() {
+    let mut world = World::new("renewal");
+    world.serve_issuer();
+    let ops = world.person("admin-ops", false);
+    // An hour over 310 days ago, so that 54 whole days are left.
+    let made = now() - 310 * 86_400 - 3600;
+    {
+        let mut people = world.people();
+        people
+            .add("admin-ops", Role::Admin, State::Active, made)
+            .unwrap();
+        people
+            .record(
+                &ops.serial,
+                &sha256(&ops.certificate),
+                "admin-ops",
+                None,
+                made,
+            )
+            .unwrap();
+    }
+    with_password(&world, "admin-ops");
+    let web = world.web(Timing::default());
+    let mut old = Visitor::new(&world, web.address(), &ops);
+    let signed = old.sign_in(PASSWORD);
+    assert_eq!(signed.header("location").as_deref(), Some("/renew"));
+    let offer = old.get("/renew");
+    assert!(
+        offer.text().contains("Your certificate ends in 54 days"),
+        "{}",
+        offer.text()
+    );
+    let csrf = hidden(&offer.text(), "csrf");
+    let made = old.post("/renew", &[("csrf", &csrf)]);
+    assert_eq!(made.status, 200, "{}", made.text());
+    let new = take_package(&mut old, &made.text());
+    let recorded = world.people().certificate(&new.serial).unwrap().unwrap();
+    assert_eq!(recorded.replaces.as_deref(), Some(ops.serial.as_str()));
+    // The old one works until the new one is used.
+    assert_eq!(old.get("/").status, 200);
+
+    let mut fresh = Visitor::new(&world, web.address(), &new);
+    let first = fresh.sign_in(PASSWORD);
+    assert_eq!(first.header("location").as_deref(), Some("/"));
+    assert_eq!(world.people().certificate(&ops.serial).unwrap(), None);
+    let denylist = std::fs::read_to_string(world.layout.denylist()).unwrap();
+    assert!(
+        denylist.contains(&ops.serial) && denylist.contains("reason = replaced"),
+        "{denylist}"
+    );
+    assert!(old.send("GET", "/", None).is_none());
+}
+
+#[test]
+fn only_an_admin_changes_people_and_revoking_cuts_off() {
+    let (world, web, mut admin, csrf, _) = horizon("people");
+    let (mut kim, first, code) = add(&world, &mut admin, &csrf, "admin-kim", "viewer");
+    assert_eq!(activate(&mut kim, &code, PASSWORD).status, 303);
+    let kims = hidden(&kim.get("/").text(), "csrf");
+
+    let list = admin.get("/people").text();
+    for words in [
+        "admin-kim",
+        "Viewer",
+        "Add person",
+        "href=\"/people/admin-kim\"",
+    ] {
+        assert!(list.contains(words), "{words}");
+    }
+    // A Viewer looks and changes nothing.
+    let seen = kim.get("/people").text();
+    assert!(seen.contains("admin-ops") && !seen.contains("href=\"/add-person\""));
+    for (path, fields) in [
+        (
+            "/add-person",
+            vec![("name", "admin-new"), ("role", "admin")],
+        ),
+        ("/people/admin-ops/revoke", vec![("confirm", "yes")]),
+        ("/people/admin-ops/reset", vec![]),
+        ("/people/admin-ops/package", vec![("reason", "lost")]),
+    ] {
+        let mut fields = fields;
+        fields.push(("csrf", &kims));
+        let answer = kim.post(path, &fields);
+        assert_eq!(answer.status, 403, "{path}");
+    }
+    assert_eq!(kim.get("/people/admin-ops").status, 403);
+    assert_eq!(kim.get("/add-person").status, 403);
+    // And a name is used once, and is a name.
+    let taken = admin.post(
+        "/add-person",
+        &[("csrf", &csrf), ("name", "admin-kim"), ("role", "viewer")],
+    );
+    assert!(taken.text().contains("That name is taken"));
+    let bad = admin.post(
+        "/add-person",
+        &[("csrf", &csrf), ("name", "Admin Kim"), ("role", "viewer")],
+    );
+    assert_eq!(bad.status, 422);
+
+    // Nobody revokes or resets themselves.
+    let mine = admin.get("/people/admin-ops").text();
+    assert!(mine.contains("Not for yourself") && !mine.contains("/people/admin-ops/revoke"));
+    assert_eq!(
+        admin
+            .post(
+                "/people/admin-ops/revoke",
+                &[("csrf", &csrf), ("confirm", "yes")]
+            )
+            .status,
+        404
+    );
+
+    // A password reset ends the sessions; the certificate stays.
+    let reset = admin.post("/people/admin-kim/reset", &[("csrf", &csrf)]);
+    let new_code = secrets(&reset.text())[0].clone();
+    assert!(kim.get("/").text().contains("Activate your account"));
+    assert_eq!(activate(&mut kim, &new_code, PASSWORD).status, 303);
+
+    // A lost package: the old certificate stops now.
+    let lost = admin.post(
+        "/people/admin-kim/package",
+        &[("csrf", &csrf), ("reason", "lost")],
+    );
+    assert_eq!(lost.status, 200, "{}", lost.text());
+    let second = take_package(&mut admin, &lost.text());
+    assert!(kim.send("GET", "/", None).is_none());
+    let denylist = std::fs::read_to_string(world.layout.denylist()).unwrap();
+    assert!(denylist.contains(&first.serial) && denylist.contains("reason = lost"));
+    let mut kim = Visitor::new(&world, web.address(), &second);
+    assert_eq!(kim.sign_in(PASSWORD).status, 303);
+
+    // Revoking needs the box ticked, and cuts off at once.
+    assert_eq!(
+        admin
+            .post("/people/admin-kim/revoke", &[("csrf", &csrf)])
+            .status,
+        404
+    );
+    let revoked = admin.post(
+        "/people/admin-kim/revoke",
+        &[("csrf", &csrf), ("confirm", "yes")],
+    );
+    assert_eq!(revoked.status, 303);
+    assert!(kim.send("GET", "/", None).is_none());
+    assert_eq!(admin.get("/people/admin-kim").status, 404);
+    let denylist = std::fs::read_to_string(world.layout.denylist()).unwrap();
+    assert!(denylist.contains(&second.serial) && denylist.contains("reason = revoked"));
+    assert!(admin.get("/people").text().contains("Revoked"));
+}
+
+#[test]
+fn people_register_their_own_keys() {
+    let (_world, _web, mut admin, csrf, _) = horizon("keys");
+    let line = format!("{SECURITY_KEY} admin-ops@laptop");
+    let added = admin.post("/keys", &[("csrf", &csrf), ("key", &line)]);
+    assert_eq!(added.status, 303, "{}", added.text());
+    let page = admin.get("/keys").text();
+    assert!(
+        page.contains("Security key") && page.contains("1 registered"),
+        "{page}"
+    );
+    let twice = admin.post("/keys", &[("csrf", &csrf), ("key", &line)]);
+    assert!(twice.text().contains("registered already"));
+    let software = sw_sig::Signer::from_seed(&[9; 32])
+        .unwrap()
+        .public()
+        .to_string();
+    let refused = admin.post("/keys", &[("csrf", &csrf), ("key", &software)]);
+    assert!(refused.text().contains("That is a software key"));
+    let junk = admin.post("/keys", &[("csrf", &csrf), ("key", "ssh-rsa AAAA")]);
+    assert_eq!(junk.status, 422);
+    let removed = admin.post("/keys/remove", &[("csrf", &csrf), ("key", SECURITY_KEY)]);
+    assert_eq!(removed.status, 303);
+    assert!(admin.get("/keys").text().contains("No key yet"));
+}
+
+#[test]
+fn the_first_person_is_taken_in_from_setup() {
+    let mut world = World::new("first");
+    world.serve_issuer();
+    let reply = world.root(
+        issuer::Door::Setup,
+        issuer::Who::Setup,
+        Op::IssuePerson,
+        &Icall {
+            name: Some("admin-ops".to_owned()),
+            ..Icall::default()
+        },
+    );
+    let passphrase = reply
+        .call
+        .passphrase
+        .as_ref()
+        .unwrap()
+        .expose_str()
+        .unwrap();
+    let opened = sw_pkcs12::read(&reply.parts[0], passphrase).unwrap();
+    let ops = Person {
+        certificate: opened.leaf_cert.clone(),
+        key: opened.key_pkcs8.to_vec(),
+        serial: reply.call.serial.clone().unwrap(),
+    };
+    let first = sw_docs::Person {
+        name: "admin-ops".to_owned(),
+        role: "admin".to_owned(),
+        hash: sw_password::hash(PASSWORD).unwrap(),
+        serial: ops.serial.clone(),
+        digest: reply.call.digest.unwrap(),
+        key_1: Some(sw_text::PublicKey::parse(SECURITY_KEY).unwrap()),
+        created: now(),
+    };
+    let handed = world.layout.bootstrap().join("first-person");
+    std::fs::write(&handed, first.to_bytes().unwrap()).unwrap();
+    let timing = Timing {
+        handover: Duration::from_millis(100),
+        ..Timing::default()
+    };
+    let web = world.web(timing);
+    let waited = Instant::now();
+    while handed.exists() {
+        assert!(waited.elapsed() < Duration::from_secs(5), "not imported");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let signed_in = world.layout.bootstrap().join("first-signin");
+    assert!(!signed_in.exists());
+    let mut v = Visitor::new(&world, web.address(), &ops);
+    let csrf = v.signed_in();
+    assert!(signed_in.exists());
+    assert!(v.get("/").text().contains("press Finish"));
+    assert!(v.get("/keys").text().contains("1 registered"));
+    assert!(!csrf.is_empty());
+
+    // Once setup has finished, nothing is taken in from that folder.
+    std::fs::write(world.layout.setup_done(), b"").unwrap();
+    std::fs::write(&handed, first.to_bytes().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(handed.exists());
+    assert!(!v.get("/").text().contains("press Finish"));
+}

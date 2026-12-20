@@ -1,0 +1,30 @@
+[package]
+name = "swh"
+description = "swh, the tool of a Horizon host, run as root: the installer's work, going live, finishing setup, enrolling this machine, recovery and the doctor (contract C9 5 and 10)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-sig = { path = "../sw-sig" }
+sw-files = { path = "../sw-files" }
+sw-frame = { path = "../sw-frame" }
+sw-pki = { path = "../sw-pki" }
+sw-horizon = { path = "../sw-horizon" }
+sw-store = { path = "../sw-store" }
+sw-password = { path = "../sw-password" }
+zeroize.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+starwalk-horizon-issuer = { path = "../starwalk-horizon-issuer" }
+sw-pkcs12 = { path = "../sw-pkcs12" }
+sw-testkit = { path = "../sw-testkit" }
+
+[lints]
+workspace = true

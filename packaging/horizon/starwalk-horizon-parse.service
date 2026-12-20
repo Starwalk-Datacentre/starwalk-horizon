@@ -1,0 +1,25 @@
+[Unit]
+Description=StarWalk Horizon parse process
+
+[Service]
+Type=oneshot
+User=swh-parse
+Group=swh-parse
+ExecStart=/opt/starwalk/current/bin/starwalk-horizon-parse run
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+ReadWritePaths=/var/lib/starwalk/view /var/lib/starwalk/inbox

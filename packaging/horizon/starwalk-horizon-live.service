@@ -1,0 +1,25 @@
+[Unit]
+Description=StarWalk Horizon goes live
+ConditionPathExists=!/var/lib/starwalk/setup.done
+
+[Service]
+Type=oneshot
+User=root
+SupplementaryGroups=swh-web
+ExecStart=/opt/starwalk/current/bin/swh golive
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+ReadWritePaths=/etc/starwalk /etc/systemd/system /var/lib/starwalk/sealed /var/lib/starwalk/bootstrap /var/lib/systemd

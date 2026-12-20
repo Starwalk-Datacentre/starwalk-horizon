@@ -4,318 +4,20 @@
 #![cfg(test)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpStream};
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+mod common;
 
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use std::time::{Duration, Instant};
+
+use common::{Browser, Person, TLS13, World, kept_out, let_in, now, sha256};
 use starwalk_horizon_issuer as issuer;
-use starwalk_horizon_web::{Options, Timing, nodes, queue, start};
+use starwalk_horizon_web::{Timing, nodes, queue};
 use sw_docs::{Action, Deploy, Icall, Intent, Op, Read};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks};
 use sw_horizon::{Layout, registry};
-use sw_store::{People, ReceiptRow, Role, State, View};
+use sw_store::{ReceiptRow, Role, State, View};
 use sw_testkit::TestKey;
 use sw_text::{Health, Image};
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
-
-fn quiet(_: &str) {}
-
-fn sha256(bytes: &[u8]) -> [u8; 32] {
-    sw_sig::sha256(bytes).unwrap()
-}
-
-struct World {
-    base: PathBuf,
-    layout: Layout,
-    issuer: Arc<issuer::Issuer>,
-    clock: Arc<issuer::ManualClock>,
-    server: Option<issuer::Handle>,
-}
-
-struct Person {
-    certificate: Vec<u8>,
-    key: Vec<u8>,
-    serial: String,
-}
-
-impl World {
-    /// A Horizon whose CAs are made at `made`.
-    fn at(name: &str, made: u64) -> World {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
-        let base = std::env::temp_dir().join(format!(
-            "swh-w{}-{}-{}",
-            std::process::id(),
-            COUNT.fetch_add(1, Ordering::SeqCst),
-            &name[..name.len().min(8)]
-        ));
-        let _ = std::fs::remove_dir_all(&base);
-        let layout = Layout::under(&base);
-        for folder in [
-            "issuer",
-            "public",
-            "issued/web",
-            "issued/agent",
-            "agent",
-            "outbox",
-            "web",
-            "view",
-        ] {
-            std::fs::create_dir_all(layout.state.join(folder)).unwrap();
-        }
-        std::fs::create_dir_all(&layout.run).unwrap();
-        let clock = Arc::new(issuer::ManualClock::new(i64::try_from(made).unwrap()));
-        let issuer = Arc::new(
-            issuer::Issuer::start(issuer::StartOptions {
-                layout: issuer::Layout::under(&layout.state),
-                credentials: None,
-                clock: clock.clone(),
-                words: Arc::new(issuer::Words::parse(issuer::words::EMBEDDED).unwrap()),
-                log: quiet,
-            })
-            .unwrap(),
-        );
-        let world = World {
-            base,
-            layout,
-            issuer,
-            clock,
-            server: None,
-        };
-        world.root(
-            issuer::Door::Setup,
-            issuer::Who::Setup,
-            Op::Init,
-            &Icall {
-                org: Some("example-org".to_owned()),
-                address: Some("127.0.0.1".to_owned()),
-                ..Icall::default()
-            },
-        );
-        world
-    }
-
-    fn new(name: &str) -> World {
-        World::at(name, now() - 5)
-    }
-
-    fn root(&self, door: issuer::Door, who: issuer::Who, op: Op, call: &Icall) -> issuer::Reply {
-        self.issuer.handle(door, who, op, call).unwrap()
-    }
-
-    /// A package for a person, opened; with `record`, its certificate is recorded for them.
-    fn person(&self, name: &str, record: bool) -> Person {
-        let reply = self.root(
-            issuer::Door::Root,
-            issuer::Who::Root,
-            Op::IssuePerson,
-            &Icall {
-                name: Some(name.to_owned()),
-                ..Icall::default()
-            },
-        );
-        let passphrase = reply
-            .call
-            .passphrase
-            .as_ref()
-            .unwrap()
-            .expose_str()
-            .unwrap();
-        let opened = sw_pkcs12::read(&reply.parts[0], passphrase).unwrap();
-        let person = Person {
-            certificate: opened.leaf_cert.clone(),
-            key: opened.key_pkcs8.to_vec(),
-            serial: reply.call.serial.clone().unwrap(),
-        };
-        if record {
-            let mut people = self.people();
-            if people.certificate(&person.serial).unwrap().is_none() {
-                let _ = people.add(name, Role::Admin, State::Active, now());
-                people
-                    .record(&person.serial, &sha256(&person.certificate), name, now())
-                    .unwrap();
-            }
-        }
-        person
-    }
-
-    fn people(&self) -> People {
-        People::open(&self.layout.app_db()).unwrap()
-    }
-
-    fn revoke_serial(&self, serial: &str, who: &str) {
-        self.root(
-            issuer::Door::Root,
-            issuer::Who::Root,
-            Op::Revoke,
-            &Icall {
-                kind: Some("person".to_owned()),
-                who: Some(who.to_owned()),
-                serial: Some(serial.to_owned()),
-                reason: Some("revoked".to_owned()),
-                ..Icall::default()
-            },
-        );
-    }
-
-    fn web(&self, timing: Timing) -> starwalk_horizon_web::Handle {
-        start(Options {
-            layout: self.layout.clone(),
-            address: "127.0.0.1:0".parse().unwrap(),
-            timing,
-            log: quiet,
-        })
-        .unwrap()
-    }
-
-    fn serve_issuer(&mut self) {
-        let me = rustix_uid(&self.base);
-        let users = issuer::Users {
-            root: me.wrapping_add(1),
-            web: me,
-            agent: me.wrapping_add(2),
-            setup: me.wrapping_add(3),
-        };
-        let socket = UnixListener::bind(self.layout.issuer_socket()).unwrap();
-        self.server = Some(
-            issuer::serve(
-                self.issuer.clone(),
-                users,
-                Arc::new(issuer::FixedPeer::new(me)),
-                vec![(issuer::Door::Clients, socket)],
-                issuer::Timing::default(),
-                quiet,
-            )
-            .unwrap(),
-        );
-    }
-
-    fn client(
-        &self,
-        person: Option<&Person>,
-        versions: &[&'static rustls::SupportedProtocolVersion],
-    ) -> Arc<ClientConfig> {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let ca = std::fs::read_to_string(self.layout.access_ca()).unwrap();
-        let mut roots = RootCertStore::empty();
-        roots
-            .add(sw_pki::pem_decode(&ca, "CERTIFICATE").unwrap().into())
-            .unwrap();
-        let builder = ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(versions)
-            .unwrap()
-            .with_root_certificates(roots);
-        let mut config = match person {
-            Some(person) => builder
-                .with_client_auth_cert(
-                    vec![CertificateDer::from(person.certificate.clone())],
-                    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(person.key.clone())),
-                )
-                .unwrap(),
-            None => builder.with_no_client_auth(),
-        };
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        Arc::new(config)
-    }
-}
-
-fn rustix_uid(folder: &std::path::Path) -> u32 {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(folder).unwrap().uid()
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        if let Some(server) = self.server.take() {
-            server.stop();
-        }
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
-}
-
-const TLS13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
-
-/// One connection of a browser.
-struct Browser {
-    stream: StreamOwned<ClientConnection, TcpStream>,
-}
-
-impl Browser {
-    fn connect(address: SocketAddr, config: Arc<ClientConfig>) -> Option<Browser> {
-        let mut socket = TcpStream::connect(address).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut connection = ClientConnection::new(config, ServerName::from(address.ip())).unwrap();
-        while connection.is_handshaking() {
-            connection.complete_io(&mut socket).ok()?;
-        }
-        Some(Browser {
-            stream: StreamOwned::new(connection, socket),
-        })
-    }
-
-    /// Sends a request and reads one response: its head and body. `None` when the server sent nothing
-    /// and closed.
-    fn ask(&mut self, request: &str) -> Option<String> {
-        self.stream.write_all(request.as_bytes()).ok()?;
-        self.stream.flush().ok()?;
-        let mut got = Vec::new();
-        let mut buffer = [0u8; 4096];
-        loop {
-            match self.stream.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => got.extend_from_slice(&buffer[..n]),
-            }
-            let text = String::from_utf8_lossy(&got);
-            if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                let length: usize = head
-                    .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase()
-                            .strip_prefix("content-length: ")
-                            .map(str::to_owned)
-                    })
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0);
-                if body.len() >= length {
-                    break;
-                }
-            }
-        }
-        (!got.is_empty()).then(|| String::from_utf8_lossy(&got).into_owned())
-    }
-
-    fn get(&mut self) -> Option<String> {
-        self.ask("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-    }
-}
-
-/// The door lets this client in and answers it.
-fn let_in(address: SocketAddr, config: Arc<ClientConfig>) -> bool {
-    Browser::connect(address, config)
-        .and_then(|mut b| b.get())
-        .is_some_and(|r| r.starts_with("HTTP/1.1 200"))
-}
-
-/// Not one byte of HTTP comes back.
-fn kept_out(address: SocketAddr, config: Arc<ClientConfig>) -> bool {
-    Browser::connect(address, config)
-        .and_then(|mut b| b.get())
-        .is_none()
-}
 
 #[test]
 fn serials() {
@@ -350,6 +52,7 @@ fn serials() {
                 &copied.serial,
                 &sha256(&other.certificate),
                 "admin-six",
+                None,
                 now(),
             )
             .unwrap();
@@ -414,10 +117,11 @@ fn serials() {
             "{header}: {page}"
         );
     }
-    let missing = browser
+    // With no session there is the front door and nothing else.
+    let elsewhere = browser
         .ask("GET /admin HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
         .unwrap();
-    assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
+    assert!(elsewhere.starts_with("HTTP/1.1 303"), "{elsewhere}");
     let chunked = browser
         .ask("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
         .unwrap();

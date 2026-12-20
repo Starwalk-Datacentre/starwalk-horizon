@@ -32,6 +32,7 @@ pub fn read(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Vec<u8>, Refu
         ("denylist", _) => caps::check_denylist(raw)?,
         ("bye", _) => crate::rules::check_bye(raw)?,
         ("config", _) => crate::rules::check_config(raw)?,
+        ("person", _) => crate::rules::check_person(raw)?,
         ("workack", _) => crate::rules::check_workack(raw)?,
         ("read", _) => crate::rules::check_read(raw)?,
         ("error", _) => crate::rules::check_error(raw)?,
@@ -2110,6 +2111,11 @@ fn c5_c6_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     ok_or_bad(&mut g, "rule-separate-with-a-node", &separate, None, false)?;
     let without = separate.replace("node = this-machine\n", "");
     ok_or_bad(&mut g, "rule-separate-without-a-node", &without, None, true)?;
+    // ---- the first person (C9 8): the hash is argon2id
+    let person = ex.text("install/first-person");
+    let mut g = Group::new(set, "person");
+    let older = person.replace("$argon2id$", "$argon2i$");
+    ok_or_bad(&mut g, "rule-hash-not-argon2id", &older, None, false)?;
     let mut g = Group::new(set, "bye");
     for word in crate::rules::BYE_CODES {
         let raw = format!("format = starwalk-bye\nversion = 1\ncode = {word}\n");

@@ -432,7 +432,8 @@ fn renew() {
     for (frame, code) in [
         (renew_request("web-1", 61, 62, now()), "bad_signature"),
         (renew_request("web-1", 61, 61, now() - 301), "denied"),
-        (renew_request("web-1", 61, 61, now() + 301), "denied"),
+        // Ahead of the window by more than the test can take: a second passing would make 301 into 300.
+        (renew_request("web-1", 61, 61, now() + 360), "denied"),
         (renew_request("edge-1", 61, 61, now()), "denied"),
     ] {
         let mut node = web.session(&world, &listener);

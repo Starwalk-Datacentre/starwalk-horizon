@@ -465,14 +465,10 @@ impl Issuer {
     // ---- the operations ---------------------------------------------------------------------
 
     fn init(&self, inner: &mut Inner, call: &Icall, now: i64, mono: u64) -> Result<Reply, Fail> {
-        // Repeatable until setup has finished, and never over keys that came from the credentials.
+        // Repeatable until setup has finished (C7 12, C10 8), also after a first going live has sealed the keys:
+        // going back in the wizard makes new authorities, and the next going live seals those.
         if store::there(&self.layout.setup_done) {
             return Err(Fail::DENIED);
-        }
-        match &inner.keys {
-            Keys::Damaged(_) => return Err(Fail::DENIED),
-            Keys::Ready(ready) if ready.from_credentials => return Err(Fail::DENIED),
-            _ => {}
         }
         let org = call.org.as_deref().ok_or(Fail::BAD_FORMAT)?;
         let address =

@@ -22,6 +22,7 @@ use crate::intent::{self, Intent};
 use crate::internal::{self, IssuerState, NodeKey, NodeRecord, NodeSerials};
 use crate::nodestate::{self, NodeState};
 use crate::owner::{self, OwnerFile};
+use crate::person::{self, Person};
 use crate::policy::{self, Policy};
 use crate::reports::{self, Logs, Receipt, Report};
 use crate::wire::{self, Bye, Csr, Hello, Read, Stored, Welcome, Work, WorkAck};
@@ -442,6 +443,21 @@ pub fn config_parse(data: &[u8]) -> Result<(), Fault> {
         config::SCHEMA.max_bytes,
         Config::parse,
         Config::to_bytes,
+    )
+}
+
+/// C7 and C9 `person_parse`: the first person that setup hands to the web process, arbitrary bytes and the same
+/// behind a right first lines.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn person_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-person\nversion = 1\n",
+        person::SCHEMA.max_bytes,
+        Person::parse,
+        Person::to_bytes,
     )
 }
 

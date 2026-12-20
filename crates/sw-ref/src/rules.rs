@@ -2,7 +2,7 @@
 //! that `bye` may carry, what goes with what in an acknowledgement and in a read, and which keys
 //! of a receipt belong to an intent only. A rule that is broken is `bad_format`.
 
-use crate::schemas::{BYE, CONFIG, ERROR, READ, WORKACK};
+use crate::schemas::{BYE, CONFIG, ERROR, PERSON, READ, WORKACK};
 use crate::text::{self, Doc, Refuse};
 
 /// The codes a `starwalk-bye` may carry (C5 5).
@@ -64,6 +64,19 @@ pub fn check_config(raw: &[u8]) -> Result<Doc, Refuse> {
     let doc = text::check(raw, &CONFIG)?;
     if doc.has("node") && doc.get("mode") != Some("single") {
         return Err(Refuse::bad("a node is named in single machine mode only"));
+    }
+    Ok(doc)
+}
+
+/// A `starwalk-person`: the hash is argon2id (C9 8, C7 7.2).
+///
+/// # Errors
+///
+/// `bad_format`, `bad_version`, `too_large`.
+pub fn check_person(raw: &[u8]) -> Result<Doc, Refuse> {
+    let doc = text::check(raw, &PERSON)?;
+    if !doc.get("hash").is_some_and(|h| h.starts_with("$argon2id$")) {
+        return Err(Refuse::bad("a hash that is not argon2id"));
     }
     Ok(doc)
 }

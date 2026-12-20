@@ -48,6 +48,10 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 hyper = { version = "1.13", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
+# Step 1.4c (docs/phase1-plan.md section 4): page templates, escaped by default and checked at compile time, and
+# argon2id for passwords, the written exception to one crypto library (CLAUDE.md).
+maud = "0.28"
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -74,6 +78,13 @@ cast_sign_loss = "warn"
 inherits = "release"
 [profile.release-agent.package.aws-lc-sys]
 opt-level = "s"
+
+# The password hash is slow by design (64 MiB, 3 passes). Unoptimised it takes seconds in every test that signs
+# in, so these two crates are optimised in test builds too.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 opt-level = 3

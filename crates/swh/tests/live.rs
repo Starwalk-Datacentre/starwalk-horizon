@@ -1,0 +1,607 @@
+//! What runs after setup asks: C9 `setup_golive` (root's half), `setup_finish`, `enrol_local` and
+//! `node_revoke_root`, and C7 `recover`, against the real issuer, a stand-in machine and a stand-in node helper.
+#![cfg(test)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+mod common;
+
+use std::io::Write as _;
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use common::{Base, Held, Issuer, Machine, folders, now, printed};
+use sw_docs::config::Mode;
+use sw_docs::hcall::{Hcall, Verb};
+use sw_docs::{Config, Enrol, Icall, NodeConf, Op, OwnerFile, Policy};
+use sw_frame::{Frame, OK_TYPE};
+use sw_horizon::registry::{self, Lookup};
+use sw_sig::{Namespace, Signer};
+use sw_store::{First, People, Role, State};
+use sw_text::PublicKey;
+use swh::paths::Paths;
+use swh::{Fail, doctor, enrol, finish, golive, recover};
+
+const SECURITY_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=";
+
+fn config(mode: Mode, people: u16, agent: u16) -> Config {
+    Config {
+        org: "example-org".to_owned(),
+        address: "10.0.0.5".to_owned(),
+        people_port: people,
+        agent_port: agent,
+        mode,
+        node: (mode == Mode::Single).then(|| "this-machine".to_owned()),
+        software_keys: false,
+        created: now(),
+    }
+}
+
+/// A host after step 4 of setup: keys made, the config and the request written.
+fn at_step_five(name: &str, mode: Mode) -> (Base, Machine, Issuer) {
+    let base = Base::new(name);
+    let paths = base.paths();
+    folders(&paths);
+    let issuer = Issuer::start(&paths);
+    issuer.init("10.0.0.5");
+    request(&paths, &config(mode, 8443, 9443));
+    let machine = Machine::new(paths);
+    machine
+        .state
+        .borrow_mut()
+        .users
+        .insert("swh-web".to_owned(), 991);
+    machine
+        .state
+        .borrow_mut()
+        .groups
+        .insert("swh-inbox".to_owned(), 992);
+    (base, machine, issuer)
+}
+
+fn request(paths: &Paths, config: &Config) {
+    std::fs::write(
+        paths.layout.bootstrap().join("config"),
+        config.to_bytes().unwrap(),
+    )
+    .unwrap();
+    std::fs::write(paths.layout.bootstrap().join("golive"), b"").unwrap();
+    std::fs::create_dir_all(paths.layout.config.parent().unwrap()).unwrap();
+}
+
+fn go(machine: &Machine) -> (Result<(), Fail>, String) {
+    printed(|out| golive::golive_within(&machine.paths, machine, out, Duration::from_millis(300)))
+}
+
+#[test]
+fn setup_golive() {
+    let (_base, machine, issuer) = at_step_five("golive", Mode::Single);
+    let paths = machine.paths.clone();
+    let golive = paths.layout.bootstrap().join("golive");
+
+    // Not by root, and a config that is not one, start nothing.
+    machine.state.borrow_mut().root = false;
+    assert_eq!(go(&machine).0.unwrap_err().code(), 2);
+    machine.state.borrow_mut().root = true;
+    std::fs::write(
+        paths.layout.bootstrap().join("config"),
+        b"format = starwalk-config\nversion = 2\n",
+    )
+    .unwrap();
+    let refused = go(&machine).0.unwrap_err();
+    assert!(refused.to_string().contains("bad_version"), "{refused}");
+    assert!(
+        !golive.exists(),
+        "the request stays, and would start golive again and again"
+    );
+    assert!(!paths.layout.config.exists());
+    assert!(!machine.ran().iter().any(|r| r.contains("restart")));
+
+    request(&paths, &config(Mode::Single, 8443, 9443));
+    let (done, said) = go(&machine);
+    done.unwrap();
+    assert!(said.contains("Horizon is live on 10.0.0.5:8443"), "{said}");
+    assert_eq!(
+        std::fs::read(&paths.layout.config).unwrap(),
+        config(Mode::Single, 8443, 9443).to_bytes().unwrap()
+    );
+    assert!(!golive.exists());
+    for name in ["access-ca-key", "agent-ca-key"] {
+        let sealed = std::fs::read(paths.sealed().join(format!("{name}.cred"))).unwrap();
+        // Built from pieces, so that the tree holds no key header (cargo xtask no-secrets).
+        let header = format!("SEALED:-----BEGIN {}", "PRIVATE KEY");
+        assert!(sealed.starts_with(header.as_bytes()), "{name}");
+    }
+    let drop_in = std::fs::read_to_string(paths.issuer_drop_in()).unwrap();
+    assert!(
+        drop_in.contains(&format!(
+            "LoadCredentialEncrypted=access-ca-key:{}",
+            paths.sealed().join("access-ca-key.cred").display()
+        )),
+        "{drop_in}"
+    );
+    let ran = machine.ran();
+    for command in [
+        "systemd-creds encrypt --with-key=host --name=agent-ca-key -",
+        "systemctl daemon-reload",
+        "systemctl restart starwalk-horizon-issuer.service",
+        "systemctl restart starwalk-horizon-web.service starwalk-horizon-agent.service",
+        "systemctl restart starwalk-horizon-parse.path",
+    ] {
+        assert!(
+            ran.iter().any(|r| r.starts_with(command)),
+            "{command}: {ran:?}"
+        );
+    }
+
+    // Asked again for the same keys: they are sealed already.
+    std::fs::write(&golive, b"").unwrap();
+    go(&machine).0.unwrap();
+    // Going back made new keys, which are sealed in their place.
+    let before = std::fs::read(paths.sealed().join("access-ca-key.cred")).unwrap();
+    issuer.init("horizon.example.com");
+    std::fs::write(&golive, b"").unwrap();
+    go(&machine).0.unwrap();
+    assert_ne!(
+        std::fs::read(paths.sealed().join("access-ca-key.cred")).unwrap(),
+        before
+    );
+
+    // A host whose systemd cannot seal keeps them in files that only root reads.
+    machine.state.borrow_mut().seals = false;
+    issuer.init("10.0.0.5");
+    std::fs::write(&golive, b"").unwrap();
+    go(&machine).0.unwrap();
+    let plain = paths.sealed().join("access-ca-key");
+    assert_eq!(
+        std::fs::metadata(&plain).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!paths.sealed().join("access-ca-key.cred").exists());
+    assert!(
+        std::fs::read_to_string(paths.issuer_drop_in())
+            .unwrap()
+            .contains("LoadCredential=access-ca-key:")
+    );
+
+    // A unit that does not start is said, and the request is taken all the same.
+    machine
+        .state
+        .borrow_mut()
+        .failing
+        .insert("starwalk-horizon-agent.service".to_owned());
+    machine
+        .state
+        .borrow_mut()
+        .active
+        .remove("starwalk-horizon-agent.service");
+    issuer.init("10.0.0.5");
+    std::fs::write(&golive, b"").unwrap();
+    let failed = go(&machine).0.unwrap_err();
+    assert!(
+        failed
+            .to_string()
+            .contains("starwalk-horizon-agent.service"),
+        "{failed}"
+    );
+    assert!(!golive.exists());
+}
+
+fn finished(machine: &Machine) -> (Result<(), Fail>, String) {
+    printed(|out| finish::finish_setup(&machine.paths, machine, out))
+}
+
+#[test]
+fn setup_finish() {
+    let (base, machine, _issuer) = at_step_five("finish", Mode::Separate);
+    let paths = machine.paths.clone();
+    go(&machine).0.unwrap();
+    machine.clear();
+
+    // No finish file, a crash, a stop and five wrong codes finish nothing.
+    finished(&machine).0.unwrap();
+    std::fs::write(paths.layout.setup().join("finish"), b"").unwrap();
+    for (result, status) in [
+        ("exit-code", "1"),
+        ("signal", "0"),
+        ("success", "1"),
+        ("timeout", "0"),
+    ] {
+        let mut state = machine.state.borrow_mut();
+        state
+            .env
+            .insert("SERVICE_RESULT".to_owned(), result.to_owned());
+        state
+            .env
+            .insert("EXIT_STATUS".to_owned(), status.to_owned());
+        drop(state);
+        finished(&machine).0.unwrap();
+    }
+    assert!(machine.ran().is_empty() && !paths.layout.setup_done().exists());
+
+    machine
+        .state
+        .borrow_mut()
+        .env
+        .insert("SERVICE_RESULT".to_owned(), "success".to_owned());
+    machine
+        .state
+        .borrow_mut()
+        .env
+        .insert("EXIT_STATUS".to_owned(), "0".to_owned());
+    // A link the setup program could leave behind is removed, never followed.
+    let outside = base.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("kept"), b"kept").unwrap();
+    std::os::unix::fs::symlink(&outside, paths.layout.setup().join("link")).unwrap();
+    finished(&machine).0.unwrap();
+    assert!(outside.join("kept").exists());
+    assert!(!paths.layout.bootstrap().exists() && !paths.layout.setup().exists());
+    assert!(paths.layout.setup_done().exists());
+    let ran = machine.ran();
+    for command in [
+        "systemctl enable --now starwalk-horizon-web.service starwalk-horizon-agent.service starwalk-horizon-parse.path",
+        "systemctl --no-block stop starwalk-horizon-issuer-setup.socket",
+        "systemctl disable --now starwalk-horizon-live.path",
+    ] {
+        assert!(ran.iter().any(|r| r == command), "{command}: {ran:?}");
+    }
+    assert!(
+        !ran.iter().any(|r| r.contains("starwalk-node-priv")),
+        "no node on this machine"
+    );
+    // Once only.
+    machine.clear();
+    finished(&machine).0.unwrap();
+    assert!(machine.ran().is_empty());
+    // And going live again is refused.
+    assert_eq!(go(&machine).0.unwrap_err(), Fail::SetUp);
+}
+
+/// The node's helper: makes keys, proves them and takes the enrolment.
+fn helper(paths: &Paths) -> (Held, PublicKey) {
+    let taken: Held = Arc::new(Mutex::new(Vec::new()));
+    let report = Signer::from_seed(&[5; 32]).unwrap().public().clone();
+    let listener = UnixListener::bind(&paths.node_socket).unwrap();
+    let (keep, report_key) = (taken.clone(), report.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let Ok(frame) = sw_frame::read_frame(&mut stream, &sw_frame::ROOT_DOOR) else {
+                continue;
+            };
+            let call = Hcall::parse(&frame.parts[0]).unwrap();
+            let answer = if frame.ftype == Verb::EnrolBegin.type_byte() {
+                let tls = Signer::from_seed(&[9; 32]).unwrap();
+                let enrol = Enrol {
+                    node: call.node.unwrap(),
+                    public_key: tls.public().clone(),
+                    report_key: report_key.clone(),
+                    time: now(),
+                }
+                .to_bytes()
+                .unwrap();
+                let signature = tls.sign(Namespace::Csr, &enrol).unwrap();
+                vec![Hcall::default().to_bytes().unwrap(), enrol, signature]
+            } else {
+                keep.lock().unwrap().push(frame.parts.clone());
+                vec![Hcall::default().to_bytes().unwrap()]
+            };
+            let bytes = Frame::new(OK_TYPE, answer).to_bytes().unwrap();
+            stream.write_all(&bytes).unwrap();
+        }
+    });
+    (taken, report)
+}
+
+/// The people as the web process keeps them, with the first person of setup.
+fn first_person(paths: &Paths, key: Option<&str>) {
+    let mut people = People::open(&paths.layout.app_db()).unwrap();
+    let first = First {
+        name: "admin-ops",
+        role: Role::Admin,
+        hash: "$argon2id$x",
+        serial: "aa",
+        digest: &[1; 32],
+        key,
+    };
+    people.import_first(&first, now()).unwrap();
+}
+
+#[test]
+fn enrol_local() {
+    for (name, key) in [
+        ("key", Some(SECURITY_KEY)),
+        ("nokey", None),
+        (
+            "software",
+            Some(
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/Q",
+            ),
+        ),
+    ] {
+        let (_base, machine, issuer) = at_step_five(&format!("enrol-{name}"), Mode::Single);
+        let paths = machine.paths.clone();
+        go(&machine).0.unwrap();
+        first_person(&paths, key);
+        std::fs::write(paths.layout.setup().join("finish"), b"").unwrap();
+        let (taken, report) = helper(&paths);
+        machine.clear();
+        let (done, said) = finished(&machine);
+        done.unwrap();
+        assert!(said.contains("enrolled as this-machine"), "{said}");
+        assert!(paths.layout.setup_done().exists());
+        let ran = machine.ran();
+        assert!(
+            ran.iter()
+                .any(|r| r.starts_with("starwalk-node-priv install")),
+            "{ran:?}"
+        );
+
+        let parts = taken.lock().unwrap().first().cloned().unwrap();
+        let call = Hcall::parse(&parts[0]).unwrap();
+        let hardware = name == "key";
+        assert_eq!(call.owner, Some(hardware), "{name}");
+        assert_eq!(parts.len(), if hardware { 6 } else { 5 }, "{name}");
+        let conf = NodeConf::parse(&parts[1]).unwrap();
+        assert_eq!(
+            (conf.node.as_str(), conf.horizon.as_str(), conf.agent_port),
+            ("this-machine", "10.0.0.5", 9443)
+        );
+        let certificate = sw_pki::read_client(
+            &sw_pki::pem_decode(std::str::from_utf8(&parts[2]).unwrap(), "CERTIFICATE").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(certificate.common_name, "node-this-machine");
+        assert_eq!(parts[3], std::fs::read(paths.layout.agent_ca()).unwrap());
+        let policy = Policy::parse(parts.last().unwrap()).unwrap();
+        assert!(policy.applies_to.contains("this-machine"));
+        assert_eq!(policy.registries, ["docker.io"]);
+        assert_eq!(policy.signers.len(), usize::from(hardware), "{name}");
+        if hardware {
+            let owner = OwnerFile::parse(&parts[4]).unwrap();
+            assert_eq!(owner.keys, policy.signers[0].keys);
+        }
+        // A software key is never given the node.
+        assert!(!String::from_utf8_lossy(parts.last().unwrap()).contains("ssh-ed25519 AAAAC3"));
+
+        // Recorded as the web process records, and the web process's to change.
+        let Lookup::Active(record) = registry::look(&paths.layout, "this-machine") else {
+            panic!("not recorded");
+        };
+        assert_eq!(
+            (record.report_key.clone(), record.by.as_str()),
+            (report, "admin-ops")
+        );
+        assert_eq!(
+            machine
+                .state
+                .borrow()
+                .owners
+                .get(&paths.layout.registry().join("this-machine")),
+            Some(&(991, 992))
+        );
+        // Once.
+        let (again, said) = printed(|out| enrol::enrol_local(&paths, &machine, out));
+        again.unwrap();
+        assert!(said.contains("enrolled already"));
+        drop(issuer);
+    }
+
+    // A host that cannot be a node still finishes, and says how to try again.
+    let (_base, machine, _issuer) = at_step_five("enrol-refused", Mode::Single);
+    let paths = machine.paths.clone();
+    go(&machine).0.unwrap();
+    first_person(&paths, None);
+    std::fs::write(paths.layout.setup().join("finish"), b"").unwrap();
+    machine.state.borrow_mut().node_refuses = true;
+    let why = finished(&machine).0.unwrap_err();
+    assert!(why.to_string().contains("sudo swh enrol-local"), "{why}");
+    assert!(paths.layout.setup_done().exists());
+}
+
+#[test]
+fn node_revoke_root() {
+    let (_base, machine, issuer) = at_step_five("revoke", Mode::Separate);
+    let paths = machine.paths.clone();
+    go(&machine).0.unwrap();
+    let key = Signer::from_seed(&[8; 32]).unwrap();
+    let serial = issuer
+        .root(
+            Op::IssueNode,
+            &Icall {
+                node: Some("web-1".to_owned()),
+                public_key: Some(key.public().clone()),
+                ..Icall::default()
+            },
+        )
+        .call
+        .serial
+        .clone()
+        .unwrap();
+    registry::write(
+        &paths.layout,
+        &sw_docs::NodeRecord {
+            node: "web-1".to_owned(),
+            report_key: key.public().clone(),
+            state: sw_docs::RecordState::Active,
+            enrolled: 1,
+            by: "admin-ops".to_owned(),
+            changed: 1,
+        },
+    )
+    .unwrap();
+    machine.state.borrow_mut().root = false;
+    let (result, _) = printed(|out| recover::node_revoke(&paths, &machine, "web-1", out));
+    assert_eq!(result.unwrap_err().code(), 2);
+    machine.state.borrow_mut().root = true;
+    let (result, said) = printed(|out| recover::node_revoke(&paths, &machine, "web-1", out));
+    result.unwrap();
+    assert!(said.contains("web-1 is cut off"));
+    let denylist = std::fs::read_to_string(paths.layout.denylist()).unwrap();
+    assert!(
+        denylist.contains(&serial) && denylist.contains("who = web-1"),
+        "{denylist}"
+    );
+    assert!(matches!(
+        registry::look(&paths.layout, "web-1"),
+        Lookup::Revoked(_)
+    ));
+}
+
+#[test]
+fn recover() {
+    let (base, machine, issuer) = at_step_five("recover", Mode::Separate);
+    let paths = machine.paths.clone();
+    go(&machine).0.unwrap();
+    let old = issuer.root(
+        Op::IssuePerson,
+        &Icall {
+            name: Some("admin-ops".to_owned()),
+            ..Icall::default()
+        },
+    );
+    let old_serial = old.call.serial.clone().unwrap();
+    {
+        let mut people = People::open(&paths.layout.app_db()).unwrap();
+        people
+            .add("admin-ops", Role::Admin, State::Active, now())
+            .unwrap();
+        people
+            .record(
+                &old_serial,
+                &old.call.digest.unwrap(),
+                "admin-ops",
+                None,
+                now(),
+            )
+            .unwrap();
+        people
+            .add("admin-gone", Role::Viewer, State::Revoked, now())
+            .unwrap();
+    }
+    let folder = base.0.join("root-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let run = |person: &str, reset: bool| {
+        printed(|out| recover::recover(&paths, &machine, person, reset, &folder, out))
+    };
+
+    machine.state.borrow_mut().root = false;
+    assert_eq!(run("admin-ops", false).0.unwrap_err().code(), 2);
+    machine.state.borrow_mut().root = true;
+    for (person, why) in [
+        ("nobody", "no person called nobody"),
+        ("admin-gone", "was revoked"),
+        ("Admin Ops", "lowercase"),
+    ] {
+        let refused = run(person, false).0.unwrap_err();
+        assert!(refused.to_string().contains(why), "{person}: {refused}");
+    }
+
+    let (done, said) = run("admin-ops", false);
+    done.unwrap();
+    let file = folder.join("starwalk-access-admin-ops.p12");
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let line = |word: &str| {
+        said.lines()
+            .find_map(|l| l.trim().strip_prefix(word))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let opened = sw_pkcs12::read(&std::fs::read(&file).unwrap(), &line("passphrase")).unwrap();
+    let serial = sw_pki::read_client(&opened.leaf_cert)
+        .unwrap()
+        .serial
+        .to_hex();
+    let people = People::open(&paths.layout.app_db()).unwrap();
+    assert_eq!(
+        people
+            .serials("admin-ops")
+            .unwrap()
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect::<Vec<_>>(),
+        [serial]
+    );
+    assert_eq!(
+        people.person("admin-ops").unwrap().unwrap().state,
+        State::Active
+    );
+    let denylist = std::fs::read_to_string(paths.layout.denylist()).unwrap();
+    assert!(
+        denylist.contains(&old_serial) && denylist.contains("reason = recovered"),
+        "{denylist}"
+    );
+    // The file is never written over.
+    assert!(
+        run("admin-ops", false)
+            .0
+            .unwrap_err()
+            .to_string()
+            .contains("is there already")
+    );
+
+    std::fs::remove_file(&file).unwrap();
+    let (done, said) = run("admin-ops", true);
+    done.unwrap();
+    let code = said
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("code"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    let person = people.person("admin-ops").unwrap().unwrap();
+    assert_eq!(person.state, State::Pending);
+    assert_eq!(person.code, Some(sw_password::code_digest(&code)));
+}
+
+#[test]
+fn the_doctor_names_what_is_wrong() {
+    let (_base, machine, _issuer) = at_step_five("doctor", Mode::Separate);
+    let paths = machine.paths.clone();
+    let people = TcpListener::bind("127.0.0.1:0").unwrap();
+    let servers = TcpListener::bind("127.0.0.1:0").unwrap();
+    let ports = (
+        people.local_addr().unwrap().port(),
+        servers.local_addr().unwrap().port(),
+    );
+    request(&paths, &config(Mode::Separate, ports.0, ports.1));
+    go(&machine).0.unwrap();
+    machine
+        .state
+        .borrow_mut()
+        .active
+        .extend(["starwalk-horizon-issuer.socket"].map(str::to_owned));
+    std::fs::write(paths.layout.setup_done(), b"").unwrap();
+    let (result, said) = printed(|out| doctor::doctor(&paths, &machine, out));
+    result.unwrap_or_else(|e| panic!("{e}: {said}"));
+    assert!(
+        said.contains("ok      the certificate of the people listener"),
+        "{said}"
+    );
+    machine
+        .state
+        .borrow_mut()
+        .active
+        .remove("starwalk-horizon-web.service");
+    let (result, said) = printed(|out| doctor::doctor(&paths, &machine, out));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "1 thing is wrong",
+        "{said}"
+    );
+    assert!(
+        said.contains("journalctl -u starwalk-horizon-web.service"),
+        "{said}"
+    );
+}

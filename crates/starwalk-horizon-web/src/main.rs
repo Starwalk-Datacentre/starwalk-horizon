@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use starwalk_horizon_web::{Options, Timing, start};
+use starwalk_horizon_web::{Clock, Options, Timing, start};
 use sw_docs::Config;
 use sw_horizon::Layout;
 
@@ -26,11 +26,14 @@ fn config(layout: &Layout) -> Result<Config, String> {
 
 fn serve() -> Result<(), String> {
     let layout = Layout::system();
-    let port = config(&layout)?.people_port;
+    let config = config(&layout)?;
+    let port = config.people_port;
     let options = |ip: IpAddr| Options {
         layout: layout.clone(),
+        config: config.clone(),
         address: SocketAddr::new(ip, port),
         timing: Timing::default(),
+        clock: Clock::default(),
         log: say,
     };
     // Every address of the host. On Linux the IPv6 socket takes IPv4 too; a host without IPv6 gets IPv4.
@@ -40,6 +43,10 @@ fn serve() -> Result<(), String> {
     signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())
         .map_err(|e| format!("cannot catch SIGTERM: {e}"))?;
     say(&format!("listening on port {port}"));
+    // The unit is `Type=notify`: it is up once the port is open, and not before.
+    if let Err(why) = sw_horizon::notify::ready() {
+        say(&format!("cannot tell systemd that this is ready: {why}"));
+    }
     while !stop.load(Ordering::SeqCst) && !handle.ended() {
         std::thread::sleep(Duration::from_millis(100));
     }

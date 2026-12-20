@@ -1,6 +1,6 @@
 [package]
 name = "starwalk-horizon-web"
-description = "The web process of Horizon: the people door, with its client certificate checks (contract C7 7.1), and what it keeps for nodes, the registry and the outbox (C10 9). The pages come in step 1.4c."
+description = "The web process of Horizon: the people door with its client certificate checks (contract C7 7.1), sign in and the pages, and what it keeps for nodes, the registry and the outbox (C10 9)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,6 +16,11 @@ sw-files = { path = "../sw-files" }
 sw-pki = { path = "../sw-pki" }
 sw-horizon = { path = "../sw-horizon" }
 sw-store = { path = "../sw-store" }
+sw-ui = { path = "../sw-ui" }
+sw-password = { path = "../sw-password" }
+maud.workspace = true
+aws-lc-rs.workspace = true
+zeroize.workspace = true
 rustls.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true

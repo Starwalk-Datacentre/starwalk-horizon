@@ -709,6 +709,7 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
             "role = admin".into(),
             "hash = $argon2id$v=19$m=65536,t=3,p=1$SDgGvyIbYk/G9claBBjJBA$hvTKS2f8/svhV0RxYA8QIyuwRcOjTmLm+nhNEpgudBo".into(),
             "serial = 5c1e7b4d0a93f2e86d1b3c5a7f409a02".into(),
+            "digest = sha256:280a7655f3abe9e60f977153e9f5509102e8c958a94e649fa29bd54c58ec3c5e".into(),
             format!("key_1 = {}", k.ops.line),
             "created = 1797603000".into(),
         ]),

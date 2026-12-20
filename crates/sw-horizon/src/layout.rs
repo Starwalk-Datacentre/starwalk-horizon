@@ -100,6 +100,36 @@ impl Layout {
         self.state.join("web/app.db")
     }
 
+    /// `bootstrap/`, the hand over files of setup, until it finishes (C9 8).
+    #[must_use]
+    pub fn bootstrap(&self) -> PathBuf {
+        self.state.join("bootstrap")
+    }
+
+    /// `setup/`, the setup program's own folder: its code and its finish.
+    #[must_use]
+    pub fn setup(&self) -> PathBuf {
+        self.state.join("setup")
+    }
+
+    /// `setup.done`, there once setup has finished.
+    #[must_use]
+    pub fn setup_done(&self) -> PathBuf {
+        self.state.join("setup.done")
+    }
+
+    /// `issuer-setup.sock`, the setup program's socket to the issuer, there only while setup runs.
+    #[must_use]
+    pub fn issuer_setup_socket(&self) -> PathBuf {
+        self.run.join("issuer-setup.sock")
+    }
+
+    /// `issuer-root.sock`, root's socket to the issuer.
+    #[must_use]
+    pub fn issuer_root_socket(&self) -> PathBuf {
+        self.run.join("issuer-root.sock")
+    }
+
     /// `issuer.sock`, the socket of the issuer's clients.
     #[must_use]
     pub fn issuer_socket(&self) -> PathBuf {

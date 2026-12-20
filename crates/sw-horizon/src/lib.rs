@@ -6,11 +6,13 @@
 
 pub mod denylist;
 pub mod files;
+pub mod form;
 pub mod fuzz;
 pub mod identity;
 pub mod inbox;
 pub mod issuer;
 mod layout;
+pub mod notify;
 pub mod outbox;
 pub mod registry;
 

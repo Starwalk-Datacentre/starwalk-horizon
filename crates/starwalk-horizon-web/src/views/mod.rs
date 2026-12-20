@@ -1,0 +1,217 @@
+//! The pages, built from the parts of `sw-ui` after the approved design (docs/mockup). They take what to show
+//! and write it: every decision is made before them.
+
+pub(crate) mod errors;
+pub(crate) mod front;
+pub(crate) mod home;
+pub(crate) mod keys;
+pub(crate) mod people;
+
+use sw_docs::Report;
+use sw_docs::config::Mode;
+use sw_horizon::registry::Lookup;
+use sw_store::{Role, View};
+use sw_ui::{AppShell, Html, Icon, NavGroup, NavItem, Status, StatusItem, Tone, Who, banner, html};
+
+use crate::door::Client;
+use crate::session::Signed;
+use crate::state::App;
+
+/// A certificate of a person ends after this long (C7 4).
+pub(crate) const CERT_LIFE: u64 = 365 * 86_400;
+/// With this many days left or fewer, a new package is offered (C7 9).
+pub(crate) const RENEW_AT: u64 = 60;
+/// A node whose last report is older than this is silent: a report comes every 30 seconds (C5 8).
+const SILENT_AFTER: u64 = 100;
+/// The most nodes a page shows.
+const MOST_NODES: usize = 200;
+
+/// The whole days left of a certificate made at `issued`.
+pub(crate) fn days_left(issued: u64, now: u64) -> u64 {
+    issued.saturating_add(CERT_LIFE).saturating_sub(now) / 86_400
+}
+
+/// The days left of the certificate that a request came in on.
+pub(crate) fn client_days(app: &App, client: &Client) -> u64 {
+    let issued = app
+        .people()
+        .certificate(&client.serial)
+        .ok()
+        .flatten()
+        .map_or(0, |c| c.issued);
+    days_left(issued, app.now())
+}
+
+pub(crate) const fn role_word(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "Admin",
+        Role::Operator => "Operator",
+        Role::Viewer => "Viewer",
+        Role::Auditor => "Auditor",
+    }
+}
+
+/// A node as the pages show it.
+#[derive(Debug)]
+pub(crate) struct Node {
+    pub name: String,
+    /// When its last report came in.
+    pub last: Option<u64>,
+    pub report: Option<Report>,
+}
+
+impl Node {
+    pub(crate) fn reporting(&self, now: u64) -> bool {
+        self.last
+            .is_some_and(|at| now < at.saturating_add(SILENT_AFTER))
+    }
+}
+
+/// The enrolled nodes, with their last report. A problem reading them is logged, and shows as no report.
+pub(crate) fn nodes(app: &App) -> Vec<Node> {
+    let names =
+        sw_horizon::files::names(&app.layout.registry(), MOST_NODES).unwrap_or_else(|why| {
+            (app.log)(&format!("the registry: {why}"));
+            Vec::new()
+        });
+    let view = app
+        .layout
+        .view_db()
+        .exists()
+        .then(|| View::open_read_only(&app.layout.view_db()))
+        .and_then(|opened| {
+            opened
+                .map_err(|why| (app.log)(&format!("the view: {why}")))
+                .ok()
+        });
+    let mut nodes: Vec<Node> = names
+        .into_iter()
+        .filter(|name| {
+            matches!(
+                sw_horizon::registry::look(&app.layout, name),
+                Lookup::Active(_)
+            )
+        })
+        .map(|name| {
+            let found = view
+                .as_ref()
+                .and_then(|view| view.report(&name).ok().flatten());
+            let last = found.as_ref().map(|(at, _)| *at);
+            let report = found.and_then(|(_, document)| Report::parse(&document).ok());
+            Node { name, last, report }
+        })
+        .collect();
+    nodes.sort_by(|a, b| a.name.cmp(&b.name));
+    nodes
+}
+
+fn status(app: &App, client: &Client, days: u64) -> Status {
+    let now = app.now();
+    let mut items = vec![
+        StatusItem {
+            dot: if days > RENEW_AT { "ok" } else { "warn" },
+            key: "mTLS",
+            value: format!("{} · cert {days} d", client.person),
+        },
+        StatusItem {
+            dot: "plain",
+            key: "Mode",
+            value: match app.config.mode {
+                Mode::Single => "single machine".to_owned(),
+                Mode::Separate => "own machine".to_owned(),
+            },
+        },
+        StatusItem {
+            dot: "dim",
+            key: "CA",
+            value: "not connected".to_owned(),
+        },
+    ];
+    let nodes = nodes(app);
+    let reporting = nodes.iter().filter(|n| n.reporting(now)).count();
+    items.push(StatusItem {
+        dot: match (reporting, nodes.len()) {
+            (_, 0) => "dim",
+            (r, n) if r == n => "ok",
+            _ => "warn",
+        },
+        key: "Servers",
+        value: if nodes.is_empty() {
+            "none yet".to_owned()
+        } else {
+            format!("{reporting} of {}", nodes.len())
+        },
+    });
+    Status { items }
+}
+
+/// Which link of the menu a page is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    Home,
+    Keys,
+}
+
+/// The app's frame around a page. Only pages that exist are in the menu.
+pub(crate) fn app_page(
+    app: &App,
+    client: &Client,
+    signed: &Signed,
+    section: Section,
+    title: &str,
+    crumbs: &[&str],
+    body: Html,
+) -> Html {
+    let days = client_days(app, client);
+    let platform = [NavItem {
+        key: "home",
+        icon: Icon::Home,
+        label: "Home",
+        href: "/",
+    }];
+    let trust = [NavItem {
+        key: "keys",
+        icon: Icon::Key,
+        label: "Keys and access",
+        href: "/keys",
+    }];
+    let nav = [
+        NavGroup {
+            label: "Platform",
+            items: &platform,
+        },
+        NavGroup {
+            label: "Trust",
+            items: &trust,
+        },
+    ];
+    let who = Who {
+        name: client.person.clone(),
+        detail: format!("{} · cert {days} d", app.config.org),
+    };
+    let mut all = vec![app.config.org.as_str()];
+    all.extend_from_slice(crumbs);
+    let csrf = signed.csrf();
+    let status = status(app, client, days);
+    sw_ui::app(
+        &AppShell {
+            title,
+            active: match section {
+                Section::Home => "home",
+                Section::Keys => "keys",
+            },
+            nav: &nav,
+            who: &who,
+            crumbs: &all,
+            status: &status,
+            csrf: &csrf,
+        },
+        html! {
+            // The narrower claim of one machine is said on every page (design 14.5, the setup board).
+            @if app.config.mode == Mode::Single {
+                (banner(Tone::Info, "Single machine mode", "Horizon and your apps share this server. Fine for trying it out and for small setups. For production, use another server."))
+            }
+            (body)
+        },
+    )
+}

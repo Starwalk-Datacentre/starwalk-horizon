@@ -1,0 +1,10 @@
+[Unit]
+Description=StarWalk Horizon parses what nodes send
+
+[Path]
+PathChanged=/var/lib/starwalk/inbox
+PathExistsGlob=/var/lib/starwalk/inbox/0*
+Unit=starwalk-horizon-parse.service
+
+[Install]
+WantedBy=multi-user.target

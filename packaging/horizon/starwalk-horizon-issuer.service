@@ -1,0 +1,32 @@
+[Unit]
+Description=StarWalk Horizon certificate issuer
+Requires=starwalk-horizon-issuer.socket starwalk-horizon-issuer-root.socket
+After=starwalk-horizon-issuer.socket starwalk-horizon-issuer-root.socket
+
+[Service]
+User=swh-issuer
+Group=swh-issuer
+ExecStart=/opt/starwalk/current/bin/starwalk-horizon-issuer serve
+Sockets=starwalk-horizon-issuer.socket starwalk-horizon-issuer-root.socket starwalk-horizon-issuer-setup.socket
+Restart=on-failure
+RestartSec=2
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+ReadWritePaths=/var/lib/starwalk/issuer /var/lib/starwalk/public /var/lib/starwalk/issued
+
+[Install]
+WantedBy=multi-user.target

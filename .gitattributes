@@ -1,3 +1,7 @@
 # The worked examples are byte exact: they are signed and hashed. Git must never change line endings.
 docs/contracts/examples/** -text
 tests/vectors/** -text
+# The fonts and their licence are kept byte for byte, as downloaded.
+crates/sw-ui/assets/geist/*.woff2 binary
+crates/sw-ui/assets/geist/OFL.txt -text
+crates/sw-password/data/** -text

@@ -2,7 +2,7 @@
 //! SHA-256 were recorded for a person, and that person not revoked. A leaked access CA key alone lets nobody
 //! in, and a certificate with a copied serial is not the recorded one.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sw_horizon::Watched;
 use sw_store::{People, Role, State};
@@ -24,16 +24,16 @@ pub struct Client {
 #[derive(Debug)]
 pub struct Door {
     denylist: Arc<Watched>,
-    people: Mutex<People>,
+    people: Arc<Mutex<People>>,
     log: fn(&str),
 }
 
 impl Door {
     #[must_use]
-    pub fn new(denylist: Arc<Watched>, people: People, log: fn(&str)) -> Door {
+    pub fn new(denylist: Arc<Watched>, people: Arc<Mutex<People>>, log: fn(&str)) -> Door {
         Door {
             denylist,
-            people: Mutex::new(people),
+            people,
             log,
         }
     }
@@ -55,7 +55,8 @@ impl Door {
         if self.denylist.lists(serial) {
             return None;
         }
-        let found = match self.people.lock().ok()?.certificate(serial) {
+        let people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = match people.certificate(serial) {
             Ok(found) => found?,
             Err(why) => {
                 (self.log)(&format!("the people: {why}"));

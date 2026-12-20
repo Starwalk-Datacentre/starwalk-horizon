@@ -49,11 +49,7 @@ fn nothing_works_but_a_backup(issuer: &Issuer, fixture: &Fixture, keys: &[Vec<u8
             "{op:?}"
         );
     }
-    // `init` is over, because the keys came from the credentials, and so is a `seal`.
-    assert_eq!(
-        ask(issuer, Door::Setup, Who::Setup, Op::Init, &init_call()).unwrap_err(),
-        Fail::DENIED
-    );
+    // Keys from the credentials are sealed already, so a `seal` is over.
     assert_eq!(
         ask(
             issuer,
@@ -79,6 +75,11 @@ fn nothing_works_but_a_backup(issuer: &Issuer, fixture: &Fixture, keys: &[Vec<u8
         Fail::DENIED
     );
     std::fs::write(&fixture.layout.setup_done, b"").unwrap();
+    // Once setup has finished, `init` is over too.
+    assert_eq!(
+        ask(issuer, Door::Setup, Who::Setup, Op::Init, &init_call()).unwrap_err(),
+        Fail::DENIED
+    );
     let backup = ask(
         issuer,
         Door::Root,
@@ -164,11 +165,8 @@ fn issuer_state() {
     )
     .unwrap();
     assert_eq!(common::denylist(layout).entries.len(), 2);
-    // A restart with credentials is the end of `init` and of a `seal`.
-    assert_eq!(
-        ask(&second, Door::Setup, Who::Setup, Op::Init, &init_call()).unwrap_err(),
-        Fail::DENIED
-    );
+    // A restart with credentials is the end of a `seal`. While setup is unfinished it is not the end of
+    // `init`: going back in the wizard makes new authorities, which are then sealed again.
     assert_eq!(
         ask(
             &second,
@@ -179,6 +177,19 @@ fn issuer_state() {
         )
         .unwrap_err(),
         Fail::DENIED
+    );
+    let before = std::fs::read(layout.access_ca()).unwrap();
+    ask(&second, Door::Setup, Who::Setup, Op::Init, &init_call()).unwrap();
+    assert_ne!(std::fs::read(layout.access_ca()).unwrap(), before);
+    assert!(
+        ask(
+            &second,
+            Door::Root,
+            Who::Root,
+            Op::ExportKeys,
+            &export_call("seal")
+        )
+        .is_ok()
     );
 
     // A restart with no credentials: the keys were only in memory, so nothing works but `init`.

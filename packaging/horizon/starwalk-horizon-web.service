@@ -1,0 +1,31 @@
+[Unit]
+Description=StarWalk Horizon web
+Wants=network-online.target starwalk-horizon-issuer.socket
+After=network-online.target starwalk-horizon-issuer.socket
+
+[Service]
+Type=notify
+User=swh-web
+Group=swh-web
+ExecStart=/opt/starwalk/current/bin/starwalk-horizon-web run
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+ReadWritePaths=/var/lib/starwalk/web /var/lib/starwalk/agent /var/lib/starwalk/outbox -/var/lib/starwalk/bootstrap
+
+[Install]
+WantedBy=multi-user.target

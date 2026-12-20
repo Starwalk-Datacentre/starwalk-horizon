@@ -1,0 +1,35 @@
+[Unit]
+Description=StarWalk Horizon setup, on this machine only
+ConditionPathExists=!/var/lib/starwalk/setup.done
+Requires=starwalk-horizon-issuer.socket starwalk-horizon-issuer-setup.socket
+After=starwalk-horizon-issuer.socket starwalk-horizon-issuer-setup.socket network.target
+
+[Service]
+User=swh-setup
+Group=swh-setup
+ExecStart=/opt/starwalk/current/bin/starwalk-horizon-setup run
+# Root finishes setup, only if the program ended well and left setup/finish (contract C9 8).
+# systemd 257 keeps even this command in the unit's mount namespace, where bootstrap/ and setup/ are mount
+# points that cannot be removed. So it enters the system's.
+ExecStopPost=+/usr/bin/nsenter --target 1 --mount /opt/starwalk/current/bin/swh finish-setup
+Restart=no
+# Finishing setup installs and enrols the node, which takes longer than a plain stop.
+TimeoutStopSec=300
+IPAddressDeny=any
+IPAddressAllow=localhost
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+ReadWritePaths=/var/lib/starwalk/setup /var/lib/starwalk/bootstrap

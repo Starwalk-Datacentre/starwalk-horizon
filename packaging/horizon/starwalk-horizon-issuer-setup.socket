@@ -1,0 +1,14 @@
+[Unit]
+Description=StarWalk Horizon issuer socket issuer-setup.sock
+ConditionPathExists=!/var/lib/starwalk/setup.done
+
+[Socket]
+ListenStream=/run/starwalk/issuer-setup.sock
+SocketUser=swh-setup
+SocketMode=0600
+RemoveOnStop=yes
+DirectoryMode=0755
+Service=starwalk-horizon-issuer.service
+
+[Install]
+WantedBy=sockets.target

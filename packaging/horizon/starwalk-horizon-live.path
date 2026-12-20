@@ -1,0 +1,10 @@
+[Unit]
+Description=StarWalk Horizon goes live when setup asks
+ConditionPathExists=!/var/lib/starwalk/setup.done
+
+[Path]
+PathExists=/var/lib/starwalk/bootstrap/golive
+Unit=starwalk-horizon-live.service
+
+[Install]
+WantedBy=multi-user.target
