@@ -1,6 +1,6 @@
 # C7 Access
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1) and `agent-protocol.md` (C5). The screens for this contract are in the design canvas: Setup 2, 5 and 6, Sign in, People and access, Add person.
 
@@ -180,7 +180,7 @@ A person is in one of three states: `pending`, `active` or `revoked`.
 
 ### 7.1 The handshake
 
-TLS 1.3 only, on the people port (8443 by default). The server shows the certificate of the people listener. It asks for a client certificate and names the access CA as the issuer it accepts, so a browser offers only matching certificates. A client that sends none, or one that does not chain to the access CA, or is out of date, or lacks `clientAuth`, gets a fatal alert and no HTTP.
+TLS 1.3 only, on the people port (8443 by default). No session is resumed, so every handshake checks the certificate again. The server shows the certificate of the people listener. It asks for a client certificate and names the access CA as the issuer it accepts, so a browser offers only matching certificates. A client that sends none, or one that does not chain to the access CA, or is out of date, or lacks `clientAuth`, gets a fatal alert and no HTTP.
 
 After the handshake and before any page, the web process checks three things. The serial is not on the denylist. The certificate is one the issuer made for a person: its serial and the SHA-256 of the whole certificate are the ones the web process recorded for them. The person is not `revoked`. If any fails, it closes the connection and sends nothing. The second check means that a leaked access CA key alone does not let a thief make a certificate Horizon accepts. The digest is needed because serials are not secret: with the key, a thief can copy a recorded serial into a new certificate, and spike S2 showed such a certificate getting through on the serial alone.
 
@@ -252,6 +252,8 @@ who = app-2
 time = 1797500000
 reason = replaced
 ```
+
+While the denylist is missing or damaged, every serial counts as listed.
 
 **Where and how fast.** The web process checks it on every request, and reloads it within 5 seconds of a change. A revoked person's sessions are deleted at once. The agent listener checks it after the handshake and every 60 seconds on open sessions, and ends a revoked node's session with `BYE` and `denied`. An entry is dropped when its `time` is more than 366 days (a person) or 91 days (a node) old, which is always after the certificate ended, because the issuer keeps no end dates (C10 8).
 

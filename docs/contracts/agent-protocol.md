@@ -1,6 +1,6 @@
 # C5 Agent protocol
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". See `conventions.md` section 11.
 
 Uses the rules in `conventions.md` (C1), the intent in `intent.md` (C2), the policy in `node-policy.md` (C3) and the bundle in `policy-bundle.md` (C4). Reports, receipts and logs are in `reports-and-receipts.md` (C6).
 
@@ -24,6 +24,7 @@ Nothing on this connection gives Horizon authority. Work is signed by people (C2
 
 - The node connects to the address and port it saved at enrolment. The default port is 9443 (C9). Where that address is a name with several IP addresses, the node tries each of them.
 - TLS 1.3 only. No older version, no early data, no renegotiation. ALPN is `starwalk-agent/1`.
+- No session is resumed, so every handshake checks the certificate again.
 - Both sides present certificates that chain to the agent CA (C7). Keys are Ed25519.
 - The node checks Horizon's chain against the root it saved at enrolment, that the address it dialled is in the certificate, `serverAuth`, and the dates.
 - Horizon checks the node's chain, `clientAuth`, the dates, that the subject is `node-<name>` with a valid `name`, that the certificate is not on the denylist (C7), and that the node is enrolled.
@@ -180,6 +181,8 @@ A node certificate has a fixed lifetime, 90 days (C7), and the node renews it ov
 3. Horizon checks that `node` is the session's node and that `time` is recent. It verifies the proof against the key **in the document**. This is the one place a document is parsed before its signature is checked, because the key to check against is inside it. The document is at most 4096 bytes and arrives on an authenticated session, and nothing is done until the proof verifies.
 4. The issuer makes the certificate from the key and the node's name, with a fixed profile (C7), and the listener sends `CERT`.
 5. The node writes the new key and certificate together, atomically, and uses them from its next connection. A `CERT` is ignored if it does not match the key, or if the root saved at enrolment did not sign it, as a client certificate that is in date.
+
+A `RENEW` that fails a check ends the session: `bad_signature` for the proof, `denied` for another node's name or a `time` more than 300 seconds off, `bad_format` for the rest.
 
 The agent does all of this alone. The helper takes no part, because the TLS key is the agent's own. The new key waits in `pending.pem` until the pair is installed by one rename (C10 7).
 

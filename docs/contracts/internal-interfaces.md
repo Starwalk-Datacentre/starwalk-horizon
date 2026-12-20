@@ -1,6 +1,6 @@
 # C10 Internal interfaces
 
-Status: **frozen.** Written by the platform agent, 19 Dec 2026. Batch D approved by Rohan, 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". A change starts here, as a dated revision. Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 19 Dec 2026. Batch D approved by Rohan, 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". A change starts here, as a dated revision. Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), and for what the helper decides `intent.md` (C2), `node-policy.md` (C3) and `policy-bundle.md` (C4), for what travels `agent-protocol.md` (C5) and `reports-and-receipts.md` (C6), for the issuer `access.md` (C7), and for enrolment and layout `proposal-api.md` (C8) and `release-and-install.md` (C9). The gaps it closes are G3, G4, G5, G6 and G12 of `docs/phase1-plan.md` section 6. The sealing of the CA keys is the result of spike S5 (`docs/spikes/S5-sealing-ca-keys.md`).
 
@@ -244,8 +244,8 @@ Names use `[a-z0-9-]` and a dot only where shown. A name that starts with a dot 
 |---|---|---|---|---|
 | `inbox/<arrival>-<n>-<kind>-<node>` | `swh-agent`:`swh-inbox`, 0770 setgid | The listener makes it, the parse process removes it | The parse process | The C5 frame as verified (9.1) |
 | `inbox/bad/` | the same | The parse process | The listener, which deletes after 7 days | Files that failed a check |
-| `outbox/<node>/<queued>-<id>.work` or `.read` | `swh-web`:`swh-agent`, 0750 | The web process | The listener | The C5 frame to send (9.2) |
-| `agent/<node>` | `swh-web`:`swh-agent`, 0750 | The web process | The listener, the parse process | The node registry (9.4) |
+| `outbox/<node>/<queued>-<id>.work` or `.read` | `swh-web`:`swh-outbox`, 0750 | The web process | The listener | The C5 frame to send (9.2) |
+| `agent/<node>` | `swh-web`:`swh-inbox`, 0750 | The web process | The listener, the parse process | The node registry (9.4) |
 | `listener/<node>` | `swh-agent`, 0700 | The listener | The listener | The position Horizon holds for the node (9.3) |
 
 ### 9.1 The inbox

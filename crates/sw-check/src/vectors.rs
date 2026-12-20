@@ -12,18 +12,17 @@ use std::path::Path;
 use sw_docs::hcall::{Direction, Hcall, Verb};
 use sw_docs::icall::{self, Icall, Op};
 use sw_docs::{
-    Bye, Csr, Denylist, Enrol, ErrorDoc, Hello, Intent, IssuerState, Logs, NodeConf, NodeKey,
-    NodeRecord, NodeSerials, NodeState, OwnerFile, Policy, Read, Receipt, Report as NodeReport,
-    Stored, Welcome, Work, WorkAck,
+    Bye, Config, Csr, Denylist, Enrol, ErrorDoc, Hello, Intent, IssuerState, Logs, NodeConf,
+    NodeKey, NodeRecord, NodeSerials, NodeState, OwnerFile, Policy, Read, Receipt,
+    Report as NodeReport, Stored, Welcome, Work, WorkAck,
 };
 use sw_policy::{bundle, intent};
 use sw_sig::{Namespace, Require, armor, check_blob, sha256, verify};
 use sw_text::{PublicKey, Refusal};
 
 /// The groups that no product code reads yet, each with the step of the plan that adds it.
-pub const LATER: [(&str, &str); 6] = [
+pub const LATER: [(&str, &str); 5] = [
     ("challenge", "1.5"),
-    ("config", "1.4"),
     ("keys", "1.5"),
     ("person", "1.4"),
     ("proposals", "1.5"),
@@ -132,6 +131,7 @@ fn is_covered(group: &str) -> bool {
             | "issuerstate"
             | "nodeserials"
             | "denylist"
+            | "config"
             | "hcall"
             | "hcall-answer"
             | "icall"
@@ -373,6 +373,7 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         "issuerstate" => IssuerState::parse(input)?.to_bytes(),
         "nodeserials" => NodeSerials::parse(input)?.to_bytes(),
         "denylist" => Denylist::parse(input)?.to_bytes(),
+        "config" => Config::parse(input)?.to_bytes(),
         "hello" => Hello::parse(input)?.to_bytes(),
         "welcome" => Welcome::parse(input)?.to_bytes(),
         "bye" => Bye::parse(input)?.to_bytes(),

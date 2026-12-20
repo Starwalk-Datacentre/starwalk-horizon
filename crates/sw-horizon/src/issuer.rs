@@ -1,5 +1,6 @@
 //! A client of the issuer's sockets (contract C10 8). The web process, the agent listener, the setup program
-//! and `swh` ask the issuer like this, and the tests do too.
+//! and `swh` ask the issuer like this, and the tests do too. It is here and not in the issuer's crate, so
+//! that a client carries none of the issuer's code.
 
 use std::path::Path;
 use std::time::Duration;

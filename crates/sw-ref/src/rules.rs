@@ -2,7 +2,7 @@
 //! that `bye` may carry, what goes with what in an acknowledgement and in a read, and which keys
 //! of a receipt belong to an intent only. A rule that is broken is `bad_format`.
 
-use crate::schemas::{BYE, ERROR, READ, WORKACK};
+use crate::schemas::{BYE, CONFIG, ERROR, READ, WORKACK};
 use crate::text::{self, Doc, Refuse};
 
 /// The codes a `starwalk-bye` may carry (C5 5).
@@ -53,6 +53,19 @@ pub fn check_workack(raw: &[u8]) -> Result<Doc, Refuse> {
         (Some("refused"), _) | (_, None) => Ok(doc),
         _ => Err(Refuse::bad("a code with a status that is not refused")),
     }
+}
+
+/// A `starwalk-config`: the local node is named only in single machine mode (C9 7).
+///
+/// # Errors
+///
+/// `bad_format`, `bad_version`, `too_large`.
+pub fn check_config(raw: &[u8]) -> Result<Doc, Refuse> {
+    let doc = text::check(raw, &CONFIG)?;
+    if doc.has("node") && doc.get("mode") != Some("single") {
+        return Err(Refuse::bad("a node is named in single machine mode only"));
+    }
+    Ok(doc)
 }
 
 /// A `starwalk-read`: `app` with `logs` and only then, `lines` and `since` only with it (C5 5).

@@ -6,6 +6,8 @@
 
 #[cfg(feature = "horizon")]
 pub mod horizon;
+#[cfg(feature = "horizon")]
+pub mod node;
 
 use aws_lc_rs::digest::{SHA256, SHA512, digest};
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};

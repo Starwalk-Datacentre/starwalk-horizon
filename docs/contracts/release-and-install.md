@@ -1,6 +1,6 @@
 # C9 Release and install
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `node-policy.md` (C3), `policy-bundle.md` (C4), `access.md` (C7) and `proposal-api.md` (C8). The screens for this contract are in the design canvas: Install, Setup 1 to 6 and First run home. Core's install pages are the model: `docs/install.md` and `docs/verifying-releases.md` in starwalk-ca.
 
@@ -118,7 +118,7 @@ While setup is unfinished, it starts setup again with a new code. When setup has
 
 One machine and two use the same layout. A node (section 9) adds its own.
 
-**Users** (system accounts, no home, shell `nologin`): `swh-web`, `swh-agent`, `swh-parse`, `swh-issuer`, `swh-setup`. Groups: `swh-issuer-clients` (web and agent, to reach the issuer), `swh-inbox` (agent writes, parse reads), `swh-view` (parse writes, web reads). A directory that names a group has the setgid bit, so the files made in it take that group, and its files are 0640 unless the table says otherwise.
+**Users** (system accounts, no home, shell `nologin`): `swh-web`, `swh-agent`, `swh-parse`, `swh-issuer`, `swh-setup`. Groups: `swh-issuer-clients` (web and agent, to reach the issuer), `swh-inbox` (agent writes, parse reads, and both read the node registry), `swh-view` (parse writes, web reads), `swh-outbox` (web writes, agent reads). A directory that names a group has the setgid bit, so the files made in it take that group, and its files are 0640 unless the table says otherwise.
 
 | Path | Owner and mode | Holds |
 |---|---|---|
@@ -131,10 +131,10 @@ One machine and two use the same layout. A node (section 9) adds its own.
 | `/var/lib/starwalk/issued/web/` | `swh-issuer`, group `swh-web`, 0750 | `identity.pem`: the people listener's key and certificate in one file, so that they always match (C10 8) |
 | `/var/lib/starwalk/issued/agent/` | `swh-issuer`, group `swh-agent`, 0750 | `identity.pem`: the agent listener's key and certificate in one file |
 | `/var/lib/starwalk/web/` | `swh-web`, 0700 | `app.db`: people, serials and certificate digests, sessions, proposals, signatures |
-| `/var/lib/starwalk/agent/` | `swh-web`, group `swh-agent`, 0750 | The node registry: one `starwalk-noderecord` for each node, with its pinned report key (C10 9.4) |
+| `/var/lib/starwalk/agent/` | `swh-web`, group `swh-inbox`, 0750 | The node registry: one `starwalk-noderecord` for each node, with its pinned report key (C10 9.4) |
 | `/var/lib/starwalk/listener/` | `swh-agent`, 0700 | The position that Horizon holds for each node, for `STORED` (C10 9.3) |
 | `/var/lib/starwalk/inbox/` | `swh-agent`, group `swh-inbox`, 0770 with the setgid bit | Verified frames from nodes, waiting for the parse process, and `bad/` for the ones that failed a check (C10 9.1) |
-| `/var/lib/starwalk/outbox/` | `swh-web`, group `swh-agent`, 0750 | Work and reads for nodes, in one folder for each node (C10 9.2) |
+| `/var/lib/starwalk/outbox/` | `swh-web`, group `swh-outbox`, 0750 | Work and reads for nodes, in one folder for each node (C10 9.2) |
 | `/var/lib/starwalk/view/` | `swh-parse`, group `swh-view`, 0750 | `view.db`, what the pages show about nodes |
 | `/var/lib/starwalk/bootstrap/` | `swh-setup`, group `swh-web`, 0770, files 0660 | Setup's hand over files (section 8), until finish |
 | `/var/lib/starwalk/setup/` | `swh-setup`, 0700 | The wizard's answers, until finish |
@@ -152,7 +152,7 @@ One machine and two use the same layout. A node (section 9) adds its own.
 | `starwalk-horizon-agent` | `swh-agent` | By `swh golive`, then on boot | The agent port | `issued/agent/`, `public/`, `outbox/`, `agent/` | `inbox/`, `listener/` |
 | `starwalk-horizon-parse` | `swh-parse` | By a path unit when `inbox/` changes | Nothing | `inbox/`, `agent/` | `view/`, and it removes what it has handled from `inbox/` |
 
-Every unit has: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `ProtectControlGroups=yes`, `RestrictNamespaces=yes`, `RestrictSUIDSGID=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`, `SystemCallFilter=@system-service`, an empty `CapabilityBoundingSet`, `UMask=0077`, and write access only to its own directories. The parse unit also has `PrivateNetwork=yes`. The setup unit has `IPAddressDeny=any` and `IPAddressAllow=localhost`. The `live` service runs as root with the same hardening except that it may write `/etc/starwalk` and start units.
+Every unit has: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `ProtectControlGroups=yes`, `RestrictNamespaces=yes`, `RestrictSUIDSGID=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`, `SystemCallFilter=@system-service`, an empty `CapabilityBoundingSet`, `UMask=0077`, and write access only to its own directories. The parse unit also has `PrivateNetwork=yes`. The issuer's unit also has `PrivateNetwork=yes`. The setup unit has `IPAddressDeny=any` and `IPAddressAllow=localhost`. The `live` service runs as root with the same hardening except that it may write `/etc/starwalk` and start units.
 
 **The issuer's keys.** The issuer starts at install, before any key exists, so its unit has no credential lines at first. At `swh golive`, root pulls the two keys from the issuer (C7 12, `export-keys`), seals them into `sealed/`, writes a drop-in for the issuer's unit with one `LoadCredentialEncrypted=` line for each key (or `LoadCredential=` for the plain files on a host without `systemd-creds`), reloads systemd and restarts the issuer. From then on the issuer reads `$CREDENTIALS_DIRECTORY/access-ca-key` and `agent-ca-key`, and nothing else opens them. Until golive, the keys of a setup in progress exist only in the issuer's memory, and an issuer that restarts then needs `init` again, which setup allows (section 8). The issuer renews the two listeners' certificates by itself (C7 9).
 

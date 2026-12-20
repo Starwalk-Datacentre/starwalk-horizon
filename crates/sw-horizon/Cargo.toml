@@ -1,0 +1,24 @@
+[package]
+name = "sw-horizon"
+description = "What Horizon's programs share (contracts C9 6 and C10 9): where the files are, how they are named, read and written, the denylist kept current, and the client of the issuer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-frame = { path = "../sw-frame" }
+sw-files = { path = "../sw-files" }
+# PEM, for a listener's key and certificate.
+sw-pki = { path = "../sw-pki" }
+# A listener's certificate for TLS (C5 3, C7 7.1).
+rustls.workspace = true
+rustix.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

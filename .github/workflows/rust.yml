@@ -90,6 +90,9 @@ jobs:
         run: |
           cargo build --locked --release --target ${{ matrix.target }} -p sw-cli
           cargo build --locked --release --target ${{ matrix.target }} -p starwalk-horizon-issuer
+          cargo build --locked --release --target ${{ matrix.target }} -p starwalk-horizon-agent
+          cargo build --locked --release --target ${{ matrix.target }} -p starwalk-horizon-parse
+          cargo build --locked --release --target ${{ matrix.target }} -p starwalk-horizon-web
           cargo build --locked --profile release-agent --target ${{ matrix.target }} -p starwalk-node
           cargo build --locked --profile release-agent --target ${{ matrix.target }} -p starwalk-node-priv
       - name: size, start-up and static linking budgets

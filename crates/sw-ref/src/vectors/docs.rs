@@ -31,6 +31,7 @@ pub fn read(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Vec<u8>, Refu
         ("receipt", _) => caps::check_receipt(raw)?,
         ("denylist", _) => caps::check_denylist(raw)?,
         ("bye", _) => crate::rules::check_bye(raw)?,
+        ("config", _) => crate::rules::check_config(raw)?,
         ("workack", _) => crate::rules::check_workack(raw)?,
         ("read", _) => crate::rules::check_read(raw)?,
         ("error", _) => crate::rules::check_error(raw)?,
@@ -2102,6 +2103,13 @@ fn big_policy(size: usize) -> Result<Vec<u8>, String> {
 // ------------------------------------------------------------------ the rules of C5 and C6
 
 fn c5_c6_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
+    // ---- the config (C9 7): a node is named in single machine mode only
+    let config = ex.text("install/config");
+    let mut g = Group::new(set, "config");
+    let separate = config.replace("mode = single", "mode = separate");
+    ok_or_bad(&mut g, "rule-separate-with-a-node", &separate, None, false)?;
+    let without = separate.replace("node = this-machine\n", "");
+    ok_or_bad(&mut g, "rule-separate-without-a-node", &without, None, true)?;
     let mut g = Group::new(set, "bye");
     for word in crate::rules::BYE_CODES {
         let raw = format!("format = starwalk-bye\nversion = 1\ncode = {word}\n");

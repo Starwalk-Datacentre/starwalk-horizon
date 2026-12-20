@@ -1,0 +1,43 @@
+[package]
+name = "starwalk-horizon-agent"
+description = "The agent listener of Horizon (contracts C5 and C10 9): ends TLS for the nodes, checks what they send, stores verified frames for the parse process and serves their work. It parses no report and holds no key but its own."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-sig = { path = "../sw-sig" }
+sw-frame = { path = "../sw-frame" }
+sw-files = { path = "../sw-files" }
+sw-journal = { path = "../sw-journal" }
+sw-pki = { path = "../sw-pki" }
+sw-horizon = { path = "../sw-horizon" }
+rustls.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+# Stops cleanly on SIGTERM, as the node programs do.
+signal-hook.workspace = true
+
+[dev-dependencies]
+sw-testkit = { path = "../sw-testkit", features = ["horizon"] }
+# The tests' Horizon: the real issuer makes the certificates and serves its socket. It is here for tests
+# only, so its features never reach the listener that ships.
+starwalk-horizon-issuer = { path = "../starwalk-horizon-issuer" }
+# Opens a person's package, for a certificate of the other tree.
+sw-pkcs12 = { path = "../sw-pkcs12" }
+# The real node, the parse process and the web process's flows, for the test that runs them together.
+starwalk-node = { path = "../starwalk-node" }
+starwalk-node-priv = { path = "../starwalk-node-priv" }
+starwalk-horizon-parse = { path = "../starwalk-horizon-parse" }
+starwalk-horizon-web = { path = "../starwalk-horizon-web" }
+sw-store = { path = "../sw-store" }
+rustix.workspace = true
+rustls = { workspace = true, features = ["tls12"] }
+
+[lints]
+workspace = true

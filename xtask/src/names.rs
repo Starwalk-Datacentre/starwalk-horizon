@@ -2,8 +2,8 @@
 //! This replaces tests/rust/names.sh and gives the same answers.
 //!
 //! The table is tests/rust/names.tsv: contract, name, step, kind (`test` or `fuzz`). A fuzz target
-//! is the file fuzz/fuzz_targets/<name>.rs. A test is a function with that name somewhere under
-//! crates/, except in the second reader (crates/sw-ref): its tests do not count for the product.
+//! is the file fuzz/fuzz_targets/<name>.rs. A test is a `#[test]` function with that name somewhere
+//! under crates/, except in the second reader (crates/sw-ref): its tests do not count for the product.
 //!
 //! `--step 1.N` requires only the names of step 1.N or earlier. `--report` lists nothing and
 //! exits 0 whatever is missing.
@@ -145,6 +145,17 @@ fn collect_sources(dir: &Path, out: &mut Vec<String>) {
 }
 
 /// `fn`, white space, the name, optional white space, then `(`.
+/// Whether the function that starts at the end of `head` has `#[test]` among the lines of attributes and
+/// comments above it.
+fn is_test(head: &str) -> bool {
+    head.lines()
+        .rev()
+        .skip(1)
+        .map(str::trim)
+        .take_while(|line| line.starts_with("#[") || line.starts_with("//") || line.is_empty())
+        .any(|line| line == "#[test]")
+}
+
 fn has_fn(text: &str, name: &str) -> bool {
     let mut from = 0usize;
     while let Some(rel) = after(text, from).find(name) {
@@ -155,7 +166,7 @@ fn has_fn(text: &str, name: &str) -> bool {
         let opens = after(text, start + name.len())
             .trim_start()
             .starts_with('(');
-        if spaced && opens && trimmed.ends_with("fn") {
+        if spaced && opens && trimmed.ends_with("fn") && is_test(before(text, start)) {
             return true;
         }
         from = start + 1;
@@ -170,7 +181,16 @@ mod tests {
     #[test]
     fn functions_are_found_by_name() {
         assert!(has_fn("#[test]\nfn text_roundtrip() {}", "text_roundtrip"));
-        assert!(has_fn("pub fn   text_roundtrip  (x: u8)", "text_roundtrip"));
+        assert!(has_fn(
+            "    #[test]\n    /// Both ways.\n    #[cfg(unix)]\n    fn   text_roundtrip  () {}",
+            "text_roundtrip"
+        ));
+        // A function that is not a test does not count, also after one that is.
+        assert!(!has_fn("pub fn text_roundtrip(x: u8) {}", "text_roundtrip"));
+        assert!(!has_fn(
+            "#[test]\nfn a() {\n}\n\nfn text_roundtrip() {}",
+            "text_roundtrip"
+        ));
         assert!(!has_fn("fn text_roundtrip_more() {}", "text_roundtrip"));
         assert!(!has_fn("fn not_text_roundtrip() {}", "text_roundtrip"));
         assert!(!has_fn("let text_roundtrip = 1;", "text_roundtrip"));

@@ -13,6 +13,7 @@ sw-text = { path = "../sw-text" }
 sw-docs = { path = "../sw-docs" }
 sw-frame = { path = "../sw-frame" }
 sw-files = { path = "../sw-files" }
+sw-horizon = { path = "../sw-horizon" }
 sw-pki = { path = "../sw-pki" }
 # The access package. The only crate that turns on Triple DES (the profile of C7 5), and this program
 # is built on its own, so the feature never reaches a node program.

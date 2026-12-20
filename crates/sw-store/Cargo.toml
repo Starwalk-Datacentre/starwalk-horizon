@@ -1,0 +1,15 @@
+[package]
+name = "sw-store"
+description = "Horizon's two SQLite databases, behind one module: view.db, what nodes reported, which the parse process writes, and app.db, the people and their certificates, which the web process alone uses."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+
+[lints]
+workspace = true

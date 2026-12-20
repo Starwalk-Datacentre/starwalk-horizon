@@ -12,7 +12,8 @@
 //! until root seals them (`export-keys`, then `swh golive`). After that systemd gives them to it in
 //! `$CREDENTIALS_DIRECTORY` at every start.
 
-pub mod client;
+/// The client of the issuer's sockets, which the programs that ask it share.
+pub use sw_horizon::issuer as client;
 mod clock;
 mod doors;
 mod issuer;

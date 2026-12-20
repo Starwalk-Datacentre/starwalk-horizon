@@ -14,6 +14,7 @@
 use sw_text::Refusal;
 
 use crate::api::{self, Enrol, ErrorDoc, NodeConf};
+use crate::config::{self, Config};
 use crate::denylist::{self, Denylist};
 use crate::hcall::{self, Direction, Hcall, Verb};
 use crate::icall::{self, Icall, Op};
@@ -427,6 +428,20 @@ pub fn api_docs(data: &[u8]) -> Result<(), Fault> {
         api::ERROR_SCHEMA.max_bytes,
         ErrorDoc::parse,
         ErrorDoc::to_bytes,
+    )
+}
+
+/// C9 `config_parse`: the config of Horizon, arbitrary bytes and the same behind a right first lines.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn config_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-config\nversion = 1\n",
+        config::SCHEMA.max_bytes,
+        Config::parse,
+        Config::to_bytes,
     )
 }
 

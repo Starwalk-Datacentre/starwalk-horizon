@@ -1,0 +1,349 @@
+//! `view.db`: what nodes reported (contract C10 9.1). The parse process writes it after checking each
+//! signature again, and keeps the checked bytes beside the fields that the pages search.
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::{Error, open_to_read, open_to_write, signed, unsigned};
+
+const VERSION: i64 = 1;
+const SCHEMA: &str = "
+CREATE TABLE report (
+    node TEXT PRIMARY KEY NOT NULL, epoch INTEGER NOT NULL, seq INTEGER NOT NULL,
+    received INTEGER NOT NULL, document BLOB NOT NULL, signature BLOB NOT NULL
+) STRICT;
+CREATE TABLE receipt (
+    node TEXT NOT NULL, epoch INTEGER NOT NULL, rseq INTEGER NOT NULL, received INTEGER NOT NULL,
+    kind TEXT NOT NULL, ref TEXT, app TEXT, item BLOB NOT NULL,
+    document BLOB NOT NULL, signature BLOB NOT NULL,
+    PRIMARY KEY (node, epoch, rseq)
+) STRICT;
+CREATE INDEX receipt_ref ON receipt (node, ref);
+CREATE INDEX receipt_item ON receipt (node, item);
+CREATE TABLE log (
+    node TEXT NOT NULL, app TEXT NOT NULL, id TEXT NOT NULL, received INTEGER NOT NULL,
+    document BLOB NOT NULL, signature BLOB NOT NULL, body BLOB NOT NULL,
+    PRIMARY KEY (node, app)
+) STRICT;
+";
+
+/// A receipt to store.
+#[derive(Clone, Copy, Debug)]
+pub struct ReceiptRow<'a> {
+    pub node: &'a str,
+    pub epoch: u32,
+    pub rseq: u32,
+    /// When Horizon received it.
+    pub received: u64,
+    pub kind: &'a str,
+    /// The intent's id, for an intent.
+    pub reference: Option<&'a str>,
+    pub app: Option<&'a str>,
+    /// The SHA-256 of the item the receipt is about.
+    pub item: &'a [u8; 32],
+    pub document: &'a [u8],
+    pub signature: &'a [u8],
+}
+
+/// What happened to a receipt that was offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Put {
+    /// Stored now.
+    Stored,
+    /// Held already, byte for byte: a crash stores one twice (C10 9.1).
+    Held,
+    /// Another receipt has this place in the node's chain.
+    Conflict,
+}
+
+/// `view.db`.
+#[derive(Debug)]
+pub struct View {
+    connection: Connection,
+}
+
+impl View {
+    /// Opens it to write, as the parse process does, making it if there is none, mode 0640.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn open(path: &Path) -> Result<View, Error> {
+        Ok(View {
+            connection: open_to_write(path, 0o640, VERSION, SCHEMA)?,
+        })
+    }
+
+    /// Opens it to read, as the web process does.
+    ///
+    /// # Errors
+    /// [`Error`], also when there is none yet.
+    pub fn open_read_only(path: &Path) -> Result<View, Error> {
+        Ok(View {
+            connection: open_to_read(path, VERSION)?,
+        })
+    }
+
+    /// Keeps the report if it is newer than the one held, and says whether it did. A lower epoch, or a lower
+    /// or equal number in the same epoch, is an old report (C5 15).
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn put_report(
+        &mut self,
+        node: &str,
+        epoch: u32,
+        seq: u32,
+        received: u64,
+        document: &[u8],
+        signature: &[u8],
+    ) -> Result<bool, Error> {
+        let changed = self.connection.execute(
+            "INSERT INTO report (node, epoch, seq, received, document, signature)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (node) DO UPDATE SET epoch = ?2, seq = ?3, received = ?4, document = ?5, signature = ?6
+             WHERE ?2 > report.epoch OR (?2 = report.epoch AND ?3 > report.seq)",
+            params![node, epoch, seq, signed(received)?, document, signature],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Stores a receipt at its place in the node's chain.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn put_receipt(&mut self, row: &ReceiptRow<'_>) -> Result<Put, Error> {
+        let transaction = self.connection.transaction()?;
+        let held: Option<Vec<u8>> = transaction
+            .query_row(
+                "SELECT document FROM receipt WHERE node = ?1 AND epoch = ?2 AND rseq = ?3",
+                params![row.node, row.epoch, row.rseq],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let put = match held {
+            Some(document) if document == row.document => Put::Held,
+            Some(_) => Put::Conflict,
+            None => {
+                transaction.execute(
+                    "INSERT INTO receipt (node, epoch, rseq, received, kind, ref, app, item, document, signature)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        row.node,
+                        row.epoch,
+                        row.rseq,
+                        signed(row.received)?,
+                        row.kind,
+                        row.reference,
+                        row.app,
+                        row.item.as_slice(),
+                        row.document,
+                        row.signature,
+                    ],
+                )?;
+                Put::Stored
+            }
+        };
+        transaction.commit()?;
+        Ok(put)
+    }
+
+    /// Keeps the latest logs of an app.
+    ///
+    /// # Errors
+    /// [`Error`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_logs(
+        &mut self,
+        node: &str,
+        app: &str,
+        id: &str,
+        received: u64,
+        document: &[u8],
+        signature: &[u8],
+        body: &[u8],
+    ) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO log (node, app, id, received, document, signature, body)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![node, app, id, signed(received)?, document, signature, body],
+        )?;
+        Ok(())
+    }
+
+    /// The held report of a node: when it came, and its bytes.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn report(&self, node: &str) -> Result<Option<(u64, Vec<u8>)>, Error> {
+        let row: Option<(i64, Vec<u8>)> = self
+            .connection
+            .query_row(
+                "SELECT received, document FROM report WHERE node = ?1",
+                [node],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(at, document)| Ok((unsigned(at)?, document)))
+            .transpose()
+    }
+
+    /// The number of receipts held for a node.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn receipts(&self, node: &str) -> Result<u64, Error> {
+        let n: i64 = self.connection.query_row(
+            "SELECT count(*) FROM receipt WHERE node = ?1",
+            [node],
+            |r| r.get(0),
+        )?;
+        unsigned(n)
+    }
+
+    /// Whether a receipt for this intent, or for an item of this digest, came at `since` or later (C10 9.2).
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn answered(
+        &self,
+        node: &str,
+        reference: Option<&str>,
+        item: &[u8; 32],
+        since: u64,
+    ) -> Result<bool, Error> {
+        let found: Option<i64> = match reference {
+            Some(id) => self.connection.query_row(
+                "SELECT 1 FROM receipt WHERE node = ?1 AND ref = ?2 AND received >= ?3 LIMIT 1",
+                params![node, id, signed(since)?],
+                |r| r.get(0),
+            ),
+            None => self.connection.query_row(
+                "SELECT 1 FROM receipt WHERE node = ?1 AND item = ?2 AND received >= ?3 LIMIT 1",
+                params![node, item.as_slice(), signed(since)?],
+                |r| r.get(0),
+            ),
+        }
+        .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Whether the answer to a read is in: a report since it was queued, or the logs of its id.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn read_answered(
+        &self,
+        node: &str,
+        logs_id: Option<&str>,
+        since: u64,
+    ) -> Result<bool, Error> {
+        let found: Option<i64> = match logs_id {
+            Some(id) => self.connection.query_row(
+                "SELECT 1 FROM log WHERE node = ?1 AND id = ?2 LIMIT 1",
+                params![node, id],
+                |r| r.get(0),
+            ),
+            None => self.connection.query_row(
+                "SELECT 1 FROM report WHERE node = ?1 AND received >= ?2",
+                params![node, signed(since)?],
+                |r| r.get(0),
+            ),
+        }
+        .optional()?;
+        Ok(found.is_some())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::{Put, ReceiptRow, View};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("swh-view-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn row<'a>(document: &'a [u8], item: &'a [u8; 32]) -> ReceiptRow<'a> {
+        ReceiptRow {
+            node: "web-1",
+            epoch: 7,
+            rseq: 1,
+            received: 100,
+            kind: "intent",
+            reference: Some("7k2f9qxm4a8b6c3d5e1g0h2j4n"),
+            app: Some("shop"),
+            item,
+            document,
+            signature: b"signature",
+        }
+    }
+
+    #[test]
+    fn a_receipt_is_held_once_and_a_report_only_moves_forward() {
+        let dir = scratch("once");
+        let mut view = View::open(&dir.join("view.db")).unwrap();
+        let item = [9u8; 32];
+        assert_eq!(view.put_receipt(&row(b"one", &item)).unwrap(), Put::Stored);
+        assert_eq!(view.put_receipt(&row(b"one", &item)).unwrap(), Put::Held);
+        assert_eq!(
+            view.put_receipt(&row(b"two", &item)).unwrap(),
+            Put::Conflict
+        );
+        assert_eq!(view.receipts("web-1").unwrap(), 1);
+        assert!(
+            view.answered("web-1", Some("7k2f9qxm4a8b6c3d5e1g0h2j4n"), &item, 100)
+                .unwrap()
+        );
+        assert!(
+            !view
+                .answered("web-1", Some("7k2f9qxm4a8b6c3d5e1g0h2j4n"), &item, 101)
+                .unwrap()
+        );
+        assert!(view.answered("web-1", None, &item, 0).unwrap());
+
+        assert!(view.put_report("web-1", 7, 5, 100, b"r5", b"s").unwrap());
+        assert!(!view.put_report("web-1", 7, 4, 101, b"r4", b"s").unwrap());
+        assert!(!view.put_report("web-1", 7, 5, 101, b"r5", b"s").unwrap());
+        assert!(!view.put_report("web-1", 6, 9, 101, b"r9", b"s").unwrap());
+        assert!(view.put_report("web-1", 8, 1, 102, b"r1", b"s").unwrap());
+        assert_eq!(view.report("web-1").unwrap(), Some((102, b"r1".to_vec())));
+        assert!(view.read_answered("web-1", None, 102).unwrap());
+        assert!(!view.read_answered("web-1", Some("id"), 0).unwrap());
+
+        // The web process reads the same file, and cannot write it.
+        let mut reading = View::open_read_only(&dir.join("view.db")).unwrap();
+        assert_eq!(reading.receipts("web-1").unwrap(), 1);
+        assert!(reading.put_report("web-1", 9, 1, 1, b"x", b"s").is_err());
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(dir.join("view.db"))
+                .unwrap()
+                .permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o640);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_version_is_refused_and_a_link_is_not_followed() {
+        let dir = scratch("version");
+        let path = dir.join("view.db");
+        drop(View::open(&path).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 2;")
+            .unwrap();
+        assert!(matches!(View::open(&path), Err(crate::Error::Version(2))));
+        assert!(matches!(
+            View::open_read_only(&path),
+            Err(crate::Error::Version(2))
+        ));
+        let link = dir.join("link.db");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(View::open(&link).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -85,9 +85,12 @@ pub(crate) fn run(args: &[String]) -> u8 {
 
 /// The programs that ship, each with its build profile. Each is built on its own, so that no
 /// feature of one reaches another (spike S3), and the node programs with the size profile.
-const PROGRAMS: [(&str, &str); 4] = [
+const PROGRAMS: [(&str, &str); 7] = [
     ("release", "sw-cli"),
     ("release", "starwalk-horizon-issuer"),
+    ("release", "starwalk-horizon-agent"),
+    ("release", "starwalk-horizon-parse"),
+    ("release", "starwalk-horizon-web"),
     ("release-agent", "starwalk-node"),
     ("release-agent", "starwalk-node-priv"),
 ];

@@ -1,0 +1,25 @@
+[package]
+name = "starwalk-horizon-parse"
+description = "The parse process of Horizon (contracts C10 9.1 and C5 11): reads the verified frames that the agent listener stored, checks them again, parses them and writes what the web pages show. It has no network."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-sig = { path = "../sw-sig" }
+sw-files = { path = "../sw-files" }
+sw-journal = { path = "../sw-journal" }
+sw-horizon = { path = "../sw-horizon" }
+sw-store = { path = "../sw-store" }
+
+[dev-dependencies]
+sw-testkit = { path = "../sw-testkit" }
+sw-frame = { path = "../sw-frame" }
+
+[lints]
+workspace = true

@@ -1,0 +1,37 @@
+[package]
+name = "starwalk-horizon-web"
+description = "The web process of Horizon: the people door, with its client certificate checks (contract C7 7.1), and what it keeps for nodes, the registry and the outbox (C10 9). The pages come in step 1.4c."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-sig = { path = "../sw-sig" }
+sw-files = { path = "../sw-files" }
+sw-pki = { path = "../sw-pki" }
+sw-horizon = { path = "../sw-horizon" }
+sw-store = { path = "../sw-store" }
+rustls.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+# Stops cleanly on SIGTERM, as the node programs do.
+signal-hook.workspace = true
+
+[dev-dependencies]
+# The tests' Horizon: the real issuer makes the certificates. Tests only.
+starwalk-horizon-issuer = { path = "../starwalk-horizon-issuer" }
+sw-pkcs12 = { path = "../sw-pkcs12" }
+sw-testkit = { path = "../sw-testkit" }
+sw-frame = { path = "../sw-frame" }
+rustls = { workspace = true, features = ["tls12"] }
+
+[lints]
+workspace = true
