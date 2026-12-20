@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{Frame, ReadError, Reject, Table, answers, check_lengths, check_start, read_frame};
 
@@ -110,5 +110,72 @@ mod tests {
         // A header that is too long is refused before its body.
         decoder.push(&[0x22, 1, 0, 0, 0x04, 0x01]);
         assert_eq!(decoder.next_frame(), Err(Reject::TooLarge));
+    }
+}
+
+/// A socket whose time limits can be set.
+pub trait Timed: std::io::Read + Write {
+    /// Sets how long the next read, and the next write, may take.
+    ///
+    /// # Errors
+    /// The socket refused.
+    fn limit(&self, within: Duration) -> std::io::Result<()>;
+}
+
+impl Timed for UnixStream {
+    fn limit(&self, within: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(within))?;
+        self.set_write_timeout(Some(within))
+    }
+}
+
+impl Timed for std::net::TcpStream {
+    fn limit(&self, within: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(within))?;
+        self.set_write_timeout(Some(within))
+    }
+}
+
+/// Every read and write through this ends by one deadline, however small the pieces that come.
+/// A time limit on each read alone would let a slow sender hold a connection for days.
+#[derive(Debug)]
+pub struct Deadline<'a, S> {
+    stream: &'a mut S,
+    until: Instant,
+}
+
+impl<'a, S: Timed> Deadline<'a, S> {
+    /// The stream, with `within` from now for everything done through it.
+    pub fn new(stream: &'a mut S, within: Duration) -> Deadline<'a, S> {
+        Deadline {
+            stream,
+            until: Instant::now() + within,
+        }
+    }
+
+    fn left(&self) -> std::io::Result<()> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.limit(left)
+    }
+}
+
+impl<S: Timed> std::io::Read for Deadline<'_, S> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.left()?;
+        self.stream.read(buffer)
+    }
+}
+
+impl<S: Timed> Write for Deadline<'_, S> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.left()?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
     }
 }

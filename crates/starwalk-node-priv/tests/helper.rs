@@ -808,7 +808,8 @@ fn helper_files() {
     assert_eq!((report.state.as_str(), report.rseq), ("quarantine", 1));
 
     // A second helper cannot take the lock.
-    let listen = |name: &str| UnixListener::bind(node.base.join(name)).unwrap();
+    let base = node.base.clone();
+    let listen = |name: &str| UnixListener::bind(base.join(name)).unwrap();
     let options = Options {
         layout: node.layout.clone(),
         system: node.system.clone(),
@@ -818,6 +819,20 @@ fn helper_files() {
         timing: Timing::default(),
     };
     assert!(server::serve(options, listen("a"), listen("b")).is_err());
+
+    // Nor does a helper start on a folder that others can write.
+    node.stop();
+    let state = &node.layout.state_dir;
+    std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let options = Options {
+        layout: node.layout.clone(),
+        system: node.system.clone(),
+        actions: node.gate.clone(),
+        version: (0, 1, 0),
+        log: quiet_log,
+        timing: Timing::default(),
+    };
+    assert!(server::serve(options, listen("c"), listen("d")).is_err());
 }
 
 #[test]
@@ -915,6 +930,14 @@ fn helper_limits() {
         assert!(got.is_empty());
         assert!(started.elapsed() < Duration::from_secs(5));
     }
+    // A body that trickles in is cut off at its deadline, not only when it stops.
+    let mut stream = UnixStream::connect(node.agent_socket()).unwrap();
+    stream.write_all(&[0x04, 1, 0, 0, 0, 200]).unwrap();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) && stream.write_all(b"f").is_ok() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(started.elapsed() < Duration::from_secs(3), "still open");
     // Over the size of a verb.
     let mut stream = UnixStream::connect(node.agent_socket()).unwrap();
     stream.write_all(&[0x04, 1, 0, 0, 0x08, 0x01]).unwrap();
@@ -1271,4 +1294,55 @@ fn every_refusal_through_the_helper() {
     got.sort();
     want.sort();
     assert_eq!(got, want);
+}
+
+/// An open intent whose receipt is in an earlier epoch is not taken for interrupted.
+#[test]
+fn recovery_reads_every_epoch() {
+    let mut node = Node::enrolled();
+    let item = intent(1, "shop", 1, deploy());
+    node.decide(&item, &both(), "intent").unwrap();
+    let receipt = node.await_receipt(&item);
+    // Enrolled again: a new epoch, and the app records stay.
+    node.enrol(true).unwrap();
+    node.stop();
+    let mut state = node.state();
+    let app = state.apps.iter_mut().find(|a| a.name == "shop").unwrap();
+    app.open = Some(sw_docs::Open {
+        id: receipt.reference.clone().unwrap(),
+        digest: receipt.digest,
+        action: "deploy".to_owned(),
+    });
+    std::fs::write(
+        node.layout.state_dir.join("state"),
+        state.to_bytes().unwrap(),
+    )
+    .unwrap();
+    let journal = node.layout.state_dir.join("journal");
+    let before = std::fs::read(&journal).unwrap();
+    node.start();
+    assert_eq!(
+        std::fs::read(&journal).unwrap(),
+        before,
+        "no second receipt"
+    );
+    assert!(node.state().apps.iter().all(|a| a.open.is_none()));
+}
+
+/// Run again after a crash once the new key was in place, enrolment finishes, and the identity
+/// holds one certificate.
+#[test]
+fn enrol_finish_again_after_a_crash() {
+    let mut node = Node::enrolled();
+    // As a crash just before the last step leaves it: the new key still waiting beside the old.
+    let key = std::fs::read(node.layout.state_dir.join("report-key")).unwrap();
+    let new = node.layout.state_dir.join("report-key.new");
+    std::fs::write(&new, &key).unwrap();
+    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o600)).unwrap();
+    node.restart();
+    node.enrol_finish(node.enrol_parts(&policy(1))).unwrap();
+    let identity = std::fs::read_to_string(node.layout.agent_dir.join("pending.pem")).unwrap();
+    assert_eq!(identity.matches("BEGIN CERTIFICATE").count(), 1);
+    assert!(!new.exists());
+    assert_eq!(node.report().state, "ok");
 }

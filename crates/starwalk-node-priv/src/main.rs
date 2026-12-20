@@ -96,6 +96,7 @@ fn serve() -> Result<(), String> {
 mod linux {
     use std::os::unix::net::UnixListener;
     use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     use listenfd::ListenFd;
     use starwalk_node_priv::actions::Stub;
@@ -171,9 +172,14 @@ mod linux {
             log: say,
             timing: server::Timing::default(),
         };
+        // Registered before anything is served, so that a stop is never lost.
+        let stop = Arc::new(AtomicBool::new(false));
+        signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())
+            .map_err(|e| format!("cannot catch SIGTERM: {e}"))?;
         let handle = server::serve(options, agent, root).map_err(|e| e.to_string())?;
         say("serving");
-        handle.wait();
+        handle.serve_until(&stop);
+        say("stopped");
         Ok(())
     }
 }

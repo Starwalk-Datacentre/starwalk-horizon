@@ -29,10 +29,13 @@ impl Owner {
     }
 }
 
+/// Never through a link, and never waiting: a pipe put where a file is expected cannot make the
+/// reader wait for someone to write to it. The helper reads a file in a folder the agent owns.
 fn nofollow() -> OpenOptions {
     let mut options = OpenOptions::new();
     // The bits fit in the `int` that `open` takes.
-    options.custom_flags(i32::try_from(OFlags::NOFOLLOW.bits()).unwrap_or(0));
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits();
+    options.custom_flags(i32::try_from(flags).unwrap_or(0));
     options
 }
 
@@ -164,6 +167,17 @@ mod tests {
         let link = dir.join("link");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(read(&link, 100).is_err());
+        let pipe = dir.join("pipe");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (done, finished) = std::sync::mpsc::channel();
+        let looked = pipe.clone();
+        std::thread::spawn(move || done.send(read(&looked, 100).is_err()));
+        let answer = finished.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(answer, Ok(true), "a pipe is refused at once");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

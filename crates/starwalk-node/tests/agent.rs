@@ -282,11 +282,20 @@ impl Node {
 
     /// Enrols the node with the helper, with a certificate of the stand-in's CA.
     fn enrol(&self) {
+        let begun = self.enrol_begin(false);
+        self.enrol_finish(&begun);
+    }
+
+    fn enrol_begin(&self, again: bool) -> Vec<Vec<u8>> {
         let call = Hcall {
             node: Some(NODE.to_owned()),
+            replace: again.then_some(true),
             ..Hcall::default()
         };
-        let begun = self.root(Verb::EnrolBegin, &call, Vec::new());
+        self.root(Verb::EnrolBegin, &call, Vec::new())
+    }
+
+    fn enrol_finish(&self, begun: &[Vec<u8>]) {
         let proof = Enrol::parse(&begun[1]).unwrap();
         let certificate = self.ca.node_certificate(NODE, &proof.public_key).unwrap();
         let conf = format!(
@@ -319,6 +328,14 @@ impl Node {
             version: (0, 1, 0),
             log: quiet,
         }
+    }
+
+    /// Stops the agent and starts it again, as a restart of its unit does.
+    fn restart_agent(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.agent.take().unwrap().join().unwrap();
+        self.stop.store(false, Ordering::SeqCst);
+        self.start_agent();
     }
 
     fn start_agent(&mut self) {
@@ -605,6 +622,15 @@ fn renew() {
     session.send(Kind::Ping, Vec::new()).unwrap();
     session.expect(Kind::Pong, SOON).unwrap();
     assert!(pending.exists());
+    // So is one for the right key that another CA signed.
+    let stranger = Ca::new().unwrap();
+    let foreign = stranger.node_certificate(NODE, &csr.public_key).unwrap();
+    session
+        .send(Kind::Cert, vec![foreign.into_bytes()])
+        .unwrap();
+    session.send(Kind::Ping, Vec::new()).unwrap();
+    session.expect(Kind::Pong, SOON).unwrap();
+    assert!(pending.exists());
     let before = node.identity();
     let right = node.ca.node_certificate(NODE, &csr.public_key).unwrap();
     session.send(Kind::Cert, vec![right.into_bytes()]).unwrap();
@@ -628,7 +654,7 @@ fn tls_profile() {
         std::fs::write(&node.paths.node_conf, conf).unwrap();
         let agent = node.agent();
         let accept = std::thread::spawn(move || horizon.accept(SOON).map(|_| ()));
-        let result = agent.once(&AtomicBool::new(false));
+        let result = agent.once(&AtomicBool::new(false), true);
         assert!(accept.join().unwrap().is_err(), "the handshake finished");
         result.expect_err("no session")
     };
@@ -677,8 +703,16 @@ fn agent_dir() {
     wait_for("the receipt is queued", || queued.exists());
     std::fs::write(&queued, b"damaged").unwrap();
     drop(session);
-    // A pending.pem with no certificate is deleted, and the identity in use stays.
+    // A pending.pem with no certificate is left alone at a reconnect, where an enrolment may be
+    // under way, and the identity in use stays.
     std::fs::write(dir.join("pending.pem"), b"half").unwrap();
+    let (mut session, _) = node.welcomed();
+    assert_eq!(receipt(&mut session), first);
+    assert!(dir.join("pending.pem").exists());
+    assert_eq!(node.identity(), identity.as_bytes());
+    drop(session);
+    // When the agent starts, it is deleted (C10 7).
+    node.restart_agent();
     let (mut session, _) = node.welcomed();
     assert_eq!(receipt(&mut session), first);
     assert!(!dir.join("pending.pem").exists());
@@ -694,4 +728,88 @@ fn agent_dir() {
                 })
         })
     });
+}
+
+/// Enrolling a running node again: the agent leaves the new key alone until it has its
+/// certificate, also when it reconnects in between, and then connects with it.
+#[test]
+fn enrolled_again_while_running() {
+    let mut node = Node::new();
+    node.start_agent();
+    let (session, _) = node.welcomed();
+    let old = session.certificate.clone();
+    let begun = node.enrol_begin(true);
+    drop(session);
+    let (session, _) = node.welcomed();
+    assert_eq!(session.certificate, old);
+    assert!(node.paths.agent_dir.join("pending.pem").exists());
+    node.enrol_finish(&begun);
+    drop(session);
+    let (session, _) = node.welcomed();
+    assert_ne!(session.certificate, old);
+    assert!(!node.paths.agent_dir.join("pending.pem").exists());
+}
+
+/// A busy connection that always holds part of the next frame is not slow.
+#[test]
+fn steady_traffic_is_not_a_timeout() {
+    let mut node = Node::new();
+    node.start_agent();
+    let (mut session, _) = node.welcomed();
+    // A PING is the two bytes 0x04 0x00. Each write ends one and starts the next.
+    session.send_bytes(&[0x04]).unwrap();
+    for _ in 0..12 {
+        std::thread::sleep(Duration::from_millis(200));
+        session.send_bytes(&[0x00, 0x04]).unwrap();
+    }
+    session.send_bytes(&[0x00]).unwrap();
+    let mut pongs = 0;
+    while pongs < 13 {
+        match session.next(SOON).unwrap() {
+            Came::Frame(frame) if frame.ftype == Kind::Pong.byte() => pongs += 1,
+            Came::Frame(frame) if frame.ftype == Kind::Bye.byte() => {
+                panic!("said bye: {:?}", Bye::parse(&frame.parts[0]))
+            }
+            Came::Frame(_) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// A receipt that the helper wrote on its own reaches Horizon before the report that names it.
+#[test]
+fn receipts_go_before_the_report_that_names_them() {
+    let mut node = Node::new();
+    node.start_agent();
+    let (mut session, hello) = node.welcomed();
+    receipt(&mut session);
+    stored(&mut session, hello.epoch, 1);
+    std::fs::write(
+        node.layout.etc_dir.join("policy"),
+        policy(2).to_bytes().unwrap(),
+    )
+    .unwrap();
+    let mut held = 1;
+    loop {
+        match session.next(SOON).unwrap() {
+            Came::Frame(frame) if frame.ftype == Kind::Receipt.byte() => {
+                let receipt = Receipt::parse(&frame.parts[0]).unwrap();
+                assert_eq!(receipt.code, "policy_changed");
+                held = receipt.rseq;
+            }
+            Came::Frame(frame) if frame.ftype == Kind::Report.byte() => {
+                let report = Report::parse(&frame.parts[0]).unwrap();
+                assert!(
+                    report.rseq <= held,
+                    "a report names {} too soon",
+                    report.rseq
+                );
+                if report.rseq == 2 {
+                    break;
+                }
+            }
+            Came::Frame(_) => {}
+            other => panic!("{other:?}"),
+        }
+    }
 }

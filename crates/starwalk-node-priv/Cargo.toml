@@ -21,6 +21,7 @@ zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 listenfd.workspace = true
+signal-hook.workspace = true
 
 [dev-dependencies]
 sw-testkit = { path = "../sw-testkit" }

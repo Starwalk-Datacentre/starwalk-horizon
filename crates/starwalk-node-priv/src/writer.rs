@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, RwLock};
@@ -209,6 +209,27 @@ impl JournalView {
         Ok((epoch, rseq, pairs))
     }
 
+    /// The `ref` of every receipt of every epoch.
+    ///
+    /// # Errors
+    /// The journal could not be read.
+    fn references(&self) -> io::Result<HashSet<String>> {
+        let entries = self
+            .index
+            .read()
+            .map_err(|_| io::Error::other("lock"))?
+            .entries()
+            .to_vec();
+        let mut found = HashSet::new();
+        for entry in entries {
+            let (receipt, _) = self.record(&entry)?;
+            if let Ok(receipt) = Receipt::parse(&receipt) {
+                found.extend(receipt.reference);
+            }
+        }
+        Ok(found)
+    }
+
     fn last(&self) -> Option<Entry> {
         self.index.read().ok().and_then(|i| i.last().copied())
     }
@@ -341,6 +362,18 @@ fn recorded(signatures: &[Signature]) -> Vec<ReceiptSignature> {
             .to_owned(),
         })
         .collect()
+}
+
+/// The private key block of a PEM file, without what may follow it.
+fn private_key_block(pem: &[u8]) -> Option<&[u8]> {
+    // In two parts, so that the source never holds the line that opens a key block.
+    let open = [&b"-----BEGIN "[..], b"PRIVATE KEY-----\n"].concat();
+    let close = b"-----END PRIVATE KEY-----\n";
+    let at =
+        |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).position(|w| w == needle);
+    let start = at(pem, &open)?;
+    let end = start + at(pem.get(start..)?, close)? + close.len();
+    pem.get(start..end)
 }
 
 /// PEM armor of one certificate, at most 8192 bytes. No X.509 is read.
@@ -606,6 +639,11 @@ impl Writer {
         let layout = parts.layout.clone();
         let log = parts.log;
         std::fs::create_dir_all(&layout.state_dir)?;
+        // Its files are trusted only in a folder that only root can change (C10 3.3).
+        let folder = std::fs::symlink_metadata(&layout.state_dir)?;
+        if !folder.is_dir() || folder.uid() != layout.root.uid || folder.mode() & 0o022 != 0 {
+            return Err(io::Error::other("the helper's folder is not root's alone"));
+        }
         let lock = take_lock(&layout)?;
         empty_folder(&layout.tmp())?;
         let key = read_key(&layout);
@@ -739,22 +777,12 @@ impl Writer {
                 .state
                 .as_ref()
                 .is_some_and(|s| s.apps.iter().any(|a| a.open.is_some()));
-            let mut refs = HashSet::new();
-            if open {
-                // Only then are the receipts read whole, for their `ref`.
-                let mut after = (0, 0);
-                while let Ok((_, _, pairs)) = self.journal.after(after.0, after.1) {
-                    if pairs.is_empty() {
-                        break;
-                    }
-                    for (receipt, _) in &pairs {
-                        if let Ok(receipt) = Receipt::parse(receipt) {
-                            after = (receipt.epoch, receipt.rseq);
-                            refs.extend(receipt.reference);
-                        }
-                    }
-                }
-            }
+            // Only then are the receipts read whole, for their `ref`.
+            let refs = if open {
+                self.journal.references().unwrap_or_default()
+            } else {
+                HashSet::new()
+            };
             Held {
                 epoch: self.journal.last().map_or(0, |e| e.epoch),
                 refs,
@@ -1464,11 +1492,13 @@ impl Writer {
             return Err("wrong_node");
         }
         let pending = layout.agent_dir.join("pending.pem");
-        let mut identity = Zeroizing::new(
+        let held = Zeroizing::new(
             disk::read(&pending, 2 * MAX_PEM_BYTES as u64)
                 .map_err(internal(log, "cannot read the new TLS key"))?
                 .ok_or("not_enrolled")?,
         );
+        // The key alone, so that running this again after a crash adds no second certificate.
+        let mut identity = Zeroizing::new(private_key_block(&held).ok_or("internal")?.to_vec());
         identity.extend_from_slice(&certificate);
 
         // Checked. Now the files.
@@ -1490,8 +1520,6 @@ impl Writer {
             0o600,
             layout.agent,
         )?;
-        disk::rename(&layout.report_key_new(), &layout.report_key())
-            .map_err(internal(log, "cannot keep the report key"))?;
 
         // A new report key starts a new epoch (C10 6.3). App records stay.
         let now = self.now();
@@ -1523,6 +1551,9 @@ impl Writer {
         self.next_seq = state.seq.max(1);
         self.state = Some(state);
         self.save_state()?;
+        // The new key is kept, and `report-key.new` is removed only when everything else is
+        // done, so that `enrol-finish` can be run again after a crash (C10 4.2).
+        write(layout.report_key(), &new_key, 0o600, layout.root)?;
         self.key = Key::Ready(signer);
         self.node = Some(conf_read.node);
         self.pending_node = None;
@@ -1536,6 +1567,8 @@ impl Writer {
         let digest = zero_if_none(self.policy_digest());
         let draft = Draft::new(ReceiptKind::Local, digest, "changed", "policy_changed");
         self.write_receipt(draft)?;
+        std::fs::remove_file(layout.report_key_new())
+            .map_err(internal(log, "cannot remove the new report key"))?;
         self.parts
             .system
             .start_agent()

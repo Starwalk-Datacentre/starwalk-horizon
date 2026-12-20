@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use starwalk_node_priv::client;
 use sw_docs::hcall::{Hcall, Verb};
 use sw_docs::policy::{Environment, Policy, Signer, Star};
-use sw_docs::wire::{Read, Stored, Welcome, Work, WorkAck, WorkKind};
+use sw_docs::wire::{Bye, Read, Stored, Welcome, Work, WorkAck, WorkKind};
 use sw_docs::{Action, Deploy, Enrol, Intent, Logs, OwnerFile, Receipt, Report};
 use sw_frame::Kind;
 use sw_sig::{Namespace, sha256};
@@ -78,11 +78,13 @@ fn policy(version: u32) -> Result<Policy, String> {
     })
 }
 
-/// Enrols the node as `sw node add` will, with a certificate of the stand-in's CA.
-fn enrol(ca: &Ca) -> Result<(), String> {
+/// Enrols the node as `sw node add` will, with a certificate of the stand-in's CA. `again` enrols
+/// an enrolled node, as `--replace` does.
+fn enrol(ca: &Ca, again: bool) -> Result<(), String> {
     let ask = |verb, call: &Hcall, parts| client::call(Path::new(ROOT), verb, call, parts);
     let call = Hcall {
         node: Some(NODE.to_owned()),
+        replace: again.then_some(true),
         ..Hcall::default()
     };
     let begun = ask(Verb::EnrolBegin, &call, Vec::new())?;
@@ -110,7 +112,7 @@ fn enrol(ca: &Ca) -> Result<(), String> {
         ..Hcall::default()
     };
     ask(Verb::EnrolFinish, &call, parts)?;
-    say("enrolled: the helper has its files, and systemd started the agent");
+    say("enrolled: the helper has its files, and systemd (re)started the agent");
     Ok(())
 }
 
@@ -207,7 +209,7 @@ fn run() -> Result<(), String> {
         ..Listen::default()
     };
     let horizon = Horizon::new(&ca, &listen).map_err(fault)?;
-    enrol(&ca)?;
+    enrol(&ca, false)?;
     let mut session = horizon.accept(SOON).map_err(fault)?;
     let hello = session.expect(Kind::Hello, SOON).map_err(fault)?;
     say(&format!(
@@ -308,6 +310,28 @@ fn run() -> Result<(), String> {
     say(&format!(
         "logs of shop: {} lines, {} bytes",
         header.lines, header.bytes
+    ));
+    // Enrolled again while it runs: the agent is restarted, says BYE, and comes back with the
+    // new certificate.
+    let old = session.certificate.clone();
+    enrol(&ca, true)?;
+    let last = session.closed(SOON).map_err(fault)?;
+    let bye = last
+        .iter()
+        .rev()
+        .find(|f| f.ftype == Kind::Bye.byte())
+        .and_then(|f| Bye::parse(f.parts.first()?).ok())
+        .map_or_else(|| "no BYE".to_owned(), |b| format!("BYE {}", b.code));
+    say(&format!("the old session ended with {bye}"));
+    let mut session = horizon.accept(SOON).map_err(fault)?;
+    session.expect(Kind::Hello, SOON).map_err(fault)?;
+    say(&format!(
+        "connected again, with {} certificate",
+        if session.certificate == old {
+            "the same"
+        } else {
+            "a new"
+        }
     ));
     Ok(())
 }

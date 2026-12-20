@@ -16,7 +16,7 @@ use rustix::net::{RecvFlags, recv};
 use sw_docs::hcall::{Direction, Hcall, Verb};
 use sw_docs::wire::WorkKind;
 use sw_docs::{Door, ErrorDoc};
-use sw_frame::{ERROR_TYPE, Frame, OK_TYPE, ReadError, Table as Frames};
+use sw_frame::{Deadline, ERROR_TYPE, Frame, OK_TYPE, ReadError, Table as Frames};
 use sw_policy::Code;
 
 use crate::actions::Actions;
@@ -151,13 +151,13 @@ impl Handle {
         }
     }
 
-    /// Waits for as long as the helper serves.
-    pub fn wait(self) {
-        let _ = self.writer.join();
-        self.stop.store(true, Ordering::SeqCst);
-        for thread in self.others {
-            let _ = thread.join();
+    /// Serves until `asked` is set, as by SIGTERM, and then stops as [`Handle::stop`] does. It
+    /// also returns if the writer ends on its own.
+    pub fn serve_until(self, asked: &AtomicBool) {
+        while !asked.load(Ordering::SeqCst) && !self.writer.is_finished() {
+            thread::sleep(Duration::from_millis(100));
         }
+        self.stop();
     }
 }
 
@@ -346,12 +346,14 @@ fn connection(mut stream: UnixStream, door: Door, shared: &Shared) {
             }
             Err(ReadError::Closed | ReadError::Io(_)) => return,
         };
-        if stream.set_read_timeout(Some(shared.timing.body)).is_err() {
-            return;
-        }
-        let Ok(frame) = pending.read_body(&mut stream) else {
+        // The whole body in time, not only each piece of it (C10 4.5).
+        let mut limited = Deadline::new(&mut stream, shared.timing.body);
+        let Ok(frame) = pending.read_body(&mut limited) else {
             return;
         };
+        if stream.set_write_timeout(Some(limits::WRITE)).is_err() {
+            return;
+        }
         if sent_more(&stream) {
             return;
         }

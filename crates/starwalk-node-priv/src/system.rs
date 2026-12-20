@@ -36,7 +36,7 @@ pub trait System: Send + Sync + 'static {
     fn peer_uid(&self, stream: &UnixStream) -> Option<u32>;
     /// The node's facts, read by the monitor every 10 seconds.
     fn facts(&self) -> NodeFacts;
-    /// Starts the agent, after an enrolment.
+    /// Starts or restarts the agent, after an enrolment.
     ///
     /// # Errors
     /// The unit did not start.
@@ -209,8 +209,9 @@ mod linux {
         }
 
         fn start_agent(&self) -> io::Result<()> {
+            // `restart` starts it too. A running agent reads its new identity only when it starts.
             let status = Command::new("/usr/bin/systemctl")
-                .args(["start", "--no-block", "starwalk-node.service"])
+                .args(["restart", "--no-block", "starwalk-node.service"])
                 .status()?;
             status
                 .success()

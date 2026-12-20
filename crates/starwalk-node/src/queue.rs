@@ -124,7 +124,7 @@ impl Queue {
     }
 
     /// The last place reached from `stored` with none missing, which is where to ask the helper
-    /// from. A damaged file is deleted on the way, and so is asked for again.
+    /// from.
     ///
     /// # Errors
     /// The folder could not be read.
@@ -136,7 +136,7 @@ impl Queue {
             }
             let next = place.0 == last.0 && place.1 == last.1.saturating_add(1);
             let first = place.0 > last.0 && place.1 == 1;
-            if !(next || first) || self.get(place)?.is_none() {
+            if !(next || first) {
                 break;
             }
             last = place;

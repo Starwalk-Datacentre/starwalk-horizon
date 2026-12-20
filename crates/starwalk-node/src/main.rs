@@ -2,6 +2,7 @@
 
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use starwalk_node::config::{Paths, Timing};
@@ -32,7 +33,16 @@ fn main() -> ExitCode {
                 version: version(),
                 log: say,
             };
-            agent.run(&AtomicBool::new(false));
+            // On SIGTERM the session says BYE and the agent leaves.
+            let stop = Arc::new(AtomicBool::new(false));
+            if let Err(error) =
+                signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())
+            {
+                say(&format!("cannot catch SIGTERM: {error}"));
+                return ExitCode::from(1);
+            }
+            agent.run(&stop);
+            say("stopped");
             ExitCode::SUCCESS
         }
         (Some("version"), None) => {

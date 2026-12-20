@@ -25,6 +25,10 @@ use crate::queue::{Place, Queue};
 /// The seconds between two logs requests (C5 8).
 const BETWEEN_LOGS: Duration = Duration::from_secs(2);
 
+/// The least between a report and one that a `READ` asks for. The answer still comes within the
+/// 5 seconds of C5 8, and a flood of reads makes no flood of reports.
+const BETWEEN_ASKED_REPORTS: Duration = Duration::from_secs(2);
+
 /// How a session ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
@@ -74,6 +78,8 @@ struct Session<'a, S> {
     heard: Instant,
     pinged: bool,
     reported: Option<Instant>,
+    /// A `READ` asked for a report that is not yet sent.
+    asked: bool,
     polled: Instant,
     logged: Option<Instant>,
     stored: Place,
@@ -108,6 +114,7 @@ pub fn run<S: Read + Write>(ctx: Context<'_>, stream: S) -> End {
         heard: Instant::now(),
         pinged: false,
         reported: None,
+        asked: false,
         polled: Instant::now(),
         logged: None,
         stored,
@@ -194,7 +201,11 @@ impl<S: Read + Write> Session<'_, S> {
             }
             loop {
                 match self.decoder.next_frame() {
-                    Ok(Some(frame)) => self.handle(frame)?,
+                    Ok(Some(frame)) => {
+                        // The limit on a body is for one frame, not for a busy connection.
+                        self.partial = None;
+                        self.handle(frame)?;
+                    }
                     Ok(None) => break,
                     Err(why) => return Err(self.leave(why.as_str())),
                 }
@@ -222,9 +233,9 @@ impl<S: Read + Write> Session<'_, S> {
             self.send(Kind::Ping, Vec::new())?;
             self.pinged = true;
         }
-        if self
-            .reported
-            .is_none_or(|t| t.elapsed() >= self.ctx.timing.report_every)
+        let since = self.reported.map(|t| t.elapsed());
+        if since.is_none_or(|t| t >= self.ctx.timing.report_every)
+            || (self.asked && since.is_none_or(|t| t >= BETWEEN_ASKED_REPORTS))
         {
             self.report()?;
         }
@@ -307,17 +318,31 @@ impl<S: Read + Write> Session<'_, S> {
         if self.welcome.is_none() {
             return Ok(());
         }
+        if self.send_queued()? {
+            // A damaged file was deleted. The helper has the receipt.
+            let _ = self.refill();
+            self.send_queued()?;
+        }
+        Ok(())
+    }
+
+    /// Sends what the queue holds, and says whether a damaged file was found.
+    fn send_queued(&mut self) -> Result<bool, End> {
+        let mut damaged = false;
         let places = self.ctx.queue.places().map_err(lost)?;
         for place in places {
             if place <= self.stored || self.sent.contains(&place) {
                 continue;
             }
-            if let Some((receipt, signature)) = self.ctx.queue.get(place).map_err(lost)? {
-                self.send(Kind::Receipt, vec![receipt, signature])?;
-                self.sent.insert(place);
+            match self.ctx.queue.get(place).map_err(lost)? {
+                Some((receipt, signature)) => {
+                    self.send(Kind::Receipt, vec![receipt, signature])?;
+                    self.sent.insert(place);
+                }
+                None => damaged = true,
             }
         }
-        Ok(())
+        Ok(damaged)
     }
 
     /// Asks the helper for the receipts after the last held with none missing, and keeps them.
@@ -333,7 +358,11 @@ impl<S: Read + Write> Session<'_, S> {
                     return None;
                 }
             };
-            let full = pairs.len() >= sw_journal::journal::RECEIPTS_A_CALL;
+            let full = pairs.len() >= sw_journal::journal::RECEIPTS_A_CALL
+                && pairs
+                    .last()
+                    .and_then(|(receipt, _)| position::read(receipt).ok())
+                    .is_some_and(|at| (at.epoch, at.rseq) > after);
             for (receipt, signature) in pairs {
                 let Ok(at) = position::read(&receipt) else {
                     continue;
@@ -378,7 +407,12 @@ impl<S: Read + Write> Session<'_, S> {
             Ok(None) => {}
             Err(error) => {
                 self.log(&error.to_string());
-                return self.ack(&work.id, WorkStatus::Refused, Some("internal"));
+                let code = if error == Failed::Code("busy".to_owned()) {
+                    "busy"
+                } else {
+                    "internal"
+                };
+                return self.ack(&work.id, WorkStatus::Refused, Some(code));
             }
         }
         match self.ctx.helper.decide(work.kind, item, signatures) {
@@ -408,9 +442,16 @@ impl<S: Read + Write> Session<'_, S> {
 
     fn report(&mut self) -> Result<(), End> {
         self.reported = Some(Instant::now());
+        self.asked = false;
         let expires = self.ctx.identity.expires();
         match self.ctx.helper.report(expires) {
-            Ok((report, signature)) => self.send(Kind::Report, vec![report, signature]),
+            Ok((report, signature)) => {
+                // Every receipt the report may name goes first, those that the helper wrote on its
+                // own too, or Horizon would seem to hold one back (C6 9).
+                let _ = self.refill();
+                self.send_receipts()?;
+                self.send(Kind::Report, vec![report, signature])
+            }
             Err(error) => {
                 self.log(&error.to_string());
                 Ok(())
@@ -422,7 +463,8 @@ impl<S: Read + Write> Session<'_, S> {
     fn read(&mut self, part: &[u8]) -> Result<(), End> {
         let read = ReadDoc::parse(part).map_err(|r| self.refused(r))?;
         if !read.logs {
-            return self.report();
+            self.asked = true;
+            return Ok(());
         }
         let Some(app) = read.app else {
             return Ok(());
@@ -484,12 +526,17 @@ impl<S: Read + Write> Session<'_, S> {
         if self.renewal.is_none() {
             return Ok(());
         }
-        match identity::install(self.ctx.paths, pem, self.ctx.provider) {
+        match identity::install(
+            self.ctx.paths,
+            pem,
+            &self.ctx.identity.roots,
+            self.ctx.provider,
+        ) {
             Ok(true) => {
                 self.renewal = None;
                 self.log("the new certificate is installed and used from the next connection");
             }
-            Ok(false) => self.log("a certificate that does not fit the new key is ignored"),
+            Ok(false) => self.log("a certificate that does not fit, or not of our CA, is ignored"),
             Err(error) => self.log(&format!("cannot install the certificate: {error}")),
         }
         Ok(())

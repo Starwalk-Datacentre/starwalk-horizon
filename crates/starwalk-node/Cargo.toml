@@ -17,6 +17,7 @@ sw-journal = { path = "../sw-journal" }
 sw-files = { path = "../sw-files" }
 rustls.workspace = true
 zeroize.workspace = true
+signal-hook.workspace = true
 
 [dev-dependencies]
 sw-testkit = { path = "../sw-testkit", features = ["horizon"] }

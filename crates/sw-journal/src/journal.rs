@@ -204,6 +204,12 @@ impl Index {
         self.entries.last()
     }
 
+    /// Every record, in the order written.
+    #[must_use]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
     /// Adds a record that was appended and flushed.
     pub fn push(&mut self, entry: Entry) {
         if let Some(item) = entry.item {

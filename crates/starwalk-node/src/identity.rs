@@ -9,9 +9,11 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use rustls::RootCertStore;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, UnixTime};
+use rustls::server::WebPkiClientVerifier;
 use rustls::sign::CertifiedKey;
 use sw_files::Owner;
 use sw_sig::{Signer, new_seed, private_key_pem};
@@ -98,13 +100,15 @@ fn pair(
 }
 
 /// Loads the identity, after installing a `pending.pem` that holds a pair. One that does not is
-/// deleted, and a renewal starts again (C10 7).
+/// deleted when the agent starts, and a renewal starts again (C10 7). At a reconnect it is left
+/// alone: a new enrolment may be under way, between its two steps.
 ///
 /// # Errors
 /// The node has no usable identity, or the files could not be read.
 pub fn load(
     paths: &Paths,
     provider: &Arc<CryptoProvider>,
+    starting: bool,
     log: fn(&str),
 ) -> Result<Identity, Missing> {
     let identity = paths.agent_dir.join("identity.pem");
@@ -114,10 +118,11 @@ pub fn load(
             sw_files::rename(&pending, &identity)?;
         }
         Ok(None) => {}
-        Ok(Some(_)) | Err(_) => {
+        Ok(Some(_)) | Err(_) if starting => {
             log("pending.pem holds no pair of key and certificate, and is deleted");
             std::fs::remove_file(&pending)?;
         }
+        Ok(Some(_)) | Err(_) => {}
     }
     let bytes = sw_files::read(&identity, MAX_PEM)?
         .map(Zeroizing::new)
@@ -159,12 +164,48 @@ pub fn start_renewal(paths: &Paths) -> io::Result<Signer> {
     Ok(signer)
 }
 
+/// Whether the first certificate of a PEM chain is one that our agent CA signed, for a client, and
+/// in date. A certificate that is not would leave the node unable to connect again.
+fn from_our_ca(
+    certificate: &[u8],
+    roots: &[CertificateDer<'static>],
+    provider: &Arc<CryptoProvider>,
+) -> bool {
+    let Ok(chain) = CertificateDer::pem_slice_iter(certificate).collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    let mut store = RootCertStore::empty();
+    if roots.iter().any(|root| store.add(root.clone()).is_err()) {
+        return false;
+    }
+    let Ok(verifier) =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(store), provider.clone()).build()
+    else {
+        return false;
+    };
+    chain.split_first().is_some_and(|(leaf, rest)| {
+        verifier
+            .verify_client_cert(leaf, rest, UnixTime::now())
+            .is_ok()
+    })
+}
+
 /// Adds a certificate from Horizon to the pending key and installs the pair. `false` when there is
-/// no pending key or the certificate does not fit it: it is then ignored (C5 9).
+/// no pending key, or the certificate does not fit it, or our agent CA did not sign it: it is then
+/// ignored (C5 9).
 ///
 /// # Errors
 /// The files could not be read or written.
-pub fn install(paths: &Paths, certificate: &[u8], provider: &CryptoProvider) -> io::Result<bool> {
+pub fn install(
+    paths: &Paths,
+    certificate: &[u8],
+    roots: &[CertificateDer<'static>],
+    provider: &Arc<CryptoProvider>,
+) -> io::Result<bool> {
+    if !from_our_ca(certificate, roots, provider) {
+        return Ok(false);
+    }
     let pending = paths.agent_dir.join("pending.pem");
     let Some(mut bytes) = sw_files::read(&pending, MAX_PEM)?.map(Zeroizing::new) else {
         return Ok(false);
