@@ -1,6 +1,6 @@
 # C1 Conventions
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
 
 The rules that every other contract uses. A rule stated here is not repeated there.
 
@@ -44,17 +44,17 @@ No key appears twice in one place. No section appears twice. No key or section t
 | `id` | 26 characters from `0123456789abcdefghjkmnpqrstvwxyz`, the first from `0` to `7` | 128 random bits as lowercase Crockford base32 |
 | `digest` | `sha256:` and 64 lowercase hex characters | |
 | `uint` | `0`, or 1 to 10 digits with no leading zero | At most 4294967295 |
-| `time` | 1 to 11 digits with no leading zero | UTC seconds since 1970-01-01 |
+| `time` | 1 to 11 digits with no leading zero | UTC seconds since 1970-01-01. `0` is not a time |
 | `bool` | `yes` or `no` | |
 | `port` | a `uint` from 1 to 65535 | |
 | `text` | 1 to 200 characters from 0x20 to 0x7E | No space at either end |
-| `registry` | a lowercase host name with an optional `:port` | At most 255 characters |
-| `image` | `<registry>/<path>@sha256:<64 hex>` | At most 255 characters. The path is lowercase letters, digits and `.` `_` `-` in segments separated by `/`. There is no tag: a digest is required |
-| `keyfp` | `SHA256:` and 43 characters from `A-Za-z0-9+/` | An OpenSSH key fingerprint, as `ssh-keygen -l` prints it. Added in revision 1 |
+| `registry` | a lowercase host name with an optional `:port` | At most 255 characters. The name is a DNS name: labels of 1 to 63 characters, the last one not all digits, at most 253 characters. An address is not a name. The port is 1 to 65535 |
+| `image` | `<registry>/<path>@sha256:<64 hex>` | At most 255 characters. The path is lowercase letters, digits and `.` `_` `-` in segments separated by `/`. There is no tag: a digest is required. A path segment is runs of letters and digits joined by single `.`, `_` or `-` |
+| `keyfp` | `SHA256:` and 43 characters from `A-Za-z0-9+/` | An OpenSSH key fingerprint, as `ssh-keygen -l` prints it. Added in revision 1. It is the base64 of 32 bytes with no stray bits, so its last character is one of `AEIMQUYcgkosw048` |
 | `code` | `[a-z][a-z_]{0,31}` | A fixed token from a list a contract names: a refusal code, a result, a state. Added in revision 1 |
-| `version` | three numbers of 1 to 4 digits joined by `.` | A program version such as `0.1.0`. Added in revision 1 |
-| `host` | a lowercase DNS name, or an IPv4 address with no leading zeros | At most 253 characters. No IPv6 in version 1. Added in revision 2 |
-| `pubkey` | `ssh-ed25519 <base64>` or `sk-ssh-ed25519@openssh.com <base64>` | Exactly as OpenSSH writes it, with no comment. The base64 must decode to a key blob of that type and encode back to the same text |
+| `version` | three numbers of 1 to 4 digits joined by `.` | A program version such as `0.1.0`. Added in revision 1. No number has a leading zero |
+| `host` | a lowercase DNS name, or an IPv4 address with no leading zeros | At most 253 characters. The last label of a DNS name is not all digits. No IPv6 in version 1. Added in revision 2 |
+| `pubkey` | `ssh-ed25519 <base64>` or `sk-ssh-ed25519@openssh.com <base64>` | Exactly as OpenSSH writes it, with no comment. The base64 must decode to a key blob of that type and encode back to the same text. A hardware key's application is 1 to 64 printable ASCII characters |
 | `health` | `tcp`, or `http:` and a path | The path is `/` and up to 127 characters from `A-Za-z0-9._~/-`. No query |
 | `list(T)` | items of type T joined by `,` | No spaces, sorted by byte value, no repeats, 1 to 64 items |
 | `star(T)` | `*`, or a `list(T)` | Only where a format says so |
@@ -73,6 +73,8 @@ A document is valid only if writing its parsed content back with the format's wr
 | A signature file | 4096 bytes |
 | Signatures on one document | 8 |
 
+Passing any of these is `too_large`. A line is measured with its LF. A list's items are counted before they are read.
+
 Each contract sets lower limits for its own documents. A reader reads at most the limit plus one byte, and refuses at once if there is more.
 
 ### 3.7 A small example
@@ -85,6 +87,17 @@ version = 1
 required = 1
 key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGYaYlf5Fn5PmI+TgRayFXdFzUHP5rGD2q0KEKcO+ckrAAAABHNzaDo=
 ```
+
+### 3.8 The order of reading
+
+A reader refuses at the first of these that fails.
+
+1. The size of the document, the number of lines and the length of each line: `too_large`.
+2. The last line ends with LF: `bad_format`.
+3. Line 1 is `format = <name>`. A value that is not a `name` is `bad_format`. A name the reader does not know is `bad_version`.
+4. Line 2 is `version = <number>`. A value that is not a `uint` is `bad_format`. A version the reader does not support is `bad_version`.
+5. Each further line in order: its bytes, its shape, its place, its value. A value or a list over its limit is `too_large`. A section past the number its contract allows is `too_large` at its header, and what is in it is not read.
+6. The rules of the contract's fields, such as a fixed set of words or a range (section 5, step 4).
 
 ## 4. Time
 
@@ -144,7 +157,7 @@ string   hash algorithm         (must be "sha512")
 string   signature blob
 ```
 
-A `string` is a uint32 length and that many bytes, big endian. Nothing may follow the last string.
+A `string` is a uint32 length and that many bytes, big endian. Nothing may follow the last string. A version other than 1 is `bad_signature`.
 
 ### 6.4 Verification, step by step
 
@@ -225,6 +238,7 @@ A change to a frozen contract is a dated revision here, and only additive change
 - **Revision 2, 18 Dec 2026, with batch C, approved with it.** One type, `host`. Batch C needs it for addresses. Nothing in batches A and B changes its meaning.
 - **Revision 3, 19 Dec 2026, the product name.** Rohan named the product StarWalk Horizon ("we'll name it StarWalk Horizon so adjust the remotes and everything accordingly"). Every contract now says Horizon where it said the dashboard. The working names in `README.md` changed with it: the programs are `starwalk-horizon-*`, the short prefix is `swh`, and the config file is `/etc/starwalk/horizon.conf`. One format key changed: `dashboard` in `starwalk-nodeconf` is now `horizon` (C8 6 and `examples/api/nodeconf`). No other field, type, limit or byte changed. Nothing has been built, so no document with the old names exists outside the examples. The revision is not additive, and the choices of `swh` and of `horizon` as the key are mine, so both were shown to Rohan with batch D, and he approved them with it.
 - **Revision 4, 19 Dec 2026, batch D. Approved by Rohan on 19 Dec 2026**: asked "Approve batch D?", he answered "Approve it". The review of the phase 1 plan found twelve gaps (G1 to G12), and spikes S1 to S5 tested the hard parts. This revision closes the gaps in C1 to C9 and adds C10, internal interfaces. Most changes add to version 1: an optional port range in the policy, an optional `port` in a report's app section, and new test names. Some change what was frozen, and Rohan should look at them: the caps (`apps_max` 200, 200 apps in a report, 300 denylist entries, 15 receipts a call); the helper with one service and two sockets; the node's TLS key in the agent's own folder; the app user name `swa-` and 16 hex characters; the CA keys sealed by root and read through credentials; the certificate digest checked beside the serial (spike S2); the package profile and the passphrase rules (spike S3); the listener reading lines 4 and 5 of a receipt; duplicates found by digest; denylist entries dropped by age; and a node revoked by name, from the issuer's own record of the serials it issued. Changed: C1 3.4; C2 3.1, 3.2, 5, 6; C3 3.1, 3.3, 6, 8; C4 5, 13; C5 3, 7, 9, 11, 14, 15; C6 4, 5, 6, 12; C7 3.1, 3.2, 4, 5, 8, 9, 10, 12, 14, 15; C8 5, 6, 7, 9, 10; C9 3, 5, 6, 8, 9, 10, 12, 13. New: C10. Nothing is built, so no document of the old forms exists outside the examples, and the examples still parse.
+- **Revision 5, 20 Dec 2026. Approved by Rohan on 20 Dec 2026**: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Building step 1.1 and testing it on Linux found places where the contracts were silent, could be read two ways, or asked for something that went wrong. Most of this writes down what the code already did. Five things change what a node or a reader does. An app gets no swap (C9 9). A port outside the policy's range no longer damages a node's state (C10 6.1). An owner signature counts only with a touch (C4 5). A node's previous certificate date is no longer compared with the current one (C10 8). A signature section of a receipt may name no key, and may say `verified` (C6 5). Some of the rest narrows what a reader accepts. Nothing is released, so no document of the old forms exists outside the examples, and the examples still parse. Changed: C1 3.4, 3.6, 3.8 (new), 6.3; C2 3.1, 4.1, 5, 6, 7; C4 3, 5; C6 5; C9 9; C10 6.1, 8.
 
 ## 12. What an attacker gets
 

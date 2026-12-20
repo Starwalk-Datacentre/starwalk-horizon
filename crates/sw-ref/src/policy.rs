@@ -250,8 +250,9 @@ pub struct Bundle<'a> {
 /// `required` different keys; the policy under C3; and `applies_to`. The checks against the
 /// versions and the powers in force (steps 5 and 6) need the node's state and are not made.
 ///
-/// If no signature passes, the code is that of the first one that failed. If some pass but fewer
-/// than `required` different owner keys, it is `not_enough_signers`.
+/// An owner signature counts when it verifies and the key was touched. If none counts and one
+/// failed to verify, the code is that of the first that failed. In every other case of too few
+/// keys it is `not_enough_signers`.
 ///
 /// # Errors
 ///
@@ -275,9 +276,11 @@ pub fn check_bundle(bundle: &Bundle<'_>) -> Result<Doc, Refuse> {
     let mut first_failure = None;
     for file in bundle.signatures {
         match sshsig::verify(file, bundle.policy, b"starwalk-policy", &trusted) {
-            Ok(v) => {
+            // Bit 0x01 of the flags is the touch (C1 6.4).
+            Ok(v) if v.flags.is_some_and(|flags| flags & 0x01 != 0) => {
                 passed.insert(v.key);
             }
+            Ok(_) => {}
             Err(e) => {
                 first_failure.get_or_insert(e);
             }

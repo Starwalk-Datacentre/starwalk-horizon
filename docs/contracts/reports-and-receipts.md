@@ -1,6 +1,6 @@
 # C6 Reports and receipts
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `intent.md` (C2), `node-policy.md` (C3), `policy-bundle.md` (C4) and `agent-protocol.md` (C5).
 
@@ -62,11 +62,13 @@ Then one section for each signature the helper looked at, `[signature 1]` up to 
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
-| `key` | `keyfp` | yes | The fingerprint of the signing key |
-| `person` | `name` | no | The person, when the key is in the policy |
+| `key` | `keyfp` | no | The fingerprint of the signing key. For a signature that did not verify, of the key that the file claims. Absent when the file cannot be read |
+| `person` | `name` | no | The person, when a key of the policy verified the signature |
 | `flags` | `uint` | no | The flags byte, for a hardware key |
 | `counter` | `uint` | no | The counter, for a hardware key. Recorded, not enforced (C1 6.4) |
-| `result` | `code` | yes | `counted`, or the code that says why it did not count (C2 4.1, C1) |
+| `result` | `code` | yes | `counted`, the code that says why it did not count (C2 4.1, C1), or `verified` when the item was refused before its signers were weighed |
+
+A claimed key proves nothing, so it never names a person.
 
 What the results mean: `applied`, the intent was carried out. `refused`, a check failed and `code` says which. `rolled_back`, it was carried out, the health check failed and the old version was restored. `failed`, something went wrong that the helper could not undo, with `code`. `installed`, a bundle is in force. `changed`, a local event such as a hand edit or a journal reset.
 

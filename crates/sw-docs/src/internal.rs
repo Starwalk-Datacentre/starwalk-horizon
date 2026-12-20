@@ -279,8 +279,8 @@ pub struct NodeSerials {
     pub node: String,
     /// The newest certificate.
     pub current: IssuedSerial,
-    /// The one before it, which is valid until it ends. Its serial differs from the current one,
-    /// and it was issued before it.
+    /// The one before it, which is valid until it ends. Its serial differs from the current one.
+    /// The two dates are not compared, because the clock of the issuer may step back (C10 8).
     pub previous: Option<IssuedSerial>,
 }
 
@@ -289,8 +289,8 @@ impl NodeSerials {
     ///
     /// # Errors
     /// `too_large`, `bad_version` and `bad_format` as `sw-text` gives them, and `bad_format` for a
-    /// serial of the wrong form, a `previous` with no date or a date with no `previous`, a
-    /// `previous` that equals the current serial, and one that was not issued before it.
+    /// serial of the wrong form, a `previous` with no date or a date with no `previous`, and a
+    /// `previous` that equals the current serial.
     pub fn parse(bytes: &[u8]) -> Result<NodeSerials, Refusal> {
         let doc = sw_text::parse(bytes, &NODESERIALS_SCHEMA)?;
         let previous = match (doc.string("previous"), doc.time("previous_issued")) {
@@ -324,7 +324,6 @@ impl NodeSerials {
         if let Some(previous) = &self.previous {
             rule(is_serial(&previous.serial))?;
             rule(previous.serial != self.current.serial)?;
-            rule(previous.issued < self.current.issued)?;
         }
         Ok(())
     }

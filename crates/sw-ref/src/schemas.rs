@@ -300,7 +300,7 @@ const RECEIPT_TOP: &[Key] = &[
     opt("generation", Ty::Uint),
 ];
 const RECEIPT_SIGNATURE: &[Key] = &[
-    req("key", Ty::Keyfp),
+    opt("key", Ty::Keyfp),
     opt("person", Ty::Name),
     opt("flags", Ty::Uint),
     opt("counter", Ty::Uint),

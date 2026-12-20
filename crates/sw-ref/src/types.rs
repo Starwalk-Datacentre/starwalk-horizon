@@ -180,8 +180,7 @@ pub fn time_value(v: &str) -> Option<u64> {
     if is_time(v) { v.parse().ok() } else { None }
 }
 
-/// A `time`: 1 to 11 digits and no leading zero. The text `0` is not a time here: this follows
-/// the phase 0 reader, and C1 3.4 does not say.
+/// A `time`: 1 to 11 digits and no leading zero. `0` is not a time (C1 3.4).
 #[must_use]
 pub fn is_time(v: &str) -> bool {
     let b = v.as_bytes();

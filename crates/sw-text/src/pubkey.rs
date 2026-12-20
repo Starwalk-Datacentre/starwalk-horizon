@@ -72,8 +72,8 @@ fn put_string(buf: &mut Vec<u8>, s: &[u8]) -> Result<(), Refusal> {
 
 /// The application string of a hardware key: 1 to 64 printable ASCII characters.
 ///
-/// Stricter reading of C1 3.4, which says only "a key blob of that type". OpenSSH itself makes
-/// only applications that start with `ssh:`, so this refuses nothing it can produce.
+/// C1 3.4. OpenSSH itself makes only applications that start with `ssh:`, so this refuses
+/// nothing it can produce.
 fn application_ok(a: &[u8]) -> bool {
     (1..=64).contains(&a.len()) && a.iter().all(|c| (0x20..=0x7e).contains(c))
 }

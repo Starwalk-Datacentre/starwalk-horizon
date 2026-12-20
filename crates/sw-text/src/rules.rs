@@ -68,8 +68,7 @@ pub(crate) fn parse_uint(s: &str) -> Option<u32> {
 
 /// `time`: 1 to 11 digits with no leading zero.
 ///
-/// Stricter reading of C1 3.4: a lone `0` is refused, because `uint` says "`0`, or" and `time`
-/// does not. No contract needs a time of 0.
+/// C1 3.4: `0` is not a time. No contract needs one.
 pub(crate) fn parse_time(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     if b.is_empty() || b.len() > 11 || !b.iter().all(u8::is_ascii_digit) {
@@ -126,8 +125,8 @@ pub(crate) fn parse_digest(s: &str) -> Option<[u8; 32]> {
 
 /// `keyfp`: `SHA256:` and 43 base64 characters, the unpadded base64 of 32 bytes.
 ///
-/// Stricter reading of C1 3.4: the last character must be one whose two low bits are zero, so
-/// that one fingerprint has one spelling.
+/// C1 3.4: no stray bits, so the last character is one whose two low bits are zero, and one
+/// fingerprint has one spelling.
 pub(crate) fn parse_keyfp(s: &str) -> Option<[u8; 32]> {
     let rest = s.strip_prefix("SHA256:")?;
     if rest.len() != 43 {
@@ -193,7 +192,7 @@ pub(crate) fn is_host(s: &str) -> bool {
 
 /// `registry`: a lowercase DNS name with an optional `:port`, at most 255 characters.
 ///
-/// Stricter reading of C1 3.4: "host name" means a DNS name, so an address is not a registry.
+/// C1 3.4: the name is a DNS name, so an address is not a registry.
 pub(crate) fn is_registry(s: &str) -> bool {
     if s.len() > 255 {
         return false;
@@ -206,7 +205,7 @@ pub(crate) fn is_registry(s: &str) -> bool {
 
 /// One segment of an image path: runs of letters and digits, joined by a single `.`, `_` or `-`.
 ///
-/// Stricter reading of C1 3.4: a segment such as `.`, `-a`, `a..b` or `a__b` is refused.
+/// C1 3.4: so a segment such as `.`, `-a`, `a..b` or `a__b` is refused.
 fn is_path_segment(s: &str) -> bool {
     let alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
     s.split(['.', '_', '-'])

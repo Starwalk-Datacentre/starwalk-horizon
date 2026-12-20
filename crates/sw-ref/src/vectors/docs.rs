@@ -253,11 +253,9 @@ enum Edge {
     In,
     /// Outside: the document is refused.
     Out,
-    /// The contract does not say, and this reader follows the phase 0 reading.
-    Amb,
 }
 
-use Edge::{Amb, In, Out};
+use Edge::{In, Out};
 
 /// One type at its boundaries: the group and the example that carry it, the key, and the values.
 struct TypeSet {
@@ -388,7 +386,7 @@ fn type_sets() -> Vec<TypeSet> {
                 v("leading-zero", "01", Out),
                 v("negative", "-1", Out),
                 v("empty", "", Out),
-                v("zero", "0", Amb),
+                v("zero", "0", Out),
             ],
         },
         TypeSet {
@@ -458,7 +456,7 @@ fn type_sets() -> Vec<TypeSet> {
                 v("max-255", format!("{}:1", longest_name()), In),
                 v("label-63", "a".repeat(63), In),
                 v("label-64", "a".repeat(64), Out),
-                v("ip-address", "10.0.0.5:5000", Amb),
+                v("ip-address", "10.0.0.5:5000", Out),
                 v("upper", "A.io", Out),
                 v("hyphen-first", "-a", Out),
                 v("hyphen-last", "a-", Out),
@@ -524,7 +522,7 @@ fn type_sets() -> Vec<TypeSet> {
                     format!("SHA256:{}+/A", "a".repeat(40)),
                     In,
                 ),
-                v("stray-bits", format!("SHA256:{}B", "A".repeat(42)), Amb),
+                v("stray-bits", format!("SHA256:{}B", "A".repeat(42)), Out),
                 v("42-chars", format!("SHA256:{}", "A".repeat(42)), Out),
                 v("44-chars", format!("SHA256:{}", "A".repeat(44)), Out),
                 v("padding", format!("SHA256:{}=", "A".repeat(42)), Out),
@@ -565,7 +563,7 @@ fn type_sets() -> Vec<TypeSet> {
                 v("letters", "a.b.c", Out),
                 v("suffix", "1.2.3-rc1", Out),
                 v("v-prefix", "v1.2.3", Out),
-                v("leading-zeros", "01.02.03", Amb),
+                v("leading-zeros", "01.02.03", Out),
             ],
         },
         TypeSet {
@@ -594,7 +592,7 @@ fn type_sets() -> Vec<TypeSet> {
                 v("over-254", format!("{dns253}b"), Out),
                 v("ipv6", "[::1]", Out),
                 v("with-port", "10.0.0.5:80", Out),
-                v("five-numeric-labels", "1.2.3.4.5", Amb),
+                v("five-numeric-labels", "1.2.3.4.5", Out),
             ],
         },
         TypeSet {
@@ -605,9 +603,9 @@ fn type_sets() -> Vec<TypeSet> {
             values: vec![
                 v("ipv4", "10.0.0.5", In),
                 v("name", "example.com", In),
-                v("one-number", "1", Amb),
-                v("number-as-last-label", "10.0a0.5", Amb),
-                v("five-numeric-labels", "1.2.3.4.5", Amb),
+                v("one-number", "1", Out),
+                v("number-as-last-label", "10.0a0.5", Out),
+                v("five-numeric-labels", "1.2.3.4.5", Out),
             ],
         },
         TypeSet {
@@ -616,8 +614,8 @@ fn type_sets() -> Vec<TypeSet> {
             base: "owner",
             key: "key_1",
             values: vec![
-                v("64-characters", hardware_key_named(64), Amb),
-                v("65-characters", hardware_key_named(65), Amb),
+                v("64-characters", hardware_key_named(64), In),
+                v("65-characters", hardware_key_named(65), Out),
             ],
         },
         TypeSet {
@@ -689,7 +687,7 @@ fn type_sets() -> Vec<TypeSet> {
                 v("space-after-comma", "a, b", Out),
                 v("empty-item", "a,,b", Out),
                 v("over-65-items", names(65), Out),
-                v("over-65-items-not-sorted", format!("{},a", names(65)), Amb),
+                v("over-65-items-not-sorted", format!("{},a", names(65)), Out),
                 v("upper", "A", Out),
                 v("double-star", "**", Out),
             ],
@@ -703,14 +701,14 @@ fn type_sets() -> Vec<TypeSet> {
                 v("one", "1", In),
                 v("two", "1,2", In),
                 v("prefix-first", "1,10", In),
-                v("byte-order", "10,9", Amb),
+                v("byte-order", "10,9", In),
                 v("max-64-items", numbers(64), In),
                 v("duplicate", "1,1", Out),
                 v("descending", "2,1", Out),
                 v("leading-zero", "01", Out),
                 v("letter", "1,a", Out),
                 v("over-65-items", numbers(65), Out),
-                v("numeric-order", "9,10", Amb),
+                v("numeric-order", "9,10", Out),
             ],
         },
         TypeSet {
@@ -840,18 +838,9 @@ fn type_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
             .and_then(|(_, _, v)| *v);
         for (label, value, edge) in &ts.values {
             let raw = set_value(&base, ts.key, value).into_bytes();
-            let name = match edge {
-                Amb => format!("amb-type-{}-{label}", ts.ty),
-                _ => format!("type-{}-{label}", ts.ty),
-            };
+            let name = format!("type-{}-{label}", ts.ty);
             let mut g = Group::new(set, group_name(ts.group)?);
-            match edge {
-                In => g.expect(&name, &raw, verb, true)?,
-                Out => g.expect(&name, &raw, verb, false)?,
-                Amb => {
-                    g.add(&name, &raw, verb);
-                }
-            }
+            g.expect(&name, &raw, verb, *edge == In)?;
         }
     }
     Ok(())
@@ -1064,7 +1053,7 @@ fn form_variants(doc: &str, key: &str, with_sections: bool) -> Vec<(&'static str
             Code::BadVersion,
         ),
         (
-            "amb-another-format-and-a-bad-line-later",
+            "another-format-and-a-bad-line-later",
             format!(
                 "{}x\ty = 1\n",
                 sub(doc, "format = starwalk-", "format = starwalk-x")
@@ -1072,7 +1061,7 @@ fn form_variants(doc: &str, key: &str, with_sections: bool) -> Vec<(&'static str
             Code::BadVersion,
         ),
         (
-            "amb-another-format-and-no-final-lf",
+            "another-format-and-no-final-lf",
             sub(doc, "format = starwalk-", "format = starwalk-x")
                 .trim_end_matches('\n')
                 .to_owned(),
@@ -1089,12 +1078,12 @@ fn form_variants(doc: &str, key: &str, with_sections: bool) -> Vec<(&'static str
             Code::BadVersion,
         ),
         (
-            "amb-version-0",
+            "version-0",
             sub(doc, "version = 1", "version = 0"),
             Code::BadVersion,
         ),
         (
-            "amb-version-4294967295",
+            "version-4294967295",
             sub(doc, "version = 1", "version = 4294967295"),
             Code::BadVersion,
         ),
@@ -1247,10 +1236,7 @@ fn form_cases(
                 "{group}: the variant {name} did not change the document"
             ));
         }
-        let case = match name.strip_prefix("amb-") {
-            Some(rest) => format!("amb-form-{rest}"),
-            None => format!("form-{name}"),
-        };
+        let case = format!("form-{name}");
         Group::new(set, group).expect_code(&case, variant.as_bytes(), None, code)?;
     }
     Ok(())
@@ -1692,7 +1678,7 @@ fn rule_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
             false,
         ),
         (
-            "amb-same-key-twice",
+            "same-key-twice",
             format!("{owner}key_2 = {k_owner}\n"),
             false,
         ),
@@ -1746,11 +1732,7 @@ fn cap_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
                 "apps" => format!("{head}{}{}", environments(1), apps(n)),
                 _ => format!("{head}{}{}", environments(1), signers(n)),
             };
-            let name = if accepted {
-                format!("limit-{n}-{kind}")
-            } else {
-                format!("amb-limit-{n}-{kind}")
-            };
+            let name = format!("limit-{n}-{kind}");
             if accepted {
                 g.expect(&name, body.as_bytes(), None, true)?;
             } else {
@@ -1765,7 +1747,7 @@ fn cap_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         "[environment production]\nsigners\n",
     );
     g.expect_code(
-        "amb-limit-17-environments-with-a-bad-line",
+        "limit-17-environments-with-a-bad-line",
         body.as_bytes(),
         None,
         Code::TooLarge,
@@ -1924,7 +1906,7 @@ fn limit_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         true,
     )?;
     g.expect_code(
-        "amb-limit-value-of-1025-characters",
+        "limit-value-of-1025-characters",
         set_value(&policy, "registries", &registries(1025)).as_bytes(),
         None,
         Code::TooLarge,
@@ -1940,7 +1922,7 @@ fn limit_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         policy.replacen(&registries_line, &"x".repeat(len - 1), 1)
     };
     g.expect_code(
-        "amb-limit-line-of-1100-bytes-is-not-too-large",
+        "limit-line-of-1100-bytes-is-not-too-large",
         line(1100).as_bytes(),
         None,
         Code::BadFormat,
@@ -1971,7 +1953,7 @@ fn limit_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     let mut g = Group::new(set, "denylist");
     g.expect("limit-300-entries", &denylist(300), None, true)?;
     g.expect_code(
-        "amb-limit-301-entries-is-too-large",
+        "limit-301-entries-is-too-large",
         &denylist(301),
         None,
         Code::TooLarge,
@@ -1996,7 +1978,7 @@ fn limit_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     let mut g = Group::new(set, "receipt");
     g.expect("limit-8-signature-sections", &signatures(8), None, true)?;
     g.expect_code(
-        "amb-limit-9-signature-sections-is-too-large",
+        "limit-9-signature-sections-is-too-large",
         &signatures(9),
         None,
         Code::TooLarge,
@@ -2004,7 +1986,7 @@ fn limit_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     let mut g = Group::new(set, "report");
     g.expect("limit-200-apps", &with_apps(200), None, true)?;
     g.expect_code(
-        "amb-limit-201-apps-is-too-large",
+        "limit-201-apps-is-too-large",
         &with_apps(201),
         None,
         Code::TooLarge,
@@ -2235,6 +2217,16 @@ fn c5_c6_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         (
             "local-without-them",
             set_value(&bundle, "kind", "local"),
+            true,
+        ),
+        ("signature-without-a-key", remove_key(&receipt, "key"), true),
+        (
+            "signature-verified-and-not-weighed",
+            sub(
+                &receipt,
+                "counter = 12\nresult = counted\n",
+                "counter = 12\nresult = verified\n",
+            ),
             true,
         ),
         ("intent-with-all-three", receipt, true),
@@ -2531,12 +2523,12 @@ fn serials_and_state_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         (
             "previous-issued-at-the-same-second",
             set_value(&serials, "previous_issued", "1797500000"),
-            false,
+            true,
         ),
         (
             "previous-issued-later",
             set_value(&serials, "previous_issued", "1797500001"),
-            false,
+            true,
         ),
         (
             "previous-without-its-date",
@@ -2546,7 +2538,7 @@ fn serials_and_state_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         (
             "previous-issued-past-32-bits",
             set_value(&serials, "previous_issued", "4294967296"),
-            false,
+            true,
         ),
         (
             "issued-past-32-bits",

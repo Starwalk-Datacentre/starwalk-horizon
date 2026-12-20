@@ -780,7 +780,7 @@ fn verification_cases(
         Want::Refuse(Code::BadSignature),
     )?;
     s.verify_case(
-        "amb-reserved-string-not-empty-and-key-not-trusted",
+        "reserved-string-not-empty-and-key-not-trusted",
         &intent,
         &armor(&blob_of(&b)),
         &soft_keys,
@@ -904,6 +904,11 @@ fn bundle_cases(set: &mut Set, built: &Built, keys: &Keys) -> Result<(), String>
     let sign = |who: &Stand, doc: &[u8], counter: u32| {
         who.sign(doc, ns, counter)
             .map_err(|_| "a signature".to_string())
+    };
+    let untouched = |who: &Stand, doc: &[u8], counter: u32| {
+        make_sk_signature(&who.seed, doc, ns, b"ssh:", 0, counter)
+            .map(|(file, _)| file)
+            .ok_or_else(|| "a signature".to_string())
     };
     let two_owners = format!(
         "format = starwalk-owner\nversion = 1\nrequired = 2\nkey_1 = {}\nkey_2 = {}\n",
@@ -1055,12 +1060,42 @@ fn bundle_cases(set: &mut Set, built: &Built, keys: &Keys) -> Result<(), String>
         Want::Refuse(Code::UnknownSigner),
     )?;
     add(
-        "amb-no-signature-file",
+        "no-signature-file",
         &policy,
         &owner,
         "app-1",
         Vec::new(),
         Want::Refuse(Code::NotEnoughSigners),
+    )?;
+    add(
+        "signed-without-a-touch",
+        &policy,
+        &owner,
+        "app-1",
+        vec![untouched(&keys.owner, &policy, 1)?],
+        Want::Refuse(Code::NotEnoughSigners),
+    )?;
+    add(
+        "required-2-one-without-a-touch",
+        &policy,
+        &two_owners,
+        "app-1",
+        vec![
+            sign(&keys.owner, &policy, 1)?,
+            untouched(&keys.dev, &policy, 1)?,
+        ],
+        Want::Refuse(Code::NotEnoughSigners),
+    )?;
+    add(
+        "without-a-touch-and-an-admin-key",
+        &policy,
+        &owner,
+        "app-1",
+        vec![
+            untouched(&keys.owner, &policy, 1)?,
+            sign(&keys.lead, &policy, 1)?,
+        ],
+        Want::Refuse(Code::UnknownSigner),
     )?;
     add(
         "not-a-signature-file",
@@ -1132,7 +1167,7 @@ fn bundle_cases(set: &mut Set, built: &Built, keys: &Keys) -> Result<(), String>
         Want::Refuse(Code::NotEnoughSigners),
     )?;
     add(
-        "amb-required-2-one-good-one-for-another-document",
+        "required-2-one-good-one-for-another-document",
         &policy,
         &two_owners,
         "app-1",
@@ -1143,7 +1178,7 @@ fn bundle_cases(set: &mut Set, built: &Built, keys: &Keys) -> Result<(), String>
         Want::Refuse(Code::NotEnoughSigners),
     )?;
     add(
-        "amb-required-2-one-good-one-admin-key",
+        "required-2-one-good-one-admin-key",
         &policy,
         &two_owners,
         "app-1",
@@ -1154,7 +1189,7 @@ fn bundle_cases(set: &mut Set, built: &Built, keys: &Keys) -> Result<(), String>
         Want::Refuse(Code::NotEnoughSigners),
     )?;
     add(
-        "amb-required-2-an-admin-key-then-a-good-one",
+        "required-2-an-admin-key-then-a-good-one",
         &policy,
         &two_owners,
         "app-1",
@@ -1277,7 +1312,7 @@ fn intent_cases(set: &mut Set, built: &Built, keys: &Keys) -> Result<(), String>
         Want::Accept,
     )?;
     add(
-        "amb-no-signature-file",
+        "no-signature-file",
         &intent,
         Vec::new(),
         Want::Refuse(Code::BadSignature),

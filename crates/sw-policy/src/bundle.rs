@@ -54,7 +54,7 @@ pub enum Decision {
 
 /// Steps 1 to 4: what a bundle must be for a node of this name with this owner file.
 ///
-/// An owner signature counts when the key was touched. C4 does not say: without it, a key that was
+/// An owner signature counts when the key was touched (C4 5 step 2): without it, a key that was
 /// set up to sign with no touch could change a fleet with nobody present.
 ///
 /// # Errors

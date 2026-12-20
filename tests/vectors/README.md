@@ -77,44 +77,18 @@ Other names say what they test.
 
 ## Readings the text does not settle
 
-The product and the second reader were compared, and these are the places where the contract is silent or can be read two ways. Both now read them the same way, which is the stricter way where one reading refuses more. None of them is in the contract text yet. A case that rests on one starts with `amb-`, and a `mut-` case may rest on one without saying so.
+The product and the second reader were compared, and these are the places where the contract is still silent or can be read two ways. Revision 5 (`conventions.md` section 11) wrote the others into the contracts. Where both have a reader, both read these the same way. A case that rests on one starts with `amb-`, and a `mut-` case may rest on one without saying so.
 
-Order and codes.
-
-- A value of 1025 characters, a list of 65 items and a line over 1100 bytes with its LF are `too_large`: a limit that is passed (C1 3.6 and 7). A list over 64 items is `too_large` whatever is wrong with its items.
-- The size and line limits come first, then the final LF, then the `format` line, then the `version` line, then each line in order. So a document of an unknown version is `bad_version` even if a later line is bad. A `format` value that is not a `name` is `bad_format`, and a name the reader does not know is `bad_version`.
-- A rule of one contract on a value, such as a fixed set of words or a range, is checked after the whole document is read (C1 5 step 4).
-- `version = 0` and a number of more than four digits are `bad_version`.
-- A count of sections over the number a contract gives is `too_large`, at the header of the section that passes it: what is in that section is not read.
-
-Values.
-
-- `time = 0` is refused.
-- A `list(uint)` is sorted by byte value like every list, so `10,9` is good and `9,10` is not.
-- A `registry` is a DNS name with an optional port from 1 to 65535. Each label has 1 to 63 characters. An address is not a registry, because the text says host name.
-- A `host` that is not an IPv4 address is a DNS name whose last label is not all digits.
-- An image path segment is runs of letters and digits joined by one `.`, `_` or `-`.
-- A hardware key's application is 1 to 64 printable ASCII characters.
-- No part of a `version` has a leading zero.
-- A `keyfp` is the base64 of 32 bytes with no stray bits: its last character is one of `AEIMQUYcgkosw048`.
-
-Records.
-
-- An owner key appears once in the owner file, as a key appears once in a policy.
-- The `previous` serial of a node was issued before the current one.
-- `key_3` needs `key_2`, and `key_4` needs `key_3`: the keys are used in order.
-
-Signatures and bundles.
-
-- A signature checks `namespace`, `reserved` and the hash before it looks for the key (C1 6.4 steps 3 and 4).
-- In a bundle, if no signature passes, the code is that of the first signature that failed. If some pass but fewer than `required` different owner keys, it is `not_enough_signers`. With no signature file at all, a bundle is `not_enough_signers` and an intent is `bad_signature`.
-- In a receipt position, the receipt ends in LF and is at most 16384 bytes.
+- `key_3` needs `key_2`, and `key_4` needs `key_3`, in a policy and in the owner file. The text says that the keys are used in order.
+- A `workack` that says `refused` is accepted without a `code`. The text says that a `code` comes only with `refused`.
+- A `read` of `logs` is accepted without an `app`. The text says that `app` comes only with `logs`.
+- For a receipt position, the receipt ends in LF and is at most 16384 bytes.
 
 ## What is not here
 
 - The 1 MiB limit of the documents that have no smaller one of their own (the report, the denylist, the logs header, and the API documents). A file of that size is too big for this set.
 - Anything that needs time, state or a policy in force: C2 5 steps 5 to 9, C4 5 steps 5 and 6, and the checks of a node's files.
-- Key type and the touch flag. A signature that verifies is reported with its flags and its counter, and what to do with them is the contract's, in C2 4.1.
+- What a signature counts for. A signature that verifies is reported with its flags and its counter, and what to do with them is in C2 4.1. The one exception is the `bundle` group, which asks for a touch (C4 5 step 2).
 - Certificates and the access package (C7, C9).
 
 ## Making them again

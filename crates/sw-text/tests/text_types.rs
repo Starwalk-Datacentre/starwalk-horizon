@@ -233,7 +233,7 @@ fn text_types() {
         ],
     );
 
-    // time: 1 to 11 digits with no leading zero. A lone 0 is refused (stricter reading).
+    // time: 1 to 11 digits with no leading zero. A lone 0 is refused (C1 3.4).
     c.accept_all(
         Type::TIME,
         &["1", "9", "10", "1797603410", "10000000000", "99999999999"],

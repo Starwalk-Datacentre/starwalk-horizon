@@ -69,8 +69,8 @@ impl OwnerFile {
             // Owner keys are hardware keys. A software owner key is refused, with no power to
             // allow it.
             rule(key.kind() == KeyKind::Hardware)?;
-            // Stricter reading of C4 3: "different owner keys" must sign, so one key listed twice
-            // would make `required` mean less than it says. The file is refused.
+            // C4 3: a key appears once in the file. "Different owner keys" must sign, so one key
+            // listed twice would make `required` mean less than it says.
             rule(!self.keys.iter().take(i).any(|other| other == key))?;
         }
         Ok(())

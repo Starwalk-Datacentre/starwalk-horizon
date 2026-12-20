@@ -1,6 +1,6 @@
 # C2 Intent
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses the rules in `conventions.md` (C1). Section numbers like "C1 6.4" point there.
 
@@ -64,7 +64,7 @@ Then the keys of the action, in this order.
   4. **The second check.** The helper runs the health check on the app's own port. It passes only if it succeeds twice, 2 seconds apart, and the app's unit has not restarted in between. It waits at most as long as the first check took plus 10 seconds, and never longer than `health_wait`, so that a failure is found quickly and a slow starter is not cut off. If it fails, the helper starts the old version again on that port and reports `rolled_back`. The old image is kept until this check has passed.
 
   This rollback restores what people already approved, so it needs no signature. A rollback that people ask for is a new `deploy` of an older digest with a higher generation. A person reaches the app from their own computer with an SSH tunnel to its port. The app page and `sw` show the command.
-- **`remove`.** Stops the app and removes its containers, its units, its images, its user and the user's home folder. The app's host port is free again. Version 1 apps have no data directory, volume or mount, so nothing of the app stays on the node except its record in the state and its receipts (C6). Volumes come with secrets and databases in phase 4.
+- **`remove`.** Stops the app and removes its containers, its units, its images, its user and the user's home folder. The app's host port is free again. Version 1 apps have no data directory, volume or mount, so nothing of the app stays on the node except its record in the state and its receipts (C6). Volumes come with secrets and databases in phase 4. A `remove` of an app the node does not know is accepted. The node records the app and its generation and does nothing else.
 
 ### 3.2 Reserved
 
@@ -87,7 +87,7 @@ A signature counts if all of this holds:
 
 1. It verifies (C1 6.4) against a key in the node's policy.
 2. The key type is allowed (above).
-3. For a hardware key, the touch flag is set. If the environment has `verify_required = yes`, the user verification flag (`0x04`) is set too.
+3. For a hardware key, the touch flag is set. If the environment has `verify_required = yes`, the user verification flag (`0x04`) is set too. A software key has no flags, so it never counts where `verify_required = yes`.
 4. The person who owns the key (the policy's `signer` section) may act on this app and this action.
 
 The intent is accepted only if the number of **different people** with a counting signature is at least the environment's `signers`. Two keys that belong to one person count once.
@@ -99,7 +99,7 @@ The helper runs these steps in this order and stops at the first refusal. The re
 | Step | Check | Refusal |
 |---|---|---|
 | 1 | Sizes: the intent, each signature file, at most 8 signatures | `too_large` |
-| 2 | Each signature is checked (C1 6.4) against all signer keys in the current policy. A failing signature is set aside with its code. If none passes, refuse | `bad_signature`, `unknown_signer` |
+| 2 | Each signature is checked (C1 6.4) against all signer keys in the current policy. A failing signature is set aside with its code. If none passes, refuse | `bad_signature`, `unknown_signer`, `key_type_denied` |
 | 3 | Parse the intent under C1 3, only now | `bad_format`, `bad_version` |
 | 4 | The field rules in section 3 (ranges, `expires` after `created` and within limits) | `bad_format` |
 | 5 | The node's clock is synchronised, `created` is not more than 60 seconds ahead, `expires` has not passed | `clock`, `not_yet`, `expired` |
@@ -108,6 +108,12 @@ The helper runs these steps in this order and stops at the first refusal. The re
 | 8 | Replay and order (section 6) | `replayed`, `old_generation`, `generation_gap`, `state_lost` |
 | 9 | The policy's limits: the image's registry is allowed, `memory_mb` and `cpu_millis` are within their ceilings, a new app does not pass `apps_max` | `policy_denied` |
 | 10 | Record the accepted intent in the node's state, then act | |
+
+**Signatures (step 2).** With no signature, the refusal is `bad_signature`. When none passes, it is the reason of the first. A signature that claims a software key while `power_software_keys = no` is set aside as `key_type_denied`, not `unknown_signer`. The claimed key is read for that code and for the fingerprint in the receipt (C6 5), and for nothing else.
+
+**Counting (step 7).** When nobody counts, the refusal is the reason of the first signature that verified and did not count. When some count but too few, it is `not_enough_signers`.
+
+**Apps (step 9).** An app counts toward `apps_max` until it is removed, even if its deploy failed. A removed app that is deployed again counts as new.
 
 The state is written before the helper acts, together with a record that the intent is open (C10). If the node stops halfway, the intent is already used and is never run again. After a restart the helper finds each open record that has no receipt, looks at what is really running for the app, and writes a receipt with the result `failed` and the code `interrupted`. The next report shows the app as it is. The people sign a new intent if they still want the change.
 
@@ -124,7 +130,7 @@ The helper keeps this state in the document of C10 6.1, a root owned file that o
 
 An intent is refused as `replayed` if its `id` is in the state, and as `old_generation` if its generation is not higher than the app's. A generation more than 1000 above the app's is `generation_gap`: it would use up the numbers.
 
-**Lost state.** A node that was enrolled and finds its state missing or unreadable makes a new one and refuses every intent as `state_lost` until `max_validity` plus 60 seconds have passed. Any intent that was signed before the loss has expired by then.
+**Lost state.** A node that was enrolled and finds its state missing or unreadable makes a new one and refuses every intent as `state_lost` until `max_validity` plus 60 seconds have passed. Any intent that was signed before the loss has expired by then. When there is no policy to give `max_validity`, the node waits 86460 seconds.
 
 A limit to say plainly: a node that is restored from an old copy of its state can accept an unexpired intent a second time. The window is at most the policy's `max_validity`, one hour by default. Restoring a node's state is a root action. The advice is to wait out the window.
 
@@ -135,7 +141,7 @@ Another: someone who controls the node's clock can make an expired intent that w
 `sw approve <short reference>` fetches the intent and its signatures so far, runs the strict parser on it, and refuses to go on if the bytes are not canonical. Then it prints:
 
 1. The request digest, `SHA-256` of the intent bytes, in full and in the short form the web page shows: the first 6 and last 4 hex characters.
-2. The intent **in full, exactly as it will be signed.** No field is left out, none is reworded, and a long line is wrapped at the terminal's edge with a mark, never cut.
+2. The intent **in full, exactly as it will be signed.** No field is left out, none is reworded, and a long line is wrapped at the terminal's edge with a mark, never cut. A wrapped line continues indented by two spaces, so that no piece of it can be read as a line of its own.
 3. A few lines of help, marked as help: how many signers the node's last reported policy asks for, who has signed, how long is left.
 
 Then it waits for the key. The digest is computed by `sw` from the bytes it fetched, never copied from what Horizon says. The web page shows the same digest, so a person can compare the two. If they differ, Horizon is lying to one of them.

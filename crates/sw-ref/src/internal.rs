@@ -174,7 +174,7 @@ pub fn check_icall_answer(raw: &[u8], name: &str) -> Result<Doc, Refuse> {
 }
 
 /// The record of a node's serials (C10 8): `previous` and `previous_issued` go together, and the
-/// previous serial is another one, issued earlier.
+/// previous serial is another one. The two dates are not compared.
 ///
 /// # Errors
 ///
@@ -184,15 +184,8 @@ pub fn check_nodeserials(raw: &[u8]) -> Result<Doc, Refuse> {
     if doc.has("previous") != doc.has("previous_issued") {
         return Err(Refuse::bad("previous and previous_issued go together"));
     }
-    if let (Some(previous), Some(previous_issued)) =
-        (doc.get("previous"), doc.get("previous_issued"))
-    {
-        // Times go past 32 bits, so they are compared as times.
-        let older =
-            types::time_value(previous_issued) < doc.get("issued").and_then(types::time_value);
-        if doc.get("serial") == Some(previous) || !older {
-            return Err(Refuse::bad("previous must be an older, other serial"));
-        }
+    if doc.has("previous") && doc.get("previous") == doc.get("serial") {
+        return Err(Refuse::bad("previous must be another serial"));
     }
     Ok(doc)
 }
