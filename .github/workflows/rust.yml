@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
-      - name: no private keys, docs style, the second reader stays independent
+      - name: no private keys, docs style, dependency rules
         run: |
           cargo xtask no-secrets
           cargo xtask docs-style

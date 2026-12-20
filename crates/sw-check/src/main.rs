@@ -6,6 +6,9 @@
 //! `sw-check refusals` shows the example intent accepted, and then refused once for each of the 21
 //! reasons of C2 5. Exit status 0 when each gives its own code.
 //!
+//! `sw-check chain <node> <key file> <journal>` checks the receipts of a node's journal against
+//! its report key, as `sw` will. Exit status 0 when the chain holds.
+//!
 //! `sw-check intent [--now <seconds>] <node> <policy> <intent> [<signature>]...` decides one intent
 //! as a node with an empty state would. `sw-check bundle [--in-force <policy>] <node> <owner>
 //! <policy> [<signature>]...` decides one bundle. Exit status 0 when accepted, 1 when not.
@@ -14,10 +17,11 @@ use std::io::{Write, stderr, stdout};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sw_check::{apply, refusals, vectors};
+use sw_check::{apply, chain, refusals, vectors};
 
 const USAGE: &str = "usage: sw-check vectors [folder]
        sw-check refusals
+       sw-check chain <node> <key file> <journal>
        sw-check intent [--now <seconds>] <node> <policy> <intent> [<signature>]...
        sw-check bundle [--in-force <policy>] <node> <owner> <policy> [<signature>]...";
 
@@ -28,9 +32,37 @@ fn main() -> ExitCode {
         ["vectors"] => run_vectors(None),
         ["vectors", folder] => run_vectors(Some(folder)),
         ["refusals"] => run_refusals(),
+        ["chain", node, key, journal] => run_chain(node, key, journal),
         ["intent", rest @ ..] => report(apply::intent_from_files(rest)),
         ["bundle", rest @ ..] => report(apply::bundle_from_files(rest)),
         _ => usage(),
+    }
+}
+
+/// Checks a journal. 0 when the chain holds, 1 when not, 2 when the files cannot be read.
+fn run_chain(node: &str, key: &str, journal: &str) -> ExitCode {
+    let checked = std::fs::read_to_string(key)
+        .map_err(|e| format!("{key}: {e}"))
+        .and_then(|key| {
+            let journal = std::fs::read(journal).map_err(|e| format!("{journal}: {e}"))?;
+            chain::check(node, &key, &journal)
+        });
+    match checked {
+        Ok(found) => {
+            let mut out = stdout().lock();
+            for line in &found.lines {
+                let _ = writeln!(out, "{line}");
+            }
+            if found.held {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(why) => {
+            let _ = writeln!(stderr(), "{why}");
+            ExitCode::from(2)
+        }
     }
 }
 

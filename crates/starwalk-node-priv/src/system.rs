@@ -70,15 +70,22 @@ mod linux {
     use std::os::unix::net::UnixStream;
     use std::process::Command;
     use std::sync::Mutex;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use super::{NodeFacts, System, clean_text};
+
+    /// How long Podman's version is kept before it is asked for again. A failed look is tried
+    /// again after a minute.
+    const PODMAN_KEPT: Duration = Duration::from_secs(3600);
+    const PODMAN_RETRY: Duration = Duration::from_secs(60);
 
     /// The answers of a Linux node.
     #[derive(Debug, Default)]
     pub struct Linux {
         /// The CPU times at the last look: busy and total.
         cpu: Mutex<(u64, u64)>,
+        /// Until when the runtime below holds, and what it is.
+        runtime: Mutex<Option<(Instant, String)>>,
     }
 
     impl Linux {
@@ -111,6 +118,42 @@ mod linux {
                 busy.saturating_sub(was_busy),
                 total.saturating_sub(was_total),
             )
+        }
+    }
+
+    impl Linux {
+        /// The container runtime. Podman is never run as the helper's own child (C9 9): systemd
+        /// runs it, outside the helper's sandbox, whose system call filter stops Podman 4.9.3.
+        fn runtime(&self) -> String {
+            if !std::path::Path::new("/usr/bin/podman").exists() {
+                return "no Podman".to_owned();
+            }
+            let Ok(mut held) = self.runtime.lock() else {
+                return "Podman, version unknown".to_owned();
+            };
+            if let Some((until, text)) = &*held
+                && Instant::now() < *until
+            {
+                return text.clone();
+            }
+            let found = output(
+                "/usr/bin/systemd-run",
+                &[
+                    "--quiet",
+                    "--wait",
+                    "--pipe",
+                    "--collect",
+                    "/usr/bin/podman",
+                    "--version",
+                ],
+            )
+            .and_then(|v| v.strip_prefix("podman version ").map(str::to_owned));
+            let (kept, text) = match found {
+                Some(version) => (PODMAN_KEPT, format!("Podman {version}, rootless")),
+                None => (PODMAN_RETRY, "Podman, version unknown".to_owned()),
+            };
+            *held = Some((Instant::now() + kept, text.clone()));
+            text
         }
     }
 
@@ -190,12 +233,7 @@ mod linux {
                 .next()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0);
-            let runtime = output("/usr/bin/podman", &["--version"])
-                .and_then(|v| v.strip_prefix("podman version ").map(str::to_owned))
-                .map_or_else(
-                    || "no Podman".to_owned(),
-                    |v| format!("Podman {v}, rootless"),
-                );
+            let runtime = self.runtime();
             NodeFacts {
                 uptime,
                 os: clean_text(&os_name()),

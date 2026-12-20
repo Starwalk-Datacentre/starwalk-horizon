@@ -911,9 +911,10 @@ fn helper_limits() {
             .collect();
         std::thread::sleep(Duration::from_millis(100));
         let mut extra = UnixStream::connect(&socket).unwrap();
-        extra
-            .set_read_timeout(Some(Duration::from_millis(300)))
-            .unwrap();
+        // macOS refuses to set a timeout once the other end has closed, which it may have.
+        if let Err(error) = extra.set_read_timeout(Some(Duration::from_millis(300))) {
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        }
         let mut got = Vec::new();
         assert!(extra.read_to_end(&mut got).is_ok(), "another is closed");
         assert!(got.is_empty());

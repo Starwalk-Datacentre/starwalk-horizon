@@ -19,7 +19,8 @@ const USAGE: &str = "usage: cargo xtask <command>
   no-secrets                       no private key in the tree
   names [--step 1.N] [--report]    every test and fuzz name that the contracts give must exist
   budgets <dir>                    size and static link budgets of the release binaries in <dir>
-  deps                             the second reader stays independent of the product crates";
+  deps                             the second reader stays independent, and the node programs
+                                   gain no crates";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

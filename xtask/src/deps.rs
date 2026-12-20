@@ -3,15 +3,25 @@
 //! code with the first is not a second reading (docs/phase1-plan.md, step 1.1).
 //!
 //! It reads the Cargo.toml files as text: it finds the names in the dependency tables.
+//!
+//! The node programs carry as few crates of others as they can. The number was measured at step
+//! 1.2 and may only go down (docs/phase1-plan.md section 8). `cargo tree` counts them.
 
 use crate::out::{say, warn};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 /// What the second reader may depend on: raw primitives, from the one crypto library.
 const ALLOWED: &[&str] = &["aws-lc-rs"];
 
 const READER: &str = "sw-ref";
+
+/// The crates of others in each node program. A rise needs a written reason.
+const NODE_CRATES: &[(&str, usize)] = &[("starwalk-node", 17), ("starwalk-node-priv", 12)];
+
+const NODE_TARGETS: &[&str] = &["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"];
 
 pub(crate) fn run() -> u8 {
     let mut problems = Vec::new();
@@ -51,6 +61,31 @@ pub(crate) fn run() -> u8 {
         }
     }
 
+    let ours: Vec<String> = fs::read_dir("crates")
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    for &(program, limit) in NODE_CRATES {
+        for target in NODE_TARGETS {
+            match tree(program, target).map(|tree| count_of_others(&tree, &ours)) {
+                Ok(found) if found > limit => problems.push(format!(
+                    "{program} has {found} crates of others on {target}: the limit is {limit}"
+                )),
+                Ok(found) if found < limit => say(&format!(
+                    "{program} has {found} crates of others on {target}: lower the limit of {limit}"
+                )),
+                Ok(found) => say(&format!(
+                    "{program} has {found} crates of others on {target}"
+                )),
+                Err(why) => problems.push(why),
+            }
+        }
+    }
+
     for problem in &problems {
         warn(problem);
     }
@@ -62,6 +97,33 @@ pub(crate) fn run() -> u8 {
     } else {
         1
     }
+}
+
+/// Everything that is compiled into a program, one crate a line.
+fn tree(program: &str, target: &str) -> Result<String, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = Command::new(cargo)
+        .args(["tree", "--locked", "--edges", "normal", "--prefix", "none"])
+        .args(["--package", program, "--target", target])
+        .output()
+        .map_err(|e| format!("cannot run cargo tree: {e}"))?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("cargo tree of {program} failed: {}", said.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// How many crates in the output of `cargo tree` are not ours. Two versions of a crate are two.
+fn count_of_others(tree: &str, ours: &[String]) -> usize {
+    tree.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            Some((words.next()?, words.next()?))
+        })
+        .filter(|(name, _)| !ours.iter().any(|o| o == name))
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 /// The names in the dependency tables of a Cargo.toml: `[dependencies]`, `[dev-dependencies]`,
@@ -97,7 +159,14 @@ fn dependency_names(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::dependency_names;
+    use super::{count_of_others, dependency_names};
+
+    #[test]
+    fn only_the_crates_of_others_are_counted_each_once() {
+        let tree = "starwalk-node v0.1.0 (/x/crates/starwalk-node)\nrustix v1.0.0\n\
+                    rustix v1.0.0 (*)\nuntrusted v0.7.1\nuntrusted v0.9.0\n\n";
+        assert_eq!(count_of_others(tree, &["starwalk-node".to_owned()]), 3);
+    }
 
     #[test]
     fn names_in_every_kind_of_table() {

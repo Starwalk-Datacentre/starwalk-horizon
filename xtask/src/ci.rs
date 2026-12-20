@@ -19,7 +19,7 @@ pub(crate) fn run(args: &[String]) -> u8 {
     let mut steps: Vec<(&str, Step)> = vec![
         ("no private keys in the tree", Step::Run(secrets::run)),
         ("docs style", Step::Run(docs_style::run)),
-        ("the second reader stays independent", Step::Run(deps::run)),
+        ("dependency rules", Step::Run(deps::run)),
         ("rustfmt", Step::Cargo(&["fmt", "--all", "--check"])),
         (
             "clippy",

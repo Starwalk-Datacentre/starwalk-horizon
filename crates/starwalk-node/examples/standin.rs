@@ -2,7 +2,9 @@
 //! enrols the node with test keys and a test CA, sends it work as Horizon will, and prints what
 //! comes back. For machines that hold nothing of value: the keys are test values.
 //!
-//! Run as root, after `node-install.sh`: `standin`
+//! Run as root, after `node-install.sh`: `standin [folder]`. With a folder it writes there what a
+//! person can check elsewhere with `sw-check chain`: the receipts it got, as a journal, and the
+//! node's report key.
 
 use std::io::Write;
 use std::path::Path;
@@ -14,10 +16,11 @@ use sw_docs::policy::{Environment, Policy, Signer, Star};
 use sw_docs::wire::{Bye, Read, Stored, Welcome, Work, WorkAck, WorkKind};
 use sw_docs::{Action, Deploy, Enrol, Intent, Logs, OwnerFile, Receipt, Report};
 use sw_frame::Kind;
+use sw_journal::journal;
 use sw_sig::{Namespace, sha256};
 use sw_testkit::TestKey;
 use sw_testkit::horizon::{Ca, Horizon, Listen, Session};
-use sw_text::{Health, Image};
+use sw_text::{Health, Image, PublicKey};
 
 const NODE: &str = "app-1";
 const ROOT: &str = "/run/starwalk-node/root.sock";
@@ -79,8 +82,8 @@ fn policy(version: u32) -> Result<Policy, String> {
 }
 
 /// Enrols the node as `sw node add` will, with a certificate of the stand-in's CA. `again` enrols
-/// an enrolled node, as `--replace` does.
-fn enrol(ca: &Ca, again: bool) -> Result<(), String> {
+/// an enrolled node, as `--replace` does. Gives the node's report key, which is what `sw` pins.
+fn enrol(ca: &Ca, again: bool) -> Result<PublicKey, String> {
     let ask = |verb, call: &Hcall, parts| client::call(Path::new(ROOT), verb, call, parts);
     let call = Hcall {
         node: Some(NODE.to_owned()),
@@ -113,7 +116,7 @@ fn enrol(ca: &Ca, again: bool) -> Result<(), String> {
     };
     ask(Verb::EnrolFinish, &call, parts)?;
     say("enrolled: the helper has its files, and systemd (re)started the agent");
-    Ok(())
+    Ok(proof.report_key)
 }
 
 fn intent(number: u32, generation: u32) -> Result<Vec<u8>, String> {
@@ -151,6 +154,7 @@ fn send(
     item: &[u8],
     seeds: &[u8],
     what: &str,
+    kept: &mut Vec<u8>,
 ) -> Result<(), String> {
     let namespace = match kind {
         WorkKind::Intent => Namespace::Intent,
@@ -177,7 +181,7 @@ fn send(
         say(&format!("{what}: {}", ack.status.as_str()));
         return Ok(());
     }
-    let receipt = stored(session)?;
+    let receipt = stored(session, kept)?;
     say(&format!(
         "{what}: {}, then receipt {} {} ({})",
         ack.status.as_str(),
@@ -188,10 +192,13 @@ fn send(
     Ok(())
 }
 
-/// Takes the next receipt and tells the node that it is stored.
-fn stored(session: &mut Session) -> Result<Receipt, String> {
+/// Takes the next receipt, keeps it, and tells the node that it is stored.
+fn stored(session: &mut Session, kept: &mut Vec<u8>) -> Result<Receipt, String> {
     let frame = session.expect(Kind::Receipt, SOON).map_err(fault)?;
-    let receipt = Receipt::parse(frame.parts.first().ok_or("no receipt")?).map_err(text)?;
+    let bytes = frame.parts.first().ok_or("no receipt")?;
+    let receipt = Receipt::parse(bytes).map_err(text)?;
+    let signature = frame.parts.get(1).ok_or("no signature")?;
+    kept.extend(journal::record(bytes, signature).map_err(text)?);
     let stored = Stored {
         epoch: receipt.epoch,
         rseq: receipt.rseq,
@@ -209,7 +216,8 @@ fn run() -> Result<(), String> {
         ..Listen::default()
     };
     let horizon = Horizon::new(&ca, &listen).map_err(fault)?;
-    enrol(&ca, false)?;
+    let report_key = enrol(&ca, false)?;
+    let mut kept = Vec::new();
     let mut session = horizon.accept(SOON).map_err(fault)?;
     let hello = session.expect(Kind::Hello, SOON).map_err(fault)?;
     say(&format!(
@@ -225,7 +233,7 @@ fn run() -> Result<(), String> {
     session
         .send(Kind::Welcome, vec![welcome.to_bytes().map_err(text)?])
         .map_err(fault)?;
-    let first = stored(&mut session)?;
+    let first = stored(&mut session, &mut kept)?;
     say(&format!(
         "receipt {}: {} ({}), kept until STORED",
         first.rseq, first.result, first.code
@@ -249,6 +257,7 @@ fn run() -> Result<(), String> {
         &item,
         &[1],
         "deploy, one signature",
+        &mut kept,
     )?;
     let next = intent(2, 2)?;
     send(
@@ -257,6 +266,7 @@ fn run() -> Result<(), String> {
         &next,
         &[1, 2],
         "deploy, two signatures",
+        &mut kept,
     )?;
     send(
         &mut session,
@@ -264,6 +274,7 @@ fn run() -> Result<(), String> {
         &next,
         &[1, 2],
         "the same again",
+        &mut kept,
     )?;
     send(
         &mut session,
@@ -271,6 +282,7 @@ fn run() -> Result<(), String> {
         &intent(3, 2)?,
         &[1, 2],
         "generation 2 again",
+        &mut kept,
     )?;
     send(
         &mut session,
@@ -278,6 +290,7 @@ fn run() -> Result<(), String> {
         &intent(4, 3)?,
         &[99, 98],
         "signed by strangers",
+        &mut kept,
     )?;
     let bundle = policy(2)?.to_bytes().map_err(text)?;
     send(
@@ -286,6 +299,7 @@ fn run() -> Result<(), String> {
         &bundle,
         &[10],
         "policy bundle 2 from the owner",
+        &mut kept,
     )?;
     let older = policy(1)?.to_bytes().map_err(text)?;
     send(
@@ -294,6 +308,7 @@ fn run() -> Result<(), String> {
         &older,
         &[10],
         "policy bundle 1 again",
+        &mut kept,
     )?;
     let read = Read {
         id: "3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned(),
@@ -311,10 +326,16 @@ fn run() -> Result<(), String> {
         "logs of shop: {} lines, {} bytes",
         header.lines, header.bytes
     ));
+    if let Some(folder) = std::env::args().nth(1) {
+        let folder = Path::new(&folder);
+        std::fs::write(folder.join("receipts.bin"), &kept).map_err(text)?;
+        std::fs::write(folder.join("report-key.pub"), format!("{report_key}\n")).map_err(text)?;
+        say("wrote the receipts and the node's report key");
+    }
     // Enrolled again while it runs: the agent is restarted, says BYE, and comes back with the
     // new certificate.
     let old = session.certificate.clone();
-    enrol(&ca, true)?;
+    let _ = enrol(&ca, true)?;
     let last = session.closed(SOON).map_err(fault)?;
     let bye = last
         .iter()

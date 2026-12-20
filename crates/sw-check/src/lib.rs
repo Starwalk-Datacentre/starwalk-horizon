@@ -4,5 +4,6 @@
 //! given input, and so that the product can be held against the second reader's test vectors.
 
 pub mod apply;
+pub mod chain;
 pub mod refusals;
 pub mod vectors;
