@@ -2,14 +2,7 @@
 
 use std::path::PathBuf;
 
-/// A user and group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Owner {
-    /// The user id.
-    pub uid: u32,
-    /// The group id.
-    pub gid: u32,
-}
+pub use sw_files::Owner;
 
 /// The folders of a node. The production ones are [`Layout::system`].
 #[derive(Clone, Debug)]

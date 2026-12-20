@@ -9,8 +9,9 @@ use sw_docs::hcall::{Hcall, Verb};
 
 const RUN_DIR: &str = "/run/starwalk-node";
 
-const USAGE: &str = "usage: starwalk-node-priv serve | enrol-begin <node> [--replace] | \
-enrol-finish | key | install-bundle <policy> <signature>... | reload | version";
+const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> | \
+enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
+reload | version";
 
 fn say(line: &str) {
     let _ = writeln!(io::stderr(), "{line}");
@@ -40,6 +41,8 @@ fn run(args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["serve"] => serve(),
+        ["check"] => install::check(),
+        ["install", folder] => install::install(Path::new(folder)),
         ["version"] => {
             out(format!("starwalk-node-priv {}\n", env!("CARGO_PKG_VERSION")).as_bytes())
         }
@@ -172,6 +175,35 @@ mod linux {
         say("serving");
         handle.wait();
         Ok(())
+    }
+}
+
+/// `check` and `install` (C9 9), on Linux.
+mod install {
+    #[cfg(target_os = "linux")]
+    pub(super) fn check() -> Result<(), String> {
+        use starwalk_node_priv::install::{look, missing};
+        let lacking = missing(&look());
+        if lacking.is_empty() {
+            super::out(b"this host can be a node\n")
+        } else {
+            Err(format!("it lacks:\n  {}", lacking.join("\n  ")))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn install(folder: &std::path::Path) -> Result<(), String> {
+        starwalk_node_priv::install::install(folder, super::say)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn check() -> Result<(), String> {
+        Err("a node runs on Linux".to_owned())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn install(_folder: &std::path::Path) -> Result<(), String> {
+        check()
     }
 }
 

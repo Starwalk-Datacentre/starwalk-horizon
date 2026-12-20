@@ -1,0 +1,26 @@
+[package]
+name = "starwalk-node"
+description = "The node agent (contract C5): runs unprivileged, connects out to Horizon over mutual TLS, carries work to the helper and signed items back, keeps receipts until Horizon has stored them, and renews its own certificate. It decides nothing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-sig = { path = "../sw-sig" }
+sw-frame = { path = "../sw-frame" }
+sw-journal = { path = "../sw-journal" }
+sw-files = { path = "../sw-files" }
+rustls.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+sw-testkit = { path = "../sw-testkit", features = ["horizon"] }
+starwalk-node-priv = { path = "../starwalk-node-priv" }
+
+[lints]
+workspace = true

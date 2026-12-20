@@ -4,6 +4,9 @@
 //! 6.4 says a hardware key does, with the flags and the counter that the test chooses, or as a
 //! software key does. The keys are test values. Nothing trusts them.
 
+#[cfg(feature = "horizon")]
+pub mod horizon;
+
 use aws_lc_rs::digest::{SHA256, SHA512, digest};
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use sw_sig::{Namespace, armor};

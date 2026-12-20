@@ -1,0 +1,37 @@
+# The node agent (contracts C5 and C9 9): unprivileged, connects out to Horizon, decides nothing.
+[Unit]
+Description=StarWalk node agent
+Requires=starwalk-node-priv.socket
+After=starwalk-node-priv.socket network-online.target
+Wants=network-online.target
+
+[Service]
+User=swn-agent
+Group=swn-agent
+ExecStart=/usr/lib/starwalk-node/starwalk-node
+Restart=always
+RestartSec=10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/lib/starwalk-agent
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

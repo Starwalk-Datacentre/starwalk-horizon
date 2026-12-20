@@ -15,6 +15,7 @@ sw-docs = { path = "../sw-docs" }
 sw-policy = { path = "../sw-policy" }
 sw-frame = { path = "../sw-frame" }
 sw-journal = { path = "../sw-journal" }
+sw-files = { path = "../sw-files" }
 rustix.workspace = true
 zeroize.workspace = true
 

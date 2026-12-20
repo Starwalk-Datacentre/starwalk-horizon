@@ -82,7 +82,14 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q musl-tools cmake
           rustup show active-toolchain || rustup toolchain install
           rustup target add ${{ matrix.target }}
+      # Each program on its own, so that no feature of one reaches another, and the node
+      # programs with their size profile.
       - name: release build
-        run: cargo build --locked --release --target ${{ matrix.target }} --workspace
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }} -p sw-cli
+          cargo build --locked --profile release-agent --target ${{ matrix.target }} -p starwalk-node
+          cargo build --locked --profile release-agent --target ${{ matrix.target }} -p starwalk-node-priv
       - name: size, start-up and static linking budgets
-        run: cargo xtask budgets target/${{ matrix.target }}/release
+        run: |
+          cargo xtask budgets target/${{ matrix.target }}/release
+          cargo xtask budgets target/${{ matrix.target }}/release-agent

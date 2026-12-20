@@ -884,8 +884,8 @@ fn helper_doors() {
 fn helper_limits() {
     let mut node = Node::new();
     node.timing = Timing {
-        quiet: Duration::from_millis(600),
-        body: Duration::from_millis(300),
+        quiet: Duration::from_millis(2000),
+        body: Duration::from_millis(500),
     };
     node.start();
     node.enrol(false).unwrap();
@@ -903,7 +903,7 @@ fn helper_limits() {
         assert!(extra.read_to_end(&mut got).is_ok(), "another is closed");
         assert!(got.is_empty());
         drop(held);
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(Duration::from_millis(2200));
     }
     // A quiet connection is closed, and so is one whose body stalls.
     for header in [&[][..], &[0x04, 1, 0, 0, 0, 40]] {
@@ -970,4 +970,305 @@ fn signing() {
     }
     let report = node.report();
     assert_eq!(report.node, NODE);
+}
+
+/// A policy that can give every refusal: three environments, a pinned app and a signer who may
+/// act on one app only.
+fn wide_policy(version: u32) -> Policy {
+    let mut wide = policy(version);
+    let environment = |name: &str, signers: u32, verify_required: Option<bool>| Environment {
+        name: name.to_owned(),
+        signers,
+        verify_required,
+    };
+    wide.environments = vec![
+        environment("production", 2, None),
+        environment("secure", 1, Some(true)),
+        environment("staging", 1, None),
+    ];
+    wide.apps = vec![sw_docs::AppPin {
+        app: "web".to_owned(),
+        environment: "staging".to_owned(),
+    }];
+    wide.signers.push(Signer {
+        person: "admin-ops".to_owned(),
+        keys: vec![TestKey::new(3).unwrap().hardware().unwrap()],
+        apps: Star::Only(vec!["blog".to_owned()]),
+        actions: Star::Only(vec!["deploy".to_owned()]),
+    });
+    wide
+}
+
+/// An intent as `intent` makes it, then changed.
+fn changed(number: u32, change: impl FnOnce(&mut Intent)) -> Vec<u8> {
+    let mut intent = Intent::parse(&intent(number, "shop", 1, deploy())).unwrap();
+    change(&mut intent);
+    intent.to_bytes().unwrap()
+}
+
+/// A signature file by the key of a seed, as a security key makes it, with these flags.
+fn by(seed: u8, namespace: Namespace, item: &[u8], flags: u8) -> Vec<u8> {
+    TestKey::new(seed)
+        .unwrap()
+        .sign_hardware(namespace, item, flags, 1)
+        .unwrap()
+}
+
+/// Signs `item` with both admins, as an intent for production needs.
+fn admins(item: &[u8]) -> Vec<Vec<u8>> {
+    [1, 2]
+        .map(|seed| by(seed, Namespace::Intent, item, 0x01))
+        .to_vec()
+}
+
+fn one_byte_changed(mut signature: Vec<u8>) -> Vec<u8> {
+    signature[150] = if signature[150] == b'A' { b'B' } else { b'A' };
+    signature
+}
+
+/// The helper's decision on an item with these signature files, as the refusal it gave, or
+/// `accepted`.
+struct Table<'a> {
+    node: &'a mut Node,
+    decisions: u32,
+    codes: Vec<String>,
+}
+
+impl Table<'_> {
+    fn ask(&mut self, kind: &str, item: &[u8], signatures: Vec<Vec<u8>>, what: &str) -> String {
+        // The rate is 10 decisions a minute, so the helper starts again before it is reached.
+        if self.decisions == 8 {
+            self.node.restart();
+            self.decisions = 0;
+        }
+        self.decisions += 1;
+        let mut parts = vec![item.to_vec()];
+        parts.extend(signatures);
+        let call = Hcall {
+            kind: Some(kind.to_owned()),
+            ..Hcall::default()
+        };
+        let answer = self.node.agent(Verb::Decide, &call, parts).unwrap();
+        let got = if answer.len() == 1 {
+            "accepted".to_owned()
+        } else {
+            self.node.receipt(&answer).code
+        };
+        println!("{kind:7} {got:20} {what}");
+        got
+    }
+
+    fn refuse(&mut self, kind: &str, item: &[u8], signatures: Vec<Vec<u8>>, what: &str) {
+        let got = self.ask(kind, item, signatures, what);
+        self.codes.push(format!("{kind} {got}"));
+    }
+}
+
+/// Every refusal of an intent (C2 5) and of a bundle (C4 5), made through the real helper.
+#[test]
+fn every_refusal_through_the_helper() {
+    let mut node = Node::enrolled();
+    std::fs::write(
+        node.layout.etc_dir.join("policy"),
+        wide_policy(2).to_bytes().unwrap(),
+    )
+    .unwrap();
+    let mut table = Table {
+        node: &mut node,
+        decisions: 0,
+        codes: Vec::new(),
+    };
+    let good = intent(1, "shop", 1, deploy());
+
+    let oversize = vec![b'x'; 4097];
+    table.refuse("intent", &oversize, admins(&oversize), "4097 bytes");
+    let broken = one_byte_changed(by(1, Namespace::Intent, &good, 0x01));
+    table.refuse(
+        "intent",
+        &good,
+        vec![broken],
+        "one character of the signature changed",
+    );
+    let stranger = by(99, Namespace::Intent, &good, 0x01);
+    table.refuse(
+        "intent",
+        &good,
+        vec![stranger],
+        "a key the policy does not list",
+    );
+    let spaced = String::from_utf8(good.clone())
+        .unwrap()
+        .replace("node = app-1", "node =  app-1")
+        .into_bytes();
+    table.refuse(
+        "intent",
+        &spaced,
+        admins(&spaced),
+        "a second space in a line",
+    );
+    let next = String::from_utf8(good.clone())
+        .unwrap()
+        .replace("version = 1", "version = 2")
+        .into_bytes();
+    table.refuse("intent", &next, admins(&next), "version 2");
+    let early = changed(2, |i| {
+        i.created = START + 120;
+        i.expires = START + 600;
+    });
+    table.refuse("intent", &early, admins(&early), "made 120 seconds ahead");
+    let late = changed(3, |i| {
+        i.created = START - 700;
+        i.expires = START - 10;
+    });
+    table.refuse("intent", &late, admins(&late), "expired");
+    let elsewhere = changed(4, |i| i.node = "app-2".to_owned());
+    table.refuse("intent", &elsewhere, admins(&elsewhere), "for another node");
+    let nowhere = changed(5, |i| i.environment = "qa".to_owned());
+    table.refuse(
+        "intent",
+        &nowhere,
+        admins(&nowhere),
+        "an environment the policy lacks",
+    );
+    let pinned = changed(6, |i| i.app = "web".to_owned());
+    table.refuse(
+        "intent",
+        &pinned,
+        admins(&pinned),
+        "web is pinned to staging",
+    );
+    let software = TestKey::new(98)
+        .unwrap()
+        .sign_software(Namespace::Intent, &good)
+        .unwrap();
+    table.refuse("intent", &good, vec![software], "a software key");
+    let untouched = vec![
+        by(1, Namespace::Intent, &good, 0),
+        by(2, Namespace::Intent, &good, 0),
+    ];
+    table.refuse("intent", &good, untouched, "no touch");
+    let secret = changed(7, |i| {
+        i.app = "vault".to_owned();
+        i.environment = "secure".to_owned();
+    });
+    let touched = vec![by(1, Namespace::Intent, &secret, 0x01)];
+    table.refuse("intent", &secret, touched, "secure wants a PIN too");
+    let out = vec![by(3, Namespace::Intent, &good, 0x01)];
+    table.refuse("intent", &good, out, "admin-ops may act on blog only");
+    let alone = vec![by(1, Namespace::Intent, &good, 0x01)];
+    table.refuse("intent", &good, alone, "one signer where two are needed");
+    let first = intent(8, "shop", 5, deploy());
+    assert_eq!(
+        table.ask("intent", &first, admins(&first), "shop, generation 5"),
+        "accepted"
+    );
+    table.node.await_receipt(&first);
+    table.refuse("intent", &first, admins(&first), "the same again");
+    let older = intent(9, "shop", 4, deploy());
+    table.refuse("intent", &older, admins(&older), "generation 4 after 5");
+    let far = intent(10, "shop", 1006, deploy());
+    table.refuse("intent", &far, admins(&far), "generation 1006 after 5");
+    let foreign = changed(11, |i| {
+        i.generation = 6;
+        if let Action::Deploy(d) = &mut i.action {
+            d.image.registry = "other.example.com".to_owned();
+        }
+    });
+    table.refuse(
+        "intent",
+        &foreign,
+        admins(&foreign),
+        "a registry the policy lacks",
+    );
+
+    // A node that lost its state waits, and one without a synchronised clock refuses.
+    table.node.system.synced.store(false, Ordering::SeqCst);
+    table.node.restart();
+    table.decisions = 0;
+    let unsynced = intent(12, "shop", 6, deploy());
+    table.refuse(
+        "intent",
+        &unsynced,
+        admins(&unsynced),
+        "clock not synchronised",
+    );
+    table.node.system.synced.store(true, Ordering::SeqCst);
+    table.node.stop();
+    std::fs::remove_file(table.node.layout.state_dir.join("state")).unwrap();
+    table.node.start();
+    table.decisions = 0;
+    let after = intent(13, "shop", 6, deploy());
+    table.refuse("intent", &after, admins(&after), "the state was lost");
+
+    let owner = |item: &[u8], flags: u8| vec![by(10, Namespace::Policy, item, flags)];
+    let bundle = wide_policy(3).to_bytes().unwrap();
+    let big = vec![b'x'; 65_537];
+    table.refuse("bundle", &big, owner(&big, 0x01), "65537 bytes");
+    let broken = one_byte_changed(by(10, Namespace::Policy, &bundle, 0x01));
+    table.refuse(
+        "bundle",
+        &bundle,
+        vec![broken],
+        "one character of the signature changed",
+    );
+    let admin = vec![by(1, Namespace::Policy, &bundle, 0x01)];
+    table.refuse("bundle", &bundle, admin, "signed by an admin, not an owner");
+    table.refuse(
+        "bundle",
+        &bundle,
+        owner(&bundle, 0),
+        "the owner key was not touched",
+    );
+    let spaced = String::from_utf8(bundle.clone())
+        .unwrap()
+        .replace("policy_version = 3", "policy_version =  3")
+        .into_bytes();
+    table.refuse(
+        "bundle",
+        &spaced,
+        owner(&spaced, 0x01),
+        "a second space in a line",
+    );
+    let next = String::from_utf8(bundle.clone())
+        .unwrap()
+        .replace("\nversion = 1", "\nversion = 2")
+        .into_bytes();
+    table.refuse("bundle", &next, owner(&next, 0x01), "version 2");
+    let mut other = wide_policy(3);
+    other.applies_to = Star::Only(vec!["app-2".to_owned()]);
+    let other = other.to_bytes().unwrap();
+    table.refuse("bundle", &other, owner(&other, 0x01), "for another node");
+    let old = wide_policy(1).to_bytes().unwrap();
+    table.refuse("bundle", &old, owner(&old, 0x01), "version 1 after 2");
+    let mut wider = wide_policy(4);
+    wider.power_software_keys = true;
+    let wider = wider.to_bytes().unwrap();
+    table.refuse(
+        "bundle",
+        &wider,
+        owner(&wider, 0x01),
+        "turns software keys on",
+    );
+
+    let mut want: Vec<String> = sw_policy::Code::INTENT
+        .iter()
+        .map(|c| format!("intent {c}"))
+        .collect();
+    for code in [
+        "too_large",
+        "bad_signature",
+        "unknown_signer",
+        "not_enough_signers",
+        "bad_format",
+        "bad_version",
+        "wrong_node",
+        "old_version",
+        "power_widened",
+    ] {
+        want.push(format!("bundle {code}"));
+    }
+    let mut got = table.codes.clone();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
 }

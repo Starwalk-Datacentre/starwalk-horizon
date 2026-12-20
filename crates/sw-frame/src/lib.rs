@@ -18,6 +18,7 @@
 
 pub mod fuzz;
 mod local;
+mod stream;
 mod wire;
 
 use std::fmt;
@@ -26,6 +27,7 @@ use std::io::{self, Read};
 pub use local::{
     AGENT_DOOR, ANSWER_ANY, ERROR_TYPE, ISSUER_DOOR, OK_TYPE, ROOT_DOOR, answers, issuer_answers,
 };
+pub use stream::{Decoder, ask};
 pub use wire::{Kind, from_horizon, from_node};
 
 /// The most parts in any frame of the local sockets (C10 3.1). The agent protocol has fewer.
@@ -54,6 +56,8 @@ impl Reject {
         }
     }
 }
+
+impl std::error::Error for Reject {}
 
 impl fmt::Display for Reject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

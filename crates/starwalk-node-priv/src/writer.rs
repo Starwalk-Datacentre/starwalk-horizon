@@ -21,8 +21,7 @@ use sw_journal::logs::Cleaned;
 use sw_policy::files::{self, InForce, Opened, PolicyFiles, usable};
 use sw_policy::state::{self as rules, Journal, Owed, Start};
 use sw_policy::{Code, Reading, Signature, Weight, bundle, intent};
-use sw_sig::{Namespace, Signer, new_seed, sha256};
-use sw_text::base64;
+use sw_sig::{Namespace, Signer, new_seed, private_key_pem, sha256};
 use zeroize::Zeroizing;
 
 use crate::actions::{Actions, Job, Outcome, Running};
@@ -342,22 +341,6 @@ fn recorded(signatures: &[Signature]) -> Vec<ReceiptSignature> {
             .to_owned(),
         })
         .collect()
-}
-
-/// The PKCS#8 form of an Ed25519 key from its seed, as `identity.pem` holds it (C10 7).
-fn private_key_pem(seed: &[u8; 32]) -> Zeroizing<Vec<u8>> {
-    let mut der = Zeroizing::new(vec![
-        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
-        0x20,
-    ]);
-    der.extend_from_slice(seed);
-    let text = Zeroizing::new(base64::encode(&der));
-    // In two parts, so that the source never holds the line that opens a key block, which the
-    // tree check looks for.
-    let mut pem = Zeroizing::new([&b"-----BEGIN "[..], b"PRIVATE KEY-----\n"].concat());
-    pem.extend_from_slice(text.as_bytes());
-    pem.extend_from_slice(b"\n-----END PRIVATE KEY-----\n");
-    pem
 }
 
 /// PEM armor of one certificate, at most 8192 bytes. No X.509 is read.
@@ -1418,7 +1401,7 @@ impl Writer {
         disk::replace(
             &layout.agent_dir.join("pending.pem"),
             None,
-            &private_key_pem(&tls_seed),
+            &Zeroizing::new(private_key_pem(&tls_seed)),
             0o600,
             layout.agent,
         )
@@ -1563,7 +1546,7 @@ impl Writer {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_certificate_pem, private_key_pem};
+    use super::is_certificate_pem;
 
     #[test]
     fn a_certificate_is_checked_as_armor_only() {
@@ -1574,14 +1557,5 @@ mod tests {
         ));
         assert!(!is_certificate_pem(&good[..good.len() - 1]));
         assert!(!is_certificate_pem(&[good.as_slice(), good].concat()));
-    }
-
-    #[test]
-    fn a_private_key_is_one_line_of_pkcs8() {
-        let pem = private_key_pem(&[0; 32]);
-        let text = String::from_utf8(pem.to_vec()).unwrap();
-        assert_eq!(text.lines().count(), 3);
-        assert_eq!(text.lines().nth(1).map(str::len), Some(64));
-        assert!(text.contains("MC4CAQAwBQYDK2VwBCIEIAAAAA"));
     }
 }

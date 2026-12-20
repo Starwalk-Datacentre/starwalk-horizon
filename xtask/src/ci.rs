@@ -48,14 +48,14 @@ pub(crate) fn run(args: &[String]) -> u8 {
     if !fast {
         // Every program is built on its own: cargo unifies features in one build, and legacy-des
         // (spike S3) must not reach the node programs. Programs are added here as they appear.
-        steps.push(("release build of sw", Step::Release(target)));
+        steps.push(("release build of each program", Step::Release(target)));
         steps.push(("budgets", Step::Budgets));
     }
 
     let built_in = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_string());
-    let release_dir = match target {
-        Some(target) => format!("{built_in}/{target}/release"),
-        None => format!("{built_in}/release"),
+    let below = |profile: &str| match target {
+        Some(target) => format!("{built_in}/{target}/{profile}"),
+        None => format!("{built_in}/{profile}"),
     };
 
     for (name, step) in steps {
@@ -63,15 +63,16 @@ pub(crate) fn run(args: &[String]) -> u8 {
         let code = match step {
             Step::Run(f) => f(),
             Step::Cargo(args) => cargo(args),
-            Step::Release(target) => {
-                let mut args = vec!["build", "--locked", "--release", "-p", "sw-cli"];
-                if let Some(target) = target {
-                    args.extend(["--target", target]);
-                }
-                cargo(&args)
-            }
+            Step::Release(target) => release(target),
             Step::Names => names::run(&["--report".to_string()]),
-            Step::Budgets => budgets::run(std::slice::from_ref(&release_dir)),
+            // Each directory holds the programs of one profile; the others are skipped there.
+            Step::Budgets => PROGRAMS
+                .iter()
+                .map(|(profile, _)| profile)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .map(|profile| budgets::run(&[below(profile)]))
+                .fold(0, u8::max),
         };
         if code != 0 {
             warn(&format!("\nfailed: {name}"));
@@ -82,12 +83,33 @@ pub(crate) fn run(args: &[String]) -> u8 {
     0
 }
 
+/// The programs that ship, each with its build profile. Each is built on its own, so that no
+/// feature of one reaches another (spike S3), and the node programs with the size profile.
+const PROGRAMS: [(&str, &str); 3] = [
+    ("release", "sw-cli"),
+    ("release-agent", "starwalk-node"),
+    ("release-agent", "starwalk-node-priv"),
+];
+
+fn release(target: Option<&str>) -> u8 {
+    PROGRAMS
+        .iter()
+        .map(|(profile, package)| {
+            let mut args = vec!["build", "--locked", "--profile", profile, "-p", package];
+            if let Some(target) = target {
+                args.extend(["--target", target]);
+            }
+            cargo(&args)
+        })
+        .fold(0, u8::max)
+}
+
 enum Step {
     /// A check of this tool.
     Run(fn() -> u8),
     /// A cargo command.
     Cargo(&'static [&'static str]),
-    /// The release build of `sw`, for a target or for the host.
+    /// The release build of each program, for a target or for the host.
     Release(Option<&'static str>),
     Names,
     Budgets,

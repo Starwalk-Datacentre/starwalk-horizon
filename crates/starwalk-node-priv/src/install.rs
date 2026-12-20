@@ -1,0 +1,325 @@
+//! Installing the node (contract C9 9): the checks of the host, the agent's user, the folders,
+//! the programs and the units. It runs as root from a folder that holds a checked release, and it
+//! installs no package: for each thing that is missing, it names the package.
+
+/// The units of a node, as `packaging/node/` holds them.
+pub const UNITS: [(&str, &str); 4] = [
+    (
+        "starwalk-node-priv.socket",
+        include_str!("../../../packaging/node/starwalk-node-priv.socket"),
+    ),
+    (
+        "starwalk-node-priv-root.socket",
+        include_str!("../../../packaging/node/starwalk-node-priv-root.socket"),
+    ),
+    (
+        "starwalk-node-priv.service",
+        include_str!("../../../packaging/node/starwalk-node-priv.service"),
+    ),
+    (
+        "starwalk-node.service",
+        include_str!("../../../packaging/node/starwalk-node.service"),
+    ),
+];
+
+/// The programs of a node.
+pub const PROGRAMS: [&str; 2] = ["starwalk-node-priv", "starwalk-node"];
+
+/// What the host has, as the checks find it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Host {
+    /// systemd is the init system.
+    pub systemd: bool,
+    /// It reports a synchronised clock.
+    pub clock_synced: bool,
+    /// The major version of Podman, if it is there.
+    pub podman: Option<u32>,
+    /// `newuidmap` is there.
+    pub newuidmap: bool,
+    /// A D-Bus for each user (`dbus-user-session`).
+    pub user_bus: bool,
+    /// `pasta` is there.
+    pub pasta: bool,
+    /// `slirp4netns` is there.
+    pub slirp4netns: bool,
+    /// The kernel allows user namespaces.
+    pub user_namespaces: bool,
+    /// The controllers that user managers are given.
+    pub delegated: Vec<String>,
+}
+
+/// What a host lacks, one line each, with the package to install. An empty list means the node
+/// can be enrolled.
+#[must_use]
+pub fn missing(host: &Host) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut need = |holds: bool, what: &str| {
+        if !holds {
+            lines.push(what.to_owned());
+        }
+    };
+    need(host.systemd, "systemd as the init system");
+    need(
+        host.clock_synced,
+        "a synchronised clock: turn on systemd-timesyncd or chrony",
+    );
+    need(host.podman.is_some(), "Podman: the package podman");
+    need(host.newuidmap, "newuidmap: the package uidmap");
+    need(
+        host.user_bus,
+        "a D-Bus for each user: the package dbus-user-session",
+    );
+    match host.podman {
+        Some(major) if major >= 5 => need(host.pasta, "pasta: the package passt"),
+        Some(_) => need(host.slirp4netns, "slirp4netns: the package slirp4netns"),
+        None => {}
+    }
+    need(host.user_namespaces, "user namespaces in the kernel");
+    let delegated = ["cpu", "memory", "pids"]
+        .iter()
+        .all(|c| host.delegated.iter().any(|d| d == c));
+    need(
+        delegated,
+        "cgroup v2 with cpu, memory and pids delegated to user managers",
+    );
+    lines
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::{install, look};
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::Path;
+    use std::process::Command;
+
+    use sw_files::Owner;
+
+    use super::{Host, PROGRAMS, UNITS, missing};
+
+    const MAX_PROGRAM: u64 = 64 * 1024 * 1024;
+
+    fn output(program: &str, args: &[&str]) -> Option<String> {
+        let out = Command::new(program).args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+
+    fn run(program: &str, args: &[&str]) -> Result<(), String> {
+        let status = Command::new(program)
+            .args(args)
+            .status()
+            .map_err(|e| format!("{program}: {e}"))?;
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| format!("{program} {} failed", args.join(" ")))
+    }
+
+    fn read(path: &str) -> String {
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    /// The `Delegate=` words of the user manager's unit, or every controller when it says `yes`.
+    fn delegated() -> Vec<String> {
+        let unit = read("/usr/lib/systemd/system/user@.service");
+        let words: Vec<String> = unit
+            .lines()
+            .filter_map(|l| l.strip_prefix("Delegate="))
+            .flat_map(str::split_whitespace)
+            .map(str::to_owned)
+            .collect();
+        if words.iter().any(|w| w == "yes") {
+            return ["cpu", "memory", "pids"].map(str::to_owned).to_vec();
+        }
+        let available = read("/sys/fs/cgroup/cgroup.controllers");
+        words
+            .into_iter()
+            .filter(|w| available.split_whitespace().any(|a| a == w))
+            .collect()
+    }
+
+    /// The host as it is.
+    #[must_use]
+    pub fn look() -> Host {
+        let exists = |p: &str| Path::new(p).exists();
+        Host {
+            systemd: exists("/run/systemd/system"),
+            clock_synced: output(
+                "/usr/bin/timedatectl",
+                &["show", "--property=NTPSynchronized", "--value"],
+            )
+            .is_some_and(|v| v == "yes"),
+            podman: output("/usr/bin/podman", &["--version"]).and_then(|v| {
+                v.strip_prefix("podman version ")?
+                    .split('.')
+                    .next()?
+                    .parse()
+                    .ok()
+            }),
+            newuidmap: exists("/usr/bin/newuidmap"),
+            user_bus: exists("/usr/lib/systemd/user/dbus.socket"),
+            pasta: exists("/usr/bin/pasta"),
+            slirp4netns: exists("/usr/bin/slirp4netns"),
+            user_namespaces: read("/proc/sys/user/max_user_namespaces")
+                .trim()
+                .parse()
+                .is_ok_and(|n: u64| n > 0),
+            delegated: delegated(),
+        }
+    }
+
+    fn agent_owner() -> Option<Owner> {
+        read("/etc/passwd").lines().find_map(|line| {
+            let mut fields = line.split(':');
+            if fields.next() != Some("swn-agent") {
+                return None;
+            }
+            let uid = fields.nth(1)?.parse().ok()?;
+            let gid = fields.next()?.parse().ok()?;
+            Some(Owner { uid, gid })
+        })
+    }
+
+    fn folder(path: &str, mode: u32, owner: Owner) -> Result<(), String> {
+        let fail = |e: std::io::Error| format!("{path}: {e}");
+        std::fs::create_dir_all(path).map_err(fail)?;
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode))
+            .map_err(fail)?;
+        std::os::unix::fs::chown(path, Some(owner.uid), Some(owner.gid)).map_err(fail)
+    }
+
+    /// Installs the node from a folder that holds its programs.
+    ///
+    /// # Errors
+    /// The host lacks something, or a step failed.
+    pub fn install(from: &Path, say: fn(&str)) -> Result<(), String> {
+        let lacking = missing(&look());
+        if !lacking.is_empty() {
+            return Err(format!(
+                "this host cannot be a node yet. It lacks:\n  {}",
+                lacking.join("\n  ")
+            ));
+        }
+        let root = Owner { uid: 0, gid: 0 };
+        if rustix::process::geteuid().as_raw() != 0 {
+            return Err("the node is installed by root".to_owned());
+        }
+        if agent_owner().is_none() {
+            run(
+                "/usr/sbin/useradd",
+                &[
+                    "--system",
+                    "--user-group",
+                    "--no-create-home",
+                    "--home-dir",
+                    "/var/lib/starwalk-agent",
+                    "--shell",
+                    "/usr/sbin/nologin",
+                    "swn-agent",
+                ],
+            )?;
+            say("made the user swn-agent");
+        }
+        let agent = agent_owner().ok_or("there is no user swn-agent")?;
+        folder("/etc/starwalk-node", 0o755, root)?;
+        folder("/var/lib/starwalk-node", 0o700, root)?;
+        folder("/var/lib/starwalk-agent", 0o700, agent)?;
+        folder("/usr/lib/starwalk-node", 0o755, root)?;
+        for program in PROGRAMS {
+            let path = from.join(program);
+            let bytes = sw_files::read(&path, MAX_PROGRAM)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .ok_or_else(|| format!("{} is not there", path.display()))?;
+            let to = Path::new("/usr/lib/starwalk-node").join(program);
+            sw_files::replace(&to, None, &bytes, 0o755, root)
+                .map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+        say("installed the programs in /usr/lib/starwalk-node");
+        for (name, unit) in UNITS {
+            let to = Path::new("/etc/systemd/system").join(name);
+            sw_files::replace(&to, None, unit.as_bytes(), 0o644, root)
+                .map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+        run("/usr/bin/systemctl", &["daemon-reload"])?;
+        run(
+            "/usr/bin/systemctl",
+            &[
+                "enable",
+                "--now",
+                "starwalk-node-priv.socket",
+                "starwalk-node-priv-root.socket",
+            ],
+        )?;
+        run("/usr/bin/systemctl", &["enable", "starwalk-node.service"])?;
+        // A node that is updated keeps its state, and runs the new programs from now.
+        run(
+            "/usr/bin/systemctl",
+            &[
+                "try-restart",
+                "starwalk-node-priv.service",
+                "starwalk-node.service",
+            ],
+        )?;
+        say("the node is installed. Enrol it from your own machine");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Host, UNITS, missing};
+
+    fn good() -> Host {
+        Host {
+            systemd: true,
+            clock_synced: true,
+            podman: Some(5),
+            newuidmap: true,
+            user_bus: true,
+            pasta: true,
+            slirp4netns: false,
+            user_namespaces: true,
+            delegated: ["cpu", "memory", "pids"].map(str::to_owned).to_vec(),
+        }
+    }
+
+    #[test]
+    fn each_missing_thing_is_named_with_its_package() {
+        assert!(missing(&good()).is_empty());
+        let old = Host {
+            podman: Some(4),
+            slirp4netns: true,
+            pasta: false,
+            ..good()
+        };
+        assert!(missing(&old).is_empty());
+        let bare = missing(&Host::default());
+        assert_eq!(bare.len(), 7);
+        for package in ["podman", "uidmap", "dbus-user-session"] {
+            assert!(bare.iter().any(|l| l.contains(package)), "{package}");
+        }
+        let no_pasta = Host {
+            pasta: false,
+            ..good()
+        };
+        assert_eq!(missing(&no_pasta), ["pasta: the package passt"]);
+        let part = Host {
+            delegated: vec!["memory".to_owned(), "pids".to_owned()],
+            ..good()
+        };
+        assert_eq!(missing(&part).len(), 1);
+    }
+
+    /// Every unit names what the installer puts there.
+    #[test]
+    fn the_units_run_the_installed_programs() {
+        for (name, unit) in UNITS {
+            if name.ends_with(".service") {
+                assert!(unit.contains("ExecStart=/usr/lib/starwalk-node/"), "{name}");
+                assert!(unit.contains("NoNewPrivileges=yes"), "{name}");
+            }
+        }
+    }
+}
