@@ -3,15 +3,18 @@
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
+use starwalk_node_priv::health;
 use sw_docs::hcall::{Hcall, Verb};
+use sw_text::{Scalar, Value};
 
 const RUN_DIR: &str = "/run/starwalk-node";
 
 const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> | \
 enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
-reload | version";
+reload | version | health <port> <uid> <check> <seconds>";
 
 fn say(line: &str) {
     let _ = writeln!(io::stderr(), "{line}");
@@ -37,11 +40,31 @@ fn print_rest(parts: &[Vec<u8>]) -> Result<(), String> {
     Ok(())
 }
 
+/// The health check of a deploy, which the helper runs as a program of its own (C9 9).
+fn healthy(port: &str, uid: &str, check: &str, seconds: &str) -> Result<(), String> {
+    let usage = |_| USAGE.to_owned();
+    let port: u16 = port.parse().map_err(usage)?;
+    let uid: u32 = uid.parse().map_err(usage)?;
+    // A check is given at most the longest that an intent may ask for (C2 3).
+    let seconds: u64 = seconds.parse().map_err(usage)?;
+    let Ok(Value::Health(check)) = Scalar::Health.parse(check) else {
+        return Err(USAGE.to_owned());
+    };
+    health::wait(
+        port,
+        uid,
+        &check,
+        Duration::from_secs(seconds.min(600)),
+        || std::fs::read_to_string("/proc/net/tcp").unwrap_or_default(),
+    )
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["serve"] => serve(),
         ["check"] => install::check(),
+        ["health", port, uid, check, seconds] => healthy(port, uid, check, seconds),
         ["install", folder] => install::install(Path::new(folder)),
         ["version"] => {
             out(format!("starwalk-node-priv {}\n", env!("CARGO_PKG_VERSION")).as_bytes())
@@ -99,7 +122,8 @@ mod linux {
     use std::sync::atomic::AtomicBool;
 
     use listenfd::ListenFd;
-    use starwalk_node_priv::actions::Stub;
+    use starwalk_node_priv::apps::{Apps, Folders};
+    use starwalk_node_priv::commands::Programs;
     use starwalk_node_priv::layout::{Layout, Owner};
     use starwalk_node_priv::server::{self, Options};
     use starwalk_node_priv::system::Linux;
@@ -164,10 +188,11 @@ mod linux {
     pub(super) fn serve() -> Result<(), String> {
         let layout = Layout::system(agent()?);
         let (agent, root) = sockets()?;
+        let apps = Apps::new(Programs, Folders::system(), layout.root, say);
         let options = Options {
             layout,
             system: Arc::new(Linux::new()),
-            actions: Arc::new(Stub),
+            actions: Arc::new(apps),
             version: version(),
             log: say,
             timing: server::Timing::default(),

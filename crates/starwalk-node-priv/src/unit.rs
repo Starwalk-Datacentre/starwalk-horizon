@@ -1,0 +1,162 @@
+//! The files the helper writes for an app (C9 9): its unit from a root owned template, and the
+//! container tools' settings, which an app user's own files cannot override.
+
+use sw_text::Image;
+
+/// The template of an app's unit, installed as `templates/app.service`.
+pub const APP_TEMPLATE: &str = include_str!("../../../packaging/node/templates/app.service");
+
+/// The template of the first check, installed as `templates/app-canary.service`.
+pub const CANARY_TEMPLATE: &str =
+    include_str!("../../../packaging/node/templates/app-canary.service");
+
+/// `registries.conf`: no name is looked up anywhere by itself.
+pub const REGISTRIES_CONF: &str = "unqualified-search-registries = []\n";
+
+/// `containers.conf`: the defaults, so that a user's own file is not read.
+pub const CONTAINERS_CONF: &str = "[containers]\n";
+
+/// The network option that keeps the node's loopback closed to a container (C9 9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    /// Podman 5 and later.
+    Pasta,
+    /// Podman 4.
+    Slirp4netns,
+}
+
+impl Network {
+    /// The network of a Podman version.
+    #[must_use]
+    pub fn of(major: u32) -> Network {
+        if major >= 5 {
+            Network::Pasta
+        } else {
+            Network::Slirp4netns
+        }
+    }
+
+    fn option(self) -> &'static str {
+        match self {
+            Network::Pasta => "pasta:--no-map-gw",
+            Network::Slirp4netns => "slirp4netns:allow_host_loopback=false",
+        }
+    }
+}
+
+/// What a template takes. Each comes from a typed field of the intent, the policy or the state.
+#[derive(Clone, Copy, Debug)]
+pub struct Values<'a> {
+    /// The app's name.
+    pub app: &'a str,
+    /// The app's user.
+    pub user: &'a str,
+    /// The image, by digest.
+    pub image: &'a Image,
+    /// The port on `127.0.0.1` of the node.
+    pub port: u16,
+    /// The port the app listens on in its container.
+    pub container_port: u16,
+    /// The memory limit in MiB.
+    pub memory_mb: u32,
+    /// The CPU limit in thousandths of a CPU.
+    pub cpu_millis: Option<u32>,
+    /// The network.
+    pub network: Network,
+}
+
+/// Fills a template.
+///
+/// # Errors
+/// A value holds a character that no unit line may take, or a brace is left over.
+pub fn render(template: &str, values: &Values<'_>) -> Result<String, &'static str> {
+    let image = values.image.to_string();
+    // Every value is from a typed field already. This is the second fence: no space, quote,
+    // `%` or line end reaches a unit.
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-._~:/@".contains(c))
+    };
+    if !(plain(values.app) && plain(values.user) && plain(&image)) {
+        return Err("a value that no unit line may hold");
+    }
+    let cpus = values.cpu_millis.map_or_else(String::new, |millis| {
+        format!(" --cpus={}.{:03}", millis / 1000, millis % 1000)
+    });
+    let filled = [
+        ("{app}", values.app.to_owned()),
+        ("{user}", values.user.to_owned()),
+        ("{image}", image),
+        ("{port}", values.port.to_string()),
+        ("{container_port}", values.container_port.to_string()),
+        ("{memory}", values.memory_mb.to_string()),
+        ("{cpus}", cpus),
+        ("{network}", values.network.option().to_owned()),
+    ]
+    .iter()
+    .fold(template.to_owned(), |text, (word, value)| {
+        text.replace(word, value)
+    });
+    // The comment of a template names no word in braces, so none may be left anywhere.
+    if filled.contains('{') || filled.contains('}') {
+        return Err("a word of the template was not filled");
+    }
+    Ok(filled)
+}
+
+/// Whether a unit on disk is one of this user's: it pins itself to the user.
+#[must_use]
+pub fn belongs_to(unit: &str, user: &str) -> bool {
+    let condition = format!("ConditionUser={user}");
+    unit.lines().any(|line| line == condition)
+}
+
+/// The image a unit runs: the last word of its `ExecStart` line.
+#[must_use]
+pub fn image_of(unit: &str) -> Option<Image> {
+    let line = unit.lines().find_map(|l| l.strip_prefix("ExecStart="))?;
+    let word = line.split_ascii_whitespace().next_back()?;
+    match sw_text::Scalar::Image.parse(word) {
+        Ok(sw_text::Value::Image(image)) => Some(image),
+        _ => None,
+    }
+}
+
+/// The limits of one container: its memory in MiB, and its CPU in thousandths when it has one.
+pub type Limits = (u32, Option<u32>);
+
+/// The limits a unit runs its container with, from its `--memory` and `--cpus` words.
+#[must_use]
+pub fn limits_of(unit: &str) -> Option<Limits> {
+    let line = unit.lines().find_map(|l| l.strip_prefix("ExecStart="))?;
+    let value = |flag: &str| {
+        line.split_ascii_whitespace()
+            .find_map(|word| word.strip_prefix(flag))
+    };
+    let memory = value("--memory=")?.strip_suffix('m')?.parse().ok()?;
+    // Written by `render` as whole CPUs, a point and three digits.
+    let cpus = value("--cpus=").and_then(|text| {
+        let (whole, thousandths) = text.split_once('.')?;
+        let whole: u32 = whole.parse().ok()?;
+        whole
+            .checked_mul(1000)?
+            .checked_add(thousandths.parse().ok()?)
+    });
+    Some((memory, cpus))
+}
+
+/// `containers-policy.json`: images are pulled from the registries of the node's policy and from
+/// nowhere else. A registry is a `registry` value, so it holds no quote and no backslash.
+#[must_use]
+pub fn containers_policy(registries: &[String]) -> String {
+    let listed: Vec<String> = registries
+        .iter()
+        .map(|registry| format!("\"{registry}\":[{{\"type\":\"insecureAcceptAnything\"}}]"))
+        .collect();
+    format!(
+        "{{\"default\":[{{\"type\":\"reject\"}}],\"transports\":{{\"docker\":{{{}}}}}}}\n",
+        listed.join(",")
+    )
+}

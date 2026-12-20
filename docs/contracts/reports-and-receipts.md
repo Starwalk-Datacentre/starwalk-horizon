@@ -1,6 +1,6 @@
 # C6 Reports and receipts
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `intent.md` (C2), `node-policy.md` (C3), `policy-bundle.md` (C4) and `agent-protocol.md` (C5).
 
@@ -70,7 +70,7 @@ Then one section for each signature the helper looked at, `[signature 1]` up to 
 
 A claimed key proves nothing, so it never names a person.
 
-What the results mean: `applied`, the intent was carried out. `refused`, a check failed and `code` says which. `rolled_back`, it was carried out, the health check failed and the old version was restored. `failed`, something went wrong that the helper could not undo, with `code`. `installed`, a bundle is in force. `changed`, a local event such as a hand edit or a journal reset.
+What the results mean: `applied`, the intent was carried out. `refused`, a check failed and `code` says which. `rolled_back`, it was carried out, it did not pass, and the old version was restored: with `health_failed`, `start_failed` when the new version did not start, or `internal`. `failed`, something went wrong that the helper could not undo, with `code`. `installed`, a bundle is in force. `changed`, a local event such as a hand edit or a journal reset.
 
 An item the helper refuses on size alone is still a receipt, with `digest` of the bytes read up to the limit.
 

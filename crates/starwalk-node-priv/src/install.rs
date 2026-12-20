@@ -2,6 +2,8 @@
 //! the programs and the units. It runs as root from a folder that holds a checked release, and it
 //! installs no package: for each thing that is missing, it names the package.
 
+use crate::unit;
+
 /// The units of a node, as `packaging/node/` holds them.
 pub const UNITS: [(&str, &str); 4] = [
     (
@@ -24,6 +26,35 @@ pub const UNITS: [(&str, &str); 4] = [
 
 /// The programs of a node.
 pub const PROGRAMS: [&str; 2] = ["starwalk-node-priv", "starwalk-node"];
+
+/// The folders of a node and their modes. All are root's, but the agent's own.
+pub const FOLDERS: [(&str, u32); 6] = [
+    ("/etc/starwalk-node", 0o755),
+    ("/var/lib/starwalk-node", 0o700),
+    (AGENT_FOLDER, 0o700),
+    ("/var/lib/starwalk-apps", 0o755),
+    ("/usr/lib/starwalk-node", 0o755),
+    ("/usr/lib/starwalk-node/templates", 0o755),
+];
+
+/// The agent's folder.
+pub const AGENT_FOLDER: &str = "/var/lib/starwalk-agent";
+
+/// The templates and container settings beside the programs (C9 9). The helper writes
+/// `containers-policy.json` again from the node's policy before each pull.
+#[must_use]
+pub fn settings() -> [(&'static str, String); 5] {
+    [
+        ("templates/app.service", unit::APP_TEMPLATE.to_owned()),
+        (
+            "templates/app-canary.service",
+            unit::CANARY_TEMPLATE.to_owned(),
+        ),
+        ("registries.conf", unit::REGISTRIES_CONF.to_owned()),
+        ("containers.conf", unit::CONTAINERS_CONF.to_owned()),
+        ("containers-policy.json", unit::containers_policy(&[])),
+    ]
+}
 
 /// What the host has, as the checks find it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -95,7 +126,7 @@ mod linux {
 
     use sw_files::Owner;
 
-    use super::{Host, PROGRAMS, UNITS, missing};
+    use super::{AGENT_FOLDER, FOLDERS, Host, PROGRAMS, UNITS, missing, settings};
 
     const MAX_PROGRAM: u64 = 64 * 1024 * 1024;
 
@@ -223,10 +254,10 @@ mod linux {
             say("made the user swn-agent");
         }
         let agent = agent_owner().ok_or("there is no user swn-agent")?;
-        folder("/etc/starwalk-node", 0o755, root)?;
-        folder("/var/lib/starwalk-node", 0o700, root)?;
-        folder("/var/lib/starwalk-agent", 0o700, agent)?;
-        folder("/usr/lib/starwalk-node", 0o755, root)?;
+        for (path, mode) in FOLDERS {
+            let owner = if path == AGENT_FOLDER { agent } else { root };
+            folder(path, mode, owner)?;
+        }
         for program in PROGRAMS {
             let path = from.join(program);
             let bytes = sw_files::read(&path, MAX_PROGRAM)
@@ -237,6 +268,11 @@ mod linux {
                 .map_err(|e| format!("{}: {e}", to.display()))?;
         }
         say("installed the programs in /usr/lib/starwalk-node");
+        for (name, text) in settings() {
+            let to = Path::new("/usr/lib/starwalk-node").join(name);
+            sw_files::replace(&to, None, text.as_bytes(), 0o644, root)
+                .map_err(|e| format!("{}: {e}", to.display()))?;
+        }
         for (name, unit) in UNITS {
             let to = Path::new("/etc/systemd/system").join(name);
             sw_files::replace(&to, None, unit.as_bytes(), 0o644, root)

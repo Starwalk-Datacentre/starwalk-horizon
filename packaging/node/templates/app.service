@@ -1,0 +1,23 @@
+# An app (contract C9 9 item 2). The helper fills the words in braces from the signed intent and
+# the node's policy, and writes it to /etc/systemd/user/.
+[Unit]
+Description=StarWalk app {app}
+ConditionUser={user}
+RequiresMountsFor=%t/containers
+
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+Environment=CONTAINERS_CONF=/usr/lib/starwalk-node/containers.conf
+Environment=CONTAINERS_REGISTRIES_CONF=/usr/lib/starwalk-node/registries.conf
+Type=notify
+NotifyAccess=all
+Delegate=yes
+KillMode=mixed
+Restart=on-failure
+RestartSec=2
+ExecStart=/usr/bin/podman run --name sw-{app} --cidfile=%t/%N.cid --replace --rm --cgroups=split --sdnotify=conmon -d --pull never --security-opt=no-new-privileges --cap-drop all --sysctl net.ipv4.ip_unprivileged_port_start=0 --pids-limit 256 --memory={memory}m --memory-swap={memory}m{cpus} --publish 127.0.0.1:{port}:{container_port} --log-driver k8s-file --log-opt max-size=64k --network={network} {image}
+ExecStop=/usr/bin/podman rm -v -f -i --cidfile=%t/%N.cid
+ExecStopPost=-/usr/bin/podman rm -v -f -i --cidfile=%t/%N.cid
+
+[Install]
+WantedBy=default.target

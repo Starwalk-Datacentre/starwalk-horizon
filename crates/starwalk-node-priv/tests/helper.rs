@@ -79,6 +79,10 @@ struct Gate {
     shut: Mutex<bool>,
     opened: Condvar,
     runs: AtomicUsize,
+    /// The apps whose bound was set back after a restart.
+    settled: Mutex<Vec<String>>,
+    /// The app port and the check port of each action.
+    ports: Mutex<Vec<(Option<u16>, Option<u16>)>>,
 }
 
 impl Gate {
@@ -95,6 +99,7 @@ impl Gate {
 impl Actions for Gate {
     fn run(&self, job: &Job) -> Outcome {
         self.runs.fetch_add(1, Ordering::SeqCst);
+        self.ports.lock().unwrap().push((job.port, job.check_port));
         let mut shut = self.shut.lock().unwrap();
         while *shut {
             shut = self.opened.wait(shut).unwrap();
@@ -103,6 +108,10 @@ impl Actions for Gate {
             Action::Deploy(_) => Outcome::NOT_STARTED,
             Action::Remove => Outcome::APPLIED,
         }
+    }
+
+    fn settle(&self, app: &str, _user: &str) {
+        self.settled.lock().unwrap().push(app.to_owned());
     }
 
     fn observe(&self, _app: &str, _user: &str) -> Option<Running> {
@@ -781,6 +790,80 @@ fn helper_crash() {
         journal
     );
     assert!(node.state().apps.iter().all(|a| a.open.is_none()));
+}
+
+/// A first check has a port of its own: not an app's, not another running check's, and in the
+/// upper half of the range.
+#[test]
+fn check_ports() {
+    let node = Node::enrolled();
+    node.gate.shut();
+    node.decide(&intent(1, "shop", 1, deploy()), &both(), "intent")
+        .unwrap();
+    node.decide(&intent(2, "blog", 1, deploy()), &both(), "intent")
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while node.gate.ports.lock().unwrap().len() < 2 {
+        assert!(Instant::now() < until, "the actions did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ports = node.gate.ports.lock().unwrap().clone();
+    let apps: Vec<u16> = ports.iter().filter_map(|p| p.0).collect();
+    let checks: Vec<u16> = ports.iter().filter_map(|p| p.1).collect();
+    assert_eq!((apps.len(), checks.len()), (2, 2));
+    assert_ne!(checks[0], checks[1]);
+    for check in checks {
+        assert!((20_499..=20_999).contains(&check), "{check}");
+        assert!(!apps.contains(&check));
+    }
+}
+
+/// C10 6.4: a refusal is not what an action ended with. A second delivery while the action runs
+/// is refused with the same `ref`, and after a restart the `interrupted` receipt is still owed.
+/// The same for a bundle whose only receipt is a refusal. The bound of the app is set back.
+#[test]
+fn recovery_counts_no_refusal() {
+    let mut node = Node::enrolled();
+    node.gate.shut();
+    let item = intent(1, "shop", 1, deploy());
+    node.decide(&item, &both(), "intent").unwrap();
+    let again = node.decide(&item, &both(), "intent").unwrap();
+    assert_eq!(node.receipt(&again).code, "replayed");
+    node.stop();
+    node.gate.open();
+    node.start();
+    let receipt = node.await_receipt(&item);
+    assert_eq!(
+        (receipt.result.as_str(), receipt.code.as_str()),
+        ("failed", "interrupted")
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while node.gate.settled.lock().unwrap().is_empty() {
+        assert!(Instant::now() < until, "the bound was not set back");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(*node.gate.settled.lock().unwrap(), ["shop"]);
+
+    // A bundle refused as older, and recorded as the bundle last accepted, as if the helper had
+    // stopped between saving the state and its receipt.
+    let newer = policy(5).to_bytes().unwrap();
+    node.decide(&newer, &[owner_key()], "bundle").unwrap();
+    let older = policy(4).to_bytes().unwrap();
+    let refused = node.decide(&older, &[owner_key()], "bundle").unwrap();
+    assert_eq!(node.receipt(&refused).code, "old_version");
+    let before = node.report().rseq;
+    node.stop();
+    let mut state = node.state();
+    state.bundle = Some((5, sha256(&older).unwrap()));
+    std::fs::write(
+        node.layout.state_dir.join("state"),
+        state.to_bytes().unwrap(),
+    )
+    .unwrap();
+    node.start();
+    // Its receipt was owed: the policy in place is another, so it says `interrupted`.
+    assert_eq!(node.report().rseq, before + 1);
+    assert_eq!(node.find(&older).unwrap().code, "interrupted");
 }
 
 /// The four loss rows of C10 6.4 with real files, a torn journal, and ports and users that stay

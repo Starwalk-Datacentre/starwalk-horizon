@@ -15,10 +15,14 @@
 //! * [`install`]: the checks of a host and the installation of a node (C9 9).
 
 pub mod actions;
+pub mod apps;
 pub mod client;
+pub mod commands;
 pub mod disk;
+pub mod health;
 pub mod install;
 pub mod layout;
 pub mod server;
 pub mod system;
+pub mod unit;
 pub mod writer;

@@ -10,11 +10,17 @@ ExecStart=/usr/lib/starwalk-node/starwalk-node-priv serve
 Sockets=starwalk-node-priv.socket starwalk-node-priv-root.socket
 
 NoNewPrivileges=yes
-# It writes enrolment files for root and for the agent's user, and gives the agent its own.
+# It writes enrolment files for root and for the agent's user and gives the agent its own, and it
+# gives each app's home to that app's user. Programs that need more, such as `useradd`, are run by
+# systemd for it, outside this sandbox.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
 UMask=0077
 ProtectSystem=strict
 ReadWritePaths=/var/lib/starwalk-node /etc/starwalk-node /var/lib/starwalk-agent
+ReadWritePaths=/etc/systemd/user /var/lib/starwalk-apps /usr/lib/starwalk-node
+# Never its own programs or the templates.
+ReadOnlyPaths=/usr/lib/starwalk-node/starwalk-node-priv /usr/lib/starwalk-node/starwalk-node
+ReadOnlyPaths=/usr/lib/starwalk-node/templates
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

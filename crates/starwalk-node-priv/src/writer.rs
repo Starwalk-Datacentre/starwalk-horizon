@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use sw_docs::wire::WorkKind;
 use sw_docs::{
-    Enrol, Hcall, Intent, Logs, NodeConf, NodeKey, NodeState, OwnerFile, Policy, Receipt,
+    Action, Enrol, Hcall, Intent, Logs, NodeConf, NodeKey, NodeState, OwnerFile, Policy, Receipt,
     ReceiptKind, ReceiptSignature, Report, ReportApp,
 };
 use sw_journal::journal::{self, Entry, Index, Unreadable};
@@ -210,7 +210,8 @@ impl JournalView {
         Ok((epoch, rseq, pairs))
     }
 
-    /// The `ref` of every receipt of every epoch.
+    /// The `ref` of every receipt of every epoch, but of refusals: a refused second delivery of
+    /// an item carries the same `ref` and is not what the action ended with (C10 6.4).
     ///
     /// # Errors
     /// The journal could not be read.
@@ -224,7 +225,9 @@ impl JournalView {
         let mut found = HashSet::new();
         for entry in entries {
             let (receipt, _) = self.record(&entry)?;
-            if let Ok(receipt) = Receipt::parse(&receipt) {
+            if let Ok(receipt) = Receipt::parse(&receipt)
+                && receipt.result != "refused"
+            {
                 found.extend(receipt.reference);
             }
         }
@@ -244,6 +247,8 @@ enum Key {
 
 /// An accepted intent whose action is running.
 struct Pending {
+    /// The port its first check uses, while it runs.
+    check_port: Option<u16>,
     app: String,
     generation: u32,
     digest: [u8; 32],
@@ -530,10 +535,12 @@ impl Journal for Held {
     }
 
     fn has_digest(&self, digest: &[u8; 32]) -> bool {
-        self.view
-            .index
-            .read()
-            .is_ok_and(|index| index.find(digest).is_some())
+        // A refusal is not the receipt of an installed bundle (C10 6.4).
+        self.view.find(digest).is_ok_and(|found| {
+            found.is_some_and(|(receipt, _)| {
+                Receipt::parse(&receipt).is_ok_and(|r| r.result != "refused")
+            })
+        })
     }
 }
 
@@ -809,6 +816,9 @@ impl Writer {
             let _ = self.write_receipt(draft);
         }
         for owed in recovered.owed {
+            if let Owed::Interrupted { app, .. } = &owed {
+                self.settle(app);
+            }
             let draft = match owed {
                 Owed::Interrupted {
                     app,
@@ -829,6 +839,26 @@ impl Writer {
                 }
             };
             let _ = self.write_receipt(draft);
+        }
+    }
+
+    /// An app whose action was interrupted may have the bound of a first check still: it is set
+    /// back to what its unit runs, on a thread of its own so that the start waits for nothing.
+    fn settle(&self, app: &str) {
+        let user = self
+            .state
+            .as_ref()
+            .and_then(|s| s.apps.iter().find(|a| a.name == app))
+            .map(|a| a.user.clone());
+        let Some(user) = user else {
+            return;
+        };
+        let (actions, app) = (self.parts.actions.clone(), app.to_owned());
+        let started = std::thread::Builder::new()
+            .name("starwalk-settle".to_owned())
+            .spawn(move || actions.settle(&app, &user));
+        if let Err(error) = started {
+            self.log(&format!("cannot set a bound back: {error}"));
         }
     }
 
@@ -1095,16 +1125,31 @@ impl Writer {
                 let Some(record) = record else {
                     return Answer::Error("internal");
                 };
+                let policy = self.policy.as_ref().map(|p| &p.policy);
+                let (memory_mb, cpu_millis) = match (&intent.action, policy) {
+                    (Action::Deploy(deploy), Some(policy)) => (
+                        deploy.memory_mb.unwrap_or(policy.memory_mb_per_app),
+                        deploy.cpu_millis.or(policy.cpu_millis_per_app),
+                    ),
+                    _ => (0, None),
+                };
                 let job = Job {
                     id: intent.id.clone(),
                     app: intent.app.clone(),
                     user: record.user.clone(),
                     port: record.port,
+                    check_port: matches!(intent.action, Action::Deploy(_))
+                        .then(|| self.check_port(&accepted.digest))
+                        .flatten(),
+                    memory_mb,
+                    cpu_millis,
+                    registries: policy.map(|p| p.registries.clone()).unwrap_or_default(),
                     action: intent.action.clone(),
                 };
                 self.open.insert(
                     intent.id.clone(),
                     Pending {
+                        check_port: job.check_port,
                         app: intent.app,
                         generation: intent.generation,
                         digest: accepted.digest,
@@ -1135,6 +1180,21 @@ impl Writer {
             self.log(&format!("cannot start a worker: {error}"));
             self.done(&id, Outcome::NOT_STARTED);
         }
+    }
+
+    /// A port of the policy's range for a deploy's first check (C2 3.1 step 2), that no app holds
+    /// and no running action checks on. It is taken from the upper half, away from the ports of
+    /// apps, at a place that the intent gives: a port that something else holds, or that a
+    /// stopped helper left a check on, then does not stop every deploy.
+    fn check_port(&self, digest: &[u8; 32]) -> Option<u16> {
+        let (first, last) = self.policy.as_ref()?.policy.ports();
+        let apps = self.state.as_ref()?.apps.as_slice();
+        let free = |port: u16| {
+            !apps.iter().any(|a| a.port == Some(port))
+                && !self.open.values().any(|p| p.check_port == Some(port))
+        };
+        let seed = u16::from_be_bytes([digest[0], digest[1]]);
+        spread_port(first, last, seed, free)
     }
 
     /// C10 5 rule 4: the receipt first, then the open record is cleared.
@@ -1579,9 +1639,42 @@ impl Writer {
     }
 }
 
+/// A free port from `first` to `last`, looked for in the upper half before the whole range, from
+/// a place that `seed` gives.
+fn spread_port(first: u16, last: u16, seed: u16, free: impl Fn(u16) -> bool) -> Option<u16> {
+    let pick = |from: u16| {
+        // In 32 bits, so that no range of ports can overflow.
+        let count = u32::from(last.checked_sub(from)?) + 1;
+        let start = u32::from(seed) % count;
+        (0..count)
+            .filter_map(|i| u16::try_from(u32::from(from) + (start + i) % count).ok())
+            .find(|&port| free(port))
+    };
+    pick(first + last.saturating_sub(first) / 2).or_else(|| pick(first))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_certificate_pem;
+    use super::{is_certificate_pem, spread_port};
+
+    #[test]
+    fn a_check_port_of_any_range() {
+        for seed in [0, 1, 499, 500, 32_767, u16::MAX] {
+            let port = spread_port(20_000, 20_999, seed, |_| true).unwrap();
+            assert!((20_499..=20_999).contains(&port), "{seed}: {port}");
+            // The widest range a policy can give.
+            let wide = spread_port(1_024, u16::MAX, seed, |_| true).unwrap();
+            assert!(wide >= 33_279, "{seed}: {wide}");
+            // Only one port free, in the lower half: it is found.
+            assert_eq!(
+                spread_port(1_024, u16::MAX, seed, |p| p == 1_024),
+                Some(1_024)
+            );
+            assert_eq!(spread_port(20_000, 20_999, seed, |_| false), None);
+        }
+        assert_eq!(spread_port(7_000, 7_000, 3, |_| true), Some(7_000));
+        assert_eq!(spread_port(2, 1, 3, |_| true), None);
+    }
 
     #[test]
     fn a_certificate_is_checked_as_armor_only() {

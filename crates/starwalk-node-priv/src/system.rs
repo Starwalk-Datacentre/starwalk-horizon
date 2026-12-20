@@ -73,6 +73,7 @@ mod linux {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use super::{NodeFacts, System, clean_text};
+    use crate::commands::{Programs, podman_version};
 
     /// How long Podman's version is kept before it is asked for again. A failed look is tried
     /// again after a minute.
@@ -137,27 +138,7 @@ mod linux {
             {
                 return text.clone();
             }
-            let found = output(
-                "/usr/bin/systemd-run",
-                &[
-                    "--quiet",
-                    "--wait",
-                    "--pipe",
-                    "--collect",
-                    // A throwaway user with a home, which Podman wants, and a limit on time.
-                    "-p",
-                    "DynamicUser=yes",
-                    "-p",
-                    "PrivateTmp=yes",
-                    "-p",
-                    "RuntimeMaxSec=10",
-                    "-E",
-                    "HOME=/tmp",
-                    "/usr/bin/podman",
-                    "--version",
-                ],
-            )
-            .and_then(|v| v.strip_prefix("podman version ").map(str::to_owned));
+            let found = podman_version(&Programs, Duration::from_secs(15));
             let (kept, text) = match found {
                 Some(version) => (PODMAN_KEPT, format!("Podman {version}, rootless")),
                 None => (PODMAN_RETRY, "Podman, version unknown".to_owned()),
