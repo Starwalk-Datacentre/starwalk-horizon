@@ -7,6 +7,7 @@ mod budgets;
 mod ci;
 mod deps;
 mod docs_style;
+mod fuzz;
 mod names;
 mod out;
 mod secrets;
@@ -20,7 +21,10 @@ const USAGE: &str = "usage: cargo xtask <command>
   names [--step 1.N] [--report]    every test and fuzz name that the contracts give must exist
   budgets <dir>                    size and static link budgets of the release binaries in <dir>
   deps                             the second reader stays independent, and the node programs
-                                   gain no crates";
+                                   gain no crates
+  fuzz [--seconds N] [target...]   every fuzz target for N seconds each (60), seeded from the
+                                   test vectors. Needs the pinned nightly and cargo-fuzz, so it
+                                   is not part of ci";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -43,6 +47,7 @@ fn main() -> ExitCode {
         "names" => names::run(rest),
         "budgets" => budgets::run(rest),
         "deps" => deps::run(),
+        "fuzz" => fuzz::run(rest),
         _ => {
             out::warn(USAGE);
             64

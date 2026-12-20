@@ -37,7 +37,7 @@ Status: in development. There is no release and nothing to install. The librarie
 | Path | Purpose |
 |---|---|
 | `crates/` | The Rust workspace: the libraries and programs, and `sw-ref`, the second reader of the contracts |
-| `xtask/` | The checks of this repository, in Rust: `cargo xtask ci` runs what CI runs |
+| `xtask/` | The checks of this repository, in Rust: `cargo xtask ci` runs what CI runs, and `cargo xtask fuzz` runs every fuzz target (it needs the pinned nightly and `cargo-fuzz`) |
 | `fuzz/` | One fuzz target for each fuzz name in the contracts |
 | `tests/` | The test vectors and the table of the tests that the contracts name |
 | `docs/` | Design, contracts, reference |
