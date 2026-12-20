@@ -241,7 +241,7 @@ Tools this Mac lacks, which the plan needs: `cargo-deny`, `cargo-audit`, `cargo-
 
 ## 9. The pages in phase 1
 
-The design has 44 boards: 28 approved on 18 and 19 Dec 2026, and 16 drawn on 20 Dec 2026 for what those left out (forms, states that go wrong, errors, empty pages, phone and tablet), which wait for Rohan's look. The pages are server rendered with no script, and the stylesheet uses classes, not inline styles, so the content security policy can stay strict: `default-src 'none'`, `style-src 'self'`, `form-action 'self'`, `frame-ancestors 'none'`. The fonts are served by Horizon itself, never from a third party. The mockups use inline styles, so `sw-ui` rebuilds each part from the design's tokens and does not copy the markup.
+The design has 44 boards: 28 approved on 18 and 19 Dec 2026, and 16 drawn on 20 Dec 2026 for what those left out (forms, states that go wrong, errors, empty pages, phone and tablet), which he approved on 20 Dec 2026 ("Looks right"). The pages are server rendered with no script, and the stylesheet uses classes, not inline styles, so the content security policy can stay strict: `default-src 'none'`, `style-src 'self'`, `form-action 'self'`, `frame-ancestors 'none'`. The fonts are served by Horizon itself, never from a third party. The mockups use inline styles, so `sw-ui` rebuilds each part from the design's tokens and does not copy the markup.
 
 | Boards | Phase 1 |
 |---|---|

@@ -1,6 +1,6 @@
 # UI direction for the StarWalk Horizon web UI
 
-Status: **approved.** Rohan, 18 Dec 2026: "Looks right" for the first 15 screens, and "Looks right" again the same day for the first run screens. The screens are the reference for the UI build. Sixteen more were drawn on 20 Dec 2026 and wait for his look (below). The screens are a Design canvas, https://claude.ai/artifact/8RnDx5Rf1ugpeJLKUmGAFd, and the same files are in `docs/mockup/design/` (open `Main.dc.html`). `docs/mockup/README.md` says how to rebuild them.
+Status: **approved.** Rohan, 18 Dec 2026: "Looks right" for the first 15 screens, and "Looks right" again the same day for the first run screens. The screens are the reference for the UI build. Sixteen more were drawn on 20 Dec 2026, and he said "Looks right" the same day (below). The screens are a Design canvas, https://claude.ai/artifact/8RnDx5Rf1ugpeJLKUmGAFd, and the same files are in `docs/mockup/design/` (open `Main.dc.html`). `docs/mockup/README.md` says how to rebuild them.
 
 ## Current direction
 
@@ -38,9 +38,9 @@ One more artboard, the screen map, draws these pages, the one road every change 
 
 **For the build.** The design files use inline styles because the design editor edits them that way. The product UI stays script free with a strict CSP, so it will use a stylesheet and classes, not style attributes: the design files are the picture, not the code. The canvas loads Geist from Google Fonts. The product serves the font itself.
 
-## Screens added on 20 Dec 2026, waiting for Rohan's look
+## Screens added on 20 Dec 2026
 
-Step 1.4 builds every page of the phase 1 plan, and the first design left some out. Sixteen boards fill the gaps. Each one follows a contract, and the names in them are made up, as before. Nothing in them is approved until Rohan has looked.
+Step 1.4 builds every page of the phase 1 plan, and the first design left some out. Sixteen boards fill the gaps. Each one follows a contract, and the names in them are made up, as before. Rohan approved them on 20 Dec 2026: "Looks right".
 
 | Board | What it shows | Follows |
 |---|---|---|
