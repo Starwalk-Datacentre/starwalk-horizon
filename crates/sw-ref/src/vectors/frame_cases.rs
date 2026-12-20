@@ -390,9 +390,14 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
             if !meets(&line, want) {
                 return Err(format!("lframe/{table_name}-{case} came out as: {line}"));
             }
+            // C10 4.5 names no limit for an `ERROR` answer, so the case past it is a reading.
+            let unsettled = table_name == "answer"
+                && case.starts_with("error-limit-")
+                && case.ends_with("-is-too-large");
+            let prefix = if unsettled { "amb-" } else { "" };
             set.add(
                 "lframe",
-                &format!("{table_name}-{case}"),
+                &format!("{prefix}{table_name}-{case}"),
                 vec![
                     ("in", data),
                     ("table", format!("{table_name}\n").into_bytes()),

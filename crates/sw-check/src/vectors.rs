@@ -12,38 +12,23 @@ use std::path::Path;
 use sw_docs::hcall::{Direction, Hcall, Verb};
 use sw_docs::icall::{self, Icall, Op};
 use sw_docs::{
-    Intent, IssuerState, NodeKey, NodeRecord, NodeSerials, NodeState, OwnerFile, Policy,
+    Bye, Csr, Enrol, ErrorDoc, Hello, Intent, IssuerState, Logs, NodeConf, NodeKey, NodeRecord,
+    NodeSerials, NodeState, OwnerFile, Policy, Read, Receipt, Report as NodeReport, Stored,
+    Welcome, Work, WorkAck,
 };
 use sw_policy::{bundle, intent};
 use sw_sig::{Namespace, Require, armor, check_blob, sha256, verify};
 use sw_text::{PublicKey, Refusal};
 
 /// The groups that no product code reads yet, each with the step of the plan that adds it.
-pub const LATER: [(&str, &str); 24] = [
-    ("bye", "1.2"),
+pub const LATER: [(&str, &str); 7] = [
     ("challenge", "1.5"),
     ("config", "1.4"),
-    ("csr", "1.2"),
     ("denylist", "1.4"),
-    ("enrol", "1.5"),
-    ("error", "1.5"),
-    ("frame", "1.2"),
-    ("hello", "1.2"),
     ("keys", "1.5"),
-    ("lframe", "1.2"),
-    ("logs", "1.2"),
-    ("nodeconf", "1.5"),
     ("person", "1.4"),
     ("proposals", "1.5"),
-    ("read", "1.2"),
-    ("receipt", "1.2"),
-    ("receipt-position", "1.4"),
-    ("report", "1.2"),
     ("session", "1.5"),
-    ("stored", "1.2"),
-    ("welcome", "1.2"),
-    ("work", "1.2"),
-    ("workack", "1.2"),
 ];
 
 /// The files of one case, by their endings.
@@ -156,6 +141,23 @@ fn is_covered(group: &str) -> bool {
             | "sshsig-blob"
             | "bundle"
             | "intent-signed"
+            | "hello"
+            | "welcome"
+            | "bye"
+            | "work"
+            | "workack"
+            | "read"
+            | "stored"
+            | "csr"
+            | "receipt"
+            | "report"
+            | "logs"
+            | "enrol"
+            | "nodeconf"
+            | "error"
+            | "frame"
+            | "lframe"
+            | "receipt-position"
     )
 }
 
@@ -206,6 +208,12 @@ pub fn verdict(group: &str, files: &Files) -> Option<String> {
         "sshsig" => signature(files)?,
         "bundle" => bundle(files),
         "intent-signed" => signed_intent(files),
+        "frame" => wire_frame(files),
+        "lframe" => local_frame(files),
+        "receipt-position" => match sw_journal::position::read(input) {
+            Ok(at) => format!("accept epoch={} rseq={}", at.epoch, at.rseq),
+            Err(code) => refused(code),
+        },
         "sshsig-file" => match armor::decode(input) {
             Ok(blob) => accepted(&blob),
             Err(code) => refused(code),
@@ -231,6 +239,35 @@ pub fn verdict(group: &str, files: &Files) -> Option<String> {
             }
         }
     })
+}
+
+/// A frame of C5 4, from the sender in `.sender`.
+fn wire_frame(files: &Files) -> String {
+    let table = match String::from_utf8_lossy(file(files, "sender")).trim_end() {
+        "node" => sw_frame::from_node(),
+        "horizon" => sw_frame::from_horizon(),
+        _ => return refused(Refusal::Internal),
+    };
+    packed(sw_frame::parse(file(files, "in"), &table))
+}
+
+/// A frame of a local socket (C10 3.2), against the table in `.table`.
+fn local_frame(files: &Files) -> String {
+    let table = match String::from_utf8_lossy(file(files, "table")).trim_end() {
+        "agent" => sw_frame::AGENT_DOOR,
+        "root" => sw_frame::ROOT_DOOR,
+        "answer" => sw_frame::ANSWER_ANY,
+        "issuer" => sw_frame::ISSUER_DOOR,
+        _ => return refused(Refusal::Internal),
+    };
+    packed(sw_frame::parse(file(files, "in"), &table))
+}
+
+fn packed(result: Result<sw_frame::Frame, sw_frame::Reject>) -> String {
+    match result.and_then(|frame| frame.to_bytes()) {
+        Ok(bytes) => accepted(&bytes),
+        Err(code) => format!("refuse {code}"),
+    }
 }
 
 /// The signature files of a case, `.sig1` and on.
@@ -335,6 +372,20 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         "noderecord" => NodeRecord::parse(input)?.to_bytes(),
         "issuerstate" => IssuerState::parse(input)?.to_bytes(),
         "nodeserials" => NodeSerials::parse(input)?.to_bytes(),
+        "hello" => Hello::parse(input)?.to_bytes(),
+        "welcome" => Welcome::parse(input)?.to_bytes(),
+        "bye" => Bye::parse(input)?.to_bytes(),
+        "work" => Work::parse(input)?.to_bytes(),
+        "workack" => WorkAck::parse(input)?.to_bytes(),
+        "read" => Read::parse(input)?.to_bytes(),
+        "stored" => Stored::parse(input)?.to_bytes(),
+        "csr" => Csr::parse(input)?.to_bytes(),
+        "receipt" => Receipt::parse(input)?.to_bytes(),
+        "report" => NodeReport::parse(input)?.to_bytes(),
+        "logs" => Logs::parse(input)?.to_bytes(),
+        "enrol" => Enrol::parse(input)?.to_bytes(),
+        "nodeconf" => NodeConf::parse(input)?.to_bytes(),
+        "error" => ErrorDoc::parse(input)?.to_bytes(),
         "hcall" | "hcall-answer" => {
             let direction = if group == "hcall" {
                 Direction::Request

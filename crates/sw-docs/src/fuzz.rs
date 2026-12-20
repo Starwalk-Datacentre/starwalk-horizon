@@ -13,6 +13,7 @@
 
 use sw_text::Refusal;
 
+use crate::api::{self, Enrol, ErrorDoc, NodeConf};
 use crate::hcall::{self, Direction, Hcall, Verb};
 use crate::icall::{self, Icall, Op};
 use crate::intent::{self, Intent};
@@ -20,6 +21,8 @@ use crate::internal::{self, IssuerState, NodeKey, NodeRecord, NodeSerials};
 use crate::nodestate::{self, NodeState};
 use crate::owner::{self, OwnerFile};
 use crate::policy::{self, Policy};
+use crate::reports::{self, Logs, Receipt, Report};
+use crate::wire::{self, Bye, Csr, Hello, Read, Stored, Welcome, Work, WorkAck};
 
 /// An invariant that broke. The fuzz target turns it into a crash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +230,188 @@ pub fn internal_docs(data: &[u8]) -> Result<(), Fault> {
         internal::NODESERIALS_SCHEMA.max_bytes,
         NodeSerials::parse,
         NodeSerials::to_bytes,
+    )
+}
+
+/// The fuzz target `hello_parse`: arbitrary bytes into the hello parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn hello_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-hello\nversion = 1\n",
+        wire::HELLO_SCHEMA.max_bytes,
+        Hello::parse,
+        Hello::to_bytes,
+    )
+}
+
+/// The fuzz target `welcome_parse`: arbitrary bytes into the welcome parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn welcome_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-welcome\nversion = 1\n",
+        wire::WELCOME_SCHEMA.max_bytes,
+        Welcome::parse,
+        Welcome::to_bytes,
+    )
+}
+
+/// The fuzz target `bye_parse`: arbitrary bytes into the bye parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn bye_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-bye\nversion = 1\n",
+        wire::BYE_SCHEMA.max_bytes,
+        Bye::parse,
+        Bye::to_bytes,
+    )
+}
+
+/// The fuzz target `work_parse`: arbitrary bytes into the work header parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn work_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-work\nversion = 1\n",
+        wire::WORK_SCHEMA.max_bytes,
+        Work::parse,
+        Work::to_bytes,
+    )
+}
+
+/// The fuzz target `workack_parse`: arbitrary bytes into the work answer parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn workack_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-workack\nversion = 1\n",
+        wire::WORKACK_SCHEMA.max_bytes,
+        WorkAck::parse,
+        WorkAck::to_bytes,
+    )
+}
+
+/// The fuzz target `read_parse`: arbitrary bytes into the read parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn read_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-read\nversion = 1\n",
+        wire::READ_SCHEMA.max_bytes,
+        Read::parse,
+        Read::to_bytes,
+    )
+}
+
+/// The fuzz target `stored_parse`: arbitrary bytes into the stored position parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn stored_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-stored\nversion = 1\n",
+        wire::STORED_SCHEMA.max_bytes,
+        Stored::parse,
+        Stored::to_bytes,
+    )
+}
+
+/// The fuzz target `csr_parse`: arbitrary bytes into the certificate request parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn csr_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-csr\nversion = 1\n",
+        wire::CSR_SCHEMA.max_bytes,
+        Csr::parse,
+        Csr::to_bytes,
+    )
+}
+
+/// The fuzz target `receipt_parse`: arbitrary bytes into the receipt parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn receipt_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-receipt\nversion = 1\n",
+        reports::RECEIPT_SCHEMA.max_bytes,
+        Receipt::parse,
+        Receipt::to_bytes,
+    )
+}
+
+/// The fuzz target `report_parse`: arbitrary bytes into the report parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn report_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-report\nversion = 1\n",
+        reports::REPORT_SCHEMA.max_bytes,
+        Report::parse,
+        Report::to_bytes,
+    )
+}
+
+/// The fuzz target `logs_parse`: arbitrary bytes into the logs header parser.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn logs_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-logs\nversion = 1\n",
+        reports::LOGS_SCHEMA.max_bytes,
+        Logs::parse,
+        Logs::to_bytes,
+    )
+}
+
+/// The documents of C8 that the node reads and writes, checked by the test below.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn api_docs(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-enrol\nversion = 1\n",
+        api::ENROL_SCHEMA.max_bytes,
+        Enrol::parse,
+        Enrol::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-nodeconf\nversion = 1\n",
+        api::NODECONF_SCHEMA.max_bytes,
+        NodeConf::parse,
+        NodeConf::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-error\nversion = 1\n",
+        api::ERROR_SCHEMA.max_bytes,
+        ErrorDoc::parse,
+        ErrorDoc::to_bytes,
     )
 }
 

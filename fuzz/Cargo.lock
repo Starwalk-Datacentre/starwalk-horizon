@@ -131,6 +131,8 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "sw-docs",
+ "sw-frame",
+ "sw-journal",
  "sw-sig",
  "sw-text",
 ]
@@ -139,6 +141,20 @@ dependencies = [
 name = "sw-docs"
 version = "0.0.0"
 dependencies = [
+ "sw-text",
+]
+
+[[package]]
+name = "sw-frame"
+version = "0.0.0"
+
+[[package]]
+name = "sw-journal"
+version = "0.0.0"
+dependencies = [
+ "sw-docs",
+ "sw-frame",
+ "sw-sig",
  "sw-text",
 ]
 

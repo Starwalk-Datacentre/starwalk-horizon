@@ -16,6 +16,8 @@ libfuzzer-sys = "0.4"
 sw-text = { path = "../crates/sw-text" }
 sw-sig = { path = "../crates/sw-sig" }
 sw-docs = { path = "../crates/sw-docs" }
+sw-frame = { path = "../crates/sw-frame" }
+sw-journal = { path = "../crates/sw-journal" }
 
 # Step 1.1, contracts C1 to C4 and C10. The targets of later steps are added with the crates they test.
 
@@ -90,3 +92,110 @@ doc = false
 bench = false
 
 [workspace]
+
+# Step 1.2, contracts C5, C6 and C10.
+
+[[bin]]
+name = "hello_parse"
+path = "fuzz_targets/hello_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "welcome_parse"
+path = "fuzz_targets/welcome_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bye_parse"
+path = "fuzz_targets/bye_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "work_parse"
+path = "fuzz_targets/work_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "workack_parse"
+path = "fuzz_targets/workack_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_parse"
+path = "fuzz_targets/read_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stored_parse"
+path = "fuzz_targets/stored_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "csr_parse"
+path = "fuzz_targets/csr_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "receipt_parse"
+path = "fuzz_targets/receipt_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "report_parse"
+path = "fuzz_targets/report_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "logs_parse"
+path = "fuzz_targets/logs_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frame_parse"
+path = "fuzz_targets/frame_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lframe_parse"
+path = "fuzz_targets/lframe_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "receipt_position"
+path = "fuzz_targets/receipt_position.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "journal_read"
+path = "fuzz_targets/journal_read.rs"
+test = false
+doc = false
+bench = false

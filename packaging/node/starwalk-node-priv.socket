@@ -1,0 +1,16 @@
+# The agent's door to the node helper (contract C10 4.1).
+[Unit]
+Description=StarWalk node helper, the agent's socket
+
+[Socket]
+ListenStream=/run/starwalk-node/priv.sock
+SocketUser=root
+SocketGroup=swn-agent
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+Service=starwalk-node-priv.service
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,4 +1,4 @@
-//! The documents of contracts C2 to C4 and C10, on top of `sw-text`.
+//! The documents of contracts C2 to C6, C8 (enrolment and errors) and C10, on top of `sw-text`.
 //!
 //! One schema for each document, a typed value for each, and the rules that are decided from the
 //! bytes of one document alone. What needs state, a clock or a policy is decided in `sw-policy`.
@@ -8,6 +8,7 @@
 //! sender. A rule that the bytes break is `bad_format`. Each type has `parse` and `to_bytes`, and
 //! what `parse` accepts, `to_bytes` gives back byte for byte.
 
+pub mod api;
 pub mod bundle;
 mod common;
 pub mod fuzz;
@@ -18,7 +19,10 @@ pub mod internal;
 pub mod nodestate;
 pub mod owner;
 pub mod policy;
+pub mod reports;
+pub mod wire;
 
+pub use api::{Enrol, ErrorDoc, NodeConf};
 pub use bundle::Bundle;
 pub use common::Secret;
 pub use hcall::{Door, Hcall, Verb};
@@ -28,3 +32,5 @@ pub use internal::{IssuerState, NodeKey, NodeRecord, NodeSerials, RecordState};
 pub use nodestate::{AppRecord, NodeState, Open, Seen};
 pub use owner::OwnerFile;
 pub use policy::{AppPin, Environment, Policy, Signer, Star};
+pub use reports::{Logs, Receipt, ReceiptKind, ReceiptSignature, Report, ReportApp};
+pub use wire::{Bye, Csr, Hello, Read, Stored, Welcome, Work, WorkAck, WorkKind, WorkStatus};

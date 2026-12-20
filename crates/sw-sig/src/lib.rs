@@ -1,8 +1,9 @@
 //! SSHSIG reading and verification, as contract C1 section 6 (docs/contracts/conventions.md)
-//! describes. Nothing else.
+//! describes, and signing with a node's own software keys ([`Signer`]).
 //!
-//! All signatures in the platform are SSH signatures, made with `ssh-keygen -Y sign`. This crate
-//! is the one verifier. It checks the signature file strictly (section 6.2), reads the blob
+//! All signatures in the platform are SSH signatures. People make theirs with `ssh-keygen -Y
+//! sign`, and a node signs with its own keys in the same form. This crate is the one verifier. It
+//! checks the signature file strictly (section 6.2), reads the blob
 //! (6.3) and runs the steps of 6.4 in their order, for both key types: `ssh-ed25519` (a software
 //! key) and `sk-ssh-ed25519@openssh.com` (a hardware key). It uses aws-lc-rs for Ed25519 and
 //! SHA-2, and nothing else.
@@ -29,9 +30,11 @@ pub mod armor;
 mod blob;
 mod ed25519;
 pub mod fuzz;
+mod sign;
 mod verify;
 mod wire;
 
+pub use sign::{Signer, new_seed};
 pub use verify::{
     FLAG_USER_PRESENT, FLAG_USER_VERIFIED, Namespace, Require, Verified, check_blob, claimed_key,
     fingerprint, sha256, verify, verify_all,

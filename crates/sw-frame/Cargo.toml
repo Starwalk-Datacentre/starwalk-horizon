@@ -1,0 +1,14 @@
+[package]
+name = "sw-frame"
+description = "The frames of the agent protocol (contract C5 4) and of the local sockets (C10 3): their types, limits and order of checks, and a reader that refuses before it allocates."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

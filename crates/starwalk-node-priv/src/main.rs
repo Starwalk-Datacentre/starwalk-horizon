@@ -1,0 +1,187 @@
+//! `starwalk-node-priv`: the node helper, and the command line that asks it.
+
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use starwalk_node_priv::client::{self, ROOT_SOCKET};
+use sw_docs::hcall::{Hcall, Verb};
+
+const RUN_DIR: &str = "/run/starwalk-node";
+
+const USAGE: &str = "usage: starwalk-node-priv serve | enrol-begin <node> [--replace] | \
+enrol-finish | key | install-bundle <policy> <signature>... | reload | version";
+
+fn say(line: &str) {
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
+fn out(bytes: &[u8]) -> Result<(), String> {
+    io::stdout().write_all(bytes).map_err(|e| e.to_string())
+}
+
+fn root_socket() -> PathBuf {
+    Path::new(RUN_DIR).join(ROOT_SOCKET)
+}
+
+fn ask(verb: Verb, call: &Hcall, parts: Vec<Vec<u8>>) -> Result<Vec<Vec<u8>>, String> {
+    client::call(&root_socket(), verb, call, parts)
+}
+
+/// Writes every part after the call document.
+fn print_rest(parts: &[Vec<u8>]) -> Result<(), String> {
+    for part in parts.iter().skip(1) {
+        out(part)?;
+    }
+    Ok(())
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["serve"] => serve(),
+        ["version"] => {
+            out(format!("starwalk-node-priv {}\n", env!("CARGO_PKG_VERSION")).as_bytes())
+        }
+        ["enrol-begin", node] | ["enrol-begin", node, "--replace"] => {
+            let call = Hcall {
+                node: Some((*node).to_owned()),
+                replace: (words.len() == 3).then_some(true),
+                ..Hcall::default()
+            };
+            print_rest(&ask(Verb::EnrolBegin, &call, Vec::new())?)
+        }
+        ["enrol-finish"] => {
+            // The list of parts is a request frame (C10 4.2) on standard input.
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take(1 << 20)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            let request = sw_frame::parse(&bytes, &sw_frame::ROOT_DOOR)
+                .map_err(|e| format!("standard input is not an enrol-finish request: {e}"))?;
+            if request.ftype != Verb::EnrolFinish.type_byte() {
+                return Err("standard input is not an enrol-finish request".to_owned());
+            }
+            client::send(&root_socket(), &request).map(|_| ())
+        }
+        ["key"] => print_rest(&ask(Verb::Key, &Hcall::default(), Vec::new())?),
+        ["reload"] => print_rest(&ask(Verb::Reload, &Hcall::default(), Vec::new())?),
+        ["install-bundle", policy, signatures @ ..] if (1..=3).contains(&signatures.len()) => {
+            let read = |path: &str| std::fs::read(path).map_err(|e| format!("{path}: {e}"));
+            let mut parts = vec![read(policy)?];
+            for signature in signatures {
+                parts.push(read(signature)?);
+            }
+            print_rest(&ask(Verb::InstallBundle, &Hcall::default(), parts)?)
+        }
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn serve() -> Result<(), String> {
+    linux::serve()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn serve() -> Result<(), String> {
+    Err("the helper runs on Linux only".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::os::unix::net::UnixListener;
+    use std::sync::Arc;
+
+    use listenfd::ListenFd;
+    use starwalk_node_priv::actions::Stub;
+    use starwalk_node_priv::layout::{Layout, Owner};
+    use starwalk_node_priv::server::{self, Options};
+    use starwalk_node_priv::system::Linux;
+
+    use super::say;
+
+    /// The agent's user, from the local user list, where the installer makes it.
+    fn agent() -> Result<Owner, String> {
+        let users = std::fs::read_to_string("/etc/passwd").map_err(|e| e.to_string())?;
+        users
+            .lines()
+            .find_map(|line| {
+                let mut fields = line.split(':');
+                if fields.next() != Some("swn-agent") {
+                    return None;
+                }
+                let uid = fields.nth(1)?.parse().ok()?;
+                let gid = fields.next()?.parse().ok()?;
+                Some(Owner { uid, gid })
+            })
+            .ok_or_else(|| "there is no user swn-agent".to_owned())
+    }
+
+    /// The sockets that systemd handed over, told apart by their paths.
+    fn sockets() -> Result<(UnixListener, UnixListener), String> {
+        let mut given = ListenFd::from_env();
+        let (mut agent, mut root) = (None, None);
+        for index in 0..given.len() {
+            let listener = given
+                .take_unix_listener(index)
+                .map_err(|e| e.to_string())?
+                .ok_or("a socket is missing")?;
+            let address = listener.local_addr().map_err(|e| e.to_string())?;
+            let name = address
+                .as_pathname()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            match name {
+                "priv.sock" => agent = Some(listener),
+                "root.sock" => root = Some(listener),
+                _ => return Err(format!("an unknown socket: {name}")),
+            }
+        }
+        match (agent, root) {
+            (Some(agent), Some(root)) => Ok((agent, root)),
+            _ => Err("systemd must hand over priv.sock and root.sock".to_owned()),
+        }
+    }
+
+    fn version() -> (u16, u16, u16) {
+        let mut parts = env!("CARGO_PKG_VERSION")
+            .split('.')
+            .map(|p| p.parse().unwrap_or(0));
+        (
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+        )
+    }
+
+    pub(super) fn serve() -> Result<(), String> {
+        let layout = Layout::system(agent()?);
+        let (agent, root) = sockets()?;
+        let options = Options {
+            layout,
+            system: Arc::new(Linux::new()),
+            actions: Arc::new(Stub),
+            version: version(),
+            log: say,
+            timing: server::Timing::default(),
+        };
+        let handle = server::serve(options, agent, root).map_err(|e| e.to_string())?;
+        say("serving");
+        handle.wait();
+        Ok(())
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            say(&why);
+            ExitCode::from(if why == USAGE { 64 } else { 1 })
+        }
+    }
+}

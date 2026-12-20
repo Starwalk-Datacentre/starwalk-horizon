@@ -83,6 +83,7 @@ The product and the second reader were compared, and these are the places where 
 - A `workack` that says `refused` is accepted without a `code`. The text says that a `code` comes only with `refused`.
 - A `read` of `logs` is accepted without an `app`. The text says that `app` comes only with `logs`.
 - For a receipt position, the receipt ends in LF and is at most 16384 bytes.
+- An `ERROR` answer on a local socket is at most 1024 bytes. C10 4.5 gives no limit for it, and a `starwalk-error` needs far less.
 
 ## What is not here
 

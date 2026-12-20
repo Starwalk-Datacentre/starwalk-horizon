@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use sw_text::{Document, Fields, PublicKey, Refusal, Section, Value};
+use sw_text::{Document, Fields, Image, PublicKey, Refusal, Section, Value};
 
 /// Says whether a rule of the document holds. A rule that fails is `bad_format`.
 pub(crate) fn rule(holds: bool) -> Result<(), Refusal> {
@@ -75,6 +75,37 @@ pub(crate) fn pubkey<F: Fields>(f: &F, key: &str) -> Result<PublicKey, Refusal> 
 
 pub(crate) fn opt_digest<F: Fields>(f: &F, key: &str) -> Option<[u8; 32]> {
     f.get(key).and_then(Value::as_digest).copied()
+}
+
+pub(crate) fn digest<F: Fields>(f: &F, key: &str) -> Result<[u8; 32], Refusal> {
+    opt_digest(f, key).ok_or(Refusal::Internal)
+}
+
+pub(crate) fn version<F: Fields>(f: &F, key: &str) -> Result<(u16, u16, u16), Refusal> {
+    f.get(key)
+        .and_then(Value::as_version)
+        .ok_or(Refusal::Internal)
+}
+
+pub(crate) fn image<F: Fields>(f: &F, key: &str) -> Result<Image, Refusal> {
+    f.get(key)
+        .and_then(Value::as_image)
+        .cloned()
+        .ok_or(Refusal::Internal)
+}
+
+pub(crate) fn port_opt<F: Fields>(f: &F, key: &str) -> Option<u16> {
+    f.get(key).and_then(Value::as_port)
+}
+
+/// A `list(uint)` as its numbers, in the order it was written.
+pub(crate) fn uint_list<F: Fields>(f: &F, key: &str) -> Result<Vec<u32>, Refusal> {
+    f.get(key)
+        .and_then(Value::as_list)
+        .ok_or(Refusal::Internal)?
+        .iter()
+        .map(|item| item.as_uint().ok_or(Refusal::Internal))
+        .collect()
 }
 
 /// Anything that holds keys and values and can be given one.

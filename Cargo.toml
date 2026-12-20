@@ -18,6 +18,14 @@ publish = false
 # The one crypto library (CLAUDE.md). Step 1.1: signature checks in sw-sig, and raw primitives
 # (hashes, signing from a fixed test seed) in the second reader sw-ref.
 aws-lc-rs = "1.20"
+# Step 1.2, the node programs (docs/phase1-plan.md section 4). Safe system calls: peer
+# credentials, locks, file owners, disk use, waiting on a socket. It lets our crates keep
+# `unsafe_code = "forbid"`.
+rustix = { version = "1.1", features = ["event", "fs", "net", "process"] }
+# Takes the sockets that systemd hands to the helper. The `unsafe` it needs stays inside it.
+listenfd = "1"
+# Wipes key seeds when they are dropped.
+zeroize = "1.9"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -39,6 +47,12 @@ indexing_slicing = "warn"
 cast_possible_truncation = "warn"
 cast_sign_loss = "warn"
 
+# The node programs: aws-lc built for size, as core does.
+[profile.release-agent]
+inherits = "release"
+[profile.release-agent.package.aws-lc-sys]
+opt-level = "s"
+
 [profile.release]
 opt-level = 3
 lto = "fat"
@@ -49,8 +63,3 @@ panic = "abort"
 debug = false
 incremental = false
 
-# The node programs get aws-lc's size optimised build once they depend on it, as core does:
-#   [profile.release-agent]
-#   inherits = "release"
-#   [profile.release-agent.package.aws-lc-sys]
-#   opt-level = "s"

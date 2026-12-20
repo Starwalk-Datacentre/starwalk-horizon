@@ -1,0 +1,28 @@
+[package]
+name = "starwalk-node-priv"
+description = "The node helper (contracts C2 to C6 and C10): root, started by systemd, the only writer of the node's state and journal. It verifies every intent and bundle, decides, signs reports and receipts, and has fixed verbs on two local sockets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-sig = { path = "../sw-sig" }
+sw-docs = { path = "../sw-docs" }
+sw-policy = { path = "../sw-policy" }
+sw-frame = { path = "../sw-frame" }
+sw-journal = { path = "../sw-journal" }
+rustix.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+listenfd.workspace = true
+
+[dev-dependencies]
+sw-testkit = { path = "../sw-testkit" }
+
+[lints]
+workspace = true

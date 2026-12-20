@@ -1,0 +1,33 @@
+# The node helper (contracts C9 9 and C10). systemd starts it once, on the first connection to
+# either socket, and it stays running as the only writer of its state and journal.
+[Unit]
+Description=StarWalk node helper
+Requires=starwalk-node-priv.socket starwalk-node-priv-root.socket
+After=starwalk-node-priv.socket starwalk-node-priv-root.socket
+
+[Service]
+ExecStart=/usr/lib/starwalk-node/starwalk-node-priv serve
+Sockets=starwalk-node-priv.socket starwalk-node-priv-root.socket
+
+NoNewPrivileges=yes
+# It writes enrolment files for root and for the agent's user, and gives the agent its own.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/lib/starwalk-node /etc/starwalk-node /var/lib/starwalk-agent
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

@@ -33,6 +33,7 @@ pub fn read(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Vec<u8>, Refu
         ("bye", _) => crate::rules::check_bye(raw)?,
         ("workack", _) => crate::rules::check_workack(raw)?,
         ("read", _) => crate::rules::check_read(raw)?,
+        ("error", _) => crate::rules::check_error(raw)?,
         ("hcall", Some(v)) => internal::check_hcall(raw, v)?,
         ("hcall-answer", Some(v)) => internal::check_hcall_answer(raw, v)?,
         ("icall", Some(v)) => internal::check_icall(raw, v)?,
@@ -831,7 +832,11 @@ fn longest_name() -> String {
 
 fn type_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     for ts in type_sets() {
-        let base = ex.text(ts.base);
+        let mut base = ex.text(ts.base);
+        // `retry` comes only with `rate`, so the cases that change the code leave it out.
+        if ts.group == "error" {
+            base = base.replace("retry = 60\n", "");
+        }
         let verb = EXAMPLES
             .iter()
             .find(|(g, p, _)| *g == ts.group && *p == ts.base)
@@ -2172,6 +2177,14 @@ fn c5_c6_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
             false,
         )?;
     }
+    let error = |code: &str, tail: &str| {
+        format!("format = starwalk-error\nversion = 1\ncode = {code}\n{tail}")
+    };
+    let mut g = Group::new(set, "error");
+    let with_rate = error("rate", "retry = 5\n");
+    ok_or_bad(&mut g, "rule-rate-with-retry", &with_rate, None, true)?;
+    let with_busy = error("busy", "retry = 5\n");
+    ok_or_bad(&mut g, "rule-busy-with-retry", &with_busy, None, false)?;
     let receipt = ex.text("wire/receipt2");
     let bundle = ex.text("wire/receipt1");
     let mut g = Group::new(set, "receipt");

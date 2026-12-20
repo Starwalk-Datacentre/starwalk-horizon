@@ -2,7 +2,7 @@
 //! that `bye` may carry, what goes with what in an acknowledgement and in a read, and which keys
 //! of a receipt belong to an intent only. A rule that is broken is `bad_format`.
 
-use crate::schemas::{BYE, READ, WORKACK};
+use crate::schemas::{BYE, ERROR, READ, WORKACK};
 use crate::text::{self, Doc, Refuse};
 
 /// The codes a `starwalk-bye` may carry (C5 5).
@@ -64,6 +64,19 @@ pub fn check_read(raw: &[u8]) -> Result<Doc, Refuse> {
     if doc.get("kind") == Some("report") && (doc.has("app") || doc.has("lines") || doc.has("since"))
     {
         return Err(Refuse::bad("app, lines and since go with logs only"));
+    }
+    Ok(doc)
+}
+
+/// A `starwalk-error`: `retry` comes only with `rate` (C8 7).
+///
+/// # Errors
+///
+/// `bad_format`, `bad_version`, `too_large`.
+pub fn check_error(raw: &[u8]) -> Result<Doc, Refuse> {
+    let doc = text::check(raw, &ERROR)?;
+    if doc.has("retry") && doc.get("code") != Some("rate") {
+        return Err(Refuse::bad("retry goes with rate only"));
     }
     Ok(doc)
 }
