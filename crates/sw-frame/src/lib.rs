@@ -27,7 +27,7 @@ use std::io::{self, Read};
 pub use local::{
     AGENT_DOOR, ANSWER_ANY, ERROR_TYPE, ISSUER_DOOR, OK_TYPE, ROOT_DOOR, answers, issuer_answers,
 };
-pub use stream::{Deadline, Decoder, Timed, ask};
+pub use stream::{Deadline, Decoder, Timed, ask, ask_issuer};
 pub use wire::{Kind, from_horizon, from_node};
 
 /// The most parts in any frame of the local sockets (C10 3.1). The agent protocol has fewer.
@@ -152,7 +152,14 @@ pub fn pack(ftype: u8, parts: &[&[u8]]) -> Result<Vec<u8>, Reject> {
         return Err(Reject::BadFormat);
     }
     let count = u8::try_from(parts.len()).map_err(|_| Reject::BadFormat)?;
-    let mut out = vec![ftype, count];
+    // The size is asked for once: a buffer that grew would leave copies of its parts behind, and a
+    // part may be a key.
+    let size = parts
+        .iter()
+        .try_fold(2 + 4 * parts.len(), |sum, p| sum.checked_add(p.len()))
+        .ok_or(Reject::TooLarge)?;
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(&[ftype, count]);
     for part in parts {
         let len = u32::try_from(part.len()).map_err(|_| Reject::TooLarge)?;
         out.extend_from_slice(&len.to_be_bytes());

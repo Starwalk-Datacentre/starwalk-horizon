@@ -1,0 +1,17 @@
+# Seeds of the fuzz targets that read binary files
+
+`cargo xtask fuzz` starts each fuzz target from the files that it names in `xtask/src/fuzz.rs`. The documents of
+the text format start from `tests/vectors/`. The two targets that read DER start from the files here.
+
+| Folder | Target | Made by |
+|---|---|---|
+| `cert_read/` | `cert_read` (C7 14) | `cargo run -p sw-pki --example cert_read_seeds -- tests/fuzz-seeds/cert_read` |
+| `package_parse/` | `package_parse` (C7 14) | `cargo run -p sw-pkcs12 --example package_parse_seeds -- tests/fuzz-seeds/package_parse` |
+
+The certificates are public data: one of each kind that Horizon makes, for a made up organisation and address.
+The packages hold no key. The reader wants a DER sequence where a key goes, and the generator puts a line of
+text inside one. They are made with 3 iterations and another passphrase than the target's, so that they pass the
+shape and stop at the MAC, and a changed copy reads in microseconds.
+
+Make them again when a profile of C7 changes, and run the tests of both crates: each holds its entry on these
+files and on changed copies of them.

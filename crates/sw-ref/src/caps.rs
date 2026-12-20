@@ -47,13 +47,32 @@ pub fn check_receipt(raw: &[u8]) -> Result<Doc, Refuse> {
     Ok(doc)
 }
 
-/// The denylist: parses under C7 10, with at most 300 entries.
+/// The denylist: parses under C7 10, with at most 300 entries, each serial 32 lowercase hex characters, and no
+/// serial twice.
 ///
 /// # Errors
 ///
 /// `too_large`, `bad_format`, `bad_version`.
 pub fn check_denylist(raw: &[u8]) -> Result<Doc, Refuse> {
-    text::check(raw, &DENYLIST)
+    let doc = text::check(raw, &DENYLIST)?;
+    let mut seen: Vec<&str> = Vec::new();
+    for entry in doc.sections_of("serial") {
+        // C7 4 writes a serial as 32 lowercase hex characters, and C7 10 lists each one for an entry.
+        let hex = entry.name.len() == 32
+            && entry
+                .name
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !hex {
+            return Err(Refuse::bad("a serial is 32 lowercase hex characters"));
+        }
+        // The text is silent on a serial that is there twice. Both readers take the stricter reading.
+        if seen.contains(&entry.name.as_str()) {
+            return Err(Refuse::bad("a serial is there twice"));
+        }
+        seen.push(&entry.name);
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]

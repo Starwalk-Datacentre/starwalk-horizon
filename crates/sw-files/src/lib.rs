@@ -61,7 +61,10 @@ pub fn read(path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
     let Some(file) = open(path)? else {
         return Ok(None);
     };
-    let mut bytes = Vec::new();
+    // Room for the whole file at once: a file may hold a key, and a buffer that grew would leave
+    // copies of it behind.
+    let size = file.metadata()?.len().min(max.saturating_add(1));
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0).saturating_add(1));
     file.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max {
         return Err(io::Error::other("over its limit"));

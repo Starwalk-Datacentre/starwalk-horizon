@@ -1,6 +1,6 @@
 # C7 Access
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1) and `agent-protocol.md` (C5). The screens for this contract are in the design canvas: Setup 2, 5 and 6, Sign in, People and access, Add person.
 
@@ -60,8 +60,11 @@ What was tested, with the files in `examples/access/`:
 | LibreSSL 3.3.6, the tool in macOS | refused | refused: it reads the common name as a host name | accepted |
 | macOS 27.2.1, Security.framework | refused | accepted | accepted |
 | rustls-webpki 0.103.17, the verifier of Horizon's listeners and of the node agent | refused | accepted: it ignores the common name | accepted |
+| OpenSSL 3.0.13 and 3.5.10 (Ubuntu 24.04, Debian 13) | refused | accepted | accepted |
+| GnuTLS 3.8.9 (Debian 13) | refused, except a URI name: it does not check URI names, which no TLS client matches a server by | accepted | accepted |
+| NSS with its `vfychain` (Debian 13) | refused | accepted | accepted |
 
-So every person certificate carries one alternative name (section 4). rustls-webpki also refuses any email or URI name when the CA constrains that kind, even a permitted value, which does no harm because Horizon issues none. LibreSSL 3.3.6 accepts `xhorizon.example.com` under a permitted `horizon.example.com`, which is not the permitted name, so the tool in macOS cannot be used to check the constraints. The other verifiers refuse it. Windows, Firefox, Chrome and Linux systems were not tested.
+So every person certificate carries one alternative name (section 4). rustls-webpki also refuses any email or URI name when the CA constrains that kind, even a permitted value, which does no harm because Horizon issues none. LibreSSL 3.3.6 accepts `xhorizon.example.com` under a permitted `horizon.example.com`, which is not the permitted name, so the tool in macOS cannot be used to check the constraints. The other verifiers refuse it. Windows, Firefox and Chrome were not tested.
 
 The agent CA has no name constraint. Only Horizon and the node agents trust it. A limit to Horizon's own address would not stop a thief who holds its key, because that address is the one name they would want. Leaving it out also means that a new address does not touch the trust on the nodes.
 
@@ -80,7 +83,7 @@ Every certificate has a serial of 128 random bits, written as 32 lowercase hex c
 | Signed by | Access CA | Access CA | Agent CA | Agent CA |
 | Key | P-256, made by the issuer | P-256, made by the issuer | Ed25519, made on the node | Ed25519, made by the issuer |
 | Subject | `CN=<person name>` | `CN=<address>` | `CN=node-<name>` | `CN=<address>` |
-| Alternative names | one dNSName: `<name>.<address>`, or `<name>.invalid` when the address is an IP | the address, as `dNSName` or `iPAddress` | none | the address |
+| Alternative names | one dNSName: `<name>.<address>`, or `<name>.invalid` when the address is an IP | the address, as `dNSName` or `iPAddress`. An `iPAddress` comes with one dNSName, `listener.horizon.invalid` | none | the address |
 | `extendedKeyUsage` | `clientAuth` | `serverAuth` | `clientAuth` | `serverAuth` |
 | `keyUsage` | critical `digitalSignature` | critical `digitalSignature` | critical `digitalSignature` | critical `digitalSignature` |
 | `basicConstraints` | critical `CA:FALSE` | same | same | same |
@@ -88,6 +91,8 @@ Every certificate has a serial of 128 random bits, written as 32 lowercase hex c
 | `authorityKeyIdentifier` | not critical | same | same | same |
 | Lasts | 365 days | 90 days | 90 days | 90 days |
 | Renewed | By a new package, offered at 60 days left (section 9) | By the issuer at 30 days left | By the node, over its session (C5 9) | By the issuer at 30 days left |
+
+The second name of a listener on an IP address is there only so that no verifier reads its common name as a host name. Nothing else uses it. No person certificate can carry it, because a person's name holds no dot.
 
 A person's name is the certificate's common name and the name in policies (C3). It is any `name`. A Viewer or an Auditor is not called an admin, and the prefix `admin-` that design section 2 showed is not needed. The alternative name of a person exists only so that a verifier that reads the common name as a host name finds one the CA permits (3.1). Nothing else uses it.
 
@@ -129,6 +134,8 @@ openssl verify -CAfile agent-ca.pem  -purpose sslclient person.pem         # the
 openssl verify -CAfile access-ca.pem -purpose sslclient node.pem           # the wrong tree
 openssl verify -CAfile access-ca.pem -purpose sslserver agent-server.pem   # the wrong tree
 ```
+
+`access-server.pem` was made before revision 8 and has one alternative name, so OpenSSL 3 refuses the second line. The files are not remade: the access CA key of the examples was not kept, and a new one would change the person certificate that the examples of C8, C9 and C10 are built on.
 
 ## 5. The access package
 

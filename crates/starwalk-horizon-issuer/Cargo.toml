@@ -1,0 +1,37 @@
+[package]
+name = "starwalk-horizon-issuer"
+description = "The certificate issuer of Horizon (contracts C7 and C10 8): the only program that opens a CA key. It makes the access CA and the agent CA, the certificates they sign, the access package of a person and the denylist, and it answers on three local sockets, each for its own users."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-frame = { path = "../sw-frame" }
+sw-files = { path = "../sw-files" }
+sw-pki = { path = "../sw-pki" }
+# The access package. The only crate that turns on Triple DES (the profile of C7 5), and this program
+# is built on its own, so the feature never reaches a node program.
+sw-pkcs12 = { path = "../sw-pkcs12" }
+# Random numbers for the passphrase of an access package.
+aws-lc-rs.workspace = true
+# The peer's user on a local socket, and waiting on a socket.
+rustix.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Takes the three sockets that systemd hands over, and stops cleanly on SIGTERM, as the node helper does.
+listenfd.workspace = true
+signal-hook.workspace = true
+
+[dev-dependencies]
+sw-pki = { path = "../sw-pki", features = ["testing"] }
+# Reads a listener's key back to see that it is the key of its certificate.
+rcgen.workspace = true
+
+[lints]
+workspace = true

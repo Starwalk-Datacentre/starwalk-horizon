@@ -14,6 +14,7 @@
 use sw_text::Refusal;
 
 use crate::api::{self, Enrol, ErrorDoc, NodeConf};
+use crate::denylist::{self, Denylist};
 use crate::hcall::{self, Direction, Hcall, Verb};
 use crate::icall::{self, Icall, Op};
 use crate::intent::{self, Intent};
@@ -194,6 +195,20 @@ pub fn nodestate_parse(data: &[u8]) -> Result<(), Fault> {
         nodestate::SCHEMA.max_bytes,
         NodeState::parse,
         NodeState::to_bytes,
+    )
+}
+
+/// The fuzz target `denylist_parse`: arbitrary bytes into the parser of `starwalk-denylist` and its rules.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn denylist_parse(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-denylist\nversion = 1\n",
+        denylist::SCHEMA.max_bytes,
+        Denylist::parse,
+        Denylist::to_bytes,
     )
 }
 

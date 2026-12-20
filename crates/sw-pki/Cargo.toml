@@ -1,0 +1,35 @@
+[package]
+name = "sw-pki"
+description = "The certificates of contract C7 sections 3 and 4: the two CAs, the four kinds of certificate they sign, and the strict reader that the web process and the agent listener use after the handshake."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+aws-lc-rs.workspace = true
+zeroize.workspace = true
+time.workspace = true
+# Building certificates with name constraints (docs/phase1-plan.md section 4). The AWS-LC backend,
+# default features off: `ring` is banned in deny.toml, and rcgen defaults to it. It has no URI
+# constraint, so that one extension is written as raw DER here.
+# `zeroize` lets the key pairs it holds be wiped when they are dropped.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs", "zeroize"] }
+
+[features]
+# `Authority::sign_anything`, for the tests that need a certificate to be refused. Never in a release.
+testing = []
+
+[dev-dependencies]
+# The tests turn the `testing` feature on for themselves.
+sw-pki = { path = ".", features = ["testing"] }
+# The verifier that Horizon's listeners and the node agent use (spike S2): the tests hold every
+# profile against it.
+rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "std"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+
+[lints]
+workspace = true

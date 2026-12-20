@@ -27,7 +27,7 @@ Documents. The input is `<case>.in`, and the verdict is `accept sha256:...` or `
 | `owner` | C4 3 | The owner file |
 | `hello`, `welcome`, `bye`, `work`, `workack`, `read`, `stored`, `csr` | C5 5 | The header documents. A `bye` carries only the words of C5 5, a `workack` has a `code` only with `refused`, and a `read` has `app`, `lines` and `since` only with `logs` |
 | `receipt`, `report`, `logs` | C6 5 to 7 | At most 8 signature sections in a receipt, `rseq` at least 1, and `ref`, `app` and `generation` only for an intent. At most 200 apps in a report |
-| `denylist` | C7 10 | With at most 300 entries |
+| `denylist` | C7 10 | With at most 300 entries, each serial 32 lowercase hex characters (C7 4), and none twice (the text is silent: the stricter reading) |
 | `challenge`, `session`, `proposals`, `error`, `enrol`, `nodeconf`, `keys` | C8 | The documents of the API |
 | `config`, `person` | C9 7 and 8 | The config and the first person |
 | `nodestate`, `nodekey`, `issuerstate`, `noderecord`, `nodeserials` | C10 | With the caps and the rules of C10 6.1 and 8 |

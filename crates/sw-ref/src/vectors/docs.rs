@@ -1963,6 +1963,46 @@ fn limit_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         None,
         Code::TooLarge,
     )?;
+    // the rules that the bytes of one list decide (C7 4 and 10)
+    let head = "format = starwalk-denylist\nversion = 1\nupdated = 1797603000\n";
+    let entry = |serial: &str| {
+        format!(
+            "\n[serial {serial}]\nkind = person\nwho = admin-old\ntime = 1797000000\nreason = revoked\n"
+        )
+    };
+    let (s1, s2) = (
+        "3c7e9a1f5b2d48e0a6c1d9f4b7e2a053",
+        "9d4b1e7a0c3f52b8e6a1d7c4f0b93a2e",
+    );
+    g.expect(
+        "two-entries",
+        format!("{head}{}{}", entry(s1), entry(s2)).as_bytes(),
+        None,
+        true,
+    )?;
+    g.expect("no-entries", head.as_bytes(), None, true)?;
+    for (case, serial) in [
+        ("serial-too-short", "3c7e9a1f5b2d48e0"),
+        (
+            "serial-of-33-characters",
+            "3c7e9a1f5b2d48e0a6c1d9f4b7e2a0530",
+        ),
+        ("serial-in-capitals", "3C7E9A1F5B2D48E0A6C1D9F4B7E2A053"),
+        ("serial-not-hex", "3c7e9a1f5b2d48e0a6c1d9f4b7e2a05z"),
+    ] {
+        g.expect_code(
+            case,
+            format!("{head}{}", entry(serial)).as_bytes(),
+            None,
+            Code::BadFormat,
+        )?;
+    }
+    g.expect_code(
+        "serial-twice",
+        format!("{head}{}{}", entry(s1), entry(s1)).as_bytes(),
+        None,
+        Code::BadFormat,
+    )?;
     let receipt = ex.text("wire/receipt1");
     let head = receipt
         .split("\n\n[signature")

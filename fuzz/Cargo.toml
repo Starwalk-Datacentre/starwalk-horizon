@@ -18,6 +18,8 @@ sw-sig = { path = "../crates/sw-sig" }
 sw-docs = { path = "../crates/sw-docs" }
 sw-frame = { path = "../crates/sw-frame" }
 sw-journal = { path = "../crates/sw-journal" }
+sw-pki = { path = "../crates/sw-pki" }
+sw-pkcs12 = { path = "../crates/sw-pkcs12" }
 
 # Step 1.1, contracts C1 to C4 and C10. The targets of later steps are added with the crates they test.
 
@@ -196,6 +198,29 @@ bench = false
 [[bin]]
 name = "journal_read"
 path = "fuzz_targets/journal_read.rs"
+test = false
+doc = false
+bench = false
+
+# Step 1.4, contract C7 (the certificates, the access package and the denylist).
+
+[[bin]]
+name = "cert_read"
+path = "fuzz_targets/cert_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "package_parse"
+path = "fuzz_targets/package_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "denylist_parse"
+path = "fuzz_targets/denylist_parse.rs"
 test = false
 doc = false
 bench = false

@@ -6,7 +6,10 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::{Frame, ReadError, Reject, Table, answers, check_lengths, check_start, read_frame};
+use crate::{
+    Frame, ReadError, Reject, Table, answers, check_lengths, check_start, issuer_answers,
+    read_frame,
+};
 
 /// Takes bytes as they arrive and gives whole frames, so that half a frame is not lost when a read
 /// times out. A header is checked as soon as it is there, before its body.
@@ -75,12 +78,30 @@ impl Decoder {
 /// The socket failed, or the request or the answer is no frame of the helper.
 pub fn ask(socket: &Path, request: &Frame, within: Duration) -> Result<Frame, ReadError> {
     let table = answers(request.ftype).ok_or(ReadError::Refused(Reject::BadFormat))?;
+    exchange(socket, request, &table, within)
+}
+
+/// Sends one request on a socket of the issuer (contract C10 8) and reads its answer: `OK` or `ERROR`.
+///
+/// # Errors
+/// The socket failed, or the request or the answer is no frame of the issuer.
+pub fn ask_issuer(socket: &Path, request: &Frame, within: Duration) -> Result<Frame, ReadError> {
+    let table = issuer_answers(request.ftype).ok_or(ReadError::Refused(Reject::BadFormat))?;
+    exchange(socket, request, &table, within)
+}
+
+fn exchange(
+    socket: &Path,
+    request: &Frame,
+    table: &Table,
+    within: Duration,
+) -> Result<Frame, ReadError> {
     let bytes = request.to_bytes().map_err(ReadError::Refused)?;
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(within))?;
     stream.set_write_timeout(Some(within))?;
     stream.write_all(&bytes)?;
-    read_frame(&mut stream, &table)
+    read_frame(&mut stream, table)
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@
 pub mod api;
 pub mod bundle;
 mod common;
+pub mod denylist;
 pub mod fuzz;
 pub mod hcall;
 pub mod icall;
@@ -25,6 +26,7 @@ pub mod wire;
 pub use api::{Enrol, ErrorDoc, NodeConf};
 pub use bundle::Bundle;
 pub use common::Secret;
+pub use denylist::{Denylist, Entry as DenylistEntry, EntryKind, Reason};
 pub use hcall::{Door, Hcall, Verb};
 pub use icall::{Icall, Op};
 pub use intent::{Action, Deploy, Intent};

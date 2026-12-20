@@ -1,0 +1,23 @@
+[package]
+name = "sw-pkcs12"
+description = "The access package of contract C7 section 5: a legacy PKCS#12 file, written and read on aws-lc-rs alone. The only crate that turns on Triple DES, so no node program may depend on it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The one crypto library. `legacy-des` is the opt in Triple DES that the package profile needs
+# (docs/phase1-plan.md section 4): only this crate turns it on, and every program is built on its
+# own, so that the feature never reaches a node program.
+aws-lc-rs = { workspace = true, features = ["legacy-des"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+# Real certificates for the interoperability test (OpenSSL and macOS read the package).
+rcgen.workspace = true
+
+[lints]
+workspace = true

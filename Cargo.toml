@@ -34,6 +34,9 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", 
 signal-hook = { version = "0.3", default-features = false }
 # Test certificates for the stand-in Horizon (sw-testkit). Never in a release.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+# Dates for the certificates that sw-pki builds (rcgen takes `time` types). A direct dependency of the issuer
+# side only: docs/phase1-plan.md section 4 and spike S2.
+time = { version = "0.3", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

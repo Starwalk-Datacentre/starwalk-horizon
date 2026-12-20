@@ -13,10 +13,25 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 /// What seeds each target. A plain name is the `.in` files of that folder of `tests/vectors`,
-/// `folder.ext` its files with that extension, and a path with a slash one file.
-const SEEDS: [(&str, &[&str]); 25] = [
+/// `folder.ext` its files with that extension, and a path with a slash one file (the seeds that are made by
+/// an example of the crate, see `tests/fuzz-seeds/README.md`).
+const SEEDS: [(&str, &[&str]); 28] = [
     ("bye_parse", &["bye"]),
+    (
+        "cert_read",
+        &[
+            "tests/fuzz-seeds/cert_read/access-root-ip.der",
+            "tests/fuzz-seeds/cert_read/access-root.der",
+            "tests/fuzz-seeds/cert_read/agent-listener.der",
+            "tests/fuzz-seeds/cert_read/agent-root.der",
+            "tests/fuzz-seeds/cert_read/node.der",
+            "tests/fuzz-seeds/cert_read/people-listener.der",
+            "tests/fuzz-seeds/cert_read/person-ip.der",
+            "tests/fuzz-seeds/cert_read/person.der",
+        ],
+    ),
     ("csr_parse", &["csr"]),
+    ("denylist_parse", &["denylist"]),
     ("frame_parse", &["frame"]),
     ("hcall_parse", &["hcall", "hcall-answer"]),
     ("hello_parse", &["hello"]),
@@ -34,6 +49,14 @@ const SEEDS: [(&str, &[&str]); 25] = [
     ("logs_parse", &["logs"]),
     ("nodestate_parse", &["nodestate"]),
     ("owner_parse", &["owner", "bundle.owner"]),
+    (
+        "package_parse",
+        &[
+            "tests/fuzz-seeds/package_parse/file-1.bin",
+            "tests/fuzz-seeds/package_parse/file-2.bin",
+            "tests/fuzz-seeds/package_parse/inner-1.bin",
+        ],
+    ),
     ("policy_parse", &["policy", "bundle"]),
     ("read_parse", &["read"]),
     ("receipt_parse", &["receipt"]),
