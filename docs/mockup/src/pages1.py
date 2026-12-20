@@ -109,7 +109,7 @@ def plist_item(badge, data, name, where, meta, done, total, selected, expiry, ur
 def proposals():
     head = page_head('Proposals',
                      'A proposal is a change waiting for people. It runs only after enough hardware keys have signed it and the server has checked its own policy.',
-                     [btn('Filter', 'sec', 'filter'), btn('Propose change', 'pri', 'plus')], over='Inbox')
+                     [btn('Filter', 'sec', 'filter'), btn('Propose change', 'pri', 'plus', href='NewResource.dc.html')], over='Inbox')
     tb = tabs([('Waiting for you', 2, True, None), ('Waiting for others', 1, False, None), ('Applied', 24, False, None), ('Expired', 3, False, None)])
     lst = div('flex:1 1 320px;max-width:400px;min-width:0;display:flex;flex-direction:column;gap:12px',
               plist_item('Deploy', False, 'shop-api', 'to app-1 · production', 'proposed by admin-dev 9 min ago', 1, 2, True, '50 min left'),

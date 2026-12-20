@@ -241,7 +241,7 @@ Tools this Mac lacks, which the plan needs: `cargo-deny`, `cargo-audit`, `cargo-
 
 ## 9. The pages in phase 1
 
-The design has 28 boards. The pages are server rendered with no script, and the stylesheet uses classes, not inline styles, so the content security policy can stay strict: `default-src 'none'`, `style-src 'self'`, `form-action 'self'`, `frame-ancestors 'none'`. The fonts are served by Horizon itself, never from a third party. The mockups use inline styles, so `sw-ui` rebuilds each part from the design's tokens and does not copy the markup.
+The design has 44 boards: 28 approved on 18 and 19 Dec 2026, and 16 drawn on 20 Dec 2026 for what those left out (forms, states that go wrong, errors, empty pages, phone and tablet), which wait for Rohan's look. The pages are server rendered with no script, and the stylesheet uses classes, not inline styles, so the content security policy can stay strict: `default-src 'none'`, `style-src 'self'`, `form-action 'self'`, `frame-ancestors 'none'`. The fonts are served by Horizon itself, never from a third party. The mockups use inline styles, so `sw-ui` rebuilds each part from the design's tokens and does not copy the markup.
 
 | Boards | Phase 1 |
 |---|---|
@@ -253,6 +253,9 @@ The design has 28 boards. The pages are server rendered with no script, and the 
 | Audit log (receipts and sign ins), Node policy (read only: the version and digest each node reports, and the text of the bundles Horizon relayed) | Built, plain lists |
 | Home | Thin: what waits for approval, servers, the status bar. No charts |
 | App, Deployments, New resource | Thin: an app's state and the history of its intents and receipts, and a form for the one resource type, a container by digest |
+| Propose a deploy, Propose a removal, Remove a server, Renew your certificate | Built, from the boards of 20 Dec 2026 |
+| Sign in, Activation, Setup, Setup going live (the states that go wrong), Errors, Empty pages | Built as the states of the pages above |
+| Phone and tablet | Built: the pages are laid out for 390, 820 and 1440 wide, by the rules on the Phone boards |
 | Projects | Later. Apps are listed by node and environment. The project level comes with teams (phase 6) |
 | Environment (secrets) | Later, phase 4 |
 | Monitor | Later. Current values show on the Server page. Time series are not stored in phase 1 |

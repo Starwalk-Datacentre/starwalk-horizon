@@ -557,7 +557,8 @@ input::placeholder{color:#8f8f8f}
 </style>'''
 
 
-def document(title, root, h):
-    return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>%s</title>\n<script src="./support.js"></script>\n</head>\n<body>\n<x-dc>\n<helmet>\n%s\n</helmet>\n%s\n</x-dc>\n'
-            '<script type="text/x-dc" data-dc-script data-props=\'{"$preview":{"width":1440,"height":%d}}\'>\nclass Component extends DCLogic {\nrenderVals() {\nreturn {};\n}\n}\n</script>\n</body>\n</html>\n'
-            % (title, HELMET, root, h))
+def document(title, root, h, w=1440):
+    meta = '<meta name="viewport" content="width=device-width, initial-scale=1">\n' if w < 1000 else ''
+    return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' + meta + '<title>%s</title>\n<script src="./support.js"></script>\n</head>\n<body>\n<x-dc>\n<helmet>\n%s\n</helmet>\n%s\n</x-dc>\n'
+            '<script type="text/x-dc" data-dc-script data-props=\'{"$preview":{"width":%d,"height":%d}}\'>\nclass Component extends DCLogic {\nrenderVals() {\nreturn {};\n}\n}\n</script>\n</body>\n</html>\n'
+            % (title, HELMET, root, w, h))

@@ -49,13 +49,13 @@ def projects():
 
 
 # ------------------------------------------------------------------ New resource
-def res_tile(ic, title, tag, desc, notes, lettered=None, primary='Propose'):
+def res_tile(ic, title, tag, desc, notes, lettered=None, primary='Propose', href='Proposals.dc.html'):
     glyph = (div(f'width:40px;height:40px;border-radius:10px;background:{SURF2};border:1px solid {LINE2};display:flex;align-items:center;justify-content:center;font:500 14px {MONO};color:{FG};flex:none', lettered)
              if lettered else div(f'width:40px;height:40px;border-radius:10px;background:{SURF2};border:1px solid {LINE2};display:flex;align-items:center;justify-content:center;color:{FG};flex:none', icon(ic, 20)))
     head = div('display:flex;gap:12px;align-items:center', glyph, div('min-width:0', div('font-size:14px;font-weight:600;letter-spacing:-.01em', title), div(f'font-size:12px;color:{DIM}', tag)))
     body = div(f'margin-top:12px;font-size:13px;color:{MUT};min-height:60px', desc)
     chips_ = div('display:flex;gap:6px;flex-wrap:wrap;margin-top:12px', *[chip(n, 'height:20px;font-size:11px') for n in notes]) if notes else ''
-    ft = div('display:flex;align-items:center;justify-content:space-between;margin-top:16px;padding-top:14px;border-top:1px solid ' + LINE, btn('Docs', 'sec', x='height:30px;padding:0 12px'), btn(primary, 'pri', rt='arrow', href='Proposals.dc.html', x='height:30px;padding:0 12px'))
+    ft = div('display:flex;align-items:center;justify-content:space-between;margin-top:16px;padding-top:14px;border-top:1px solid ' + LINE, btn('Docs', 'sec', x='height:30px;padding:0 12px'), btn(primary, 'pri', rt='arrow', href=href, x='height:30px;padding:0 12px'))
     return div(f'flex:1 1 300px;min-width:0;background:{SURF};border:1px solid {LINE};border-radius:12px;padding:18px 18px 16px;box-sizing:border-box;display:flex;flex-direction:column', head, body, chips_, div('margin-top:auto', ft))
 
 
@@ -70,7 +70,7 @@ def new_resource():
                     res_tile('branch', 'Git repository, GitHub App', 'Git source', 'Pull request previews go to staging under a build identity the node policy trusts.', ['staging only']),
                     res_tile('term', 'Dockerfile', 'Docker source', 'Build a Dockerfile on build-1 and publish a signed image.', ['builds on build-1']),
                     res_tile('layers', 'Docker Compose', 'Docker source · checked subset', 'A compose file, translated to rootless units. Privileged mode, host mounts and sockets are refused.', ['no privileged', 'no host mounts']),
-                    res_tile('cube', 'Docker image', 'Docker source', 'Run a prebuilt image from an allowed registry.', ['by digest only'])),
+                    res_tile('cube', 'Docker image', 'Docker source', 'Run a prebuilt image from an allowed registry.', ['by digest only'], href='ProposeDeploy.dc.html')),
                 'Applications', '6 sources', 'cube')
     dbs = card(div('display:flex;flex-wrap:wrap;gap:12px',
                    *[div(f'flex:1 1 160px;min-width:0;background:{SURF2};border:1px solid {LINE};border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px',
@@ -87,7 +87,7 @@ def app_menu(active):
     g = [('Resource', [('cube', 'Overview', 'App', 'overview'), ('upload', 'Deployments', 'AppDeployments', 'deploys'), ('log', 'Runtime logs', None, 'logs'), ('pulse', 'Metrics', 'Monitor', 'metrics')]),
          ('Settings', [('sliders', 'General', None, 'general'), ('globe', 'Domains', None, 'domains'), ('lock', 'Environment and secrets', 'AppEnv', 'env'), ('disk', 'Storage', None, 'storage'), ('pulse', 'Health check', None, 'health')]),
          ('Automation', [('clock', 'Scheduled tasks', None, 'tasks'), ('link', 'Webhooks', None, 'hooks'), ('db', 'Backups', None, 'backups')]),
-         ('Operations', [('shield', 'Policy', 'Policy', 'policy'), ('refresh', 'Resource operations', None, 'ops'), ('trash', 'Danger zone', None, 'danger')])]
+         ('Operations', [('shield', 'Policy', 'Policy', 'policy'), ('refresh', 'Resource operations', None, 'ops'), ('trash', 'Danger zone', 'ProposeRemove', 'danger')])]
     return submenu([(lab, [(i, t, f, k == active) for i, t, f, k in items]) for lab, items in g])
 
 
@@ -122,7 +122,7 @@ def app_overview():
                   div('display:flex;align-items:center;gap:10px;flex-wrap:wrap', el('h1', 'margin:0;font-size:22px;font-weight:600;letter-spacing:-.025em', 'shop-api'), pill('Running (healthy)', 'ok')),
                   div('display:flex;gap:6px;flex-wrap:wrap;margin-top:10px', chip('production'), chip('app-1'), chip('v57'), chip('shop/api@sha256:9f3a…e21'),
                       el('a', f'display:inline-flex;align-items:center;gap:6px;height:22px;font-size:12px;color:{MUT}', [icon('ext', 13), 'api.example.com'], href='#', cls='lk'))),
-              div('display:flex;gap:8px;flex-wrap:wrap', btn('Restart', 'sec', 'refresh'), btn('Propose deploy', 'pri', 'upload', href='Proposals.dc.html')))
+              div('display:flex;gap:8px;flex-wrap:wrap', btn('Restart', 'sec', 'refresh'), btn('Propose deploy', 'pri', 'upload', href='ProposeDeploy.dc.html')))
     use = card(div('display:flex;flex-direction:column;gap:18px',
                    *[div('', div('display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px', span(f'display:inline-flex;align-items:center;gap:8px;font-size:13px;color:{MUT}', icon(i, 15), l), span(f'font:500 13px {MONO}', v)), gauge(p))
                      for i, l, v, p in [('cpu', 'CPU', '22%', 22), ('ram', 'Memory', '322 of 512 MB', 63), ('net', 'Network', '4.2 Mbps', 18)]],

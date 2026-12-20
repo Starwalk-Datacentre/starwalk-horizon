@@ -49,7 +49,7 @@ def servers():
 def server_menu(active):
     g = [('Settings', [('server', 'General', 'Server', 'general'), ('sliders', 'Policy', 'Policy', 'policy'), ('lock', 'Agent and certificate', None, 'agent'), ('cube', 'Resources on it', None, 'res')]),
          ('Observe', [('pulse', 'Metrics', 'Monitor', 'metrics'), ('log', 'Agent reports', None, 'reports')]),
-         ('Operations', [('refresh', 'Maintenance', None, 'maint'), ('trash', 'Remove server', None, 'remove')]),
+         ('Operations', [('refresh', 'Maintenance', None, 'maint'), ('trash', 'Remove server', 'RemoveServer', 'remove')]),
          ('Security', [('shield', 'Opt-in powers', None, 'powers')])]
     return submenu([(lab, [(i, t, f, k == active) for i, t, f, k in items]) for lab, items in g])
 

@@ -1,6 +1,6 @@
 # The StarWalk Horizon UI design
 
-Twenty seven screens and a screen map, with made up data (`web-1`, `edge-1`, `web.example.com`, 10.0.0.x). Look and structure: `docs/ui-direction.md`.
+Forty three screens and a screen map (44 boards), with made up data (`web-1`, `edge-1`, `web.example.com`, 10.0.0.x). Look and structure: `docs/ui-direction.md`.
 
 ## Look at it
 
@@ -21,6 +21,11 @@ python3 docs/mockup/src/build.py
 | `src/parts.py` | Larger parts shared by several pages |
 | `src/pages1.py` to `src/pages4.py` | The pages, in four areas, and the screen map |
 | `src/pages5.py` | The first run (install, setup, first home), sign in, people and roles, add person, manage person, add a server |
+| `src/forms.py` | Form parts: fields with their refusals, selects, the effect lines, the access pass |
+| `src/pages6.py` | Propose a deploy, propose a removal, remove a server, renew a certificate |
+| `src/pages7.py` | Sign in, activation and setup when something goes wrong, setup going live and finishing |
+| `src/pages8.py` | The error pages and the empty pages |
+| `src/pages9.py` | The phone boards (390 wide) and the tablet board (820 wide) |
 | `src/heights.json` | Each page's measured height. Add about 80 px: over tall beats clipped |
 | `design/canvas.json` | The map of the canvas: where each page sits and what the notes say |
 
@@ -30,7 +35,7 @@ A page with a password field comes back grey from the browser pane's screenshot,
 
 ## Measure a page
 
-Open `design/<Page>.dc.html` in the browser pane. Each navigate opens a new tab, and a size set with the resize tool applies to that tab only, so set it again: 1440 wide and 700 high. Read `document.documentElement.scrollHeight`. A tab taller than the page reports its own height, which is why the tab is only 700 high. Put the number in `src/heights.json`, rebuild, and look for clipping: elements with hidden overflow whose scroll size is larger than their client size.
+Open `design/<Page>.dc.html` in the browser pane. Each navigate opens a new tab, and a size set with the resize tool applies to that tab only, so set it again: 1440 wide and 700 high. Read `document.documentElement.scrollHeight`. A tab taller than the page reports its own height, which is why the tab is only 700 high. Put the number in `src/heights.json`, rebuild, and look for clipping. The phone and tablet boards are 390 and 820 wide: a tab under 768 wide makes the pane act as a phone, and a page with no viewport tag is then laid out at 980 px and scaled down, so those boards carry one. Their width is the fifth item of their line in `PAGES`: elements with hidden overflow whose scroll size is larger than their client size.
 
 ## Update the artifact
 

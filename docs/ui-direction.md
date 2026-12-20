@@ -1,6 +1,6 @@
 # UI direction for the StarWalk Horizon web UI
 
-Status: **approved.** Rohan, 18 Dec 2026: "Looks right" for the first 15 screens, and "Looks right" again the same day for the first run screens. The screens are the reference for the UI build. The screens are a Design canvas, https://claude.ai/artifact/8RnDx5Rf1ugpeJLKUmGAFd, and the same files are in `docs/mockup/design/` (open `Main.dc.html`). `docs/mockup/README.md` says how to rebuild them.
+Status: **approved.** Rohan, 18 Dec 2026: "Looks right" for the first 15 screens, and "Looks right" again the same day for the first run screens. The screens are the reference for the UI build. Sixteen more were drawn on 20 Dec 2026 and wait for his look (below). The screens are a Design canvas, https://claude.ai/artifact/8RnDx5Rf1ugpeJLKUmGAFd, and the same files are in `docs/mockup/design/` (open `Main.dc.html`). `docs/mockup/README.md` says how to rebuild them.
 
 ## Current direction
 
@@ -37,6 +37,26 @@ One more artboard, the screen map, draws these pages, the one road every change 
 - Signing in the browser. Rohan chose terminal only.
 
 **For the build.** The design files use inline styles because the design editor edits them that way. The product UI stays script free with a strict CSP, so it will use a stylesheet and classes, not style attributes: the design files are the picture, not the code. The canvas loads Geist from Google Fonts. The product serves the font itself.
+
+## Screens added on 20 Dec 2026, waiting for Rohan's look
+
+Step 1.4 builds every page of the phase 1 plan, and the first design left some out. Sixteen boards fill the gaps. Each one follows a contract, and the names in them are made up, as before. Nothing in them is approved until Rohan has looked.
+
+| Board | What it shows | Follows |
+|---|---|---|
+| Propose a deploy | The form: server, app, environment, image by digest, port, health check, limits, reason and expiry, and four values the server refuses | C2 3, C8 5 |
+| Propose a removal | What a removal does, the app name to type, reason and expiry | C2 3.1 |
+| Remove a server | What revoking a node does and does not do, the server name to type, and the same command for root | C8 5, C7 10 |
+| Renew your certificate | The new package, offered when 60 days are left | C7 9 |
+| Sign in, when it goes wrong | A wrong password, a locked sign in, too many attempts, a session that ended, a certificate that ends soon | C7 7.2 |
+| Activation, when it goes wrong | A wrong code, a code that is void, a password that is refused | C7 6 |
+| Setup, when it stops | A wrong setup code, a refused password, a port in use, a failed check, a software key, a machine that cannot run apps yet | C9 8 and 5.2 |
+| Setup, going live and finishing | Going live, a unit that did not start, a package offered once, going back, the first sign in, finished | C9 8 |
+| Errors | A page not found, and the other codes of C8 section 7 in the same layout | C8 7 |
+| Empty pages | Proposals with nothing waiting, and six other lists with nothing in them | |
+| Phone and tablet | Sign in, home, the menu, a proposal and the servers at 390 wide, and the proposals at 820 wide | |
+
+**Narrow widths.** From 1200 up the pages are as drawn. From 700 to 1199 the menu shrinks to a rail of icons, and a second column goes under the first when it does not fit. Under 700 there is a top bar with a menu button and one column, tables become lists of cards, every control is at least 44 px high, and the trust bar takes two lines. The menu is a drawer made with a details element, so it needs no script.
 
 ## Earlier notes, before Rohan's answers
 
