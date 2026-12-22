@@ -145,6 +145,8 @@ textarea.input { height: auto; min-height: 76px; padding: 10px 12px; font: 400 1
 .cmd b { color: var(--dim); font-weight: 400; }
 .secret { display: block; min-height: 40px; padding: 9px 12px; border: 1px solid var(--line3); border-radius: 8px;
   background: var(--bg); font: 500 15px var(--mono); overflow-wrap: anywhere; }
+/* A command is shown character for character: the code font would join two hyphens and hide the space before them. */
+code, .cmd, .secret, .mono, .input-mono, textarea.input { font-variant-ligatures: none; }
 .copy-hint { color: var(--dim); }
 
 /* page head and crumbs */

@@ -1,0 +1,9 @@
+format = starwalk-swnode
+version = 1
+node = app-3
+report_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDOFT9Ks4K7usotkNBPjK4AKwUM6wqGaqhNSnCM/rwZ2
+pinned = 1797604020
+epoch = 1797604000
+rseq = 1
+rdigest = sha256:f56b5aed2f3d6a05b4e83abbdab5b28bbd1e843f37c7e8e4354bb963c11d6778
+seq = 1

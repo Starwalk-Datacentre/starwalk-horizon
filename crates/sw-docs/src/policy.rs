@@ -170,7 +170,48 @@ pub struct Policy {
     pub signers: Vec<Signer>,
 }
 
+/// Where the sample app comes from, `traefik/whoami` pinned by digest (the phase 1 plan). A new node takes
+/// images from nowhere else until root or a bundle says so.
+pub const SAMPLE_REGISTRY: &str = "docker.io";
+
 impl Policy {
+    /// The first policy of a node (C3 8), as `swh enrol-local` writes it for a single machine and `sw node add`
+    /// for another server. With no key there is no signer, and nobody can sign until root adds one.
+    #[must_use]
+    pub fn first(node: &str, person: &str, key: Option<&PublicKey>) -> Policy {
+        Policy {
+            policy_version: 1,
+            applies_to: Star::Only(vec![node.to_owned()]),
+            max_validity: 3600,
+            registries: vec![SAMPLE_REGISTRY.to_owned()],
+            memory_mb_per_app: 512,
+            cpu_millis_per_app: None,
+            apps_max: 20,
+            app_ports_first: None,
+            app_ports_last: None,
+            power_config: false,
+            power_self_update: false,
+            power_software_keys: false,
+            environments: ["production", "staging"]
+                .map(|name| Environment {
+                    name: name.to_owned(),
+                    signers: 1,
+                    verify_required: None,
+                })
+                .to_vec(),
+            apps: Vec::new(),
+            signers: key
+                .map(|key| Signer {
+                    person: person.to_owned(),
+                    keys: vec![key.clone()],
+                    apps: Star::All,
+                    actions: Star::Only(vec!["deploy".to_owned(), "remove".to_owned()]),
+                })
+                .into_iter()
+                .collect(),
+        }
+    }
+
     /// Reads a policy: the format of C1 3 under [`SCHEMA`], then the rules of section 3.3 that
     /// one policy decides.
     ///

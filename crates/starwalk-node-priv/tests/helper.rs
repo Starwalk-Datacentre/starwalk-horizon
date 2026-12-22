@@ -509,6 +509,88 @@ fn enrol_files() {
     assert_eq!(report.rseq, 1);
 }
 
+/// C8 `enrol_verbs`: `enrol-begin` and `enrol-finish` refuse a caller that is not root, and files that break C3
+/// or C4, and then write nothing.
+#[test]
+fn enrol_verbs() {
+    let node = Node::started();
+    let begin = Hcall {
+        node: Some(NODE.to_owned()),
+        ..Hcall::default()
+    };
+    // Another user on the root door is closed with no answer, and the agent's door does not take the verbs.
+    node.system.peer.fetch_add(1, Ordering::SeqCst);
+    assert!(node.root(Verb::EnrolBegin, &begin, Vec::new()).is_err());
+    let finish = node.enrol_parts(&policy(1));
+    assert!(node.enrol_finish(finish).is_err());
+    node.system.peer.fetch_sub(1, Ordering::SeqCst);
+    for verb in [Verb::EnrolBegin, Verb::EnrolFinish] {
+        let call = Hcall {
+            node: (verb == Verb::EnrolBegin).then(|| NODE.to_owned()),
+            owner: (verb == Verb::EnrolFinish).then_some(false),
+            ..Hcall::default()
+        };
+        let parts = (verb == Verb::EnrolFinish).then(|| node.enrol_parts(&policy(1)));
+        assert_eq!(
+            node.agent(verb, &call, parts.unwrap_or_default()),
+            Err("wrong_door".to_owned())
+        );
+    }
+    assert!(!node.layout.state_dir.join("report-key.new").exists());
+
+    node.enrol_begin(false).unwrap();
+    let good = node.enrol_parts(&policy(1));
+    let owner = String::from_utf8(good[3].clone()).unwrap();
+    let rules = String::from_utf8(good[4].clone()).unwrap();
+    let software = dev().software().unwrap().to_string();
+    let hardware = owner_key().hardware().unwrap().to_string();
+    let broken: [(usize, String, &str); 5] = [
+        // C4 3: an owner key is a hardware key, and no more keys are asked for than there are.
+        (3, owner.replace(&hardware, &software), "bad_format"),
+        (
+            3,
+            owner.replace("required = 1", "required = 2"),
+            "bad_format",
+        ),
+        // C3: a policy for another node, a key it does not know, and a validity out of range.
+        (
+            4,
+            rules.replace(&format!("applies_to = {NODE}"), "applies_to = web-9"),
+            "wrong_node",
+        ),
+        (
+            4,
+            rules.replace("apps_max = 20", "apps_max = 20\nshell = yes"),
+            "bad_format",
+        ),
+        (
+            4,
+            rules.replace("max_validity = 3600", "max_validity = 30"),
+            "bad_format",
+        ),
+    ];
+    for (part, text, code) in broken {
+        assert_ne!(
+            text.as_bytes(),
+            good[part],
+            "{code}: the change did not apply"
+        );
+        let mut parts = good.clone();
+        parts[part] = text.into_bytes();
+        assert_eq!(
+            node.enrol_finish(parts),
+            Err(code.to_owned()),
+            "{part} {code}"
+        );
+        for file in ["policy", "owner", "node.conf"] {
+            assert!(!node.layout.etc_dir.join(file).exists(), "{file}");
+        }
+        assert!(!node.layout.state_dir.join("report-key").exists());
+    }
+    node.enrol_finish(good).unwrap();
+    assert!(node.layout.state_dir.join("report-key").exists());
+}
+
 /// Every receipt the helper writes has `epoch` and `rseq` at lines 4 and 5.
 #[test]
 fn receipt_lines() {

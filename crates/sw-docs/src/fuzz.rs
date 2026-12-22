@@ -13,7 +13,9 @@
 
 use sw_text::Refusal;
 
-use crate::api::{self, Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SessionDoc, SwConf};
+use crate::api::{
+    self, Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SessionDoc, SwConf, SwNode,
+};
 use crate::config::{self, Config};
 use crate::denylist::{self, Denylist};
 use crate::hcall::{self, Direction, Hcall, Verb};
@@ -464,6 +466,13 @@ pub fn api_docs(data: &[u8]) -> Result<(), Fault> {
         api::SWCONF_SCHEMA.max_bytes,
         SwConf::parse,
         SwConf::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-swnode\nversion = 1\n",
+        api::SWNODE_SCHEMA.max_bytes,
+        SwNode::parse,
+        SwNode::to_bytes,
     )
 }
 

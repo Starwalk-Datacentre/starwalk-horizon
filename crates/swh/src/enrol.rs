@@ -7,7 +7,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sw_docs::config::Mode;
 use sw_docs::hcall::{Hcall, Verb};
-use sw_docs::policy::{Environment, Signer, Star};
 use sw_docs::{Enrol, ErrorDoc, Icall, NodeConf, NodeRecord, Op, OwnerFile, Policy, RecordState};
 use sw_frame::{ERROR_TYPE, Frame, OK_TYPE};
 use sw_horizon::{issuer, registry};
@@ -23,9 +22,6 @@ use crate::{Fail, files};
 
 /// The longest the helper takes to answer (C10 4.5), with room.
 const WITHIN: Duration = Duration::from_secs(20);
-/// Where the sample app comes from, `traefik/whoami` pinned by digest (the phase 1 plan). Nodes take images from
-/// nowhere else until root or a bundle says so.
-const SAMPLE_REGISTRY: &str = "docker.io";
 /// A node's clock and Horizon's agree to within this (C8 6).
 const SKEW: u64 = 300;
 
@@ -153,41 +149,6 @@ fn first_person(paths: &Paths) -> Result<(String, Option<PublicKey>), Fail> {
     Ok((person.name, key))
 }
 
-/// The first policy of a node (C3 8).
-fn first_policy(node: &str, person: &str, key: Option<&PublicKey>) -> Policy {
-    Policy {
-        policy_version: 1,
-        applies_to: Star::Only(vec![node.to_owned()]),
-        max_validity: 3600,
-        registries: vec![SAMPLE_REGISTRY.to_owned()],
-        memory_mb_per_app: 512,
-        cpu_millis_per_app: None,
-        apps_max: 20,
-        app_ports_first: None,
-        app_ports_last: None,
-        power_config: false,
-        power_self_update: false,
-        power_software_keys: false,
-        environments: ["production", "staging"]
-            .map(|name| Environment {
-                name: name.to_owned(),
-                signers: 1,
-                verify_required: None,
-            })
-            .to_vec(),
-        apps: Vec::new(),
-        signers: key
-            .map(|key| Signer {
-                person: person.to_owned(),
-                keys: vec![key.clone()],
-                apps: Star::All,
-                actions: Star::Only(vec!["deploy".to_owned(), "remove".to_owned()]),
-            })
-            .into_iter()
-            .collect(),
-    }
-}
-
 /// `swh enrol-local`.
 ///
 /// # Errors
@@ -246,7 +207,7 @@ pub fn enrol_local(paths: &Paths, host: &dyn Host, out: &mut Report<'_>) -> Resu
         parts.push(owner.to_bytes().map_err(refused("the owner file"))?);
     }
     parts.push(
-        first_policy(node, &person, key.as_ref())
+        Policy::first(node, &person, key.as_ref())
             .to_bytes()
             .map_err(refused("the first policy"))?,
     );

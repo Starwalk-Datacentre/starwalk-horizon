@@ -318,6 +318,11 @@ impl<S: Read + Write> Session<'_, S> {
         if self.welcome.is_none() {
             return Ok(());
         }
+        for (epoch, rseq) in self.ctx.queue.drop_outlived().map_err(lost)? {
+            self.log(&format!(
+                "receipt {epoch}-{rseq} was signed before this node was added again, so it is not sent. The journal keeps it"
+            ));
+        }
         if self.send_queued()? {
             // A damaged file was deleted. The helper has the receipt.
             let _ = self.refill();

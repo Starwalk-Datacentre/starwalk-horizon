@@ -134,8 +134,9 @@ pub fn check_blob(blob: &[u8]) -> Result<(), Refusal> {
 
 /// The key that a signature file says it was made with, or `None` if it cannot be read.
 /// **Nothing here is verified**: the key is the sender's claim, and it is never trusted. It is
-/// good for two things only, naming the key of a signature that was already refused and choosing
-/// the code of that refusal.
+/// good for three things only: naming the key of a signature that was already refused, choosing
+/// the code of that refusal, and letting a node's agent tell which of its own queued receipts an
+/// earlier report key signed (C5 7).
 #[must_use]
 pub fn claimed_key(signature_file: &[u8]) -> Option<PublicKey> {
     let blob = armor::decode(signature_file).ok()?;

@@ -22,7 +22,7 @@ use sw_docs::policy::{Environment, Policy, Signer, Star};
 use sw_docs::wire::{Bye, Csr, Hello, Read, Stored, Welcome, Work, WorkAck, WorkKind, WorkStatus};
 use sw_docs::{Action, Deploy, Enrol, Intent, OwnerFile, Receipt, Report};
 use sw_frame::Kind;
-use sw_sig::{Namespace, Require, sha256, verify};
+use sw_sig::{Namespace, Require, claimed_key, sha256, verify};
 use sw_testkit::TestKey;
 use sw_testkit::horizon::{Ca, Came, Horizon, Listen, Session};
 use sw_text::{Health, Image};
@@ -331,11 +331,15 @@ impl Node {
         }
     }
 
-    /// Stops the agent and starts it again, as a restart of its unit does.
-    fn restart_agent(&mut self) {
+    fn stop_agent(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         self.agent.take().unwrap().join().unwrap();
         self.stop.store(false, Ordering::SeqCst);
+    }
+
+    /// Stops the agent and starts it again, as a restart of its unit does.
+    fn restart_agent(&mut self) {
+        self.stop_agent();
         self.start_agent();
     }
 
@@ -749,6 +753,32 @@ fn enrolled_again_while_running() {
     let (session, _) = node.welcomed();
     assert_ne!(session.certificate, old);
     assert!(!node.paths.agent_dir.join("pending.pem").exists());
+}
+
+/// A receipt that was never confirmed, then the node added again: Horizon holds only the new key,
+/// so the agent sends what that key signed and nothing older (C5 7).
+#[test]
+fn enrolled_again_sends_nothing_the_old_key_signed() {
+    let mut node = Node::new();
+    node.start_agent();
+    let (mut session, _) = node.welcomed();
+    let unconfirmed = receipt(&mut session);
+    node.stop_agent();
+    drop(session);
+    assert_eq!(queued(&node.paths), 1);
+
+    let begun = node.enrol_begin(true);
+    node.enrol_finish(&begun);
+    let new_key = Enrol::parse(&begun[1]).unwrap().report_key;
+    node.start_agent();
+    let (mut session, hello) = node.welcomed();
+    assert!(hello.epoch > unconfirmed.epoch);
+    let frame = session.expect(Kind::Receipt, SOON).unwrap();
+    assert_eq!(claimed_key(&frame.parts[1]), Some(new_key));
+    let first = Receipt::parse(&frame.parts[0]).unwrap();
+    assert_eq!((first.epoch, first.rseq), (hello.epoch, 1));
+    stored(&mut session, hello.epoch, 1);
+    wait_for("the queue empties", || queued(&node.paths) == 0);
 }
 
 /// A busy connection that always holds part of the next frame is not slow.

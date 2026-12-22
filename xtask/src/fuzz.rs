@@ -27,6 +27,7 @@ const SEEDS: [(&str, &[&str]); 34] = [
             "keys",
             "proposals",
             "docs/contracts/examples/api/sw.conf",
+            "docs/contracts/examples/api/swnode",
         ],
     ),
     ("bye_parse", &["bye"]),

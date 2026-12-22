@@ -29,7 +29,7 @@ pub(crate) struct App {
     /// One sign in or activation at a time, so that every try is counted before the next is looked at. It also
     /// keeps the password hashing to one at a time (C7 7.2 allows two).
     pub signing_in: tokio::sync::Mutex<()>,
-    /// One change to people and keys at a time.
+    /// One change to people, keys and nodes at a time.
     pub changing: tokio::sync::Mutex<()>,
     /// The longest a form's body may take to arrive.
     pub body_wait: Duration,

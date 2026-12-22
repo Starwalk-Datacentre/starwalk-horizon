@@ -974,3 +974,179 @@ fn proposals_pages() {
         1
     );
 }
+
+/// The server pages: the list and its empty state, a server and its report, how to add one, who may remove one,
+/// and a removal that takes the server's typed name (C7 8, design 6).
+#[test]
+fn servers_pages() {
+    use starwalk_horizon_web::nodes;
+    let (world, web, mut admin, csrf, _) = horizon("servers");
+
+    let empty = admin.get("/servers");
+    assert_eq!(empty.status, 200, "{}", empty.text());
+    for words in [
+        "No servers yet",
+        "sw node add you@10.0.0.7 --name app-1",
+        "href=\"/add-server\"",
+    ] {
+        assert!(empty.text().contains(words), "{words}: {}", empty.text());
+    }
+    let add = admin.get("/add-server");
+    assert_eq!(add.status, 200);
+    for words in [
+        "--name app-3 --release ./release",
+        "SHA256SUMS",
+        "port 9443",
+    ] {
+        assert!(add.text().contains(words), "{words}: {}", add.text());
+    }
+
+    // A server as an enrolment leaves it: a certificate from the issuer, a record and a report.
+    let tls = sw_testkit::TestKey::new(7).unwrap();
+    let issued = world.root(
+        issuer::Door::Clients,
+        issuer::Who::Web,
+        Op::IssueNode,
+        &Icall {
+            node: Some("app-1".to_owned()),
+            public_key: Some(tls.software().unwrap()),
+            ..Icall::default()
+        },
+    );
+    let pem = std::str::from_utf8(issued.parts.first().unwrap()).unwrap();
+    let serial = sw_pki::read_client(&sw_pki::pem_decode(pem, "CERTIFICATE").unwrap())
+        .unwrap()
+        .serial
+        .to_hex();
+    let example = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/contracts/examples/wire/report"),
+    )
+    .unwrap();
+    let odd = example
+        .replace("node = app-1\n", "node = web-1\n")
+        .replace("state = ok\n", "state = quarantine\n");
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    for (key, node, report) in [
+        (8, "app-1", Some(&example)),
+        (9, "web-1", Some(&odd)),
+        (10, "edge-1", None),
+    ] {
+        let key = sw_testkit::TestKey::new(key).unwrap();
+        nodes::enrol(
+            &world.layout,
+            node,
+            key.software().unwrap(),
+            "admin-ops",
+            now(),
+        )
+        .unwrap();
+        if let Some(report) = report {
+            let parsed = sw_docs::Report::parse(report.as_bytes()).unwrap();
+            view.put_report(
+                node,
+                parsed.epoch,
+                parsed.seq,
+                now(),
+                report.as_bytes(),
+                b"signature",
+            )
+            .unwrap();
+        }
+    }
+
+    let list = admin.get("/servers").text();
+    for words in [
+        "href=\"/servers/app-1\"",
+        "Reporting",
+        "Needs attention",
+        "Waiting for the first report",
+        "22%",
+        "63%",
+        "3 enrolled",
+    ] {
+        assert!(list.contains(words), "{words}: {list}");
+    }
+    let page = admin.get("/servers/app-1");
+    assert_eq!(page.status, 200);
+    for words in [
+        "Debian GNU/Linux 13 (trixie)",
+        "Podman 5.4.0, rootless",
+        "registry.example.com/shop",
+        "3f9a41…92a3",
+        "v7, from a bundle",
+        "SHA256:",
+        "Checked by",
+        "sw node pin app-1",
+        "href=\"/servers/app-1/remove\"",
+    ] {
+        assert!(page.text().contains(words), "{words}: {}", page.text());
+    }
+    assert!(
+        admin
+            .get("/servers/web-1")
+            .text()
+            .contains("This server lost its state")
+    );
+    assert_eq!(admin.get("/servers/db-1").status, 404);
+    assert_eq!(admin.get("/servers/..").status, 404);
+
+    // A Viewer looks, and cannot remove. An Auditor sees no server.
+    let (mut viewer, viewers) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    let seen = viewer.get("/servers/app-1");
+    assert_eq!(seen.status, 200);
+    assert!(!seen.text().contains("/remove\""), "{}", seen.text());
+    assert!(
+        !viewer
+            .get("/servers")
+            .text()
+            .contains("href=\"/add-server\"")
+    );
+    assert_eq!(viewer.get("/servers/app-1/remove").status, 403);
+    let refused = viewer.post(
+        "/servers/app-1/remove",
+        &[("csrf", &viewers), ("confirm", "app-1")],
+    );
+    assert_eq!(refused.status, 403);
+    let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-lee", Role::Auditor);
+    for path in ["/servers", "/servers/app-1", "/add-server"] {
+        assert_eq!(auditor.get(path).status, 403, "{path}");
+    }
+
+    // The removal takes the server's name, typed.
+    let form = admin.get("/servers/app-1/remove");
+    assert_eq!(form.status, 200);
+    for words in [
+        "Type the server name to confirm",
+        "swh node revoke app-1",
+        "sw node add you@&lt;address&gt; --name app-1 --replace",
+    ] {
+        assert!(form.text().contains(words), "{words}: {}", form.text());
+    }
+    let wrong = admin.post(
+        "/servers/app-1/remove",
+        &[("csrf", &csrf), ("confirm", "app-2")],
+    );
+    assert_eq!(wrong.status, 422);
+    assert!(wrong.text().contains("Type the server name exactly."));
+    let denylist = || std::fs::read_to_string(world.layout.denylist()).unwrap_or_default();
+    assert!(!denylist().contains(&serial));
+    let gone = admin.post(
+        "/servers/app-1/remove",
+        &[("csrf", &csrf), ("confirm", "app-1")],
+    );
+    assert_eq!(gone.status, 303, "{}", gone.text());
+    assert_eq!(gone.header("location").unwrap(), "/servers/app-1");
+    assert!(denylist().contains(&serial), "{}", denylist());
+
+    let after = admin.get("/servers/app-1").text();
+    assert!(after.contains("This server is cut off"), "{after}");
+    assert!(!after.contains("/servers/app-1/remove"));
+    let list = admin.get("/servers").text();
+    assert!(
+        list.contains("Cut off") && list.contains("2 enrolled"),
+        "{list}"
+    );
+    assert_eq!(admin.get("/servers/app-1/remove").status, 303);
+    assert!(!admin.get("/").text().contains("app-1"));
+}

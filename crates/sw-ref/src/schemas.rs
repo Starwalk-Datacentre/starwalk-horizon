@@ -496,6 +496,21 @@ pub static SWCONF: Schema = flat(
     ],
 );
 
+/// C8 3.1: `starwalk-swnode`, what `sw` keeps about a node it has pinned.
+pub static SWNODE: Schema = flat(
+    "starwalk-swnode",
+    512,
+    &[
+        req("node", Ty::Name),
+        req("report_key", Ty::Pubkey),
+        req("pinned", Ty::Time),
+        opt("epoch", Ty::Uint),
+        opt("rseq", Ty::Uint),
+        opt("rdigest", Ty::Digest),
+        opt("seq", Ty::Uint),
+    ],
+);
+
 // ------------------------------------------------------------------ C10
 
 /// C10 4.3: `starwalk-hcall`, the call to the helper. Every key is optional. At most 2048 bytes
@@ -644,7 +659,7 @@ pub struct Named {
 }
 
 /// Every document format, in the order of the contracts.
-pub static ALL: [Named; 31] = [
+pub static ALL: [Named; 32] = [
     Named {
         name: "intent",
         contract: "C2",
@@ -754,6 +769,11 @@ pub static ALL: [Named; 31] = [
         name: "keys",
         contract: "C8",
         schema: &KEYS,
+    },
+    Named {
+        name: "swnode",
+        contract: "C8",
+        schema: &SWNODE,
     },
     Named {
         name: "config",

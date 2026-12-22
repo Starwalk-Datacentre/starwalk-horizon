@@ -25,7 +25,7 @@ pub use people::{
     ApiSession, Certificate, First, NewProposal, People, Person, Proposal, Role, Session, State,
     StoredSignature,
 };
-pub use view::{Put, ReceiptRow, View};
+pub use view::{Put, ReceiptRow, SignedReport, View};
 
 /// Why the storage did not do what was asked.
 #[derive(Debug)]

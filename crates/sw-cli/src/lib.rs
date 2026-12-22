@@ -7,6 +7,9 @@
 //! * [`net`]: one call to Horizon over TLS 1.3 with the identity.
 //! * [`keygen`]: finding `ssh-keygen` and having it sign.
 //! * [`commands`]: `login`, `logout`, `proposals` and `approve`.
+//! * [`node`]: `node add`, `node pin` and `node revoke`.
+//! * [`release`]: the release files that `node add` sends, checked.
+//! * [`ssh`]: the person's own `ssh`, which `node add` works through.
 //! * [`tty`]: what a person types and reads.
 
 pub mod commands;
@@ -15,6 +18,9 @@ pub mod folder;
 pub mod identity;
 pub mod keygen;
 pub mod net;
+pub mod node;
+pub mod release;
+pub mod ssh;
 pub mod tty;
 
 use std::fmt;

@@ -91,8 +91,8 @@ impl Ctx<'_> {
         }
     }
 
-    /// Only an Admin adds, changes and revokes people (C7 8).
-    fn admin(&self) -> Result<(), Reply> {
+    /// Only an Admin adds, changes and revokes people and servers (C7 8).
+    pub(crate) fn admin(&self) -> Result<(), Reply> {
         if self.client.role == Role::Admin {
             Ok(())
         } else {

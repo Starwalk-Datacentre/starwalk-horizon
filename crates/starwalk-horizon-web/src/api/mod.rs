@@ -6,6 +6,7 @@
 
 mod keys;
 mod login;
+pub(crate) mod nodes;
 mod proposals;
 pub(crate) mod relay;
 
@@ -71,7 +72,10 @@ async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> A
         Call::Proposals => proposals::list(app),
         Call::Proposal(id) => proposals::one(app, id),
         Call::Signature(id) => proposals::sign(app, client, id, &bytes).await,
-        // The other calls of C8 come with the parts of step 1.5 that build them.
+        Call::Report(node) => nodes::report(app, node),
+        Call::Enrol { replace } => nodes::enrol(app, client, &bytes, replace).await,
+        Call::Revoke(node) => nodes::revoke(app, client, node).await,
+        // Receipts, logs and bundles come with the last part of step 1.5.
         _ => Err(Fail::NotFound),
     }
 }

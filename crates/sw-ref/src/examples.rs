@@ -226,7 +226,7 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 56] = [
+pub const GENERATED: [&str; 57] = [
     "allowed_signers_intent",
     "allowed_signers_owner",
     "api/allowed_signers_request",
@@ -238,6 +238,7 @@ pub const GENERATED: [&str; 56] = [
     "api/proposals",
     "api/session",
     "api/sw.conf",
+    "api/swnode",
     "install/config",
     "install/denylist",
     "install/first-person",
@@ -700,6 +701,31 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
             "key = /Users/admin-ops/.ssh/id_ed25519_sk".into(),
         ]),
         &schemas::SWCONF,
+    )?;
+    // What `sw` keeps about app-3 once it has pinned it, with the report key of its enrolment.
+    let app3_report = fixed
+        .text("api/enrol")?
+        .lines()
+        .find_map(|l| l.strip_prefix("report_key = "))
+        .ok_or(BuildError::BadFixed("api/enrol"))?
+        .to_string();
+    out.doc(
+        "api/swnode",
+        doc(&[
+            "format = starwalk-swnode".into(),
+            "version = 1".into(),
+            "node = app-3".into(),
+            format!("report_key = {app3_report}"),
+            "pinned = 1797604020".into(),
+            "epoch = 1797604000".into(),
+            "rseq = 1".into(),
+            format!(
+                "rdigest = {}",
+                digest_text(b"the first receipt of app-3, example bytes")
+            ),
+            "seq = 1".into(),
+        ]),
+        &schemas::SWNODE,
     )?;
     out.doc(
         "api/keys",

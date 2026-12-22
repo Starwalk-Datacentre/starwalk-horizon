@@ -2,13 +2,22 @@
 //! `starwalk-nodeconf`, where a node's agent connects; `starwalk-error`, the one form of a refusal on
 //! the API and on the local sockets (C10 3.1); the four of the people's side, `starwalk-challenge`
 //! and `starwalk-session` (signing in with a key), `starwalk-keys` (registering signing keys) and
-//! `starwalk-proposals` (the list of what waits); and `starwalk-swconf`, what `sw` keeps (C8 3.1).
+//! `starwalk-proposals` (the list of what waits); and `starwalk-swconf` and `starwalk-swnode`, what
+//! `sw` keeps (C8 3.1).
 
 use sw_text::{
     Document, Field, Fields, KeyKind, PublicKey, Refusal, Schema, Section, SectionKind, Type, Value,
 };
 
 use crate::common::{digest, pubkey, put_opt, rule, text, time, uint};
+
+/// A number that may be left out.
+fn optional_uint(doc: &Document, key: &str) -> Result<Option<u32>, Refusal> {
+    match doc.get(key) {
+        Some(_) => uint(doc, key).map(Some),
+        None => Ok(None),
+    }
+}
 
 /// `starwalk-enrol`: signed by the new TLS key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -532,9 +541,90 @@ impl SwConf {
     }
 }
 
+/// `starwalk-swnode`: what `sw` keeps about a node it has pinned, one file for each (C8 3.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwNode {
+    /// The node, which is also the file's name.
+    pub node: String,
+    /// The pinned report key.
+    pub report_key: PublicKey,
+    /// When it was pinned.
+    pub pinned: u64,
+    /// The epoch of the last receipt verified (C6 9).
+    pub epoch: Option<u32>,
+    /// The number of that receipt.
+    pub rseq: Option<u32>,
+    /// Its digest.
+    pub rdigest: Option<[u8; 32]>,
+    /// The number of the last report seen.
+    pub seq: Option<u32>,
+}
+
+const SWNODE: [Field<'static>; 7] = [
+    Field::required("node", Type::NAME),
+    Field::required("report_key", Type::PUBKEY),
+    Field::required("pinned", Type::TIME),
+    Field::optional("epoch", Type::UINT),
+    Field::optional("rseq", Type::UINT),
+    Field::optional("rdigest", Type::DIGEST),
+    Field::optional("seq", Type::UINT),
+];
+
+/// The format of a pinned node.
+pub const SWNODE_SCHEMA: Schema<'static> =
+    Schema::new("starwalk-swnode", 1, &SWNODE, &[]).with_max_bytes(512);
+
+impl SwNode {
+    /// Reads the file.
+    ///
+    /// # Errors
+    /// `too_large`, `bad_version` and `bad_format`.
+    pub fn parse(bytes: &[u8]) -> Result<SwNode, Refusal> {
+        let doc = sw_text::parse(bytes, &SWNODE_SCHEMA)?;
+        let node = SwNode {
+            node: text(&doc, "node")?,
+            report_key: pubkey(&doc, "report_key")?,
+            pinned: time(&doc, "pinned")?,
+            epoch: optional_uint(&doc, "epoch")?,
+            rseq: optional_uint(&doc, "rseq")?,
+            rdigest: match doc.get("rdigest") {
+                Some(_) => Some(digest(&doc, "rdigest")?),
+                None => None,
+            },
+            seq: optional_uint(&doc, "seq")?,
+        };
+        node.check()?;
+        Ok(node)
+    }
+
+    fn check(&self) -> Result<(), Refusal> {
+        // A report key is a software key (C6 3), as in the registry.
+        rule(self.report_key.kind() == KeyKind::Software)
+    }
+
+    /// Writes the file.
+    ///
+    /// # Errors
+    /// `bad_format` for a hardware key or a value that is not the form of its type.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Refusal> {
+        self.check()?;
+        let mut doc = Document::new();
+        doc.set("node", Value::Name(self.node.clone()));
+        doc.set("report_key", Value::Pubkey(self.report_key.clone()));
+        doc.set("pinned", Value::Time(self.pinned));
+        put_opt(&mut doc, "epoch", self.epoch.map(Value::Uint));
+        put_opt(&mut doc, "rseq", self.rseq.map(Value::Uint));
+        put_opt(&mut doc, "rdigest", self.rdigest.map(Value::Digest));
+        put_opt(&mut doc, "seq", self.seq.map(Value::Uint));
+        sw_text::write(&doc, &SWNODE_SCHEMA)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposal, Proposals, SessionDoc};
+    use super::{
+        Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposal, Proposals, SessionDoc, SwNode,
+    };
     use sw_text::Refusal;
 
     fn example(name: &str) -> Vec<u8> {
@@ -594,6 +684,30 @@ mod tests {
         let text = String::from_utf8(example("keys")).expect("text");
         let gap = text.replace("key_1 =", "key_2 =");
         assert_eq!(Keys::parse(gap.as_bytes()), Err(Refusal::BadFormat));
+    }
+
+    #[test]
+    fn a_pinned_node_is_read_as_written_and_takes_a_software_key_only() {
+        let bytes = example("swnode");
+        let node = SwNode::parse(&bytes).expect("a pinned node");
+        assert_eq!(node.node, "app-3");
+        assert_eq!(node.to_bytes(), Ok(bytes));
+        let hardware = Keys::parse(&example("keys")).expect("keys").keys.remove(0);
+        let wrong = SwNode {
+            report_key: hardware,
+            ..node.clone()
+        };
+        assert_eq!(wrong.to_bytes(), Err(Refusal::BadFormat));
+        // With nothing of the chain yet, only what was pinned is written.
+        let fresh = SwNode {
+            epoch: None,
+            rseq: None,
+            rdigest: None,
+            seq: None,
+            ..node
+        };
+        let text = String::from_utf8(fresh.to_bytes().expect("written")).expect("text");
+        assert!(!text.contains("epoch") && !text.contains("seq"), "{text}");
     }
 
     #[test]

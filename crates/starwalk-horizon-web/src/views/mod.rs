@@ -7,6 +7,7 @@ pub(crate) mod home;
 pub(crate) mod keys;
 pub(crate) mod people;
 pub(crate) mod proposals;
+pub(crate) mod servers;
 
 use sw_docs::Report;
 use sw_docs::config::Mode;
@@ -59,6 +60,8 @@ pub(crate) struct Node {
     /// When its last report came in.
     pub last: Option<u64>,
     pub report: Option<Report>,
+    /// Cut off: its certificate is cancelled, and the last report it sent is kept.
+    pub cut: bool,
 }
 
 impl Node {
@@ -68,15 +71,40 @@ impl Node {
     }
 }
 
-/// The enrolled nodes, with their last report. A problem reading them is logged, and shows as no report.
-pub(crate) fn nodes(app: &App) -> Vec<Node> {
+/// The servers that are enrolled or cut off, with their last report, by name. A problem reading them is logged,
+/// and shows as no report.
+pub(crate) fn fleet(app: &App) -> Vec<Node> {
     let names =
         sw_horizon::files::names(&app.layout.registry(), MOST_NODES).unwrap_or_else(|why| {
             (app.log)(&format!("the registry: {why}"));
             Vec::new()
         });
-    let view = app
-        .layout
+    let view = view(app);
+    let mut nodes: Vec<Node> = names
+        .into_iter()
+        .filter_map(|name| {
+            let cut = match sw_horizon::registry::look(&app.layout, &name) {
+                Lookup::Active(_) => false,
+                Lookup::Revoked(_) => true,
+                Lookup::Missing | Lookup::Damaged(_) => return None,
+            };
+            Some(node(view.as_ref(), name, cut))
+        })
+        .collect();
+    nodes.sort_by(|a, b| a.name.cmp(&b.name));
+    nodes
+}
+
+/// The enrolled servers, with their last report.
+pub(crate) fn nodes(app: &App) -> Vec<Node> {
+    let mut nodes = fleet(app);
+    nodes.retain(|n| !n.cut);
+    nodes
+}
+
+/// What the web process has of the reports, if there is any yet.
+pub(crate) fn view(app: &App) -> Option<View> {
+    app.layout
         .view_db()
         .exists()
         .then(|| View::open_read_only(&app.layout.view_db()))
@@ -84,26 +112,20 @@ pub(crate) fn nodes(app: &App) -> Vec<Node> {
             opened
                 .map_err(|why| (app.log)(&format!("the view: {why}")))
                 .ok()
-        });
-    let mut nodes: Vec<Node> = names
-        .into_iter()
-        .filter(|name| {
-            matches!(
-                sw_horizon::registry::look(&app.layout, name),
-                Lookup::Active(_)
-            )
         })
-        .map(|name| {
-            let found = view
-                .as_ref()
-                .and_then(|view| view.report(&name).ok().flatten());
-            let last = found.as_ref().map(|(at, _)| *at);
-            let report = found.and_then(|(_, document)| Report::parse(&document).ok());
-            Node { name, last, report }
-        })
-        .collect();
-    nodes.sort_by(|a, b| a.name.cmp(&b.name));
-    nodes
+}
+
+/// One server with its last report.
+pub(crate) fn node(view: Option<&View>, name: String, cut: bool) -> Node {
+    let found = view.and_then(|view| view.report(&name).ok().flatten());
+    let last = found.as_ref().map(|(at, _)| *at);
+    let report = found.and_then(|(_, document)| Report::parse(&document).ok());
+    Node {
+        name,
+        last,
+        report,
+        cut,
+    }
 }
 
 fn status(app: &App, client: &Client, days: u64) -> Status {
@@ -151,6 +173,7 @@ fn status(app: &App, client: &Client, days: u64) -> Status {
 pub(crate) enum Section {
     Home,
     Proposals,
+    Servers,
     Keys,
 }
 
@@ -179,6 +202,12 @@ pub(crate) fn app_page(
             href: "/proposals",
         },
     ];
+    let infrastructure = [NavItem {
+        key: "servers",
+        icon: Icon::Server,
+        label: "Servers",
+        href: "/servers",
+    }];
     let trust = [NavItem {
         key: "keys",
         icon: Icon::Key,
@@ -189,6 +218,10 @@ pub(crate) fn app_page(
         NavGroup {
             label: "Platform",
             items: &platform,
+        },
+        NavGroup {
+            label: "Infrastructure",
+            items: &infrastructure,
         },
         NavGroup {
             label: "Trust",
@@ -209,6 +242,7 @@ pub(crate) fn app_page(
             active: match section {
                 Section::Home => "home",
                 Section::Proposals => "proposals",
+                Section::Servers => "servers",
                 Section::Keys => "keys",
             },
             nav: &nav,

@@ -1,5 +1,6 @@
-//! `cargo xtask package`: the release file of C9 3 for this Linux machine, built here, with its SHA256SUMS and
-//! `get.sh` beside it. The signed release of a tag comes with step 1.6.
+//! `cargo xtask package`: the release file of C9 3 for this Linux machine, built here, with its SHA256SUMS,
+//! `get.sh` and `node-install.sh` beside it. `sw node add --release` takes that folder. The signed release of a
+//! tag comes with step 1.6.
 
 use std::fs;
 use std::path::Path;
@@ -62,12 +63,22 @@ fn assemble(target: &str, arch: &str) -> Result<(), String> {
         &["-czf", &file, "--owner=0", "--group=0", &name],
         out,
     )?;
-    let sums = run_output("sha256sum", &[&file], out)?;
+    fs::copy(
+        "packaging/node/node-install.sh",
+        out.join("node-install.sh"),
+    )
+    .map_err(io)?;
+    let sums = run_output("sha256sum", &[&file, "node-install.sh"], out)?;
     fs::write(out.join("SHA256SUMS"), sums).map_err(io)?;
     fs::copy("packaging/get.sh", out.join("get.sh")).map_err(io)?;
-    say(&format!("{OUT}/{file}\n{OUT}/SHA256SUMS\n{OUT}/get.sh"));
     say(&format!(
-        "\nOn the machine: copy the three files into one folder, then\n  sudo sh get.sh {file}"
+        "{OUT}/{file}\n{OUT}/SHA256SUMS\n{OUT}/get.sh\n{OUT}/node-install.sh"
+    ));
+    say(&format!(
+        "\nFor Horizon: copy {file}, SHA256SUMS and get.sh into one folder on that machine, then\n  \
+         sudo sh get.sh {file}\n\
+         For another server: give sw on your own computer a folder with {file}, SHA256SUMS and node-install.sh:\n  \
+         sw node add you@server --name NAME --release FOLDER"
     ));
     Ok(())
 }

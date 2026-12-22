@@ -1,4 +1,5 @@
-//! The commands of `sw` (C8 5.3): `login`, `logout`, `proposals` and `approve`.
+//! The commands of `sw` for signing in and approving (C8 5.3): `login`, `logout`, `proposals` and `approve`.
+//! The ones about servers are in [`crate::node`].
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -68,7 +69,7 @@ pub struct LoginArgs {
 pub struct Live {
     identity: Identity,
     session: SessionDoc,
-    conf: SwConf,
+    pub(crate) conf: SwConf,
 }
 
 impl Live {
@@ -135,14 +136,14 @@ fn load(cx: &Cx<'_>) -> Result<Option<Live>, Fail> {
     }))
 }
 
-fn keygen_for(cx: &Cx<'_>) -> Result<PathBuf, Fail> {
+pub(crate) fn keygen_for(cx: &Cx<'_>) -> Result<PathBuf, Fail> {
     match &cx.keygen {
         Some(path) => Ok(path.clone()),
         None => keygen::locate(),
     }
 }
 
-fn key_file(given: Option<String>, conf: Option<&SwConf>) -> Result<String, Fail> {
+pub(crate) fn key_file(given: Option<String>, conf: Option<&SwConf>) -> Result<String, Fail> {
     given
         .or_else(|| conf.and_then(|c| c.key.clone()))
         .ok_or_else(|| {
@@ -268,7 +269,7 @@ pub fn logout(cx: &mut Cx<'_>) -> Result<(), Fail> {
 }
 
 /// A live sign in, or a new one.
-fn ensure(cx: &mut Cx<'_>, key: Option<String>) -> Result<Live, Fail> {
+pub(crate) fn ensure(cx: &mut Cx<'_>, key: Option<String>) -> Result<Live, Fail> {
     match load(cx)? {
         Some(live) => Ok(live),
         None => login(
@@ -282,7 +283,7 @@ fn ensure(cx: &mut Cx<'_>, key: Option<String>) -> Result<Live, Fail> {
 }
 
 /// A call with the token. A token that Horizon no longer takes ends the sign in.
-fn call(
+pub(crate) fn call(
     cx: &Cx<'_>,
     live: &Live,
     method: &str,
@@ -351,7 +352,7 @@ pub fn proposals(cx: &mut Cx<'_>) -> Result<(), Fail> {
 }
 
 /// The fingerprint of a key as `ssh-keygen -l` prints it.
-fn printed(key_blob: &[u8]) -> String {
+pub(crate) fn printed(key_blob: &[u8]) -> String {
     fingerprint(key_blob).map_or_else(
         |_| "a key".to_owned(),
         |digest| {

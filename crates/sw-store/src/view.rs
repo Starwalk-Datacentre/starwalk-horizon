@@ -28,6 +28,15 @@ CREATE TABLE log (
 ) STRICT;
 ";
 
+/// A node's newest report, as the parse process checked it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedReport {
+    /// When Horizon received it.
+    pub received: u64,
+    pub document: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
 /// A receipt to store.
 #[derive(Clone, Copy, Debug)]
 pub struct ReceiptRow<'a> {
@@ -186,6 +195,29 @@ impl View {
             .optional()?;
         row.map(|(at, document)| Ok((unsigned(at)?, document)))
             .transpose()
+    }
+
+    /// The held report of a node with its signature, as the API hands it on.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn signed_report(&self, node: &str) -> Result<Option<SignedReport>, Error> {
+        let row: Option<(i64, Vec<u8>, Vec<u8>)> = self
+            .connection
+            .query_row(
+                "SELECT received, document, signature FROM report WHERE node = ?1",
+                [node],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        row.map(|(at, document, signature)| {
+            Ok(SignedReport {
+                received: unsigned(at)?,
+                document,
+                signature,
+            })
+        })
+        .transpose()
     }
 
     /// The receipts of an intent, oldest first: when each came, and its bytes. A receipt names the intent by its

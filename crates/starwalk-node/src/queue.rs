@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use sw_docs::Stored;
 use sw_files::Owner;
 use sw_journal::journal;
+use sw_sig::claimed_key;
 
 /// A receipt's place: its epoch and number.
 pub type Place = (u32, u32);
@@ -123,6 +124,40 @@ impl Queue {
         }
     }
 
+    /// Deletes what an earlier report key signed than the newest receipt held, and gives the
+    /// places deleted (C5 7). The node was added again and Horizon holds only the new key, so those
+    /// can never be stored, and three refusals would shut the node out. The journal keeps them.
+    ///
+    /// # Errors
+    /// The file system failed.
+    pub fn drop_outlived(&self) -> io::Result<Vec<Place>> {
+        let places = self.places()?;
+        let (Some(&(oldest, _)), Some(&newest)) = (places.first(), places.last()) else {
+            return Ok(Vec::new());
+        };
+        // One key signs a whole epoch (C6 3).
+        if oldest == newest.0 {
+            return Ok(Vec::new());
+        }
+        let Some(key) = self
+            .get(newest)?
+            .and_then(|(_, signature)| claimed_key(&signature))
+        else {
+            return Ok(Vec::new());
+        };
+        let mut dropped = Vec::new();
+        for place in places.into_iter().filter(|place| place.0 < newest.0) {
+            let Some((_, signature)) = self.get(place)? else {
+                continue;
+            };
+            if claimed_key(&signature).as_ref() != Some(&key) {
+                std::fs::remove_file(self.path(place))?;
+                dropped.push(place);
+            }
+        }
+        Ok(dropped)
+    }
+
     /// The last place reached from `stored` with none missing, which is where to ask the helper
     /// from.
     ///
@@ -142,5 +177,39 @@ impl Queue {
             last = place;
         }
         Ok(last)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sw_sig::Namespace;
+    use sw_testkit::TestKey;
+
+    fn keep(queue: &Queue, place: Place, seed: u8) {
+        let receipt = b"a receipt\n";
+        let signature = TestKey::new(seed)
+            .unwrap()
+            .sign_hardware(Namespace::Report, receipt, 0x01, 1)
+            .unwrap();
+        queue.add(place, receipt, &signature).unwrap();
+    }
+
+    #[test]
+    fn only_what_an_earlier_key_signed_is_dropped() {
+        let folder = std::env::temp_dir().join(format!("swq{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let queue = Queue::open(&folder).unwrap();
+        // A lost journal starts a new epoch under the same key: everything still goes.
+        keep(&queue, (10, 5), 1);
+        keep(&queue, (20, 1), 1);
+        assert_eq!(queue.drop_outlived().unwrap(), []);
+        // Added again: a new key, and what the old one signed cannot be checked any more.
+        keep(&queue, (30, 1), 2);
+        keep(&queue, (30, 2), 2);
+        assert_eq!(queue.drop_outlived().unwrap(), [(10, 5), (20, 1)]);
+        assert_eq!(queue.places().unwrap(), [(30, 1), (30, 2)]);
+        assert_eq!(queue.drop_outlived().unwrap(), []);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

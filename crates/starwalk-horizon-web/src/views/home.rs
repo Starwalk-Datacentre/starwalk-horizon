@@ -21,7 +21,8 @@ pub(crate) struct Home<'a> {
 const PLACES: [(u32, u32); 4] = [(262, 54), (98, 54), (262, 150), (98, 150)];
 
 /// The star chart: the platform in the middle and the servers that report to it.
-fn chart(nodes: &[Node]) -> Html {
+pub(super) fn chart(nodes: &[Node]) -> Html {
+    let nodes: Vec<&Node> = nodes.iter().filter(|n| !n.cut).collect();
     html! {
         svg class="chart" viewBox="0 0 360 200" role="img" aria-label="Star chart: the platform and its servers" {
             circle class="ring" cx="180" cy="100" r="52" {}
@@ -74,7 +75,7 @@ pub(crate) fn home(h: &Home<'_>) -> Html {
         (
             "now",
             "Install sw on your computer",
-            "The tool that signs your deploys, in your terminal. Not in this build yet.",
+            "The tool that adds your servers and signs your changes. The Add a server page says how to get it.",
             "",
         ),
         (

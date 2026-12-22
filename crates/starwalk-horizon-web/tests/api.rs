@@ -21,6 +21,7 @@ use sw_api::reply::{self, Response};
 use sw_api::{Fail, PARTS, TEXT};
 use sw_docs::{Action, Challenge, Deploy, Intent, Keys, Proposals, SessionDoc};
 use sw_horizon::outbox::{self, Asks};
+use sw_horizon::registry;
 use sw_sig::Namespace;
 use sw_store::{NewProposal, Role, State};
 use sw_testkit::TestKey;
@@ -525,9 +526,21 @@ fn roles() {
             if writes { 200 } else { 403 },
             "{name} signs"
         );
-        // The calls that come in later parts of step 1.5 are not there yet.
+        // Every role reads a report, of a node that is enrolled: none is here.
         let report = api.call("GET", "/api/v1/nodes/app-1/report", None).unwrap();
         assert_eq!(report.status, 404, "{name}");
+        // Only an Admin enrols and revokes.
+        if role != Role::Admin {
+            let body = enrolment("app-1", 7, 7, horizon.now.load(Ordering::SeqCst));
+            let enrolled = api
+                .call("POST", "/api/v1/nodes", Some((PARTS, &body)))
+                .unwrap();
+            expect(&enrolled, 403, Fail::Forbidden);
+            let revoked = api
+                .call("POST", "/api/v1/nodes/app-1/revoke", None)
+                .unwrap();
+            expect(&revoked, 403, Fail::Forbidden);
+        }
     }
 }
 
@@ -802,4 +815,172 @@ fn the_relay_follows_what_the_node_decided() {
         0,
         "a proposal that was applied waits for no one"
     );
+}
+
+/// The body of `POST /api/v1/nodes`: the proof that a node makes, of `node`, with the TLS key `tls` and the
+/// report key `report` (seeds of test keys), made at `time`, and the signature of the TLS key.
+fn enrolment(node: &str, tls: u8, report: u8, time: u64) -> Vec<u8> {
+    let tls = TestKey::new(tls).unwrap();
+    let proof = sw_docs::Enrol {
+        node: node.to_owned(),
+        public_key: tls.software().unwrap(),
+        report_key: TestKey::new(report).unwrap().software().unwrap(),
+        time,
+    }
+    .to_bytes()
+    .unwrap();
+    let signature = tls.sign_software(Namespace::Csr, &proof).unwrap();
+    sw_api::parts::write(&[&proof, &signature]).unwrap()
+}
+
+fn enrol_call(api: &Api, target: &str, body: &[u8]) -> Response {
+    api.call("POST", target, Some((PARTS, body))).unwrap()
+}
+
+/// The serial of the certificate in an answer of an enrolment, as the denylist writes it.
+fn serial_of(answer: &Response) -> String {
+    let parts = sw_api::parts::parse(&answer.body).unwrap();
+    let pem = std::str::from_utf8(parts[1]).unwrap();
+    let der = sw_pki::pem_decode(pem, "CERTIFICATE").unwrap();
+    sw_pki::read_client(&der).unwrap().serial.to_hex()
+}
+
+/// A Horizon with a running issuer, and an Admin who is signed in.
+fn with_issuer(name: &str) -> (Horizon, Api) {
+    let mut horizon = Horizon::start(name, false);
+    horizon.world.serve_issuer();
+    let admin = horizon.person("admin-ops", Role::Admin);
+    let key = TestKey::new(41).unwrap();
+    horizon.register("admin-ops", &key);
+    let mut api = horizon.client(&admin);
+    api.sign_in(&key);
+    (horizon, api)
+}
+
+/// C8 `enrol`: a proof by another key, a stale time, a name already taken, a caller that is not an Admin (in
+/// `roles`), and a name enrolled again with and without `replace`.
+#[test]
+fn enrol() {
+    let (horizon, api) = with_issuer("enrol");
+    let now = horizon.now.load(Ordering::SeqCst);
+    let target = "/api/v1/nodes";
+
+    // A proof signed by another key, or in another namespace, is not a proof.
+    let good = enrolment("app-3", 7, 8, now);
+    let parts = sw_api::parts::parse(&good).unwrap();
+    let other = TestKey::new(9).unwrap();
+    for signature in [
+        other.sign_software(Namespace::Csr, parts[0]).unwrap(),
+        TestKey::new(7)
+            .unwrap()
+            .sign_software(Namespace::Request, parts[0])
+            .unwrap(),
+    ] {
+        let body = sw_api::parts::write(&[parts[0], &signature]).unwrap();
+        expect(&enrol_call(&api, target, &body), 400, Fail::BadSignature);
+    }
+    // A clock that is more than 300 seconds out, either way.
+    for time in [now - 301, now + 301] {
+        let answer = enrol_call(&api, target, &enrolment("app-3", 7, 8, time));
+        expect(&answer, 400, Fail::BadFormat);
+    }
+    // A body that is not the two parts.
+    let one = sw_api::parts::write(&[parts[0]]).unwrap();
+    expect(&enrol_call(&api, target, &one), 400, Fail::BadFormat);
+    assert!(matches!(
+        registry::look(&horizon.world.layout, "app-3"),
+        registry::Lookup::Missing
+    ));
+
+    // A good one: where the agent connects, its certificate and the root that it checks Horizon with.
+    let answer = enrol_call(&api, target, &good);
+    assert_eq!(answer.status, 200, "{:?}", refusal(&answer));
+    let held = sw_api::parts::parse(&answer.body).unwrap();
+    let conf = sw_docs::NodeConf::parse(held[0]).unwrap();
+    assert_eq!(
+        (conf.node.as_str(), conf.horizon.as_str(), conf.agent_port),
+        ("app-3", "127.0.0.1", 9443)
+    );
+    assert!(held[1].starts_with(b"-----BEGIN CERTIFICATE-----\n"));
+    assert_eq!(
+        held[2],
+        std::fs::read(horizon.world.layout.agent_ca()).unwrap()
+    );
+    let registry::Lookup::Active(record) = registry::look(&horizon.world.layout, "app-3") else {
+        panic!("not enrolled");
+    };
+    assert_eq!(record.by, "admin-ops");
+    assert_eq!(
+        record.report_key,
+        TestKey::new(8).unwrap().software().unwrap()
+    );
+    let first = serial_of(&answer);
+
+    // The name is taken, until the Admin says to replace.
+    let again = enrolment("app-3", 10, 11, now);
+    expect(&enrol_call(&api, target, &again), 409, Fail::Conflict);
+    let replaced = enrol_call(&api, "/api/v1/nodes?replace=1", &again);
+    assert_eq!(replaced.status, 200, "{:?}", refusal(&replaced));
+    let registry::Lookup::Active(record) = registry::look(&horizon.world.layout, "app-3") else {
+        panic!("not enrolled");
+    };
+    assert_eq!(
+        record.report_key,
+        TestKey::new(11).unwrap().software().unwrap()
+    );
+    // The certificate before is cancelled, and the new one is not.
+    let denylist = std::fs::read_to_string(horizon.world.layout.denylist()).unwrap();
+    assert!(denylist.contains(&first), "{denylist}");
+    assert!(!denylist.contains(&serial_of(&replaced)), "{denylist}");
+
+    // Its report is there once the parse process has checked one.
+    let report = api.call("GET", "/api/v1/nodes/app-3/report", None).unwrap();
+    assert_eq!(report.status, 404);
+    let mut view = sw_store::View::open(&horizon.world.layout.view_db()).unwrap();
+    view.put_report("app-3", 1, 1, now, b"the report", b"its signature")
+        .unwrap();
+    let report = api.call("GET", "/api/v1/nodes/app-3/report", None).unwrap();
+    assert_eq!(report.status, 200);
+    let held = sw_api::parts::parse(&report.body).unwrap();
+    assert_eq!(held, [b"the report".as_slice(), b"its signature"]);
+}
+
+/// C8 `node_revoke`: the denylist gets the serial, the record that ends the session says revoked, the name stays
+/// taken, and the node comes back with `replace` only.
+#[test]
+fn node_revoke() {
+    let (horizon, api) = with_issuer("revoke");
+    let now = horizon.now.load(Ordering::SeqCst);
+    let answer = enrol_call(&api, "/api/v1/nodes", &enrolment("web-1", 7, 8, now));
+    assert_eq!(answer.status, 200, "{:?}", refusal(&answer));
+    let serial = serial_of(&answer);
+
+    let unknown = api
+        .call("POST", "/api/v1/nodes/edge-1/revoke", None)
+        .unwrap();
+    expect(&unknown, 404, Fail::NotFound);
+    let revoked = api
+        .call("POST", "/api/v1/nodes/web-1/revoke", None)
+        .unwrap();
+    assert_eq!(revoked.status, 200, "{:?}", refusal(&revoked));
+    assert!(revoked.body.is_empty());
+    let denylist = std::fs::read_to_string(horizon.world.layout.denylist()).unwrap();
+    assert!(denylist.contains(&serial), "{denylist}");
+    assert!(matches!(
+        registry::look(&horizon.world.layout, "web-1"),
+        registry::Lookup::Revoked(_)
+    ));
+
+    let back = enrolment("web-1", 10, 11, now);
+    expect(
+        &enrol_call(&api, "/api/v1/nodes", &back),
+        409,
+        Fail::Conflict,
+    );
+    let replaced = enrol_call(&api, "/api/v1/nodes?replace=1", &back);
+    assert_eq!(replaced.status, 200, "{:?}", refusal(&replaced));
+    assert!(matches!(
+        registry::look(&horizon.world.layout, "web-1"),
+        registry::Lookup::Active(_)
+    ));
 }

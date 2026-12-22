@@ -73,6 +73,14 @@ impl Folder {
         Ok(Folder { path })
     }
 
+    /// A folder of its own inside this one, made (mode 0700) when there is none, under the same rules.
+    ///
+    /// # Errors
+    /// [`Fail::Refused`].
+    pub fn sub(&self, name: &str) -> Result<Folder, Fail> {
+        Folder::open(self.path.join(name))
+    }
+
     /// Reads a file of at most `most` bytes. `None` when there is none. A link, a file of someone else, or one
     /// that others can read is refused.
     ///

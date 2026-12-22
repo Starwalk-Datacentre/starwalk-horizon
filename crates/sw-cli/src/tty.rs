@@ -1,6 +1,6 @@
 //! What a person types and what `sw` says back. A trait, so that a test types for them.
 
-use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
+use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 
 use rustix::termios::{self, LocalModes, OptionalActions};
 use zeroize::Zeroizing;
@@ -15,6 +15,13 @@ pub trait Tty {
     /// # Errors
     /// The terminal failed, or there is no one to ask.
     fn passphrase(&mut self, prompt: &str) -> io::Result<Zeroizing<String>>;
+
+    /// Asks a question and reads one line of the answer, which is shown as it is typed. The end of the input is
+    /// an empty answer.
+    ///
+    /// # Errors
+    /// The terminal failed.
+    fn line(&mut self, prompt: &str) -> io::Result<String>;
 
     /// A line of what `sw` is doing, for the person: on the error output, so that what `sw` prints for a
     /// program to read stays clean.
@@ -58,6 +65,15 @@ impl Tty for Terminal {
         let kept = line.trim_end_matches(['\n', '\r']).len();
         line.truncate(kept);
         Ok(line)
+    }
+
+    fn line(&mut self, prompt: &str) -> io::Result<String> {
+        let mut err = io::stderr().lock();
+        write!(err, "{prompt}")?;
+        err.flush()?;
+        let mut line = String::new();
+        io::stdin().lock().take(512).read_line(&mut line)?;
+        Ok(line.trim().to_owned())
     }
 
     fn say(&mut self, line: &str) {

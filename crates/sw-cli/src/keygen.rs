@@ -1,13 +1,15 @@
 //! `ssh-keygen`, which signs for `sw` (C8 3 and 9.3). `sw` holds no key and speaks no protocol to the
 //! security key: OpenSSH does, so no code of ours touches the key.
 
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File};
+use std::io::Read as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use sw_sig::Namespace;
+use sw_text::PublicKey;
 
 use crate::Fail;
 use crate::tty::Tty;
@@ -66,6 +68,55 @@ pub fn locate() -> Result<PathBuf, Fail> {
         &|file: &Path| file.is_file(),
         &folders,
     )
+}
+
+/// The most bytes of a public key file.
+const MOST_PUBLIC: u64 = 16 * 1024;
+
+/// The public key of a signing key's file: the `.pub` file beside it, the file itself when it is one, or else
+/// what `ssh-keygen -y` reads out of it, which may ask for the file's passphrase.
+///
+/// # Errors
+/// [`Fail::Refused`] for a file that holds no key that StarWalk takes.
+pub fn public_key(keygen: &Path, key: &str) -> Result<PublicKey, Fail> {
+    let file = match (key.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(key),
+    };
+    let beside = if key.ends_with(".pub") {
+        file.clone()
+    } else {
+        let mut name = file.clone().into_os_string();
+        name.push(".pub");
+        PathBuf::from(name)
+    };
+    let mut text = String::new();
+    let read =
+        File::open(&beside).and_then(|found| found.take(MOST_PUBLIC).read_to_string(&mut text));
+    if read.is_err() {
+        let out = Command::new(keygen)
+            .args(["-y", "-f"])
+            .arg(&file)
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|why| Fail::Failed(format!("Cannot run {}: {why}", keygen.display())))?;
+        if !out.status.success() {
+            return Err(Fail::Refused(format!(
+                "Cannot read the public key of {key}. What ssh-keygen said is above."
+            )));
+        }
+        text = String::from_utf8_lossy(&out.stdout).into_owned();
+    }
+    let mut words = text.split_ascii_whitespace();
+    words
+        .next()
+        .zip(words.next())
+        .and_then(|(kind, blob)| PublicKey::parse(&format!("{kind} {blob}")).ok())
+        .ok_or_else(|| {
+            Fail::Refused(format!(
+                "{key} holds no key that StarWalk takes. It takes ed25519 keys, and ed25519 security keys (ssh-keygen -t ed25519-sk)."
+            ))
+        })
 }
 
 /// A private folder for the message to be signed, gone when it is dropped.

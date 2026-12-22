@@ -1,6 +1,6 @@
 # C8 Proposal API
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 14 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 14 with those answers?", he answered "Apply it (Recommended)". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `intent.md` (C2), `agent-protocol.md` (C5), `reports-and-receipts.md` (C6) and `access.md` (C7).
 
@@ -47,6 +47,7 @@ Approving happens in the terminal, never in a browser (Rohan's decision). So thi
 | `package.p12` | A copy of the access package, as it was downloaded (C7 5). It is encrypted with its passphrase | The person removes it |
 | `identity.pem` | The person's certificate, the access CA root and the key, unlocked: three PEM blocks, `CERTIFICATE`, `CERTIFICATE`, `PRIVATE KEY`, in that order, at most 8 KiB | The session ends |
 | `session` | The `starwalk-session` that Horizon gave (section 4) | `expires`, or `sw logout` |
+| `nodes/<node>` | A `starwalk-swnode` (below), one for each node that `sw` has pinned, in a folder of mode 0700 | The person removes it |
 
 **`sw login`** reads the package with the passphrase that the person types (never in argv, in the environment or in a file), signs in as section 4 says, and keeps nothing until Horizon has answered. Then it writes `sw.conf`, `package.p12` the first time, `identity.pem` and `session`. At the start of every command that needs a session, `sw` removes `identity.pem` and `session` if `expires` has passed. `sw logout` removes both. The identity opens a connection and nothing more: a call still needs the token, and a sign in or an approval still needs the touch of the security key.
 
@@ -58,6 +59,17 @@ Approving happens in the terminal, never in a browser (Rohan's decision). So thi
 | `people_port` | `port` | yes | 8443 unless Horizon was set up with another |
 | `person` | `name` | yes | The name on the person's certificate |
 | `key` | `text` | no | The path of the signing key's file, as `ssh-keygen -f` takes it. ASCII, at most 200 characters. `--key` overrides it |
+
+**`starwalk-swnode`**, version 1, at most 512 bytes:
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `node` | `name` | yes | Equal to the file name |
+| `report_key` | `pubkey` | yes | `ssh-ed25519`. The pinned key (C6 9) |
+| `pinned` | `time` | yes | When it was pinned |
+| `epoch`, `rseq` | `uint` | no | Where the node's chain stands (C6 9). Step 1.5c writes them |
+| `rdigest` | `digest` | no | The digest of the receipt at that place |
+| `seq` | `uint` | no | The number of the last report seen |
 
 ## 4. Signing in
 
@@ -182,20 +194,30 @@ A taken Horizon can skip all of this. The node checks everything again (C2 5).
 | `sw logout` | Removes `identity.pem` and `session` |
 | `sw proposals` | Lists the proposals: the short reference, the action, the app, the node and environment, the signatures held and the time left |
 | `sw approve <short reference> [--key <file>]` | The steps of 5.2. It signs in first if there is no live session |
+| `sw node add <user@host> --name <node> [--release <folder>] [--host-key-fp <fingerprint>] [--replace] [--key <file>] [--owner-key <file>]` | Adds a server (section 6). `--release` is needed when the server has no StarWalk software yet |
+| `sw node pin <node>` | Pins a node that another Admin added. It shows the fingerprint of the report key that Horizon holds, and the command that prints it on the node, and pins only when you say that they match (C6 9) |
+| `sw node revoke <node>` | Cuts a node off (section 5), after you type its name |
 | `sw version` | Prints the version |
 
-The exit status is 0 when it did what was asked, 1 when Horizon or something else refused or failed, 2 when `sw` stopped before it asked for anything (no `ssh-keygen` that can use a security key, a file that is wrong), 3 when the person ended it (Ctrl-C, or no touch), and 64 for a command it does not know. The commands of the later parts of step 1.5 (`node`, `receipts`, `logs`, `bundle`) are added by their own revision.
+The exit status is 0 when it did what was asked, 1 when Horizon or something else refused or failed, 2 when `sw` stopped before it asked for anything (no `ssh-keygen` that can use a security key, a file that is wrong), 3 when the person ended it (Ctrl-C, or no touch), and 64 for a command it does not know. The commands of the last part of step 1.5 (`receipts`, `logs`, `bundle`) are added by their own revision.
 
 ## 6. Enrolling a node
 
 `sw node add <user@host> --name <node>` is an Admin's act, done from their own machine over their own SSH. Horizon never connects to the node.
 
 1. **SSH.** `sw` connects with the system's `ssh`, shows the host key fingerprint, and goes on only when the admin confirms it, or when `--host-key-fp` matches (as core's `ca node add`).
-2. **Install.** If the node has no StarWalk software, `sw` sends it the release files it has already verified on the admin's machine (C9), and runs the node installer as root.
+2. **Install.** If the node has no StarWalk software, `sw` sends it the release files it has already verified on the admin's machine (C9), and runs the node installer as root. Until step 1.6 publishes releases, the files come from the folder given with `--release`, which holds the release file, `node-install.sh` and `SHA256SUMS`. `sw` checks each against `SHA256SUMS` (C9 4) and says that the signature is not checked. Step 1.6 adds the download and the Sigstore check.
 3. **Begin.** `sw` runs `starwalk-node-priv enrol-begin <node>` as root, with `--replace` when the node is already enrolled. The helper makes the node's report key, which stays in its own root only folder, and the node's new TLS key, which it writes into the agent's own folder (C9 9). It prints two parts on standard output, one after the other: a `starwalk-enrol` document and then its signature file, made with the new TLS key, namespace `starwalk-csr` (the proof of holding it).
 4. **Ask.** `sw` sends them with `POST /api/v1/nodes`. Horizon checks the proof against the key in the document (the same exception as C5 9), asks the issuer for a node certificate, records the node, its report key and the Admin who enrolled it, and answers three parts: a `starwalk-nodeconf`, the certificate and the agent CA root.
-5. **Finish.** `sw` makes the first policy (C3 8) and the owner file (C4 3) from the admin's security key, the one named with `--key` or else the one registered for them. By default that key is the owner key as well. An admin who keeps a separate owner key names it with `--owner-key`. It writes to the standard input of `starwalk-node-priv enrol-finish`, as root, one `enrol-finish` request frame (C10 4.2): the call, the `starwalk-nodeconf`, the certificate, the root, the owner file and the policy. With no security key it sends no owner file, and a policy with no signer (C3 8). The helper checks them under C3 and C4, installs them, and starts or restarts the agent. It accepts these verbs from root only.
+5. **Finish.** `sw` makes the first policy (C3 8) and the owner file (C4 3), only where the server has none, from the admin's security key, the one named with `--key` or else the one registered for them. By default that key is the owner key as well. An admin who keeps a separate owner key names it with `--owner-key`. A server that has a policy keeps it: `sw` reads it, checks that it is well formed and for this node, and sends it back as it is. A server that has an owner file keeps it: `sw` sends none, unless `--owner-key` is given. A policy that fails the check stops `sw` before it installs or changes anything on the server. It writes to the standard input of `starwalk-node-priv enrol-finish`, as root, one `enrol-finish` request frame (C10 4.2): the call, the `starwalk-nodeconf`, the certificate, the root, the owner file if it sends one, and the policy. With no security key it sends no owner file, and a first policy has no signer (C3 8). The helper checks them under C3 and C4, installs them, and starts or restarts the agent. It accepts these verbs from root only.
 6. **Wait and pin.** `sw` waits until the node's first report arrives, and pins the report key from the `starwalk-enrol` document (C6 9).
+
+**How `sw` does it.**
+
+- **SSH.** `sw` uses the `ssh` on the person's path, with their own SSH settings. It reads the server's host key before it logs in, shows its fingerprint, and goes on only when the person confirms it, or when `--host-key-fp` matches. For the rest of the command it accepts that key and no other.
+- **Root.** Logged in as root, `sw` runs what it needs directly. With a `sudo` that asks no password, it uses `sudo -n`. With a `sudo` that asks, it opens a terminal on the server, where `sudo` asks the person, twice. `sw` never sees the password.
+- **Files.** Before root uses a file that `sw` sent, it copies the file into a new folder that only root can write, and checks its SHA-256 against the digest that `sw` computed on the person's machine.
+- **Horizon's own machine.** `sw` refuses a server that holds `/etc/starwalk/horizon.conf`. One machine for both is chosen at setup (C9), and not here.
 
 **Enrolling a node again.** A name that is already enrolled is refused as `conflict`. An Admin who must enrol the same node again, because its certificate ended or its keys were lost, adds `--replace` to `sw node add`, which sends the call as `POST /api/v1/nodes?replace=1`. Horizon keeps the node's records and replaces its certificate and report key. If the report key is new, every `sw` that had pinned the old one says so (C6 9). The node keeps its app records, and its journal starts a new epoch (C10 4.2).
 
@@ -384,6 +406,11 @@ key = /Users/admin-ops/.ssh/id_ed25519_sk
 | A Viewer who submits a signature | A refusal as `forbidden` |
 | A caller who enrols a node without being an Admin | A refusal as `forbidden` |
 | An Admin account that enrols an existing node again with new keys | A node Horizon now holds under new keys. Every `sw` that pinned the old report key reports the change, so the swap is seen (C6 9) |
+| Another machine that answers at a server's address | Nothing: the person sees its host key fingerprint before `sw` logs in |
+| A process that runs as the person's user on the server, without their `sudo` password | It cannot change what root installs: root checks every file against digests from the person's machine. A taken account that `sudo` is used from can already take the password, which this does not change |
+| A damaged or changed release folder | A refusal when a file does not match `SHA256SUMS`. A changed `SHA256SUMS` is not caught before step 1.6 checks its signature |
+| A taken Horizon at enrolment | No way to add a signer to the node: `sw` writes the first policy and the owner file, or sends the server's own policy back, over the admin's SSH |
+| Someone adds a hardened server again with `sw` | Its policy stays as root left it. Only root on the server changes it |
 | A hostile `starwalk-enrol` | A refusal unless the proof verifies. No certificate is built from anything but the key and the name |
 | A flood of calls | `rate`, after a handshake only a valid certificate can finish |
 | A taken web process | The stored signatures and proposals, and the power to enrol nodes and add people. It cannot sign anything a node accepts |
