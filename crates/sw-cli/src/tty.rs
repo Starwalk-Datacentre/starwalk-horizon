@@ -1,0 +1,82 @@
+//! What a person types and what `sw` says back. A trait, so that a test types for them.
+
+use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
+
+use rustix::termios::{self, LocalModes, OptionalActions};
+use zeroize::Zeroizing;
+
+/// The widest line `sw` assumes when it does not know the terminal's.
+const DEFAULT_WIDTH: usize = 80;
+
+/// A person at a terminal.
+pub trait Tty {
+    /// Asks for a passphrase. It is not shown as it is typed, and it is wiped when dropped.
+    ///
+    /// # Errors
+    /// The terminal failed, or there is no one to ask.
+    fn passphrase(&mut self, prompt: &str) -> io::Result<Zeroizing<String>>;
+
+    /// A line of what `sw` is doing, for the person: on the error output, so that what `sw` prints for a
+    /// program to read stays clean.
+    fn say(&mut self, line: &str);
+
+    /// What `sw` prints for the person to read, such as an intent.
+    fn show(&mut self, text: &str);
+
+    /// How many columns a line may have.
+    fn width(&self) -> usize;
+}
+
+/// The real terminal: standard input, output and error.
+#[derive(Debug, Default)]
+pub struct Terminal;
+
+impl Tty for Terminal {
+    fn passphrase(&mut self, prompt: &str) -> io::Result<Zeroizing<String>> {
+        let mut err = io::stderr().lock();
+        write!(err, "{prompt}")?;
+        err.flush()?;
+        let stdin = rustix::stdio::stdin();
+        // With a terminal, nothing is shown as it is typed. With a pipe there is nothing to hide.
+        let before = if io::stdin().is_terminal() {
+            let before = termios::tcgetattr(stdin)?;
+            let mut quiet = before.clone();
+            quiet.local_modes.remove(LocalModes::ECHO);
+            termios::tcsetattr(stdin, OptionalActions::Flush, &quiet)?;
+            Some(before)
+        } else {
+            None
+        };
+        // A buffer of the room a passphrase needs, so that it never grows and leaves a copy.
+        let mut line = Zeroizing::new(String::with_capacity(512));
+        let read = io::stdin().lock().read_line(&mut line);
+        if let Some(before) = before {
+            termios::tcsetattr(stdin, OptionalActions::Flush, &before)?;
+            writeln!(err)?;
+        }
+        read?;
+        let kept = line.trim_end_matches(['\n', '\r']).len();
+        line.truncate(kept);
+        Ok(line)
+    }
+
+    fn say(&mut self, line: &str) {
+        let _ = writeln!(io::stderr(), "{line}");
+    }
+
+    fn show(&mut self, text: &str) {
+        let _ = write!(io::stdout(), "{text}");
+    }
+
+    fn width(&self) -> usize {
+        let stdout = rustix::stdio::stdout();
+        if !io::stdout().is_terminal() {
+            return DEFAULT_WIDTH;
+        }
+        termios::tcgetwinsize(stdout)
+            .ok()
+            .map(|size| usize::from(size.ws_col))
+            .filter(|columns| *columns > 0)
+            .unwrap_or(DEFAULT_WIDTH)
+    }
+}

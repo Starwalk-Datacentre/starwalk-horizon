@@ -704,5 +704,14 @@ mod tests {
         let setup = unit("starwalk-horizon-setup.service");
         assert!(setup.contains("IPAddressDeny=any") && setup.contains("IPAddressAllow=localhost"));
         assert!(setup.contains("ExecStopPost=+/usr/bin/nsenter --target 1 --mount "));
+        // Only setup may call seccomp, which it needs to ask Podman whether this machine can run apps (C9 6).
+        assert!(setup.contains("\nSystemCallFilter=seccomp\n"));
+        for (name, text) in UNITS {
+            assert!(
+                name == "starwalk-horizon-setup.service"
+                    || !text.contains("SystemCallFilter=seccomp"),
+                "{name}"
+            );
+        }
     }
 }

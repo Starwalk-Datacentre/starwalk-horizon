@@ -695,3 +695,282 @@ fn the_first_person_is_taken_in_from_setup() {
     assert!(handed.exists());
     assert!(!v.get("/").text().contains("press Finish"));
 }
+
+/// A person of another role, with a password and a certificate, signed in.
+fn visitor_of(world: &World, address: SocketAddr, name: &str, role: Role) -> (Visitor, String) {
+    let person = world.person(name, false);
+    {
+        let mut people = world.people();
+        people.add(name, role, State::Active, now()).unwrap();
+        people
+            .record(
+                &person.serial,
+                &sha256(&person.certificate),
+                name,
+                None,
+                now(),
+            )
+            .unwrap();
+    }
+    with_password(world, name);
+    let mut visitor = Visitor::new(world, address, &person);
+    let csrf = visitor.signed_in();
+    (visitor, csrf)
+}
+
+/// The proposals pages: the list, the two forms with their refusals, one proposal with the command that signs it,
+/// who may see and who may propose, and sending the same signatures again.
+#[test]
+fn proposals_pages() {
+    use starwalk_horizon_web::nodes;
+    let (world, web, mut admin, csrf, _) = horizon("proposals");
+    let key = sw_testkit::TestKey::new(7).unwrap();
+    nodes::enrol(
+        &world.layout,
+        "app-1",
+        key.software().unwrap(),
+        "admin-ops",
+        now(),
+    )
+    .unwrap();
+    let report = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/contracts/examples/wire/report"),
+    )
+    .unwrap();
+    {
+        let parsed = sw_docs::Report::parse(&report).unwrap();
+        let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+        view.put_report(
+            "app-1",
+            parsed.epoch,
+            parsed.seq,
+            now(),
+            &report,
+            b"signature",
+        )
+        .unwrap();
+    }
+
+    // The list, empty, and a way to propose.
+    let list = admin.get("/proposals");
+    assert_eq!(list.status, 200);
+    for words in [
+        "Proposals",
+        "Nothing is waiting",
+        "Propose a deploy",
+        "Propose a removal",
+    ] {
+        assert!(list.text().contains(words), "{words}: {}", list.text());
+    }
+    let form = admin.get("/proposals/new");
+    assert_eq!(form.status, 200);
+    assert!(
+        form.text().contains("<option value=\"app-1\""),
+        "{}",
+        form.text()
+    );
+
+    // Refused values come back with what was typed, and what is wrong.
+    let image = "docker.io/traefik/whoami@sha256:1c7d4b2f9a8e6d3c5b7a9f1e0d2c4b6a8f0e1d3c5b7a9f2e4d6c8b0a1f3e5d7c";
+    let bad = admin.post(
+        "/proposals/new",
+        &[
+            ("csrf", &csrf),
+            ("node", "app-1"),
+            ("app", "Shop API"),
+            ("environment", "production"),
+            ("image", "docker.io/traefik/whoami:v1.10"),
+            ("port", "0"),
+            ("health", "http"),
+            ("path", "healthz"),
+            ("memory", "8"),
+            ("reason", ""),
+            ("lifetime", "3600"),
+        ],
+    );
+    assert_eq!(bad.status, 422);
+    for words in [
+        "Use lowercase letters, digits and hyphens, up to 40.",
+        "A tag can move.",
+        "A port from 1 to 65535.",
+        "A path that starts with a slash",
+        "A number from 16 to 65536",
+        "for the people who sign",
+    ] {
+        assert!(bad.text().contains(words), "{words}: {}", bad.text());
+    }
+    assert!(
+        bad.text().contains("value=\"Shop API\""),
+        "what was typed stays"
+    );
+    assert!(
+        admin
+            .get("/proposals")
+            .text()
+            .contains("Nothing is waiting")
+    );
+
+    // A good one is made, and its page has the command.
+    let made = admin.post(
+        "/proposals/new",
+        &[
+            ("csrf", &csrf),
+            ("node", "app-1"),
+            ("app", "shop"),
+            ("environment", "production"),
+            ("image", image),
+            ("port", "8080"),
+            ("health", "http"),
+            ("path", "/healthz"),
+            ("reason", "Ship the fix"),
+            ("lifetime", "3600"),
+        ],
+    );
+    assert_eq!(made.status, 303, "{}", made.text());
+    let at = made.header("location").unwrap();
+    let reference = at.strip_prefix("/proposals/").unwrap().to_owned();
+    assert_eq!(reference.len(), 8);
+    let page = admin.get(&at);
+    assert_eq!(page.status, 200);
+    for words in [
+        "Deploy shop",
+        "No one has signed yet",
+        &format!("sw approve {reference}"),
+        "Ship the fix",
+        "/healthz",
+        // The app runs at version 42 on the server, so this is 43.
+        ">43<",
+    ] {
+        assert!(page.text().contains(words), "{words}: {}", page.text());
+    }
+    let list = admin.get("/proposals");
+    assert!(list.text().contains("Deploy shop"), "{}", list.text());
+    assert!(list.text().contains("Waiting for signatures"));
+    // The same app again goes one version further.
+    let second = admin.post(
+        "/proposals/new",
+        &[
+            ("csrf", &csrf),
+            ("node", "app-1"),
+            ("app", "shop"),
+            ("environment", "production"),
+            ("image", image),
+            ("port", "8080"),
+            ("health", "tcp"),
+            ("reason", "Again"),
+            ("lifetime", "14400"),
+        ],
+    );
+    assert_eq!(second.status, 303);
+    assert!(
+        admin
+            .get(&second.header("location").unwrap())
+            .text()
+            .contains(">44<")
+    );
+
+    // A removal: the app is one the server reports, and its name is typed.
+    let form = admin.get("/proposals/remove");
+    assert!(
+        form.text().contains("shop on app-1 (production)"),
+        "{}",
+        form.text()
+    );
+    let wrong = admin.post(
+        "/proposals/remove",
+        &[
+            ("csrf", &csrf),
+            ("target", "app-1/shop"),
+            ("confirm", "shopp"),
+            ("reason", "Gone"),
+            ("lifetime", "3600"),
+        ],
+    );
+    assert_eq!(wrong.status, 422);
+    assert!(wrong.text().contains("Type the app's name exactly"));
+    let unknown = admin.post(
+        "/proposals/remove",
+        &[
+            ("csrf", &csrf),
+            ("target", "app-1/nothing"),
+            ("confirm", "nothing"),
+            ("reason", "Gone"),
+            ("lifetime", "3600"),
+        ],
+    );
+    assert_eq!(unknown.status, 422);
+    let removed = admin.post(
+        "/proposals/remove",
+        &[
+            ("csrf", &csrf),
+            ("target", "app-1/shop"),
+            ("confirm", "shop"),
+            ("reason", "Gone"),
+            ("lifetime", "3600"),
+        ],
+    );
+    assert_eq!(removed.status, 303);
+    let page = admin.get(&removed.header("location").unwrap());
+    assert!(page.text().contains("Remove shop"), "{}", page.text());
+
+    // Who sees and who proposes: a Viewer sees and cannot propose, an Auditor sees none of it.
+    let (mut viewer, viewer_csrf) = visitor_of(&world, web.address(), "viewer-one", Role::Viewer);
+    assert_eq!(viewer.get("/proposals").status, 200);
+    assert!(!viewer.get("/proposals").text().contains("Propose a deploy"));
+    assert_eq!(viewer.get(&at).status, 200);
+    assert_eq!(viewer.get("/proposals/new").status, 403);
+    assert_eq!(viewer.get("/proposals/remove").status, 403);
+    assert_eq!(
+        viewer
+            .post(
+                "/proposals/new",
+                &[("csrf", &viewer_csrf), ("node", "app-1")]
+            )
+            .status,
+        403
+    );
+    let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-one", Role::Auditor);
+    assert_eq!(auditor.get("/proposals").status, 403);
+    assert_eq!(auditor.get(&at).status, 403);
+    // A reference that names nothing.
+    assert_eq!(admin.get("/proposals/0aaaaaaa").status, 404);
+    assert_eq!(admin.get("/proposals/short").status, 404);
+
+    // A signature held makes "Send again" appear, and sending puts the file in the outbox.
+    let full = world
+        .people()
+        .proposals(0, 10)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id.starts_with(&reference))
+        .unwrap();
+    assert!(!admin.get(&at).text().contains("Send again"));
+    world
+        .people()
+        .add_signature(
+            &full.id,
+            &sw_store::StoredSignature {
+                key: "a key".to_owned(),
+                person: "admin-ops".to_owned(),
+                signature: b"a signature".to_vec(),
+                added: now(),
+            },
+        )
+        .unwrap();
+    assert!(
+        sw_horizon::outbox::list(&world.layout, "app-1")
+            .unwrap()
+            .is_empty()
+    );
+    let page = admin.get(&at);
+    assert!(page.text().contains("Send again"), "{}", page.text());
+    let sent = admin.post(&format!("{at}/send"), &[("csrf", &csrf)]);
+    assert_eq!(sent.status, 303);
+    assert_eq!(
+        sw_horizon::outbox::list(&world.layout, "app-1")
+            .unwrap()
+            .len(),
+        1
+    );
+}

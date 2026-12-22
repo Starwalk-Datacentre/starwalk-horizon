@@ -340,8 +340,8 @@ pub fn import_systems() -> Html {
         (
             "macOS",
             [
-                "Double click the file.",
-                "Enter the passphrase. Keychain Access opens.",
+                "Open Keychain Access and choose login. iCloud refuses the file.",
+                "File, Import Items. Pick the file and enter the passphrase.",
                 "Open the access CA root and set it to Always Trust.",
             ],
         ),

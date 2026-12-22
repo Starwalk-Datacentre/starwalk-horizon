@@ -9,6 +9,7 @@
 // deadlocks the server's one thread.
 #![deny(clippy::significant_drop_in_scrutinee)]
 
+mod api;
 pub mod door;
 mod handover;
 mod http;
@@ -16,6 +17,7 @@ mod limits;
 mod login;
 mod members;
 pub mod nodes;
+mod proposals;
 pub mod queue;
 mod server;
 mod session;

@@ -13,7 +13,7 @@
 
 use sw_text::Refusal;
 
-use crate::api::{self, Enrol, ErrorDoc, NodeConf};
+use crate::api::{self, Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SessionDoc, SwConf};
 use crate::config::{self, Config};
 use crate::denylist::{self, Denylist};
 use crate::hcall::{self, Direction, Hcall, Verb};
@@ -404,7 +404,7 @@ pub fn logs_parse(data: &[u8]) -> Result<(), Fault> {
     )
 }
 
-/// The documents of C8 that the node reads and writes, checked by the test below.
+/// The documents of C8, checked by the test below.
 ///
 /// # Errors
 /// A [`Fault`] if an invariant broke.
@@ -429,6 +429,41 @@ pub fn api_docs(data: &[u8]) -> Result<(), Fault> {
         api::ERROR_SCHEMA.max_bytes,
         ErrorDoc::parse,
         ErrorDoc::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-challenge\nversion = 1\n",
+        api::CHALLENGE_SCHEMA.max_bytes,
+        Challenge::parse,
+        Challenge::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-session\nversion = 1\n",
+        api::SESSION_SCHEMA.max_bytes,
+        SessionDoc::parse,
+        SessionDoc::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-keys\nversion = 1\n",
+        api::KEYS_SCHEMA.max_bytes,
+        Keys::parse,
+        Keys::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-proposals\nversion = 1\n",
+        api::PROPOSALS_SCHEMA.max_bytes,
+        Proposals::parse,
+        Proposals::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-swconf\nversion = 1\n",
+        api::SWCONF_SCHEMA.max_bytes,
+        SwConf::parse,
+        SwConf::to_bytes,
     )
 }
 

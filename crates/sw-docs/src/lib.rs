@@ -25,7 +25,9 @@ pub mod policy;
 pub mod reports;
 pub mod wire;
 
-pub use api::{Enrol, ErrorDoc, NodeConf};
+pub use api::{
+    Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposal, Proposals, SessionDoc, SwConf,
+};
 pub use bundle::Bundle;
 pub use common::Secret;
 pub use config::Config;

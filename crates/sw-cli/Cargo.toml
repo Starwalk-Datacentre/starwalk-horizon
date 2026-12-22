@@ -1,6 +1,6 @@
 [package]
 name = "sw-cli"
-description = "The admin CLI, `sw`. A placeholder that prints its version until step 1.5."
+description = "The admin's tool, `sw` (contract C8): it signs in with a security key, lists proposals, and shows an intent in full before the key signs it."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,9 +8,27 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+name = "sw_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "sw"
 path = "src/main.rs"
+
+[dependencies]
+sw-text = { path = "../sw-text" }
+sw-docs = { path = "../sw-docs" }
+sw-api = { path = "../sw-api" }
+sw-sig = { path = "../sw-sig" }
+sw-policy = { path = "../sw-policy" }
+sw-pki = { path = "../sw-pki" }
+sw-pkcs12 = { path = "../sw-pkcs12" }
+sw-files = { path = "../sw-files" }
+rustls.workspace = true
+lexopt.workspace = true
+rustix.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true

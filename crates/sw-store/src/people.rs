@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{Error, open_to_write, signed, unsigned};
 
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 const SCHEMA: &str = "
 CREATE TABLE person (
     name TEXT PRIMARY KEY NOT NULL,
@@ -45,6 +45,70 @@ CREATE TABLE signing_key (
     added INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE failure (person TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
+CREATE TABLE api_session (
+    token BLOB PRIMARY KEY NOT NULL,
+    person TEXT NOT NULL REFERENCES person (name),
+    digest BLOB NOT NULL,
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL
+) STRICT;
+CREATE TABLE proposal (
+    id TEXT PRIMARY KEY NOT NULL,
+    node TEXT NOT NULL,
+    app TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    action TEXT NOT NULL,
+    proposer TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    intent BLOB NOT NULL,
+    digest BLOB NOT NULL,
+    generation INTEGER NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX proposal_app ON proposal (node, app);
+CREATE TABLE proposal_signature (
+    proposal TEXT NOT NULL REFERENCES proposal (id),
+    key TEXT NOT NULL,
+    person TEXT NOT NULL,
+    signature BLOB NOT NULL,
+    added INTEGER NOT NULL,
+    PRIMARY KEY (proposal, key)
+) STRICT;
+";
+
+/// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
+const TO_VERSION_3: &str = "
+CREATE TABLE api_session (
+    token BLOB PRIMARY KEY NOT NULL,
+    person TEXT NOT NULL REFERENCES person (name),
+    digest BLOB NOT NULL,
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL
+) STRICT;
+CREATE TABLE proposal (
+    id TEXT PRIMARY KEY NOT NULL,
+    node TEXT NOT NULL,
+    app TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    action TEXT NOT NULL,
+    proposer TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    intent BLOB NOT NULL,
+    digest BLOB NOT NULL,
+    generation INTEGER NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX proposal_app ON proposal (node, app);
+CREATE TABLE proposal_signature (
+    proposal TEXT NOT NULL REFERENCES proposal (id),
+    key TEXT NOT NULL,
+    person TEXT NOT NULL,
+    signature BLOB NOT NULL,
+    added INTEGER NOT NULL,
+    PRIMARY KEY (proposal, key)
+) STRICT;
 ";
 
 /// What a person may do (C7 8).
@@ -159,6 +223,65 @@ pub struct Session {
     pub used: u64,
 }
 
+/// A token that `sw` signed in for (C8 4): kept as the SHA-256 of the token, and good only on the certificate it
+/// was opened on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiSession {
+    pub person: String,
+    /// The SHA-256 of the certificate that opened it.
+    pub digest: [u8; 32],
+    pub created: u64,
+    pub expires: u64,
+}
+
+/// A proposal to store: the intent as Horizon made it, and what the lists show.
+#[derive(Clone, Copy, Debug)]
+pub struct NewProposal<'a> {
+    /// The intent's id.
+    pub id: &'a str,
+    pub node: &'a str,
+    pub app: &'a str,
+    pub environment: &'a str,
+    pub action: &'a str,
+    pub proposer: &'a str,
+    pub created: u64,
+    pub expires: u64,
+    /// The canonical bytes of the intent, which are what people sign.
+    pub intent: &'a [u8],
+    /// The SHA-256 of those bytes.
+    pub digest: &'a [u8; 32],
+    pub generation: u32,
+}
+
+/// A stored proposal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proposal {
+    pub id: String,
+    pub node: String,
+    pub app: String,
+    pub environment: String,
+    pub action: String,
+    pub proposer: String,
+    pub created: u64,
+    pub expires: u64,
+    pub intent: Vec<u8>,
+    pub digest: [u8; 32],
+    pub generation: u32,
+    /// How many signatures were in the work file queued last, 0 if none was.
+    pub sent: u32,
+}
+
+/// A signature on a proposal, and who gave it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredSignature {
+    /// The registered key that signed it, as OpenSSH writes it.
+    pub key: String,
+    pub person: String,
+    /// The signature file, as it came.
+    pub signature: Vec<u8>,
+    pub added: u64,
+}
+
 fn digest(bytes: Vec<u8>) -> Result<[u8; 32], Error> {
     bytes.try_into().map_err(|_| Error::Value)
 }
@@ -211,6 +334,71 @@ fn person_of(row: PersonRow) -> Result<Person, Error> {
     })
 }
 
+const PROPOSAL: &str = "SELECT id, node, app, environment, action, proposer, created, expires, intent, digest, generation, sent FROM proposal";
+
+type ProposalRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    i64,
+);
+
+fn proposal_row(r: &Row<'_>) -> rusqlite::Result<ProposalRow> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get(7)?,
+        r.get(8)?,
+        r.get(9)?,
+        r.get(10)?,
+        r.get(11)?,
+    ))
+}
+
+fn proposal_of(row: ProposalRow) -> Result<Proposal, Error> {
+    let (
+        id,
+        node,
+        app,
+        environment,
+        action,
+        proposer,
+        created,
+        expires,
+        intent,
+        d,
+        generation,
+        sent,
+    ) = row;
+    Ok(Proposal {
+        id,
+        node,
+        app,
+        environment,
+        action,
+        proposer,
+        created: unsigned(created)?,
+        expires: unsigned(expires)?,
+        intent,
+        digest: digest(d)?,
+        generation: u32::try_from(generation).map_err(|_| Error::Value)?,
+        sent: u32::try_from(sent).map_err(|_| Error::Value)?,
+    })
+}
+
 const PERSON: &str = "SELECT name, role, state, hash, code, code_until, code_tries, last_sign_in, first, changed FROM person";
 
 /// `app.db`.
@@ -226,7 +414,7 @@ impl People {
     /// [`Error`].
     pub fn open(path: &Path) -> Result<People, Error> {
         Ok(People {
-            connection: open_to_write(path, 0o600, VERSION, SCHEMA)?,
+            connection: open_to_write(path, 0o600, VERSION, SCHEMA, &[(2, TO_VERSION_3)])?,
         })
     }
 
@@ -602,6 +790,8 @@ impl People {
     pub fn end_sessions(&mut self, person: &str) -> Result<(), Error> {
         self.connection
             .execute("DELETE FROM session WHERE person = ?1", [person])?;
+        self.connection
+            .execute("DELETE FROM api_session WHERE person = ?1", [person])?;
         Ok(())
     }
 
@@ -643,6 +833,290 @@ impl People {
         Ok(changed > 0)
     }
 
+    /// Opens the session of a token that `sw` signed in for. `token` is the SHA-256 of the token.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn open_api_session(
+        &mut self,
+        token: &[u8; 32],
+        person: &str,
+        certificate: &[u8; 32],
+        created: u64,
+        expires: u64,
+    ) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT INTO api_session (token, person, digest, created, expires) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                token.as_slice(),
+                person,
+                certificate.as_slice(),
+                signed(created)?,
+                signed(expires)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The session of a token of `sw`.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn api_session(&self, token: &[u8; 32]) -> Result<Option<ApiSession>, Error> {
+        type Found = (String, Vec<u8>, i64, i64);
+        let row: Option<Found> = self
+            .connection
+            .query_row(
+                "SELECT person, digest, created, expires FROM api_session WHERE token = ?1",
+                [token.as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        row.map(|(person, d, created, expires)| {
+            Ok(ApiSession {
+                person,
+                digest: digest(d)?,
+                created: unsigned(created)?,
+                expires: unsigned(expires)?,
+            })
+        })
+        .transpose()
+    }
+
+    /// Removes the tokens that have ended, and proposals that ended 30 days ago or more.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn purge_api(&mut self, now: u64) -> Result<(), Error> {
+        self.connection
+            .execute("DELETE FROM api_session WHERE expires < ?1", [signed(now)?])?;
+        let old = signed(now.saturating_sub(30 * 86_400))?;
+        self.connection.execute(
+            "DELETE FROM proposal_signature WHERE proposal IN (SELECT id FROM proposal WHERE expires < ?1)",
+            [old],
+        )?;
+        self.connection
+            .execute("DELETE FROM proposal WHERE expires < ?1", [old])?;
+        Ok(())
+    }
+
+    /// The keys of one person, in the order they were added, as OpenSSH writes them.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn person_keys(&self, person: &str) -> Result<Vec<String>, Error> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT key FROM signing_key WHERE person = ?1 ORDER BY added, rowid")?;
+        let rows = statement.query_map([person], |r| r.get::<_, String>(0))?;
+        rows.map(|row| row.map_err(Error::from)).collect()
+    }
+
+    /// Makes a person's keys exactly these (C8 4, `PUT /api/v1/keys`): the ones not listed are removed and the
+    /// new ones are added, all or nothing. A key that another person holds is a conflict.
+    ///
+    /// # Errors
+    /// [`Error`], which is a conflict for a key that is held by another person.
+    pub fn set_keys(&mut self, person: &str, keys: &[&str], now: u64) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        let mut held: Vec<String> = Vec::new();
+        {
+            let mut statement =
+                transaction.prepare("SELECT key FROM signing_key WHERE person = ?1")?;
+            let rows = statement.query_map([person], |r| r.get::<_, String>(0))?;
+            for row in rows {
+                held.push(row?);
+            }
+        }
+        for key in &held {
+            if !keys.contains(&key.as_str()) {
+                transaction.execute(
+                    "DELETE FROM signing_key WHERE person = ?1 AND key = ?2",
+                    params![person, key],
+                )?;
+            }
+        }
+        for key in keys {
+            if !held.iter().any(|h| h == key) {
+                transaction.execute(
+                    "INSERT INTO signing_key (key, person, added) VALUES (?1, ?2, ?3)",
+                    params![key, person, signed(now)?],
+                )?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Stores a new proposal.
+    ///
+    /// # Errors
+    /// [`Error`], which is a conflict for an id held already.
+    pub fn add_proposal(&mut self, new: &NewProposal<'_>) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT INTO proposal (id, node, app, environment, action, proposer, created, expires, intent, digest, generation)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                new.id,
+                new.node,
+                new.app,
+                new.environment,
+                new.action,
+                new.proposer,
+                signed(new.created)?,
+                signed(new.expires)?,
+                new.intent,
+                new.digest.as_slice(),
+                new.generation
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// A proposal by its id.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn proposal(&self, id: &str) -> Result<Option<Proposal>, Error> {
+        let row = self
+            .connection
+            .query_row(&format!("{PROPOSAL} WHERE id = ?1"), [id], proposal_row)
+            .optional()?;
+        row.map(proposal_of).transpose()
+    }
+
+    /// Every proposal that ends after `since`, oldest first. With more than `most`, the newest `most` of them.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn proposals(&self, since: u64, most: u32) -> Result<Vec<Proposal>, Error> {
+        let mut statement = self.connection.prepare(&format!(
+            "{PROPOSAL} WHERE expires > ?1 ORDER BY created DESC, id DESC LIMIT ?2"
+        ))?;
+        let rows = statement.query_map(params![signed(since)?, most], proposal_row)?;
+        let mut found: Vec<Proposal> = rows
+            .map(|row| proposal_of(row?))
+            .collect::<Result<_, _>>()?;
+        found.reverse();
+        Ok(found)
+    }
+
+    /// The proposals whose id starts with these characters: at most two are asked for, since one is the only
+    /// answer that names a proposal.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn proposals_starting(&self, prefix: &str) -> Result<Vec<Proposal>, Error> {
+        let mut statement = self.connection.prepare(&format!(
+            "{PROPOSAL} WHERE substr(id, 1, length(?1)) = ?1 ORDER BY created LIMIT 2"
+        ))?;
+        let rows = statement.query_map([prefix], proposal_row)?;
+        rows.map(|row| proposal_of(row?)).collect()
+    }
+
+    /// The highest generation that a proposal of this app on this node carries, among those that end after
+    /// `since`, if there is one.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn highest_generation(
+        &self,
+        node: &str,
+        app: &str,
+        since: u64,
+    ) -> Result<Option<u32>, Error> {
+        let found: Option<i64> = self.connection.query_row(
+            "SELECT max(generation) FROM proposal WHERE node = ?1 AND app = ?2 AND expires > ?3",
+            params![node, app, signed(since)?],
+            |r| r.get(0),
+        )?;
+        found
+            .map(|n| u32::try_from(n).map_err(|_| Error::Value))
+            .transpose()
+    }
+
+    /// The signatures held for a proposal, in the order they came.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn signatures(&self, proposal: &str) -> Result<Vec<StoredSignature>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT key, person, signature, added FROM proposal_signature WHERE proposal = ?1 ORDER BY added, rowid",
+        )?;
+        let rows = statement.query_map([proposal], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (key, person, signature, added) = row?;
+            Ok(StoredSignature {
+                key,
+                person,
+                signature,
+                added: unsigned(added)?,
+            })
+        })
+        .collect()
+    }
+
+    /// Adds a signature to a proposal, and gives how many it holds now.
+    ///
+    /// # Errors
+    /// [`Error`], which is a conflict for a second signature of one key.
+    pub fn add_signature(
+        &mut self,
+        proposal: &str,
+        signature: &StoredSignature,
+    ) -> Result<u32, Error> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO proposal_signature (proposal, key, person, signature, added) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                proposal,
+                signature.key,
+                signature.person,
+                signature.signature,
+                signed(signature.added)?
+            ],
+        )?;
+        let count: i64 = transaction.query_row(
+            "SELECT count(*) FROM proposal_signature WHERE proposal = ?1",
+            [proposal],
+            |r| r.get(0),
+        )?;
+        transaction.commit()?;
+        u32::try_from(count).map_err(|_| Error::Value)
+    }
+
+    /// Notes how many signatures the work file queued last held.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn set_sent(&mut self, proposal: &str, signatures: u32) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE proposal SET sent = ?2 WHERE id = ?1",
+            params![proposal, signatures],
+        )?;
+        Ok(())
+    }
+
+    /// How many proposals have not ended yet.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn open_proposals(&self, now: u64) -> Result<u64, Error> {
+        let n: i64 = self.connection.query_row(
+            "SELECT count(*) FROM proposal WHERE expires > ?1",
+            [signed(now)?],
+            |r| r.get(0),
+        )?;
+        unsigned(n)
+    }
+
     /// Every registered key, with its person and when it was added.
     ///
     /// # Errors
@@ -669,7 +1143,7 @@ impl People {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
-    use super::{First, People, Role, Session, State};
+    use super::{First, NewProposal, People, Role, Session, State, StoredSignature};
 
     fn open(name: &str) -> (std::path::PathBuf, People) {
         let dir = std::env::temp_dir().join(format!("swh-people-{}-{name}", std::process::id()));
@@ -715,6 +1189,202 @@ mod tests {
         assert!(people.set_state("admin-ops", State::Revoked, 200).unwrap());
         assert!(!people.set_state("admin-ops", State::Active, 300).unwrap());
         assert!(!people.set_password("admin-ops", "x", 300).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_version_2_database_takes_the_step_and_other_versions_are_refused() {
+        let dir = std::env::temp_dir().join(format!("swh-people-{}-upgrade", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.db");
+        {
+            let old = rusqlite::Connection::open(&path).unwrap();
+            old.execute_batch(
+                "CREATE TABLE person (
+                    name TEXT PRIMARY KEY NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer', 'auditor')),
+                    state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'revoked')),
+                    changed INTEGER NOT NULL, hash TEXT, code BLOB,
+                    code_until INTEGER NOT NULL DEFAULT 0, code_tries INTEGER NOT NULL DEFAULT 0,
+                    last_sign_in INTEGER, first INTEGER NOT NULL DEFAULT 0
+                ) STRICT;
+                CREATE TABLE signing_key (key TEXT PRIMARY KEY NOT NULL, person TEXT NOT NULL REFERENCES person (name), added INTEGER NOT NULL) STRICT;
+                INSERT INTO person (name, role, state, changed) VALUES ('admin-ops', 'admin', 'active', 1);
+                PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+        let mut people = People::open(&path).unwrap();
+        // The people of version 2 are still there, and the tables of version 3 work.
+        assert!(people.person("admin-ops").unwrap().is_some());
+        people
+            .open_api_session(&[5; 32], "admin-ops", &[6; 32], 10, 3610)
+            .unwrap();
+        assert_eq!(people.api_session(&[5; 32]).unwrap().unwrap().expires, 3610);
+        drop(people);
+        for version in [1, 4] {
+            let other = rusqlite::Connection::open(&path).unwrap();
+            other
+                .execute_batch(&format!("PRAGMA user_version = {version};"))
+                .unwrap();
+            drop(other);
+            assert!(matches!(People::open(&path), Err(crate::Error::Version(v)) if v == version));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn proposals_hold_signatures_once_per_key_and_tokens_end_with_the_person() {
+        let (dir, mut people) = open("proposals");
+        people
+            .add("admin-ops", Role::Admin, State::Active, 100)
+            .unwrap();
+        people
+            .add("admin-dev", Role::Operator, State::Active, 100)
+            .unwrap();
+        let new = |id: &'static str, created: u64, expires: u64| NewProposal {
+            id,
+            node: "app-1",
+            app: "shop",
+            environment: "production",
+            action: "deploy",
+            proposer: "admin-dev",
+            created,
+            expires,
+            intent: b"intent bytes",
+            digest: &[3; 32],
+            generation: 4,
+        };
+        people
+            .add_proposal(&new("7k2f9qxm4a8b6c3d5e1g0h2j4n", 200, 3800))
+            .unwrap();
+        assert!(
+            people
+                .add_proposal(&new("7k2f9qxm4a8b6c3d5e1g0h2j4n", 201, 3801))
+                .unwrap_err()
+                .is_conflict()
+        );
+        people
+            .add_proposal(&new("0aaaaaaaaaaaaaaaaaaaaaaaaa", 100, 500))
+            .unwrap();
+        // Oldest first, and only those that end after `since`.
+        let ids: Vec<String> = people
+            .proposals(0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(
+            ids,
+            ["0aaaaaaaaaaaaaaaaaaaaaaaaa", "7k2f9qxm4a8b6c3d5e1g0h2j4n"]
+        );
+        assert_eq!(people.proposals(600, 10).unwrap().len(), 1);
+        assert_eq!(
+            people.highest_generation("app-1", "shop", 0).unwrap(),
+            Some(4)
+        );
+        assert_eq!(
+            people.highest_generation("app-1", "other", 0).unwrap(),
+            None
+        );
+        // One that ended before `since` is not looked at.
+        assert_eq!(
+            people.highest_generation("app-1", "shop", 3801).unwrap(),
+            None
+        );
+        // The newest are kept when there are more than asked for, and they still come oldest first.
+        let two: Vec<String> = people
+            .proposals(0, 1)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(two, ["7k2f9qxm4a8b6c3d5e1g0h2j4n"]);
+        assert_eq!(people.proposals_starting("7k2f9qxm").unwrap().len(), 1);
+        assert!(people.proposals_starting("7k2f9qxz").unwrap().is_empty());
+        assert_eq!(people.open_proposals(600).unwrap(), 1);
+        // A signature once for each key.
+        let signature = |key: &str, at| StoredSignature {
+            key: key.to_owned(),
+            person: "admin-ops".to_owned(),
+            signature: b"sig".to_vec(),
+            added: at,
+        };
+        assert_eq!(
+            people
+                .add_signature("7k2f9qxm4a8b6c3d5e1g0h2j4n", &signature("key-a", 300))
+                .unwrap(),
+            1
+        );
+        assert!(
+            people
+                .add_signature("7k2f9qxm4a8b6c3d5e1g0h2j4n", &signature("key-a", 301))
+                .unwrap_err()
+                .is_conflict()
+        );
+        assert_eq!(
+            people
+                .add_signature("7k2f9qxm4a8b6c3d5e1g0h2j4n", &signature("key-b", 302))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            people
+                .signatures("7k2f9qxm4a8b6c3d5e1g0h2j4n")
+                .unwrap()
+                .len(),
+            2
+        );
+        people.set_sent("7k2f9qxm4a8b6c3d5e1g0h2j4n", 2).unwrap();
+        assert_eq!(
+            people
+                .proposal("7k2f9qxm4a8b6c3d5e1g0h2j4n")
+                .unwrap()
+                .unwrap()
+                .sent,
+            2
+        );
+        // Keys are replaced as a set, and one that another person holds is refused whole.
+        people
+            .set_keys("admin-ops", &["key-1", "key-2"], 400)
+            .unwrap();
+        assert!(
+            people
+                .set_keys("admin-dev", &["key-2", "key-3"], 401)
+                .unwrap_err()
+                .is_conflict()
+        );
+        assert!(people.person_keys("admin-dev").unwrap().is_empty());
+        people
+            .set_keys("admin-ops", &["key-2", "key-9"], 402)
+            .unwrap();
+        assert_eq!(people.person_keys("admin-ops").unwrap(), ["key-2", "key-9"]);
+        // Tokens end with the person's sessions, and when they run out.
+        people
+            .open_api_session(&[1; 32], "admin-ops", &[2; 32], 100, 3700)
+            .unwrap();
+        people.end_sessions("admin-ops").unwrap();
+        assert_eq!(people.api_session(&[1; 32]).unwrap(), None);
+        people
+            .open_api_session(&[1; 32], "admin-ops", &[2; 32], 100, 3700)
+            .unwrap();
+        people.purge_api(3701).unwrap();
+        assert_eq!(people.api_session(&[1; 32]).unwrap(), None);
+        // A proposal that ended 30 days ago goes, with its signatures.
+        people.purge_api(3800 + 30 * 86_400 + 1).unwrap();
+        assert!(
+            people
+                .proposal("7k2f9qxm4a8b6c3d5e1g0h2j4n")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            people
+                .signatures("7k2f9qxm4a8b6c3d5e1g0h2j4n")
+                .unwrap()
+                .is_empty()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

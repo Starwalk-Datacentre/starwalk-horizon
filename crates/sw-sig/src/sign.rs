@@ -90,6 +90,28 @@ pub fn new_seed() -> Result<[u8; 32], Refusal> {
     Ok(seed)
 }
 
+/// A fresh `id` (C1 3.2): 128 random bits as 26 lowercase Crockford characters, the first from `0` to `7`.
+/// A token, a nonce and an intent's id are made this way.
+///
+/// # Errors
+/// `internal` if the source of random bytes fails.
+pub fn new_id() -> Result<String, Refusal> {
+    const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+    let mut bytes = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| Refusal::Internal)?;
+    let mut n = u128::from_be_bytes(bytes);
+    bytes.fill(0);
+    let mut out = [0u8; 26];
+    for slot in out.iter_mut().rev() {
+        let index = usize::try_from(n & 31).map_err(|_| Refusal::Internal)?;
+        *slot = *ALPHABET.get(index).ok_or(Refusal::Internal)?;
+        n >>= 5;
+    }
+    String::from_utf8(out.to_vec()).map_err(|_| Refusal::Internal)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -98,6 +120,21 @@ mod tests {
     use super::{Signer, new_seed};
     use crate::{Namespace, Require, verify};
     use sw_text::Refusal;
+
+    #[test]
+    fn a_new_id_is_the_form_of_an_id_and_new_every_time() {
+        let a = super::new_id().unwrap();
+        let b = super::new_id().unwrap();
+        assert_ne!(a, b);
+        for id in [&a, &b] {
+            assert_eq!(id.len(), 26);
+            assert!(sw_text::Scalar::Id.parse(id).is_ok(), "{id}");
+        }
+        // The first character takes only three bits.
+        for _ in 0..200 {
+            assert!(super::new_id().unwrap().as_bytes()[0] <= b'7');
+        }
+    }
 
     #[test]
     fn a_signature_verifies_and_only_for_its_use() {

@@ -12,21 +12,17 @@ use std::path::Path;
 use sw_docs::hcall::{Direction, Hcall, Verb};
 use sw_docs::icall::{self, Icall, Op};
 use sw_docs::{
-    Bye, Config, Csr, Denylist, Enrol, ErrorDoc, Hello, Intent, IssuerState, Logs, NodeConf,
-    NodeKey, NodeRecord, NodeSerials, NodeState, OwnerFile, Person, Policy, Read, Receipt,
-    Report as NodeReport, Stored, Welcome, Work, WorkAck,
+    Bye, Challenge, Config, Csr, Denylist, Enrol, ErrorDoc, Hello, Intent, IssuerState, Keys, Logs,
+    NodeConf, NodeKey, NodeRecord, NodeSerials, NodeState, OwnerFile, Person, Policy, Proposals,
+    Read, Receipt, Report as NodeReport, SessionDoc, Stored, Welcome, Work, WorkAck,
 };
 use sw_policy::{bundle, intent};
 use sw_sig::{Namespace, Require, armor, check_blob, sha256, verify};
 use sw_text::{PublicKey, Refusal};
 
-/// The groups that no product code reads yet, each with the step of the plan that adds it.
-pub const LATER: [(&str, &str); 4] = [
-    ("challenge", "1.5"),
-    ("keys", "1.5"),
-    ("proposals", "1.5"),
-    ("session", "1.5"),
-];
+/// The groups that no product code reads yet, each with the step of the plan that adds it. None is left:
+/// the four of step 1.5 are read now.
+pub const LATER: [(&str, &str); 0] = [];
 
 /// The files of one case, by their endings.
 pub type Files = BTreeMap<String, Vec<u8>>;
@@ -155,6 +151,10 @@ fn is_covered(group: &str) -> bool {
             | "enrol"
             | "nodeconf"
             | "error"
+            | "challenge"
+            | "session"
+            | "keys"
+            | "proposals"
             | "frame"
             | "lframe"
             | "receipt-position"
@@ -389,6 +389,10 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         "enrol" => Enrol::parse(input)?.to_bytes(),
         "nodeconf" => NodeConf::parse(input)?.to_bytes(),
         "error" => ErrorDoc::parse(input)?.to_bytes(),
+        "challenge" => Challenge::parse(input)?.to_bytes(),
+        "session" => SessionDoc::parse(input)?.to_bytes(),
+        "keys" => Keys::parse(input)?.to_bytes(),
+        "proposals" => Proposals::parse(input)?.to_bytes(),
         "hcall" | "hcall-answer" => {
             let direction = if group == "hcall" {
                 Direction::Request

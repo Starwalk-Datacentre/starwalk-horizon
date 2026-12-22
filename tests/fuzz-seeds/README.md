@@ -8,6 +8,9 @@ the text format start from `tests/vectors/`. The two targets that read DER start
 | `cert_read/` | `cert_read` (C7 14) | `cargo run -p sw-pki --example cert_read_seeds -- tests/fuzz-seeds/cert_read` |
 | `package_parse/` | `package_parse` (C7 14) | `cargo run -p sw-pkcs12 --example package_parse_seeds -- tests/fuzz-seeds/package_parse` |
 
+The two targets of C8 that read the API's bytes start from the files made by hand in `http_parse/` (a request as a
+method, a target and header lines, and three responses) and `parts_parse/` (lists of one, two and four parts).
+
 The certificates are public data: one of each kind that Horizon makes, for a made up organisation and address.
 The packages hold no key. The reader wants a DER sequence where a key goes, and the generator puts a line of
 text inside one. They are made with 3 iterations and another passphrase than the target's, so that they pass the

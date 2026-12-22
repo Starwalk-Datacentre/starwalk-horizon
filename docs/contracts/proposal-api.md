@@ -1,6 +1,6 @@
 # C8 Proposal API
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `intent.md` (C2), `agent-protocol.md` (C5), `reports-and-receipts.md` (C6) and `access.md` (C7).
 
@@ -35,6 +35,29 @@ Approving happens in the terminal, never in a browser (Rohan's decision). So thi
 
     The reader checks the count, every length and their total before it reads any part.
 - Every failure is an HTTP status and a `starwalk-error` document (section 7).
+- `sw` reads a response as strictly as Horizon reads a request: it refuses a response with no `Content-Length`, with a chunked or a compressed body, with a status of 1xx or 3xx, with a head over 32 KiB or a body over 4 MiB, and bytes after the body.
+
+### 3.1 What `sw` keeps
+
+`sw` keeps its files in one folder: `$XDG_CONFIG_HOME/starwalk`, or `~/.config/starwalk` when that is not set, on Linux and on macOS. The folder is mode 0700. A file is written under a temporary name, with mode 0600, and renamed. `sw` refuses a folder or a file that is a link, that another user owns, or that has any group or other permission.
+
+| File | Holds | Until |
+|---|---|---|
+| `sw.conf` | A `starwalk-swconf` (below) | The person removes it |
+| `package.p12` | A copy of the access package, as it was downloaded (C7 5). It is encrypted with its passphrase | The person removes it |
+| `identity.pem` | The person's certificate, the access CA root and the key, unlocked: three PEM blocks, `CERTIFICATE`, `CERTIFICATE`, `PRIVATE KEY`, in that order, at most 8 KiB | The session ends |
+| `session` | The `starwalk-session` that Horizon gave (section 4) | `expires`, or `sw logout` |
+
+**`sw login`** reads the package with the passphrase that the person types (never in argv, in the environment or in a file), signs in as section 4 says, and keeps nothing until Horizon has answered. Then it writes `sw.conf`, `package.p12` the first time, `identity.pem` and `session`. At the start of every command that needs a session, `sw` removes `identity.pem` and `session` if `expires` has passed. `sw logout` removes both. The identity opens a connection and nothing more: a call still needs the token, and a sign in or an approval still needs the touch of the security key.
+
+**`starwalk-swconf`**, version 1, at most 1024 bytes:
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `horizon` | `host` | yes | Horizon's address, as the person uses it. It is a name that the people listener's certificate has (C7 4) |
+| `people_port` | `port` | yes | 8443 unless Horizon was set up with another |
+| `person` | `name` | yes | The name on the person's certificate |
+| `key` | `text` | no | The path of the signing key's file, as `ssh-keygen -f` takes it. ASCII, at most 200 characters. `--key` overrides it |
 
 ## 4. Signing in
 
@@ -45,6 +68,8 @@ A browser logs in with a password. `sw` logs in with the admin's security key, s
 3. `sw` calls `POST /api/v1/login/answer` with two parts: the challenge and the signature.
 4. Horizon accepts if the challenge is less than 60 seconds old and unused, `cert` is the digest of this connection's certificate, and the signature verifies (C1 6.4) against a key registered for that person. A hardware key must have the touch flag set. A software key is accepted only if Horizon's `software_keys` is `yes` (C9). It answers a `starwalk-session`: a `token` and `expires`, one hour on.
 5. Every later call sends `Authorization: Bearer <token>` on a connection with the **same certificate**. A token used on any other certificate is refused.
+
+**Which refusal is which.** A person who has no key that signing in takes (a security key, or a software key where Horizon's switch is on) is refused the challenge as `forbidden`. The answer is refused as `unauthorized` when the challenge is older than 60 seconds, was answered before, was given to another person or on another certificate, or is signed by a key that is not one of the person's, or by a security key without a touch. It is `bad_signature` when the signature file is not one, or is for another namespace or other bytes. A challenge is answered once, right or wrong.
 
 A person registers signing keys with `PUT /api/v1/keys` (a `starwalk-keys` document), or on the Keys page of the web UI, where they are signed in with their password. The first key can only come from the web UI, or from setup (the `key_1` of the first person, C9 8). Registering a key here does not put it in any node's policy. That is C3 and C4.
 
@@ -87,6 +112,14 @@ Roles are those of C7 section 8.
 | `POST /api/v1/bundles` | Admin | parts: a policy, 1 to 3 signatures | nothing, status 200 |
 
 Proposals are made in the web UI, by Operators and Admins. `sw` does not create them in version 1. A bundle is stored and handed to the node its policy names, like an intent (C5 7). Horizon checks only that the bytes parse as a policy (C3) and that the signatures are well formed.
+
+**The calls, further.**
+
+- `GET /api/v1/proposals` lists the proposals that have not ended and that the node has not decided for good: a receipt other than a refusal for the signatures, the clock or an internal fault (C10 9.2) is for good.
+- **Roles.** A Viewer, an Operator and an Admin list and read proposals. An Auditor reads the report and the receipts, and nothing else here (C7 8). An Operator and an Admin submit a signature and read logs. Only an Admin revokes, enrols and submits a bundle. Any person registers their own keys.
+- `PUT /api/v1/keys` makes the person's keys exactly the ones in the document: the others are removed and the new ones are added, all or nothing. A key that another person holds is `conflict`. A software key is `forbidden` where Horizon's switch is off.
+- `POST /api/v1/proposals/<id>/signature` takes a list of one part, the signature file. The answer is a `starwalk-proposals` with that one proposal and its count. A proposal that is not there or has ended is `not_found`. A good signature of a key that is not the caller's is `forbidden`. A file that is not a signature, or is for another namespace or other bytes, is `bad_signature`. A second signature of one key, or a ninth signature, is `conflict`.
+- A call that changes something has a `Content-Length`, which is `0` when there is no body. A call with no body that has one of more than `0`, or has a `Content-Type`, is `bad_format`.
 
 **Logs.** The call is for Operators and Admins, because an app may print a secret into its log (C6 7). `lines` is 1 to 1000 and defaults to 200. `since` is as in C5 8. Horizon sends one `READ` with `logs` to the node and waits up to 15 seconds for the `LOGS` frame (C5 8). It answers the frame's three parts as they came. `sw` checks the signature against the node's pinned key and the digest of the body (C6 7 and 9) before it prints anything. A second call for the same node within 2 seconds is `rate`. A node with no session is `node_offline`, and a node that does not answer in time is `timeout`.
 
@@ -140,6 +173,18 @@ A taken Horizon can skip all of this. The node checks everything again (C2 5).
 3. Compute the request digest from the bytes, and print the intent in full (C2 7).
 4. Sign the intent's bytes, namespace `starwalk-intent`, with OpenSSH: `ssh-keygen -Y sign -f <key> -n starwalk-intent <file>`. The admin touches the key.
 5. `POST /api/v1/proposals/<id>/signature` with the signature file.
+
+### 5.3 The commands of `sw`
+
+| Command | Does |
+|---|---|
+| `sw login [--horizon <host>[:<port>]] [--package <file>] [--key <file>]` | Signs in (3.1 and 4). The first time it needs `--horizon` and `--package`, and keeps them in `sw.conf` and `package.p12`. After that it needs nothing |
+| `sw logout` | Removes `identity.pem` and `session` |
+| `sw proposals` | Lists the proposals: the short reference, the action, the app, the node and environment, the signatures held and the time left |
+| `sw approve <short reference> [--key <file>]` | The steps of 5.2. It signs in first if there is no live session |
+| `sw version` | Prints the version |
+
+The exit status is 0 when it did what was asked, 1 when Horizon or something else refused or failed, 2 when `sw` stopped before it asked for anything (no `ssh-keygen` that can use a security key, a file that is wrong), 3 when the person ended it (Ctrl-C, or no touch), and 64 for a command it does not know. The commands of the later parts of step 1.5 (`node`, `receipts`, `logs`, `bundle`) are added by their own revision.
 
 ## 6. Enrolling a node
 
@@ -197,7 +242,7 @@ A reader takes any `code` in a `starwalk-error`. Each contract lists the codes t
 | `code` | `code` | From the table |
 | `retry` | `uint` | Only with `rate`. Seconds |
 
-Limits: 120 calls a minute for one person, and 10 login attempts a minute for one certificate.
+Limits: 120 calls a minute for one person, and 10 login attempts a minute for one certificate. An attempt is an answer to a challenge.
 
 ## 8. Worked example
 
@@ -289,6 +334,17 @@ person = admin-ops
 key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=
 ```
 
+And what `sw` keeps about Horizon and the person (3.1), in `examples/api/sw.conf`:
+
+```
+format = starwalk-swconf
+version = 1
+horizon = 10.0.0.5
+people_port = 8443
+person = admin-ops
+key = /Users/admin-ops/.ssh/id_ed25519_sk
+```
+
 ## 9. Open points
 
 1. **`sw` logs in with a hardware key and no password.** The alternative is the web password and a token kept on disk, which puts a typed password and a stored secret in the terminal. My view: the key.
@@ -296,7 +352,7 @@ key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAI
 3. **`sw` signs with OpenSSH.** It needs OpenSSH 8.2 or later on the admin's machine for security keys. Windows has OpenSSH from its own optional feature. **On a Mac, Apple's own `ssh-keygen` has no security key support** (found at the first run of spike S4: "No FIDO SecurityKeyProvider specified"), so the admin needs OpenSSH from Homebrew. `sw` looks for it by its path (`/opt/homebrew/opt/openssh/bin/ssh-keygen`, then `/usr/local/opt/openssh/bin/ssh-keygen`), and then for `ssh-keygen` on the path. It refuses Apple's `/usr/bin/ssh-keygen` on a Mac before it asks for a touch, and prints the command that installs the right one (`brew install openssh`). The other way is for `sw` to speak the FIDO protocol itself, which would add a USB layer to the one program that must hold nothing. The founder has not decided yet. My view: OpenSSH.
 4. **Proposals are made in the web UI only.** A command line way to propose can come later, with its own signed request.
 5. **Roles gate storing a signature, and not signing.** A Viewer can hold a key in a node's policy. Horizon will not take their signature, and the node would accept it if someone else delivered it. That is the node's rule, and an admin who wants a Viewer who cannot sign leaves their key out of every policy.
-6. **How `sw` keeps the person's certificate and key.** `sw` needs them for every call. It takes them from the access package and the passphrase. Whether it keeps them in the system keychain or asks for the passphrase each time is a choice for phase 2. It must never write the passphrase down.
+6. **How `sw` keeps the person's certificate and key.** Decided in 3.1 (revision 12): unlocked for the hour of the session, asked 21 Dec 2026.
 
 ## 10. Tests and fuzz targets for phase 1
 

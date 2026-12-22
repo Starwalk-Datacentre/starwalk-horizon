@@ -1,0 +1,352 @@
+//! The routes of C8 5: a method and a target in, one [`Call`] out. Anything else is a refusal.
+
+use sw_text::Scalar;
+
+use crate::Fail;
+
+/// The default and the most lines of a logs call (C8 5).
+pub const DEFAULT_LINES: u32 = 200;
+/// The most lines of a logs call.
+pub const MOST_LINES: u32 = 1000;
+
+/// What a request asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Call<'a> {
+    /// `POST /api/v1/login`
+    Login,
+    /// `POST /api/v1/login/answer`
+    LoginAnswer,
+    /// `PUT /api/v1/keys`
+    PutKeys,
+    /// `GET /api/v1/proposals`
+    Proposals,
+    /// `GET /api/v1/proposals/<id>`
+    Proposal(&'a str),
+    /// `POST /api/v1/proposals/<id>/signature`
+    Signature(&'a str),
+    /// `GET /api/v1/nodes/<name>/report`
+    Report(&'a str),
+    /// `GET /api/v1/nodes/<name>/receipts?epoch=E&after=N`
+    Receipts {
+        /// The node.
+        node: &'a str,
+        /// The journal epoch.
+        epoch: u32,
+        /// The receipts after this `rseq`.
+        after: u32,
+    },
+    /// `GET /api/v1/nodes/<name>/apps/<app>/logs?lines=N&since=T`
+    Logs {
+        /// The node.
+        node: &'a str,
+        /// The app.
+        app: &'a str,
+        /// 1 to 1000.
+        lines: u32,
+        /// Only lines from this time on.
+        since: Option<u64>,
+    },
+    /// `POST /api/v1/nodes/<name>/revoke`
+    Revoke(&'a str),
+    /// `POST /api/v1/nodes`, with `?replace=1` to enrol a name again.
+    Enrol {
+        /// Whether the name may be taken already.
+        replace: bool,
+    },
+    /// `POST /api/v1/bundles`
+    Bundle,
+}
+
+/// What a call carries as its body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Body {
+    /// Nothing.
+    None,
+    /// One StarWalk document.
+    Text,
+    /// A list of parts.
+    Parts,
+}
+
+impl Call<'_> {
+    /// The body this call takes.
+    #[must_use]
+    pub const fn takes(&self) -> Body {
+        match self {
+            Call::Login
+            | Call::Proposals
+            | Call::Proposal(_)
+            | Call::Report(_)
+            | Call::Receipts { .. }
+            | Call::Logs { .. }
+            | Call::Revoke(_) => Body::None,
+            Call::PutKeys => Body::Text,
+            Call::LoginAnswer | Call::Signature(_) | Call::Enrol { .. } | Call::Bundle => {
+                Body::Parts
+            }
+        }
+    }
+
+    /// The method the call is made with.
+    #[must_use]
+    pub const fn method(&self) -> &'static str {
+        match self {
+            Call::Proposals
+            | Call::Proposal(_)
+            | Call::Report(_)
+            | Call::Receipts { .. }
+            | Call::Logs { .. } => "GET",
+            Call::PutKeys => "PUT",
+            _ => "POST",
+        }
+    }
+
+    /// Whether the call needs a token. Signing in is how a person gets one, so those two do not.
+    #[must_use]
+    pub const fn needs_token(&self) -> bool {
+        !matches!(self, Call::Login | Call::LoginAnswer)
+    }
+}
+
+/// A number the way C1 writes a `uint`: `0`, or digits with no leading zero, at most 4294967295.
+fn uint(text: &str) -> Option<u32> {
+    if text.is_empty() || text.len() > 10 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if text.len() > 1 && text.starts_with('0') {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// A time the way C1 writes one: 1 to 11 digits and no leading zero.
+fn seconds(text: &str) -> Option<u64> {
+    if text.is_empty() || text.len() > 11 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if text.starts_with('0') {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// The pairs of a query, each key one of `allowed` and used once, with a value of letters and digits.
+fn query<'a>(text: Option<&'a str>, allowed: &[&str]) -> Result<Vec<(&'a str, &'a str)>, Fail> {
+    let Some(text) = text else {
+        return Ok(Vec::new());
+    };
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    for pair in text.split('&') {
+        let (key, value) = pair.split_once('=').ok_or(Fail::BadFormat)?;
+        let plain = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric());
+        if !allowed.contains(&key) || !plain || pairs.iter().any(|(k, _)| *k == key) {
+            return Err(Fail::BadFormat);
+        }
+        pairs.push((key, value));
+    }
+    Ok(pairs)
+}
+
+fn value<'a>(pairs: &[(&'a str, &'a str)], key: &str) -> Option<&'a str> {
+    pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
+fn id(text: &str) -> Result<&str, Fail> {
+    Scalar::Id.parse(text).map_err(|_| Fail::NotFound)?;
+    Ok(text)
+}
+
+fn name(text: &str) -> Result<&str, Fail> {
+    Scalar::Name.parse(text).map_err(|_| Fail::NotFound)?;
+    Ok(text)
+}
+
+/// The call of a method and a request target.
+///
+/// # Errors
+/// [`Fail::NotFound`] for a path or a method that is no route, or an id or name that is not one, and
+/// [`Fail::BadFormat`] for a query that is not what the route takes.
+pub fn route<'a>(method: &str, target: &'a str) -> Result<Call<'a>, Fail> {
+    let (path, search) = match target.split_once('?') {
+        Some((path, search)) => (path, Some(search)),
+        None => (target, None),
+    };
+    let rest = path.strip_prefix("/api/v1/").ok_or(Fail::NotFound)?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let call = match (method, parts.as_slice()) {
+        ("POST", ["login"]) => Call::Login,
+        ("POST", ["login", "answer"]) => Call::LoginAnswer,
+        ("PUT", ["keys"]) => Call::PutKeys,
+        ("GET", ["proposals"]) => Call::Proposals,
+        ("GET", ["proposals", given]) => Call::Proposal(id(given)?),
+        ("POST", ["proposals", given, "signature"]) => Call::Signature(id(given)?),
+        ("GET", ["nodes", node, "report"]) => Call::Report(name(node)?),
+        ("GET", ["nodes", node, "receipts"]) => {
+            let pairs = query(search, &["epoch", "after"])?;
+            let both = |key| value(&pairs, key).and_then(uint).ok_or(Fail::BadFormat);
+            return Ok(Call::Receipts {
+                node: name(node)?,
+                epoch: both("epoch")?,
+                after: both("after")?,
+            });
+        }
+        ("GET", ["nodes", node, "apps", app, "logs"]) => {
+            let pairs = query(search, &["lines", "since"])?;
+            let lines = match value(&pairs, "lines") {
+                None => DEFAULT_LINES,
+                Some(given) => uint(given)
+                    .filter(|n| (1..=MOST_LINES).contains(n))
+                    .ok_or(Fail::BadFormat)?,
+            };
+            let since = match value(&pairs, "since") {
+                None => None,
+                Some(given) => Some(seconds(given).ok_or(Fail::BadFormat)?),
+            };
+            return Ok(Call::Logs {
+                node: name(node)?,
+                app: name(app)?,
+                lines,
+                since,
+            });
+        }
+        ("POST", ["nodes", node, "revoke"]) => Call::Revoke(name(node)?),
+        ("POST", ["nodes"]) => {
+            let pairs = query(search, &["replace"])?;
+            let replace = match value(&pairs, "replace") {
+                None => false,
+                Some("1") => true,
+                Some(_) => return Err(Fail::BadFormat),
+            };
+            return Ok(Call::Enrol { replace });
+        }
+        ("POST", ["bundles"]) => Call::Bundle,
+        _ => return Err(Fail::NotFound),
+    };
+    // A route that takes no query takes none.
+    if search.is_some() {
+        return Err(Fail::BadFormat);
+    }
+    Ok(call)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Call, route};
+    use crate::Fail;
+
+    const ID: &str = "7k2f9qxm4a8b6c3d5e1g0h2j4n";
+
+    #[test]
+    fn every_route_of_c8_is_found() {
+        fn get(t: &str) -> Result<Call<'_>, Fail> {
+            route("GET", t)
+        }
+        fn post(t: &str) -> Result<Call<'_>, Fail> {
+            route("POST", t)
+        }
+        assert_eq!(post("/api/v1/login"), Ok(Call::Login));
+        assert_eq!(post("/api/v1/login/answer"), Ok(Call::LoginAnswer));
+        assert_eq!(route("PUT", "/api/v1/keys"), Ok(Call::PutKeys));
+        assert_eq!(get("/api/v1/proposals"), Ok(Call::Proposals));
+        let one = format!("/api/v1/proposals/{ID}");
+        assert_eq!(get(&one), Ok(Call::Proposal(ID)));
+        let sign = format!("/api/v1/proposals/{ID}/signature");
+        assert_eq!(post(&sign), Ok(Call::Signature(ID)));
+        assert_eq!(get("/api/v1/nodes/app-1/report"), Ok(Call::Report("app-1")));
+        assert_eq!(
+            get("/api/v1/nodes/app-1/receipts?epoch=2&after=15"),
+            Ok(Call::Receipts {
+                node: "app-1",
+                epoch: 2,
+                after: 15
+            })
+        );
+        assert_eq!(
+            get("/api/v1/nodes/app-1/apps/shop/logs"),
+            Ok(Call::Logs {
+                node: "app-1",
+                app: "shop",
+                lines: 200,
+                since: None
+            })
+        );
+        assert_eq!(
+            get("/api/v1/nodes/app-1/apps/shop/logs?since=1797603000&lines=1000"),
+            Ok(Call::Logs {
+                node: "app-1",
+                app: "shop",
+                lines: 1000,
+                since: Some(1_797_603_000)
+            })
+        );
+        assert_eq!(
+            post("/api/v1/nodes/app-1/revoke"),
+            Ok(Call::Revoke("app-1"))
+        );
+        assert_eq!(post("/api/v1/nodes"), Ok(Call::Enrol { replace: false }));
+        assert_eq!(
+            post("/api/v1/nodes?replace=1"),
+            Ok(Call::Enrol { replace: true })
+        );
+        assert_eq!(post("/api/v1/bundles"), Ok(Call::Bundle));
+    }
+
+    #[test]
+    fn what_is_no_route_is_not_found_and_a_bad_query_is_bad_format() {
+        // Another method, another prefix, a name that is not one, a trailing slash.
+        assert_eq!(route("GET", "/api/v1/login"), Err(Fail::NotFound));
+        assert_eq!(route("DELETE", "/api/v1/keys"), Err(Fail::NotFound));
+        assert_eq!(route("GET", "/api/v2/proposals"), Err(Fail::NotFound));
+        assert_eq!(route("GET", "/proposals"), Err(Fail::NotFound));
+        assert_eq!(route("GET", "/api/v1/proposals/"), Err(Fail::NotFound));
+        assert_eq!(route("GET", "/api/v1/proposals/ABC"), Err(Fail::NotFound));
+        assert_eq!(
+            route("GET", "/api/v1/nodes/App-1/report"),
+            Err(Fail::NotFound)
+        );
+        assert_eq!(
+            route("GET", "/api/v1/nodes/a%2Fb/report"),
+            Err(Fail::NotFound)
+        );
+        // A query: a route with none takes none, and the others take only what they name, once.
+        assert_eq!(route("GET", "/api/v1/proposals?x=1"), Err(Fail::BadFormat));
+        assert_eq!(route("GET", "/api/v1/proposals?"), Err(Fail::BadFormat));
+        assert_eq!(
+            route("GET", "/api/v1/nodes/n/receipts?epoch=1"),
+            Err(Fail::BadFormat),
+            "after is missing"
+        );
+        assert_eq!(
+            route("GET", "/api/v1/nodes/n/receipts?epoch=1&epoch=1&after=0"),
+            Err(Fail::BadFormat)
+        );
+        assert_eq!(
+            route("GET", "/api/v1/nodes/n/receipts?epoch=01&after=0"),
+            Err(Fail::BadFormat)
+        );
+        assert_eq!(
+            route("GET", "/api/v1/nodes/n/receipts?epoch=4294967296&after=0"),
+            Err(Fail::BadFormat)
+        );
+        assert_eq!(
+            route("GET", "/api/v1/nodes/n/apps/a/logs?lines=0"),
+            Err(Fail::BadFormat)
+        );
+        assert_eq!(
+            route("GET", "/api/v1/nodes/n/apps/a/logs?lines=1001"),
+            Err(Fail::BadFormat)
+        );
+        assert_eq!(
+            route("GET", "/api/v1/nodes/n/apps/a/logs?since=0"),
+            Err(Fail::BadFormat)
+        );
+        assert_eq!(
+            route("POST", "/api/v1/nodes?replace=2"),
+            Err(Fail::BadFormat)
+        );
+        assert_eq!(
+            route("POST", "/api/v1/nodes?replace=1&x=1"),
+            Err(Fail::BadFormat)
+        );
+    }
+}

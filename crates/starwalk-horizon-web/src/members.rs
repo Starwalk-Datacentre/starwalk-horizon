@@ -33,7 +33,7 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn view(
+    pub(crate) fn view(
         &self,
         status: StatusCode,
         section: Section,
@@ -55,7 +55,7 @@ impl Ctx<'_> {
         )
     }
 
-    fn failed(&self, why: &str) -> Reply {
+    pub(crate) fn failed(&self, why: &str) -> Reply {
         (self.app.log)(why);
         page(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -63,8 +63,32 @@ impl Ctx<'_> {
         )
     }
 
-    fn missing(&self) -> Reply {
+    pub(crate) fn missing(&self) -> Reply {
         page(StatusCode::NOT_FOUND, errors::not_found(self.app))
+    }
+
+    /// Only an Admin or an Operator proposes changes and signs (C7 8).
+    pub(crate) fn writer(&self) -> Result<(), Reply> {
+        if matches!(self.client.role, Role::Admin | Role::Operator) {
+            Ok(())
+        } else {
+            Err(page(
+                StatusCode::FORBIDDEN,
+                errors::forbidden(self.app, self.client.role),
+            ))
+        }
+    }
+
+    /// An Admin, an Operator or a Viewer sees apps and what is proposed for them (C7 8).
+    pub(crate) fn sees_apps(&self) -> Result<(), Reply> {
+        if self.client.role == Role::Auditor {
+            Err(page(
+                StatusCode::FORBIDDEN,
+                errors::forbidden(self.app, self.client.role),
+            ))
+        } else {
+            Ok(())
+        }
     }
 
     /// Only an Admin adds, changes and revokes people (C7 8).

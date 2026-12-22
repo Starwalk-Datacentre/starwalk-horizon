@@ -226,7 +226,7 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 55] = [
+pub const GENERATED: [&str; 56] = [
     "allowed_signers_intent",
     "allowed_signers_owner",
     "api/allowed_signers_request",
@@ -237,6 +237,7 @@ pub const GENERATED: [&str; 55] = [
     "api/nodeconf",
     "api/proposals",
     "api/session",
+    "api/sw.conf",
     "install/config",
     "install/denylist",
     "install/first-person",
@@ -687,6 +688,18 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
             "agent_port = 9443",
         ]),
         &schemas::NODECONF,
+    )?;
+    out.doc(
+        "api/sw.conf",
+        doc(&[
+            "format = starwalk-swconf".into(),
+            "version = 1".into(),
+            "horizon = 10.0.0.5".into(),
+            "people_port = 8443".into(),
+            "person = admin-ops".into(),
+            "key = /Users/admin-ops/.ssh/id_ed25519_sk".into(),
+        ]),
+        &schemas::SWCONF,
     )?;
     out.doc(
         "api/keys",

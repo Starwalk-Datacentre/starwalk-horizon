@@ -21,7 +21,10 @@ use std::time::Duration;
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
-pub use people::{Certificate, First, People, Person, Role, Session, State};
+pub use people::{
+    ApiSession, Certificate, First, NewProposal, People, Person, Proposal, Role, Session, State,
+    StoredSignature,
+};
 pub use view::{Put, ReceiptRow, View};
 
 /// Why the storage did not do what was asked.
@@ -51,6 +54,18 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl Error {
+    /// Whether the database refused because a value that must be new was held already.
+    #[must_use]
+    pub fn is_conflict(&self) -> bool {
+        matches!(
+            self,
+            Error::Sql(rusqlite::Error::SqliteFailure(failure, _))
+                if failure.code == rusqlite::ErrorCode::ConstraintViolation
+        )
+    }
+}
 
 impl From<rusqlite::Error> for Error {
     fn from(why: rusqlite::Error) -> Error {
@@ -87,7 +102,16 @@ fn harden(connection: &Connection) -> Result<(), Error> {
 /// Opens a database to write, making it if there is none, with `mode` and the tables of `schema`. The mode is
 /// set here because the units' `UMask=0077` would take the group bits, and SQLite gives its journal the mode of
 /// the database.
-fn open_to_write(path: &Path, mode: u32, version: i64, schema: &str) -> Result<Connection, Error> {
+///
+/// `upgrades` are the steps from an older version that this program knows how to take: a database that has
+/// one of those versions gets the statements of its step and the new version. Any other version is refused.
+fn open_to_write(
+    path: &Path,
+    mode: u32,
+    version: i64,
+    schema: &str,
+    upgrades: &[(i64, &str)],
+) -> Result<Connection, Error> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
         | OpenFlags::SQLITE_OPEN_CREATE
         | OpenFlags::SQLITE_OPEN_NOFOLLOW
@@ -109,7 +133,12 @@ fn open_to_write(path: &Path, mode: u32, version: i64, schema: &str) -> Result<C
         transaction.execute_batch(schema)?;
         transaction.execute_batch(&format!("PRAGMA user_version = {version};"))?;
     } else if found != version {
-        return Err(Error::Version(found));
+        let step = upgrades
+            .iter()
+            .find(|(from, _)| *from == found)
+            .ok_or(Error::Version(found))?;
+        transaction.execute_batch(step.1)?;
+        transaction.execute_batch(&format!("PRAGMA user_version = {version};"))?;
     }
     transaction.commit()?;
     Ok(connection)

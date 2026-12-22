@@ -1,6 +1,6 @@
 # C2 Intent
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". See `conventions.md` section 11.
 
 Uses the rules in `conventions.md` (C1). Section numbers like "C1 6.4" point there.
 
@@ -142,7 +142,7 @@ Another: someone who controls the node's clock can make an expired intent that w
 
 1. The request digest, `SHA-256` of the intent bytes, in full and in the short form the web page shows: the first 6 and last 4 hex characters.
 2. The intent **in full, exactly as it will be signed.** No field is left out, none is reworded, and a long line is wrapped at the terminal's edge with a mark, never cut. A wrapped line continues indented by two spaces, so that no piece of it can be read as a line of its own.
-3. A few lines of help, marked as help: how many signers the node's last reported policy asks for, who has signed, how long is left.
+3. A few lines of help, marked as help: how many signers the node's last reported policy asks for, when the report says (version 1's reports do not, C6 6), who has signed, as the keys of the signatures that Horizon holds, and how long is left.
 
 Then it waits for the key. The digest is computed by `sw` from the bytes it fetched, never copied from what Horizon says. The web page shows the same digest, so a person can compare the two. If they differ, Horizon is lying to one of them.
 
@@ -156,8 +156,8 @@ version = 1
 id = 7k2f9qxm4a8b6c3d5e1g0h2j4n
 ...the whole intent...
 
-Help: app-1 reported policy v7, which asks for 2 signers in production.
-Signed so far: admin-dev. Expires in 59 minutes.
+Help: app-1 has not reported how many signers it asks for.
+Signed so far: SHA256:Uk4q… . Expires in 59 minutes.
 Touch your key to sign as admin-lead, or press Ctrl-C.
 ```
 

@@ -1,0 +1,20 @@
+[package]
+name = "sw-api"
+description = "The API of contract C8 as bytes: the list of parts, the rules a request must meet, the routes, the refusals and their statuses, and a strict reader of a response. Shared by the web process and sw."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-docs = { path = "../sw-docs" }
+sw-text = { path = "../sw-text" }
+
+[dev-dependencies]
+# The examples' signatures are checked with our verifier.
+sw-sig = { path = "../sw-sig" }
+
+[lints]
+workspace = true

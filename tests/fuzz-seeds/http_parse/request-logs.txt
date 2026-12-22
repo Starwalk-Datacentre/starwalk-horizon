@@ -1,0 +1,2 @@
+GET /api/v1/nodes/app-1/apps/shop/logs?lines=50&since=1797603000
+Authorization: Bearer 2m9x4k7c1v8b3n6q0r5s9t2w4y

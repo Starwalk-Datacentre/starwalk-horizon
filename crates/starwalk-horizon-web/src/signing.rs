@@ -71,7 +71,7 @@ fn page_error(ctx: &Ctx<'_>) -> Reply {
 }
 
 /// `SHA256:` and the key's digest in base64 without padding, as OpenSSH writes it.
-fn fingerprint(key: &PublicKey) -> String {
+pub(crate) fn fingerprint(key: &PublicKey) -> String {
     let digest = sw_text::base64::encode(&sha256(key.blob()));
     format!("SHA256:{}", digest.trim_end_matches('='))
 }

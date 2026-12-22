@@ -9,6 +9,8 @@ use crate::session::{hex, sha256, unhex32};
 
 /// The most requests one person makes in a minute, the stylesheet and fonts aside.
 pub(crate) const PER_MINUTE: usize = 120;
+/// The most sign in attempts of `sw` for one certificate in a minute (C8 7).
+const LOGINS_PER_MINUTE: usize = 10;
 /// Past this many wrong passwords in a minute, across the listener, the answer is `rate`.
 const WRONG_PER_MINUTE: usize = 20;
 /// Five wrong passwords for one person in this long lock their login for as long again.
@@ -28,6 +30,7 @@ fn forget_old(queue: &mut VecDeque<u64>, now: u64) {
 #[derive(Debug, Default)]
 pub(crate) struct Limits {
     requests: HashMap<String, VecDeque<u64>>,
+    logins: HashMap<[u8; 32], VecDeque<u64>>,
     wrong: VecDeque<u64>,
 }
 
@@ -38,6 +41,21 @@ impl Limits {
         forget_old(queue, now);
         match queue.front() {
             Some(first) if queue.len() >= PER_MINUTE => {
+                Err(first.saturating_add(60).saturating_sub(now).max(1))
+            }
+            _ => {
+                queue.push_back(now);
+                Ok(())
+            }
+        }
+    }
+
+    /// Counts a sign in attempt of `sw` on a certificate, or gives the seconds to wait (C8 7: 10 a minute).
+    pub(crate) fn login(&mut self, certificate: &[u8; 32], now: u64) -> Result<(), u64> {
+        let queue = self.logins.entry(*certificate).or_default();
+        forget_old(queue, now);
+        match queue.front() {
+            Some(first) if queue.len() >= LOGINS_PER_MINUTE => {
                 Err(first.saturating_add(60).saturating_sub(now).max(1))
             }
             _ => {

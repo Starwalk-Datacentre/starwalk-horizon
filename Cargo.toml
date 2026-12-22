@@ -21,7 +21,7 @@ aws-lc-rs = "1.20"
 # Step 1.2, the node programs (docs/phase1-plan.md section 4). Safe system calls: peer
 # credentials, locks, file owners, disk use, waiting on a socket. It lets our crates keep
 # `unsafe_code = "forbid"`.
-rustix = { version = "1.1", features = ["event", "fs", "net", "process"] }
+rustix = { version = "1.1", features = ["event", "fs", "net", "process", "stdio", "termios"] }
 # Takes the sockets that systemd hands to the helper. The `unsafe` it needs stays inside it.
 listenfd = "1"
 # Wipes key seeds when they are dropped.
@@ -52,6 +52,11 @@ http-body-util = "0.1"
 # argon2id for passwords, the written exception to one crypto library (CLAUDE.md).
 maud = "0.28"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
+
+# Step 1.5, `sw` (docs/phase1-plan.md section 4): its arguments with no framework, 37 KiB where `clap` adds about 400.
+# The `stdio` and `termios` features of rustix are for typing a passphrase without an echo: safe calls, so that
+# `sw` keeps `unsafe_code = "forbid"`.
+lexopt = "0.3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

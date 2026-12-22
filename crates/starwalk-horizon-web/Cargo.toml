@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 sw-text = { path = "../sw-text" }
 sw-docs = { path = "../sw-docs" }
+sw-api = { path = "../sw-api" }
+sw-frame = { path = "../sw-frame" }
 sw-sig = { path = "../sw-sig" }
 sw-files = { path = "../sw-files" }
 sw-pki = { path = "../sw-pki" }
@@ -35,7 +37,8 @@ signal-hook.workspace = true
 starwalk-horizon-issuer = { path = "../starwalk-horizon-issuer" }
 sw-pkcs12 = { path = "../sw-pkcs12" }
 sw-testkit = { path = "../sw-testkit" }
-sw-frame = { path = "../sw-frame" }
+# The admin tool, run in the tests against the real web process.
+sw-cli = { path = "../sw-cli" }
 rustls = { workspace = true, features = ["tls12"] }
 
 [lints]

@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
 
 use sw_files::Owner;
@@ -54,16 +54,22 @@ pub fn put_new(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     }
 }
 
-/// Makes a folder, if there is none, with `mode` and the setgid bit. The folder above has the bit too, so this
-/// one gets its group, and so do the files made in it: a program of another user in that group can read them.
-/// Without the bit a new file would take its maker's own group.
+/// Makes a folder, if there is none, with `mode`. The folder above has the setgid bit, so this one gets the bit
+/// and its group (Linux passes both on), and so do the files made in it: a program of another user in that group
+/// can read them.
+///
+/// The mode is given to `mkdir` under an empty umask, and never set afterwards: a umask of 0077, which the units
+/// have, would take the group's bits, and the units' `RestrictSUIDSGID` refuses a `chmod` that keeps the setgid bit.
+/// The umask is the whole process's, and these programs run on one thread.
 ///
 /// # Errors
 /// The file system failed.
 pub fn make_dir(path: &Path, mode: u32) -> io::Result<()> {
-    match fs::DirBuilder::new().mode(mode).create(path) {
-        // Set by hand: a umask of 0077 would take the group's bits, and a plain mode would drop the setgid bit.
-        Ok(()) => fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o2000)),
+    let before = rustix::process::umask(rustix::fs::Mode::empty());
+    let made = fs::DirBuilder::new().mode(mode).create(path);
+    rustix::process::umask(before);
+    match made {
+        Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error),
     }
@@ -108,12 +114,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("swh-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let inner = dir.join("web-1");
-        super::make_dir(&inner, 0o750).unwrap();
-        let mode = std::fs::metadata(&inner).unwrap().permissions().mode();
-        assert_eq!(mode & 0o7777, 0o2750);
-        // Made again: left as it is.
-        super::make_dir(&inner, 0o750).unwrap();
+        // As the units' folders are: with the setgid bit, and a umask of 0077 in the program.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o2750)).unwrap();
+        let before = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+        for (name, mode) in [("web-1", 0o750), ("bad", 0o770)] {
+            let inner = dir.join(name);
+            super::make_dir(&inner, mode).unwrap();
+            let found = std::fs::metadata(&inner).unwrap().permissions().mode();
+            assert_eq!(found & 0o777, mode, "{name}: the group's bits are there");
+            // Linux passes the setgid bit on, which keeps the group of the files made in it.
+            #[cfg(target_os = "linux")]
+            assert_eq!(found & 0o2000, 0o2000, "{name}");
+            // Made again: left as it is.
+            super::make_dir(&inner, mode).unwrap();
+        }
+        rustix::process::umask(before);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

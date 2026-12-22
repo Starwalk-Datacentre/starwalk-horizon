@@ -484,6 +484,18 @@ pub static KEYS: Schema = flat(
     ],
 );
 
+/// C8 3.1: `starwalk-swconf`, what `sw` keeps about Horizon and about the person.
+pub static SWCONF: Schema = flat(
+    "starwalk-swconf",
+    1024,
+    &[
+        req("horizon", Ty::Host),
+        req("people_port", Ty::Port),
+        req("person", Ty::Name),
+        opt("key", Ty::Text),
+    ],
+);
+
 // ------------------------------------------------------------------ C10
 
 /// C10 4.3: `starwalk-hcall`, the call to the helper. Every key is optional. At most 2048 bytes

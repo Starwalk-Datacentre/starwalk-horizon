@@ -70,7 +70,7 @@ impl View {
     /// [`Error`].
     pub fn open(path: &Path) -> Result<View, Error> {
         Ok(View {
-            connection: open_to_write(path, 0o640, VERSION, SCHEMA)?,
+            connection: open_to_write(path, 0o640, VERSION, SCHEMA, &[])?,
         })
     }
 
@@ -188,6 +188,33 @@ impl View {
             .transpose()
     }
 
+    /// The receipts of an intent, oldest first: when each came, and its bytes. A receipt names the intent by its
+    /// `ref`, or, when the node refused it before reading it (a signature, C2 5 step 2), only by its digest.
+    /// Only one node can have them (the intent names it), so the node is asked for as well, which keeps another
+    /// node's receipt that names the same id from counting.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn receipts_of(
+        &self,
+        node: &str,
+        reference: &str,
+        item: &[u8; 32],
+    ) -> Result<Vec<(u64, Vec<u8>)>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT received, document FROM receipt WHERE node = ?1 AND (ref = ?2 OR item = ?3)
+             ORDER BY epoch, rseq LIMIT 64",
+        )?;
+        let rows = statement.query_map(params![node, reference, item.as_slice()], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        rows.map(|row| {
+            let (received, document) = row?;
+            Ok((unsigned(received)?, document))
+        })
+        .collect()
+    }
+
     /// The number of receipts held for a node.
     ///
     /// # Errors
@@ -201,7 +228,8 @@ impl View {
         unsigned(n)
     }
 
-    /// Whether a receipt for this intent, or for an item of this digest, came at `since` or later (C10 9.2).
+    /// Whether a receipt for this item came at `since` or later (C10 9.2): one with its `ref`, for an intent, or
+    /// with its digest, which is all that a receipt has of an item refused before it was read.
     ///
     /// # Errors
     /// [`Error`].
@@ -214,8 +242,8 @@ impl View {
     ) -> Result<bool, Error> {
         let found: Option<i64> = match reference {
             Some(id) => self.connection.query_row(
-                "SELECT 1 FROM receipt WHERE node = ?1 AND ref = ?2 AND received >= ?3 LIMIT 1",
-                params![node, id, signed(since)?],
+                "SELECT 1 FROM receipt WHERE node = ?1 AND (ref = ?2 OR item = ?3) AND received >= ?4 LIMIT 1",
+                params![node, id, item.as_slice(), signed(since)?],
                 |r| r.get(0),
             ),
             None => self.connection.query_row(

@@ -479,6 +479,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
+name = "lexopt"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "803ec87c9cfb29b9d2633f20cba1f488db3fd53f2158b1024cbefb47ba05d413"
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1001,6 +1007,8 @@ dependencies = [
  "rustls",
  "signal-hook",
  "starwalk-horizon-issuer",
+ "sw-api",
+ "sw-cli",
  "sw-docs",
  "sw-files",
  "sw-frame",
@@ -1060,6 +1068,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "sw-api"
+version = "0.0.0"
+dependencies = [
+ "sw-docs",
+ "sw-sig",
+ "sw-text",
+]
+
+[[package]]
 name = "sw-check"
 version = "0.0.0"
 dependencies = [
@@ -1075,6 +1092,20 @@ dependencies = [
 [[package]]
 name = "sw-cli"
 version = "0.0.0"
+dependencies = [
+ "lexopt",
+ "rustix",
+ "rustls",
+ "sw-api",
+ "sw-docs",
+ "sw-files",
+ "sw-pkcs12",
+ "sw-pki",
+ "sw-policy",
+ "sw-sig",
+ "sw-text",
+ "zeroize",
+]
 
 [[package]]
 name = "sw-docs"

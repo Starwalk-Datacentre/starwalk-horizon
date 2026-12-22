@@ -30,6 +30,9 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallFilter=@system-service
+# The wizard asks whether this machine can run apps, which asks Podman its version, and Podman calls seccomp when
+# it starts (Ubuntu 24.04's is killed without it). The call only lets a program bind itself further (C9 6).
+SystemCallFilter=seccomp
 CapabilityBoundingSet=
 UMask=0077
 ReadWritePaths=/var/lib/starwalk/setup /var/lib/starwalk/bootstrap

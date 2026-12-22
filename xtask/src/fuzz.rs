@@ -15,7 +15,20 @@ use std::sync::mpsc;
 /// What seeds each target. A plain name is the `.in` files of that folder of `tests/vectors`,
 /// `folder.ext` its files with that extension, and a path with a slash one file (the seeds that are made by
 /// an example of the crate, see `tests/fuzz-seeds/README.md`).
-const SEEDS: [(&str, &[&str]); 31] = [
+const SEEDS: [(&str, &[&str]); 34] = [
+    (
+        "api_docs",
+        &[
+            "enrol",
+            "nodeconf",
+            "error",
+            "challenge",
+            "session",
+            "keys",
+            "proposals",
+            "docs/contracts/examples/api/sw.conf",
+        ],
+    ),
     ("bye_parse", &["bye"]),
     (
         "cert_read",
@@ -36,6 +49,21 @@ const SEEDS: [(&str, &[&str]); 31] = [
     ("frame_parse", &["frame"]),
     ("hcall_parse", &["hcall", "hcall-answer"]),
     ("hello_parse", &["hello"]),
+    (
+        "http_parse",
+        &[
+            "tests/fuzz-seeds/http_parse/request-answer.txt",
+            "tests/fuzz-seeds/http_parse/request-enrol.txt",
+            "tests/fuzz-seeds/http_parse/request-keys.txt",
+            "tests/fuzz-seeds/http_parse/request-login.txt",
+            "tests/fuzz-seeds/http_parse/request-logs.txt",
+            "tests/fuzz-seeds/http_parse/request-proposals.txt",
+            "tests/fuzz-seeds/http_parse/request-receipts.txt",
+            "tests/fuzz-seeds/http_parse/response-error.bin",
+            "tests/fuzz-seeds/http_parse/response-ok.bin",
+            "tests/fuzz-seeds/http_parse/response-parts.bin",
+        ],
+    ),
     ("icall_parse", &["icall", "icall-answer"]),
     ("inbox_read", &["frame"]),
     ("intent_parse", &["intent", "intent-signed"]),
@@ -57,6 +85,14 @@ const SEEDS: [(&str, &[&str]); 31] = [
             "tests/fuzz-seeds/package_parse/file-1.bin",
             "tests/fuzz-seeds/package_parse/file-2.bin",
             "tests/fuzz-seeds/package_parse/inner-1.bin",
+        ],
+    ),
+    (
+        "parts_parse",
+        &[
+            "tests/fuzz-seeds/parts_parse/four.bin",
+            "tests/fuzz-seeds/parts_parse/one.bin",
+            "tests/fuzz-seeds/parts_parse/two.bin",
         ],
     ),
     ("person_parse", &["person"]),

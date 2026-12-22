@@ -34,7 +34,7 @@ mod sign;
 mod verify;
 mod wire;
 
-pub use sign::{Signer, new_seed, private_key_pem};
+pub use sign::{Signer, new_id, new_seed, private_key_pem};
 pub use verify::{
     FLAG_USER_PRESENT, FLAG_USER_VERIFIED, Namespace, Require, Verified, check_blob, claimed_key,
     fingerprint, sha256, verify, verify_all,

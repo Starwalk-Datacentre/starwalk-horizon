@@ -201,9 +201,18 @@ impl World {
     }
 
     pub(crate) fn web_at(&self, timing: Timing, clock: Clock) -> starwalk_horizon_web::Handle {
+        self.web_with(timing, clock, config())
+    }
+
+    pub(crate) fn web_with(
+        &self,
+        timing: Timing,
+        clock: Clock,
+        config: Config,
+    ) -> starwalk_horizon_web::Handle {
         start(Options {
             layout: self.layout.clone(),
-            config: config(),
+            config,
             address: "127.0.0.1:0".parse().unwrap(),
             timing,
             clock,

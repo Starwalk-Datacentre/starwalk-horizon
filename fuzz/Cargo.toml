@@ -16,6 +16,7 @@ libfuzzer-sys = "0.4"
 sw-text = { path = "../crates/sw-text" }
 sw-sig = { path = "../crates/sw-sig" }
 sw-docs = { path = "../crates/sw-docs" }
+sw-api = { path = "../crates/sw-api" }
 sw-frame = { path = "../crates/sw-frame" }
 sw-journal = { path = "../crates/sw-journal" }
 sw-horizon = { path = "../crates/sw-horizon" }
@@ -247,3 +248,24 @@ test = false
 doc = false
 bench = false
 
+
+[[bin]]
+name = "api_docs"
+path = "fuzz_targets/api_docs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_parse"
+path = "fuzz_targets/http_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parts_parse"
+path = "fuzz_targets/parts_parse.rs"
+test = false
+doc = false
+bench = false

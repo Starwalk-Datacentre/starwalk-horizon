@@ -1,0 +1,4 @@
+PUT /api/v1/keys
+Content-Type: application/vnd.starwalk.text
+Content-Length: 200
+Authorization: Bearer 2m9x4k7c1v8b3n6q0r5s9t2w4y

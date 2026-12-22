@@ -6,6 +6,7 @@ pub(crate) mod front;
 pub(crate) mod home;
 pub(crate) mod keys;
 pub(crate) mod people;
+pub(crate) mod proposals;
 
 use sw_docs::Report;
 use sw_docs::config::Mode;
@@ -149,6 +150,7 @@ fn status(app: &App, client: &Client, days: u64) -> Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     Home,
+    Proposals,
     Keys,
 }
 
@@ -163,12 +165,20 @@ pub(crate) fn app_page(
     body: Html,
 ) -> Html {
     let days = client_days(app, client);
-    let platform = [NavItem {
-        key: "home",
-        icon: Icon::Home,
-        label: "Home",
-        href: "/",
-    }];
+    let platform = [
+        NavItem {
+            key: "home",
+            icon: Icon::Home,
+            label: "Home",
+            href: "/",
+        },
+        NavItem {
+            key: "proposals",
+            icon: Icon::Inbox,
+            label: "Proposals",
+            href: "/proposals",
+        },
+    ];
     let trust = [NavItem {
         key: "keys",
         icon: Icon::Key,
@@ -198,6 +208,7 @@ pub(crate) fn app_page(
             title,
             active: match section {
                 Section::Home => "home",
+                Section::Proposals => "proposals",
                 Section::Keys => "keys",
             },
             nav: &nav,

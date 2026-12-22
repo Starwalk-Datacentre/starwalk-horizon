@@ -1,0 +1,168 @@
+//! The API of contract C8 (`/api/v1/`), served on the people listener beside the pages. `sw` calls it.
+//!
+//! Every call comes in on a certificate that the door has let in, and all but signing in carry a token that
+//! was opened on that same certificate. A call is checked in this order, and stops at the first refusal: the
+//! shape of the request (`sw-api`), the limits, the body, the token, the role, and then what it asks for.
+
+mod keys;
+mod login;
+mod proposals;
+pub(crate) mod relay;
+
+use std::sync::Arc;
+
+use http_body_util::{BodyExt, Limited};
+use hyper::StatusCode;
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{HeaderValue, RETRY_AFTER};
+use hyper::http::request::Parts;
+use sw_api::{Body, Call, Fail, PARTS, TEXT};
+use sw_store::Role;
+use sw_text::Refusal;
+
+use crate::door::Client;
+use crate::http::{Reply, respond};
+use crate::session::sha256;
+use crate::state::{App, lock};
+
+pub(crate) use login::Issued;
+
+type Answer = Result<Reply, Fail>;
+
+/// The answer to a call of the API.
+pub(crate) async fn handle(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> Reply {
+    match run(app, client, head, body).await {
+        Ok(reply) => reply,
+        Err(fail) => failed(fail),
+    }
+}
+
+async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> Answer {
+    let target = head
+        .uri
+        .path_and_query()
+        .map_or_else(|| head.uri.path(), |p| p.as_str());
+    let headers: Vec<(&str, &[u8])> = head
+        .headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_bytes()))
+        .collect();
+    let request = sw_api::check(head.method.as_str(), target, &headers)?;
+    let now = app.now();
+    {
+        let mut limits = lock(&app.limits);
+        limits.request(&client.person, now).map_err(rate)?;
+        // An attempt to sign in is an answer: asking for a challenge proves nothing and is held to the 120 a minute.
+        if request.call == Call::LoginAnswer {
+            limits.login(&client.digest, now).map_err(rate)?;
+        }
+    }
+    let bytes = read(app, body, request.length, request.call.takes()).await?;
+    if request.call.needs_token() {
+        authorise(app, client, request.token)?;
+    }
+    if !role_may(&request.call, client.role) {
+        return Err(Fail::Forbidden);
+    }
+    match request.call {
+        Call::Login => login::challenge(app, client),
+        Call::LoginAnswer => login::answer(app, client, &bytes),
+        Call::PutKeys => keys::put(app, client, &bytes).await,
+        Call::Proposals => proposals::list(app),
+        Call::Proposal(id) => proposals::one(app, id),
+        Call::Signature(id) => proposals::sign(app, client, id, &bytes).await,
+        // The other calls of C8 come with the parts of step 1.5 that build them.
+        _ => Err(Fail::NotFound),
+    }
+}
+
+fn rate(wait: u64) -> Fail {
+    Fail::Rate(u32::try_from(wait).unwrap_or(60))
+}
+
+/// The body, read to its declared length and no more, within the time a form gets.
+async fn read(app: &App, body: Incoming, length: usize, takes: Body) -> Result<Vec<u8>, Fail> {
+    if takes == Body::None || length == 0 {
+        return Ok(Vec::new());
+    }
+    let collected = tokio::time::timeout(app.body_wait, Limited::new(body, length).collect())
+        .await
+        .map_err(|_| Fail::BadFormat)?
+        .map_err(|_| Fail::BadFormat)?;
+    let bytes = collected.to_bytes();
+    if bytes.len() != length {
+        return Err(Fail::BadFormat);
+    }
+    Ok(bytes.to_vec())
+}
+
+/// The token is one that was opened on this certificate, by this person, and has not ended (C8 4).
+fn authorise(app: &App, client: &Client, token: Option<&str>) -> Result<(), Fail> {
+    let token = token.ok_or(Fail::Unauthorized)?;
+    let found = app.people().api_session(&sha256(token.as_bytes()));
+    let session = found
+        .map_err(|why| internal(app, &why))?
+        .ok_or(Fail::Unauthorized)?;
+    if session.expires <= app.now()
+        || session.digest != client.digest
+        || session.person != client.person
+    {
+        return Err(Fail::Unauthorized);
+    }
+    Ok(())
+}
+
+/// What each role may call (C8 5, and C7 8 for the roles).
+fn role_may(call: &Call<'_>, role: Role) -> bool {
+    let writer = matches!(role, Role::Admin | Role::Operator);
+    match call {
+        // Any person with a registered key signs in and registers their own keys.
+        Call::Login | Call::LoginAnswer | Call::PutKeys => true,
+        Call::Proposals | Call::Proposal(_) => writer || role == Role::Viewer,
+        Call::Signature(_) | Call::Logs { .. } => writer,
+        // A report and the receipts are the audit log's, which an Auditor reads (C7 8).
+        Call::Report(_) | Call::Receipts { .. } => true,
+        Call::Revoke(_) | Call::Enrol { .. } | Call::Bundle => role == Role::Admin,
+    }
+}
+
+/// A refusal as an answer: the status of C8 7 and a `starwalk-error`.
+fn failed(fail: Fail) -> Reply {
+    let status = StatusCode::from_u16(fail.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut reply = respond(status, TEXT, Bytes::from(fail.document()));
+    if let Fail::Rate(seconds) = fail {
+        reply
+            .headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    }
+    reply
+}
+
+/// One StarWalk document as an answer.
+fn text(bytes: Vec<u8>) -> Reply {
+    respond(StatusCode::OK, TEXT, Bytes::from(bytes))
+}
+
+/// A list of parts as an answer.
+fn parts(list: &[&[u8]]) -> Answer {
+    let bytes = sw_api::parts::write(list)?;
+    Ok(respond(StatusCode::OK, PARTS, Bytes::from(bytes)))
+}
+
+/// A fault of ours: logged, and the caller is told `internal` and nothing else.
+fn internal(app: &App, why: &dyn std::fmt::Display) -> Fail {
+    (app.log)(&format!("the api: {why}"));
+    Fail::Internal
+}
+
+/// The refusal that a document's or a signature's reader gave, as the API says it.
+fn from_refusal(refusal: Refusal) -> Fail {
+    match refusal {
+        Refusal::TooLarge => Fail::TooLarge,
+        Refusal::BadVersion => Fail::BadVersion,
+        Refusal::BadSignature => Fail::BadSignature,
+        Refusal::UnknownSigner => Fail::Unauthorized,
+        Refusal::BadFormat => Fail::BadFormat,
+        _ => Fail::Internal,
+    }
+}

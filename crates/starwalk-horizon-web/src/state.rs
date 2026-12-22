@@ -9,6 +9,7 @@ use sw_horizon::Layout;
 use sw_store::People;
 
 use crate::Clock;
+use crate::api::Issued;
 use crate::door::Door;
 use crate::limits::{Downloads, Limits};
 
@@ -23,6 +24,8 @@ pub(crate) struct App {
     pub forms: hmac::Key,
     pub limits: Mutex<Limits>,
     pub downloads: Mutex<Downloads>,
+    /// The challenges that `sw` was given and has not answered (C8 4).
+    pub challenges: Mutex<Vec<Issued>>,
     /// One sign in or activation at a time, so that every try is counted before the next is looked at. It also
     /// keeps the password hashing to one at a time (C7 7.2 allows two).
     pub signing_in: tokio::sync::Mutex<()>,

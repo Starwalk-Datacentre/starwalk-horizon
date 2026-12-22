@@ -12,7 +12,7 @@ use crate::door::Client;
 use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
-use crate::{login, members, signing};
+use crate::{login, members, proposals, signing};
 use sw_horizon::form::Form;
 
 pub(crate) type Reply = Response<Full<Bytes>>;
@@ -20,7 +20,7 @@ pub(crate) type Reply = Response<Full<Bytes>>;
 /// The most one form holds.
 const MOST_BODY: usize = 16 * 1024;
 
-fn respond(status: StatusCode, content_type: &'static str, body: Bytes) -> Reply {
+pub(crate) fn respond(status: StatusCode, content_type: &'static str, body: Bytes) -> Reply {
     let mut response = Response::new(Full::new(body));
     *response.status_mut() = status;
     let headers = response.headers_mut();
@@ -139,6 +139,10 @@ where
 /// The answer to a request of a client that the door lets in.
 pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incoming>) -> Reply {
     let (head, body) = request.into_parts();
+    // The API is another kind of request: bodies that are documents, and a token in place of a cookie.
+    if head.uri.path().starts_with("/api/v1/") {
+        return crate::api::handle(&app, &client, &head, body).await;
+    }
     // hyper reads a chunked body, and this server takes none: a length is named, or there is no body.
     if head.headers.contains_key(header::TRANSFER_ENCODING) {
         return words(StatusCode::BAD_REQUEST, "bad request\n");
@@ -216,6 +220,13 @@ async fn signed_in(
         (None, [""]) => members::home(&ctx),
         (None, ["sign-in" | "activate"]) => redirect("/"),
         (Some(_), ["sign-out"]) => login::sign_out(app, signed),
+        (None, ["proposals"]) => proposals::list(&ctx),
+        (None, ["proposals", "new"]) => proposals::deploy_form(&ctx),
+        (Some(form), ["proposals", "new"]) => proposals::deploy(&ctx, &form).await,
+        (None, ["proposals", "remove"]) => proposals::removal_form(&ctx),
+        (Some(form), ["proposals", "remove"]) => proposals::removal(&ctx, &form).await,
+        (None, ["proposals", short]) => proposals::show(&ctx, short),
+        (Some(_), ["proposals", short, "send"]) => proposals::send_again(&ctx, short).await,
         (None, ["keys"]) => signing::page(&ctx, "", ""),
         (Some(form), ["keys"]) => signing::add(&ctx, &form).await,
         (Some(form), ["keys", "remove"]) => signing::remove(&ctx, &form).await,

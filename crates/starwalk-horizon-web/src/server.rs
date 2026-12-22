@@ -24,7 +24,7 @@ use tokio_rustls::TlsAcceptor;
 use crate::door::{Client, Door};
 use crate::limits::{Downloads, Limits};
 use crate::state::{App, lock};
-use crate::{Clock, handover, http, queue};
+use crate::{Clock, api, handover, http, queue};
 
 /// The most connections at once.
 const MOST_CONNECTIONS: usize = 256;
@@ -163,6 +163,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
         forms: hmac::Key::new(hmac::HMAC_SHA256, &secret),
         limits: Mutex::new(Limits::default()),
         downloads: Mutex::new(Downloads::default()),
+        challenges: Mutex::new(Vec::new()),
         signing_in: tokio::sync::Mutex::new(()),
         changing: tokio::sync::Mutex::new(()),
         body_wait: timing.head,
@@ -244,7 +245,10 @@ async fn serve(
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
             },
-            _ = tidy.tick() => clean(&app.layout, log),
+            _ = tidy.tick() => {
+                clean(&app.layout, log);
+                api::relay::pass(&app);
+            }
             _ = setup.tick() => handover::import(&app),
             _ = sweep.tick() => forget_old(&app),
             Some(_) = tasks.join_next() => {}
@@ -260,6 +264,10 @@ fn forget_old(app: &App) {
         now.saturating_sub(30 * 60),
         now.saturating_sub(12 * 60 * 60),
     );
+    if let Err(why) = purged {
+        (app.log)(&format!("the people: {why}"));
+    }
+    let purged = app.people().purge_api(now);
     if let Err(why) = purged {
         (app.log)(&format!("the people: {why}"));
     }
