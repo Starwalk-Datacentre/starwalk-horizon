@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use common::{Browser, Person, TLS13, World, kept_out, let_in, now, sha256};
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Timing, nodes, queue};
-use sw_docs::{Action, Deploy, Icall, Intent, Op, Read};
+use sw_docs::{Action, Deploy, Icall, Intent, Op, Read, Receipt, ReceiptKind};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks};
 use sw_horizon::{Layout, registry};
@@ -363,4 +363,65 @@ fn outbox_flow() {
     .unwrap();
     assert_eq!(queue::clean(layout, &view, at + 101).unwrap(), 0);
     assert_eq!(queued(layout), [waiting, answered]);
+
+    // A server answers a bundle that it has already decided as a duplicate, with no new receipt.
+    // So one from before the file was queued takes it away: not one from before the server was
+    // last added, and not a refusal that could end differently.
+    let key = TestKey::new(1).unwrap().software().unwrap();
+    nodes::enrol(layout, "web-1", key.clone(), "admin-ops", at).unwrap();
+    for (rseq, policy, result, code) in [
+        (10, "installed", "installed", "ok"),
+        (11, "one short", "refused", "not_enough_signers"),
+        (12, "old", "refused", "old_version"),
+    ] {
+        let digest = sha256(policy.as_bytes());
+        let document = Receipt {
+            node: "web-1".to_owned(),
+            epoch: 1,
+            rseq,
+            prev: [0; 32],
+            time: at,
+            kind: ReceiptKind::Bundle,
+            digest,
+            reference: None,
+            result: result.to_owned(),
+            code: code.to_owned(),
+            policy_version: 1,
+            app: None,
+            generation: None,
+            signatures: Vec::new(),
+        }
+        .to_bytes()
+        .unwrap();
+        view.put_receipt(&ReceiptRow {
+            node: "web-1",
+            epoch: 1,
+            rseq,
+            received: at + 5,
+            kind: "bundle",
+            reference: None,
+            app: None,
+            item: &digest,
+            document: &document,
+            signature: b"s",
+        })
+        .unwrap();
+    }
+    let installed = "7a2f9qxm4a8b6c3d5e1g0h2j4n";
+    let short = "7b2f9qxm4a8b6c3d5e1g0h2j4n";
+    let old = "7c2f9qxm4a8b6c3d5e1g0h2j4n";
+    let send = |id: &str, policy: &str, when: u64| {
+        let frame = work_frame(id, "bundle", policy.as_bytes());
+        outbox::queue(layout, "web-1", id, Asks::Work, &frame, when).unwrap();
+    };
+    send(installed, "installed", at + 200);
+    send(short, "one short", at + 201);
+    send(old, "old", at + 202);
+    assert_eq!(queue::clean(layout, &view, at + 203).unwrap(), 2);
+    assert_eq!(queued(layout), [waiting, answered, short]);
+    // Added again, perhaps after it was rebuilt: it is sent the bundle.
+    nodes::enrol(layout, "web-1", key, "admin-ops", at + 300).unwrap();
+    send(installed, "installed", at + 301);
+    assert_eq!(queue::clean(layout, &view, at + 302).unwrap(), 0);
+    assert_eq!(queued(layout), [waiting, answered, short, installed]);
 }

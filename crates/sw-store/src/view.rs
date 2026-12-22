@@ -411,6 +411,27 @@ impl View {
         Ok(found.is_some())
     }
 
+    /// The receipts of a node for the item with this digest that came at `since` or later, the newest
+    /// first and at most 16 (C10 9.2).
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn receipts_of_item(
+        &self,
+        node: &str,
+        item: &[u8; 32],
+        since: u64,
+    ) -> Result<Vec<Vec<u8>>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT document FROM receipt WHERE node = ?1 AND item = ?2 AND received >= ?3
+             ORDER BY epoch DESC, rseq DESC LIMIT 16",
+        )?;
+        let rows = statement
+            .query_map(params![node, item.as_slice(), signed(since)?], |r| r.get(0))?
+            .collect::<Result<Vec<Vec<u8>>, _>>()?;
+        Ok(rows)
+    }
+
     /// Whether the answer to a read is in: a report since it was queued, or the logs of its id.
     ///
     /// # Errors

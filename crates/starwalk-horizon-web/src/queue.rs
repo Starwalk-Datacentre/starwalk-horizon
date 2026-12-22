@@ -1,13 +1,14 @@
 //! When the web process takes a queued file out of the outbox (contract C10 9.2): a work file when `view.db`
 //! holds a receipt for it that came after it was queued, or when its intent ended more than 60 seconds ago; a
-//! read when its answer is in or after 60 seconds. A damaged file is removed, and the item is queued again by
-//! whoever asked for it.
+//! bundle also when the node would answer it as a duplicate; a read when its answer is in or after 60 seconds.
+//! A damaged file is removed, and the item is queued again by whoever asked for it.
 
 use std::io;
 
 use sw_docs::{Intent, Read, Work, WorkKind};
-use sw_horizon::Layout;
 use sw_horizon::outbox::{self, Asks, Name};
+use sw_horizon::{Layout, registry};
+use sw_journal::position;
 use sw_sig::sha256;
 use sw_store::View;
 
@@ -33,6 +34,21 @@ pub fn clean(layout: &Layout, view: &View, now: u64) -> io::Result<usize> {
     Ok(removed)
 }
 
+/// Whether the node would answer this bundle as a duplicate, with no new receipt: it has one that
+/// `find` gives (C10 4.2), since it was last added. What a machine of the same name did before that
+/// says nothing about this one.
+fn duplicate(layout: &Layout, view: &View, node: &str, digest: &[u8; 32]) -> io::Result<bool> {
+    let registry::Lookup::Active(record) = registry::look(layout, node) else {
+        return Ok(false);
+    };
+    let receipts = view
+        .receipts_of_item(node, digest, record.changed)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(receipts
+        .iter()
+        .any(|receipt| position::item(receipt).is_ok_and(|item| item == Some(*digest))))
+}
+
 fn folders(outbox: &std::path::Path) -> io::Result<Vec<String>> {
     let entries = match std::fs::read_dir(outbox) {
         Ok(entries) => entries,
@@ -44,7 +60,7 @@ fn folders(outbox: &std::path::Path) -> io::Result<Vec<String>> {
         let entry = entry?;
         if entry.file_type()?.is_dir()
             && let Ok(name) = entry.file_name().into_string()
-            && sw_horizon::registry::is_name(&name)
+            && registry::is_name(&name)
             && nodes.len() < MOST_NODES
         {
             nodes.push(name);
@@ -77,8 +93,12 @@ fn over(layout: &Layout, view: &View, node: &str, name: &Name, now: u64) -> io::
             {
                 return Ok(true);
             }
-            Ok(work.kind == WorkKind::Intent
-                && Intent::parse(item).is_ok_and(|i| i.expires.saturating_add(GRACE) < now))
+            match work.kind {
+                WorkKind::Intent => {
+                    Ok(Intent::parse(item).is_ok_and(|i| i.expires.saturating_add(GRACE) < now))
+                }
+                WorkKind::Bundle => duplicate(layout, view, node, &digest),
+            }
         }
         Asks::Read => {
             let Ok(read) = Read::parse(header) else {

@@ -1013,6 +1013,7 @@ dependencies = [
  "sw-files",
  "sw-frame",
  "sw-horizon",
+ "sw-journal",
  "sw-password",
  "sw-pkcs12",
  "sw-pki",

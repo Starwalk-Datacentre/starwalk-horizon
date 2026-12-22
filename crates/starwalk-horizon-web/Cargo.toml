@@ -17,6 +17,7 @@ sw-sig = { path = "../sw-sig" }
 sw-files = { path = "../sw-files" }
 sw-pki = { path = "../sw-pki" }
 sw-horizon = { path = "../sw-horizon" }
+sw-journal = { path = "../sw-journal" }
 sw-store = { path = "../sw-store" }
 sw-ui = { path = "../sw-ui" }
 sw-password = { path = "../sw-password" }
