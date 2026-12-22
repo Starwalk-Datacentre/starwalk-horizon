@@ -5,22 +5,17 @@
 
 mod common;
 
-use std::io::Write as _;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Base, Held, Issuer, Machine, folders, now, printed};
+use common::{Base, Issuer, Machine, folders, helper, installed, now, printed};
 use sw_docs::config::Mode;
-use sw_docs::hcall::{Hcall, Verb};
-use sw_docs::{Config, Enrol, Icall, NodeConf, Op, OwnerFile, Policy};
-use sw_frame::{Frame, OK_TYPE};
+use sw_docs::hcall::Hcall;
+use sw_docs::{Config, Icall, NodeConf, Op, OwnerFile, Policy};
 use sw_horizon::registry::{self, Lookup};
-use sw_sig::{Namespace, Signer};
+use sw_sig::Signer;
 use sw_store::{First, People, Role, State};
-use sw_text::PublicKey;
 use swh::paths::Paths;
 use swh::{Fail, doctor, enrol, finish, golive, recover};
 
@@ -99,13 +94,14 @@ fn setup_golive() {
     assert!(!paths.layout.config.exists());
     assert!(!machine.ran().iter().any(|r| r.contains("restart")));
 
-    request(&paths, &config(Mode::Single, 8443, 9443));
+    let wanted = config(Mode::Single, 8443, 9443);
+    request(&paths, &wanted);
     let (done, said) = go(&machine);
     done.unwrap();
     assert!(said.contains("Horizon is live on 10.0.0.5:8443"), "{said}");
     assert_eq!(
         std::fs::read(&paths.layout.config).unwrap(),
-        config(Mode::Single, 8443, 9443).to_bytes().unwrap()
+        wanted.to_bytes().unwrap()
     );
     assert!(!golive.exists());
     for name in ["access-ca-key", "agent-ca-key"] {
@@ -261,41 +257,6 @@ fn setup_finish() {
 }
 
 /// The node's helper: makes keys, proves them and takes the enrolment.
-fn helper(paths: &Paths) -> (Held, PublicKey) {
-    let taken: Held = Arc::new(Mutex::new(Vec::new()));
-    let report = Signer::from_seed(&[5; 32]).unwrap().public().clone();
-    let listener = UnixListener::bind(&paths.node_socket).unwrap();
-    let (keep, report_key) = (taken.clone(), report.clone());
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let Ok(frame) = sw_frame::read_frame(&mut stream, &sw_frame::ROOT_DOOR) else {
-                continue;
-            };
-            let call = Hcall::parse(&frame.parts[0]).unwrap();
-            let answer = if frame.ftype == Verb::EnrolBegin.type_byte() {
-                let tls = Signer::from_seed(&[9; 32]).unwrap();
-                let enrol = Enrol {
-                    node: call.node.unwrap(),
-                    public_key: tls.public().clone(),
-                    report_key: report_key.clone(),
-                    time: now(),
-                }
-                .to_bytes()
-                .unwrap();
-                let signature = tls.sign(Namespace::Csr, &enrol).unwrap();
-                vec![Hcall::default().to_bytes().unwrap(), enrol, signature]
-            } else {
-                keep.lock().unwrap().push(frame.parts.clone());
-                vec![Hcall::default().to_bytes().unwrap()]
-            };
-            let bytes = Frame::new(OK_TYPE, answer).to_bytes().unwrap();
-            stream.write_all(&bytes).unwrap();
-        }
-    });
-    (taken, report)
-}
-
 /// The people as the web process keeps them, with the first person of setup.
 fn first_person(paths: &Paths, key: Option<&str>) {
     let mut people = People::open(&paths.layout.app_db()).unwrap();
@@ -567,8 +528,10 @@ fn recover() {
 
 #[test]
 fn the_doctor_names_what_is_wrong() {
-    let (_base, machine, _issuer) = at_step_five("doctor", Mode::Separate);
+    let (_base, machine) = installed("doctor");
     let paths = machine.paths.clone();
+    let issuer = Issuer::start(&paths);
+    issuer.init("10.0.0.5");
     let people = TcpListener::bind("127.0.0.1:0").unwrap();
     let servers = TcpListener::bind("127.0.0.1:0").unwrap();
     let ports = (
@@ -577,18 +540,26 @@ fn the_doctor_names_what_is_wrong() {
     );
     request(&paths, &config(Mode::Separate, ports.0, ports.1));
     go(&machine).0.unwrap();
-    machine
-        .state
-        .borrow_mut()
-        .active
-        .extend(["starwalk-horizon-issuer.socket"].map(str::to_owned));
+    machine.state.borrow_mut().active.extend(
+        [
+            "issuer.socket",
+            "issuer.service",
+            "web.service",
+            "agent.service",
+            "parse.path",
+        ]
+        .map(|unit| format!("starwalk-horizon-{unit}")),
+    );
     std::fs::write(paths.layout.setup_done(), b"").unwrap();
     let (result, said) = printed(|out| doctor::doctor(&paths, &machine, out));
     result.unwrap_or_else(|e| panic!("{e}: {said}"));
-    assert!(
-        said.contains("ok      the certificate of the people listener"),
-        "{said}"
-    );
+    for ok in [
+        "ok      the certificate of the people listener",
+        "ok      the certificate of the access CA root",
+        "ok      files and folders have their owners and modes",
+    ] {
+        assert!(said.contains(ok), "{said}");
+    }
     machine
         .state
         .borrow_mut()
@@ -602,6 +573,29 @@ fn the_doctor_names_what_is_wrong() {
     );
     assert!(
         said.contains("journalctl -u starwalk-horizon-web.service"),
+        "{said}"
+    );
+    // A mode that C9 6 does not give, and an owner that it does not.
+    machine
+        .state
+        .borrow_mut()
+        .active
+        .insert("starwalk-horizon-web.service".to_owned());
+    std::fs::set_permissions(
+        paths.layout.denylist(),
+        std::fs::Permissions::from_mode(0o666),
+    )
+    .unwrap();
+    let web = paths.layout.state.join("web");
+    machine.state.borrow_mut().owners.insert(web, (0, 0));
+    let (result, said) = printed(|out| doctor::doctor(&paths, &machine, out));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "2 things are wrong",
+        "{said}"
+    );
+    assert!(
+        said.contains("chmod 644") && said.contains("chown swh-web:swh-web"),
         "{said}"
     );
 }

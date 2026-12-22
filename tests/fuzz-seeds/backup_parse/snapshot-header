@@ -1,0 +1,7 @@
+format = starwalk-snapshot
+version = 1
+release = 0.1.0
+created = 1797603000
+app_schema = 4
+view_schema = 1
+

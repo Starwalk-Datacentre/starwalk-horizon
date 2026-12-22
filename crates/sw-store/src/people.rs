@@ -5,11 +5,13 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
-use crate::{Error, open_to_write, signed, unsigned};
+use crate::{Error, harden, open_to_write, resolved, signed, unsigned};
 
-const VERSION: i64 = 4;
+/// The version of `app.db` that this program writes. It takes one of 2 or 3 up to it.
+pub const PEOPLE_VERSION: i64 = 4;
+const VERSION: i64 = PEOPLE_VERSION;
 /// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
 macro_rules! version_4 {
     () => {
@@ -516,6 +518,77 @@ const PERSON: &str = "SELECT name, role, state, hash, code, code_until, code_tri
 #[derive(Debug)]
 pub struct People {
     connection: Connection,
+}
+
+/// Opens an `app.db` of a version that this program knows, to change it without bringing it to this version.
+/// Gives its version too.
+fn as_it_is(path: &Path) -> Result<(Connection, i64), Error> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = Connection::open_with_flags(resolved(path)?, flags)?;
+    harden(&connection)?;
+    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    Ok((connection, version))
+}
+
+/// The people of an `app.db` who are revoked, without changing it. A newer version is read too: a rollback asks
+/// it of the database of the release that it leaves.
+///
+/// # Errors
+/// [`Error`], also for a database older than any that this program knows.
+pub fn revoked_people(path: &Path) -> Result<Vec<String>, Error> {
+    let (connection, version) = as_it_is(path)?;
+    if version < 2 {
+        return Err(Error::Version(version));
+    }
+    let mut statement = connection.prepare("SELECT name FROM person WHERE state = 'revoked'")?;
+    let names = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(names.collect::<Result<_, _>>()?)
+}
+
+/// What a restore or a rollback changes in the `app.db` that it has put back (C9 10.3): every sign in session
+/// ends, the people of `revoked` are revoked, and proposals that hold a signature close, so that nothing approved
+/// before is sent again. The database keeps its version, so that an older release can read it.
+///
+/// # Errors
+/// [`Error`], also for a database of a version that this program does not know.
+pub fn settle_restored(path: &Path, revoked: &[String], now: u64) -> Result<(), Error> {
+    let (mut connection, version) = as_it_is(path)?;
+    if !(2..=VERSION).contains(&version) {
+        return Err(Error::Version(version));
+    }
+    let transaction = connection.transaction()?;
+    transaction.execute_batch("DELETE FROM session;")?;
+    let has = |table: &str| -> Result<bool, Error> {
+        Ok(transaction
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    };
+    if has("api_session")? {
+        transaction.execute_batch("DELETE FROM api_session;")?;
+    }
+    if has("proposal_signature")? {
+        transaction.execute(
+            "UPDATE proposal SET expires = ?1 WHERE expires > ?1
+             AND id IN (SELECT proposal FROM proposal_signature)",
+            [signed(now)?],
+        )?;
+    }
+    for name in revoked {
+        transaction.execute(
+            "UPDATE person SET state = 'revoked', changed = ?2, code = NULL, hash = NULL
+             WHERE name = ?1 AND state != 'revoked'",
+            params![name, signed(now)?],
+        )?;
+    }
+    transaction.commit()?;
+    Ok(())
 }
 
 impl People {

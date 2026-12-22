@@ -7,7 +7,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Error, open_to_read, open_to_write, signed, unsigned};
 
-const VERSION: i64 = 1;
+/// The version of `view.db`.
+pub const VIEW_VERSION: i64 = 1;
+const VERSION: i64 = VIEW_VERSION;
 const SCHEMA: &str = "
 CREATE TABLE report (
     node TEXT PRIMARY KEY NOT NULL, epoch INTEGER NOT NULL, seq INTEGER NOT NULL,

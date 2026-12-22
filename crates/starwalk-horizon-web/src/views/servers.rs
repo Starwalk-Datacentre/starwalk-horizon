@@ -14,6 +14,12 @@ use super::people::csrf_field;
 use super::proposals::short_digest;
 use crate::session::hex;
 
+/// The release this Horizon is of, where its `sw` is.
+const SW_RELEASE: &str = concat!(
+    "https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/tag/v",
+    env!("CARGO_PKG_VERSION")
+);
+
 /// What the list shows.
 #[derive(Debug)]
 pub(crate) struct Fleet<'a> {
@@ -322,7 +328,7 @@ pub(crate) fn add(admin: bool, agent_port: u16) -> Html {
         (
             "todo",
             "Installing the agent",
-            "From the release files you give. It runs without root, with a small helper that has it.",
+            "From the release that sw checked. It runs without root, with a small helper that has it.",
             "",
         ),
         (
@@ -354,10 +360,9 @@ pub(crate) fn add(admin: bool, agent_port: u16) -> Html {
             div class="grow-3 stack" {
                 (card("On your computer", "The server's address and the name you want for it", Some(Icon::Term), html! {}, "", html! {
                     div class="stack-sm" {
-                        (cmd("sw node add you@10.0.0.33 --name app-3 --release ./release"))
-                        p class="mut" { "The folder holds the release for the server's processor: the archive, node-install.sh and SHA256SUMS. A server that has StarWalk already needs no --release." }
-                        p class="mut" { "You do not have sw yet? Build it from the source for now:" }
-                        (cmd("cargo install --locked --path crates/sw-cli"))
+                        (cmd("sw node add you@10.0.0.33 --name app-3"))
+                        p class="mut" { "sw downloads the release of its own version for the server, checks it, and installs it over your SSH login. With --release FOLDER it uses files that you downloaded. A server that has StarWalk already gets none of this again." }
+                        p class="mut" { "You do not have sw yet? Download " code { "sw" } " v" (env!("CARGO_PKG_VERSION")) " for your computer from " a href=(SW_RELEASE) { "the release of this Horizon" } ", and check it against SHA256SUMS." }
                     }
                 }))
                 (card("What the command does", "", Some(Icon::Play), html! {}, "", rail(&steps)))

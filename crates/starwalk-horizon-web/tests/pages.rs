@@ -994,7 +994,8 @@ fn servers_pages() {
     let add = admin.get("/add-server");
     assert_eq!(add.status, 200);
     for words in [
-        "--name app-3 --release ./release",
+        "sw node add you@10.0.0.33 --name app-3<",
+        "releases/tag/v",
         "SHA256SUMS",
         "port 9443",
     ] {

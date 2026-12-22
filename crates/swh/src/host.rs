@@ -1,9 +1,15 @@
 //! What `swh` asks of the machine: programs, users, ownership and a few facts. A test answers instead.
 
-use std::io::{self, Write as _};
+use std::fs::File;
+use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
+use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+use rustix::termios::{self, LocalModes, OptionalActions};
+use zeroize::Zeroizing;
 
 /// What a program answered.
 #[derive(Clone, Debug, Default)]
@@ -48,6 +54,25 @@ pub trait Host {
     fn arch(&self) -> String;
     /// A variable of the environment.
     fn env(&self, name: &str) -> Option<String>;
+    /// A passphrase typed at the terminal, not shown as it is typed and wiped when dropped. There is no other
+    /// way to give one (C9 10.3).
+    ///
+    /// # Errors
+    /// There is no terminal, or it failed.
+    fn secret(&self, prompt: &str) -> io::Result<Zeroizing<String>>;
+    /// A line typed at the terminal, in answer to a question.
+    ///
+    /// # Errors
+    /// There is no terminal, or it failed.
+    fn answer(&self, prompt: &str) -> io::Result<String>;
+    /// Whether an open file is this user's.
+    ///
+    /// # Errors
+    /// As the file system says.
+    fn owned_by(&self, file: &File, path: &Path, uid: u32) -> io::Result<bool>;
+    /// The numbers of the owner and the group of what is at `path`, not following a link, or `None` where it
+    /// cannot be told.
+    fn owner(&self, path: &Path) -> Option<(u32, u32)>;
 }
 
 /// The machine itself.
@@ -66,6 +91,8 @@ impl Host for System {
     fn run(&self, program: &str, args: &[&str], stdin: Option<&[u8]>) -> io::Result<Output> {
         let mut child = Command::new(program)
             .args(args)
+            // A Ctrl-C at the terminal is swh's to act on: what it runs is let finish.
+            .process_group(0)
             .env_clear()
             .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
             .stdin(if stdin.is_some() {
@@ -143,6 +170,56 @@ impl Host for System {
 
     fn env(&self, name: &str) -> Option<String> {
         std::env::var(name).ok()
+    }
+
+    fn secret(&self, prompt: &str) -> io::Result<Zeroizing<String>> {
+        let stdin = terminal()?;
+        let mut err = io::stderr().lock();
+        write!(err, "{prompt}")?;
+        err.flush()?;
+        let before = termios::tcgetattr(stdin)?;
+        let mut quiet = before.clone();
+        quiet.local_modes.remove(LocalModes::ECHO);
+        termios::tcsetattr(stdin, OptionalActions::Flush, &quiet)?;
+        // Room for any passphrase at once, so that the buffer never grows and leaves a copy.
+        let mut line = Zeroizing::new(String::with_capacity(1024));
+        let read = io::stdin().lock().take(1024).read_line(&mut line);
+        termios::tcsetattr(stdin, OptionalActions::Flush, &before)?;
+        writeln!(err)?;
+        read?;
+        let kept = line.trim_end_matches(['\n', '\r']).len();
+        line.truncate(kept);
+        Ok(line)
+    }
+
+    fn answer(&self, prompt: &str) -> io::Result<String> {
+        terminal()?;
+        let mut err = io::stderr().lock();
+        write!(err, "{prompt}")?;
+        err.flush()?;
+        let mut line = String::new();
+        io::stdin().lock().take(512).read_line(&mut line)?;
+        Ok(line.trim().to_owned())
+    }
+
+    fn owned_by(&self, file: &File, _path: &Path, uid: u32) -> io::Result<bool> {
+        Ok(file.metadata()?.uid() == uid)
+    }
+
+    fn owner(&self, path: &Path) -> Option<(u32, u32)> {
+        let found = std::fs::symlink_metadata(path).ok()?;
+        Some((found.uid(), found.gid()))
+    }
+}
+
+/// The terminal to ask at. A pipe or a file in its place is refused.
+fn terminal() -> io::Result<std::os::fd::BorrowedFd<'static>> {
+    if io::stdin().is_terminal() {
+        Ok(rustix::stdio::stdin())
+    } else {
+        Err(io::Error::other(
+            "run it at a terminal: what it asks is typed, never piped",
+        ))
     }
 }
 

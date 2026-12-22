@@ -1,6 +1,6 @@
 # C9 Release and install
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `node-policy.md` (C3), `policy-bundle.md` (C4), `access.md` (C7) and `proposal-api.md` (C8). The screens for this contract are in the design canvas: Install, Setup 1 to 6 and First run home. Core's install pages are the model: `docs/install.md` and `docs/verifying-releases.md` in starwalk-ca.
 
@@ -276,17 +276,75 @@ An app runs as its own system user under rootless Podman, made by the helper. Th
 |---|---|
 | `swh doctor` | Checks units, ports, files and their modes, certificate dates (a warning at 30 days), the denylist, the clock and the disk. Says what to fix. Exit 0 or 1 |
 | `swh upgrade [version]` | Shows the version and asks. Snapshots config and state to `/var/backups/starwalk`. Checks the release (section 4). Installs it beside the old one, switches `current`, restarts, runs `doctor`. Puts the old one back if that fails. It refuses a version older than the one installed |
-| `swh upgrade --rollback` | Switches back to the version before, and restores the snapshot |
+| `swh upgrade --rollback` | Switches back to the version before (10.3) |
 | `swh uninstall [--dry-run] [--purge]` | Removes the software and units. Keeps `/etc/starwalk` and `/var/lib/starwalk` unless `--purge` |
-| `swh backup --output FILE` | Config, `app.db`, the public files and the denylist, and the CA keys. Root takes the keys from the issuer (C7 12, `export-keys`) and encrypts them with a passphrase the admin gives (argon2id and AES-256-GCM). They are not copied sealed, because a sealed file opens only on this host |
-| `swh restore --input FILE [--verify-only]` | Restores, or only checks that the file can be restored |
+| `swh backup --output FILE` | Everything a restore needs (10.1), in one file encrypted with a passphrase (10.2) |
+| `swh restore --input FILE [--verify-only]` | Restores, or only checks that the file can be restored (10.3) |
 | `swh recover <person> [--reset-password]` | C7 11 |
 | `swh node revoke <name>` | Puts the node's current and previous certificates on the denylist (C7 12, `revoke`, by name) and ends its session, for when the web pages are not available. C8 has the call for Admins |
 | `swh setup` | Starts setup again if it is unfinished. Refuses if it is finished |
 
 Three more commands are run by units and not by people: `swh golive`, `swh finish-setup` and `swh enrol-local` (section 8). There is no command to change the address in version 1.
 
-A backup holds password hashes and, encrypted, the CA keys. It is as sensitive as the host.
+A backup holds password hashes and the CA keys, all encrypted. It is as sensitive as the host.
+
+### 10.1 What a backup holds
+
+A closed list. Restore takes no path, owner or mode from the file: they come from section 6.
+
+| Name in the file | What it is | At most |
+|---|---|---|
+| `config` | `/etc/starwalk/horizon.conf` | 2048 bytes |
+| `key/access-ca`, `key/agent-ca` | The two CA keys, from the issuer (C7 12, `export-keys`, reason `backup`). A sealed file is not copied, because it opens only on its host | 4096 bytes each |
+| `public/access-ca.pem`, `public/agent-ca.pem` | The two CA roots | 16 KiB each |
+| `public/denylist` | The denylist | Its own limit (C7 10) |
+| `issuer/state`, `issuer/nodes/<node>` | The issuer's address and its record of node serials | 1024 and 512 bytes (C10 8) |
+| `agent/<node>` | The servers Horizon knows, with their pinned keys | 1024 bytes (C10 9.4) |
+| `listener/<node>` | What Horizon holds from each server. A server sends again whatever is newer | 128 bytes (C10 9.3) |
+| `inbox/<file>` | Frames from servers that are not yet in `view.db` | The limit of its type (C5 4), 1 GiB together (C10 9.1) |
+| `web/app.db`, `view/view.db` | People, proposals, sign ins. Reports, receipts, logs | 4 GiB each |
+
+A backup without `config`, the two keys, the two roots, the denylist, `issuer/state` or `web/app.db` is refused.
+
+Not in it: the listeners' certificates and keys (the issuer makes new ones), the sealed key files, queued work (the outbox), setup's files, and anything of a node. A node's keys never leave the node.
+
+### 10.2 The backup file
+
+A header, one empty line, then the body in encrypted parts.
+
+**The header** is a C1 document of at most 512 bytes, format name `starwalk-backup`, version 1:
+
+| Key | Type | Rule |
+|---|---|---|
+| `release` | `version` | The version that made the file |
+| `created` | `time` | |
+| `salt` | `name` | 32 lowercase hex characters, 16 random bytes |
+
+It is readable without the passphrase. Every part authenticates it, so a change to it is a refusal.
+
+**The key** is argon2id of the passphrase and the salt: 64 MiB, 3 passes, 1 lane, 32 bytes, as C7 7.2. These are fixed for version 1 and are not read from the file.
+
+**The parts** are AES-256-GCM with the header as additional data, each of 65536 bytes of body except the last, which is shorter or equal. The nonce is the part's number, from 0, in 11 bytes, and then one byte that is 1 for the last part and 0 otherwise. A part that is cut off, moved, repeated or left out is a refusal.
+
+**The body** is entries, one after another: a line `<name> <size>` and then `size` bytes. A name is one from 10.1, at most once. The file is at most 8 GiB and holds at most 30000 entries. An unknown name, a second copy or a size past its limit is a refusal.
+
+**The snapshot** that `swh upgrade` takes has the same body without the `key/` entries, not encrypted, behind a header with the format name `starwalk-snapshot`, version 1: `release` (the version in use when it was taken), `created`, and `app_schema` and `view_schema` (`uint`, the versions of the two databases). It is in `/var/backups/starwalk/`, root only, and stays on its host.
+
+### 10.3 What the commands do
+
+**`swh backup --output FILE`** runs after setup has finished. It never writes over a file, and the file is mode 0600. It asks the passphrase twice at the terminal, at least 12 characters, and never takes it from an argument, the environment or a file. It stops the web, listener and parse units, copies, and starts them again, also when it fails. It reads each file without following a link, and refuses one whose owner is not the one section 6 gives.
+
+**`swh restore --input FILE`** needs a Horizon installed from a release at least as new as the file's. It reads the whole file first and writes nothing unless every part, name and size is right. `--verify-only` stops there.
+
+- On a host where setup is not finished, it takes the place of setup.
+- On a host that is set up, it asks for `yes`, takes a snapshot, and keeps every denylist entry and every revoked server that the host has. A restore never undoes a removal on the host it runs on.
+- It seals the CA keys as golive does, has the issuer make the listeners' certificates, ends every sign in session, starts the units and runs `doctor`.
+- On a single machine install restored onto another machine, it enrols this machine as that server, as setup does, with the first person's signing key if there is one, and says so. Other signers and limits are added again by hand.
+- It then says what the file cannot bring back. The address must be the same, because the certificates name it. A person or server removed since the backup is back, on a host that does not hold the removal. A server added since must be added again. A person who renewed their certificate since needs `swh recover`. What was approved and not yet delivered is not sent.
+
+**`swh upgrade`** takes a snapshot before it switches. **`--rollback`** switches back to the release before. It keeps today's data when that release reads the same database versions, and restores the snapshot only when it does not. Neither removes a denylist entry or brings a revoked server back.
+
+**`swh uninstall`** keeps the users while it keeps their files, and never touches a node or its apps.
 
 ## 11. Worked example
 
@@ -321,6 +379,7 @@ The config for a single machine is in section 7, the first person in section 8, 
 
 - `config_parse`: arbitrary bytes into the config parser. Fuzz.
 - `person_parse`: arbitrary bytes into the first person parser. Fuzz.
+- `backup_parse`: arbitrary bytes into the header and body readers of a backup and a snapshot. Fuzz.
 - `installer_preflight`: each check in section 5.2, passing and failing, on a test image for each supported distribution.
 - `installer_verify`: a damaged file, a wrong signature, no `cosign`, no `cosign` with `SW_REQUIRE_SIGNATURE=1`.
 - `installer_rerun`: before setup, during setup, after setup (exit 3).
@@ -355,5 +414,10 @@ The config for a single machine is in section 7, the first person in section 8, 
 | A taken parse process | `view/`. It has no network, and no key |
 | A taken issuer | Both CA keys: Horizon's certificates (C7 15). It has no network |
 | An older release offered as an upgrade | A refusal: `swh upgrade` does not install an older version. `--rollback` goes back only to the one that was installed before |
-| A stolen backup | Password hashes, and the CA keys encrypted under the admin's passphrase |
+| A stolen backup | Ciphertext under the admin's passphrase. With a weak one: both CA keys, the password hashes, names and history. Still nothing that runs on a server: that takes a signer's key |
+| A backup file that someone changed, cut or reordered | A refusal before anything is written |
+| A backup file made by someone who knows the passphrase | What they put in the listed files. No other path, owner or mode. Restore needs root, who owns the host already |
+| A taken web process before a backup | False rows in the copy. It cannot make root copy another file: links are not followed and owners are checked |
+| An old backup restored onto a new host | People and servers removed since are back. The command says so and names the date |
+| A rollback after someone was removed | They stay removed |
 | A run of the installer on a host that is set up | Exit 3. Nothing is changed |

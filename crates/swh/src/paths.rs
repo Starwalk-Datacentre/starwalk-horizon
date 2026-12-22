@@ -17,6 +17,8 @@ pub struct Paths {
     pub node_socket: PathBuf,
     /// `/etc/os-release`.
     pub os_release: PathBuf,
+    /// `/var/backups/starwalk`, root's: the snapshots that an upgrade and a restore take.
+    pub backups: PathBuf,
     /// `/run/systemd/system`, which is there when systemd runs the machine.
     pub systemd: PathBuf,
 }
@@ -32,6 +34,7 @@ impl Paths {
             bin: PathBuf::from("/usr/bin"),
             node_socket: PathBuf::from("/run/starwalk-node/root.sock"),
             os_release: PathBuf::from("/etc/os-release"),
+            backups: PathBuf::from("/var/backups/starwalk"),
             systemd: PathBuf::from("/run/systemd/system"),
         }
     }
@@ -46,6 +49,7 @@ impl Paths {
             bin: base.join("bin"),
             node_socket: base.join("node.sock"),
             os_release: base.join("os-release"),
+            backups: base.join("backups"),
             systemd: base.join("systemd"),
         }
     }

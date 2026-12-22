@@ -11,7 +11,7 @@ use sw_docs::{Enrol, ErrorDoc, Icall, NodeConf, NodeRecord, Op, OwnerFile, Polic
 use sw_frame::{ERROR_TYPE, Frame, OK_TYPE};
 use sw_horizon::{issuer, registry};
 use sw_sig::{Namespace, Require};
-use sw_store::People;
+use sw_store::{People, State};
 use sw_text::{KeyKind, PublicKey};
 
 use crate::finish::config;
@@ -126,6 +126,20 @@ fn begin(paths: &Paths, node: &str) -> Result<Enrol, Fail> {
     Ok(enrol)
 }
 
+/// The report key of the node of this machine, `None` for one that is not enrolled.
+pub(crate) fn node_key(paths: &Paths) -> Result<Option<PublicKey>, Fail> {
+    match ask(paths, Verb::Key, &Hcall::default(), Vec::new())? {
+        Helper::Ok(parts) => parts
+            .get(1)
+            .and_then(|line| std::str::from_utf8(line).ok())
+            .and_then(|line| PublicKey::parse(line.trim_end()).ok())
+            .map(Some)
+            .ok_or_else(|| Fail::Failed("the node sent no key".to_owned())),
+        Helper::Refused(code) if code == "not_enrolled" => Ok(None),
+        Helper::Refused(code) => Err(Fail::Failed(format!("the node refused: {code}"))),
+    }
+}
+
 /// The first person of setup and their security key, if they registered one.
 fn first_person(paths: &Paths) -> Result<(String, Option<PublicKey>), Fail> {
     let path = paths.layout.app_db();
@@ -145,7 +159,9 @@ fn first_person(paths: &Paths) -> Result<(String, Option<PublicKey>), Fail> {
         .into_iter()
         .filter(|(owner, _, _)| *owner == person.name)
         .filter_map(|(_, line, _)| PublicKey::parse(&line).ok())
-        .find(|key| key.kind() == KeyKind::Hardware);
+        .find(|key| key.kind() == KeyKind::Hardware)
+        // A key of a person who was revoked signs for nothing.
+        .filter(|_| person.state != State::Revoked);
     Ok((person.name, key))
 }
 
@@ -163,12 +179,12 @@ pub fn enrol_local(paths: &Paths, host: &dyn Host, out: &mut Report<'_>) -> Resu
             "Horizon does not run on the same machine as its apps here".to_owned(),
         ));
     };
-    if matches!(
-        registry::look(&paths.layout, node),
-        registry::Lookup::Active(_)
-    ) {
-        out.line(&format!("{node} is enrolled already."));
-        return Ok(());
+    if let registry::Lookup::Active(record) = registry::look(&paths.layout, node) {
+        // The record can be another machine's, as after a restore. This one is then enrolled in its place.
+        if node_key(paths)?.as_ref() == Some(&record.report_key) {
+            out.line(&format!("{node} is enrolled already."));
+            return Ok(());
+        }
     }
     let (person, key) = first_person(paths)?;
     let enrol = begin(paths, node)?;

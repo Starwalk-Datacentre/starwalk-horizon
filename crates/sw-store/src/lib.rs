@@ -22,10 +22,10 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
 pub use people::{
-    ApiSession, Bundle, Certificate, First, How, NewProposal, People, Person, Proposal, Role,
-    Session, SignIn, State, StoredSignature,
+    ApiSession, Bundle, Certificate, First, How, NewProposal, PEOPLE_VERSION, People, Person,
+    Proposal, Role, Session, SignIn, State, StoredSignature, revoked_people, settle_restored,
 };
-pub use view::{HeldLogs, HeldReceipt, Put, ReceiptRow, SignedReport, View};
+pub use view::{HeldLogs, HeldReceipt, Put, ReceiptRow, SignedReport, VIEW_VERSION, View};
 
 /// Why the storage did not do what was asked.
 #[derive(Debug)]

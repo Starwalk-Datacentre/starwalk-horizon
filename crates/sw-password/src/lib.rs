@@ -1,6 +1,6 @@
-//! Passwords of Horizon's people (contract C7 7.2): the rules of a new one, argon2id, and the check of a stored
-//! hash. The web process and the setup program use one copy, so that a password that one accepts the other
-//! accepts.
+//! Passwords of Horizon's people (contract C7 7.2): the rules of a new one, argon2id, the check of a stored
+//! hash, and the key of a backup (C9 10.2). The web process and the setup program use one copy, so that a
+//! password that one accepts the other accepts.
 
 use std::sync::{Condvar, Mutex, OnceLock};
 
@@ -127,6 +127,30 @@ pub fn hash(password: &str) -> Result<String, Failed> {
         .map_err(|_| Failed)
 }
 
+/// The salt of a new backup, 16 random bytes.
+///
+/// # Errors
+/// [`Failed`] if the random source fails.
+pub fn backup_salt() -> Result<[u8; 16], Failed> {
+    let mut salt = [0u8; 16];
+    aws_lc_rs::rand::fill(&mut salt).map_err(|_| Failed)?;
+    Ok(salt)
+}
+
+/// The key of a backup (C9 10.2): argon2id of the passphrase and the salt, at the costs of a password. It takes
+/// about a second.
+///
+/// # Errors
+/// [`Failed`] if the library refuses.
+pub fn backup_key(passphrase: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; OUTPUT]>, Failed> {
+    let mut key = Zeroizing::new([0u8; OUTPUT]);
+    let _slot = Slot::take();
+    argon2()?
+        .hash_password_into(passphrase.as_bytes(), salt, &mut *key)
+        .map_err(|_| Failed)?;
+    Ok(key)
+}
+
 /// Whether the password is the one of this stored hash. A hash with other costs than ours is refused: the
 /// stored ones are ours, and a changed one must not make the check cheap or endless.
 #[must_use]
@@ -248,6 +272,24 @@ mod tests {
         let cheap = stored.replace("m=65536", "m=8");
         assert!(!verify("correct horse battery", &cheap));
         assert!(!verify_nothing("correct horse battery"));
+    }
+
+    #[test]
+    fn a_backup_key_is_argon2id_at_the_same_costs() {
+        use argon2::password_hash::PasswordHasher as _;
+
+        let salt = [5u8; 16];
+        let key = super::backup_key("correct horse battery", &salt).unwrap();
+        // The PHC string of the same password and salt holds the same 32 bytes.
+        let phc = super::argon2()
+            .unwrap()
+            .hash_password_with_salt(b"correct horse battery", &salt)
+            .unwrap();
+        assert_eq!(phc.hash.unwrap().as_bytes(), key.as_slice());
+        assert_ne!(
+            super::backup_key("correct horse battery", &[6u8; 16]).unwrap(),
+            key
+        );
     }
 
     #[test]

@@ -322,16 +322,8 @@ fn accounts(host: &dyn Host) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Makes a folder with its owner and mode. The owner is set first: the mode carries the setgid bit.
-pub(crate) fn folder(
-    host: &dyn Host,
-    path: &Path,
-    owner: &str,
-    group: &str,
-    mode: u32,
-) -> Result<(), Fail> {
-    let what = path.display().to_string();
-    fs::create_dir_all(path).map_err(failed(&what))?;
+/// The numbers of an owner and a group of C9 6. A group with no name of its own is its user's.
+pub(crate) fn numbers(host: &dyn Host, owner: &str, group: &str) -> Result<(u32, u32), Fail> {
     let uid = if owner == "root" {
         0
     } else {
@@ -346,12 +338,32 @@ pub(crate) fn folder(
             .or_else(|| host.user(group).map(|u| u.1))
             .ok_or_else(|| Fail::Failed(format!("there is no group {group}")))?
     };
+    Ok((uid, gid))
+}
+
+/// Makes a folder with its owner and mode. The owner is set first: the mode carries the setgid bit.
+pub(crate) fn folder(
+    host: &dyn Host,
+    path: &Path,
+    owner: &str,
+    group: &str,
+    mode: u32,
+) -> Result<(), Fail> {
+    let what = path.display().to_string();
+    fs::create_dir_all(path).map_err(failed(&what))?;
+    let (uid, gid) = numbers(host, owner, group)?;
     host.chown(path, uid, gid).map_err(failed(&what))?;
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(failed(&what))
 }
 
-fn folders(paths: &Paths, host: &dyn Host) -> Result<(), Fail> {
+/// The folders that only setup uses, which go when it has finished.
+pub(crate) const SETUP_ONLY: [&str; 2] = ["bootstrap", "setup"];
+
+fn folders(paths: &Paths, host: &dyn Host, set_up: bool) -> Result<(), Fail> {
     for (name, owner, group, mode) in FOLDERS {
+        if set_up && SETUP_ONLY.contains(&name) {
+            continue;
+        }
         let path = if name.is_empty() {
             paths.layout.state.clone()
         } else {
@@ -418,6 +430,48 @@ fn units(paths: &Paths, host: &dyn Host) -> Result<(), Fail> {
     }
     systemctl(host, &["daemon-reload"]).map_err(Fail::Failed)?;
     Ok(())
+}
+
+/// The unit files of Horizon that are on this host.
+pub(crate) fn horizon_units(paths: &Paths) -> Result<Vec<String>, Fail> {
+    let entries = match fs::read_dir(&paths.units) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failed("the unit folder")(e)),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(failed("the unit folder"))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // The drop-ins are folders.
+        if name.starts_with("starwalk-horizon-")
+            && entry.file_type().is_ok_and(|kind| !kind.is_dir())
+        {
+            found.push(name);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Puts a release in place on a host that is set up, for `swh upgrade` (C9 10.3): its users, folders, programs
+/// and units. The units of another release that this one does not have go. Nothing is started.
+pub(crate) fn bring(
+    paths: &Paths,
+    host: &dyn Host,
+    release_dir: &Path,
+    version: &str,
+) -> Result<(), Fail> {
+    accounts(host)?;
+    folders(paths, host, true)?;
+    programs(paths, release_dir, version)?;
+    for name in horizon_units(paths)? {
+        if !UNITS.iter().any(|(kept, _)| *kept == name) {
+            systemctl(host, &["disable", "--now", &name]).map_err(Fail::Failed)?;
+            fs::remove_file(paths.units.join(&name)).map_err(failed(&name))?;
+        }
+    }
+    units(paths, host)
 }
 
 /// The program that holds a port, if `ss` can tell.
@@ -593,7 +647,7 @@ pub fn install(
     step(out, 3, &downloading, || Ok(((), checked.to_owned())))?;
     step(out, 4, "Installing the software", || {
         accounts(host)?;
-        folders(paths, host)?;
+        folders(paths, host, false)?;
         programs(paths, release_dir, version)?;
         units(paths, host)?;
         Ok(((), "nothing is started yet".to_owned()))

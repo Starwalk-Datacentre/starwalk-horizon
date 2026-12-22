@@ -1079,6 +1079,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sw-backup"
+version = "0.1.0-rc.1"
+dependencies = [
+ "aws-lc-rs",
+ "sw-docs",
+ "sw-horizon",
+ "sw-text",
+ "zeroize",
+]
+
+[[package]]
 name = "sw-check"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -1254,7 +1265,9 @@ name = "swh"
 version = "0.1.0-rc.1"
 dependencies = [
  "rustix",
+ "signal-hook",
  "starwalk-horizon-issuer",
+ "sw-backup",
  "sw-docs",
  "sw-files",
  "sw-frame",
@@ -1262,6 +1275,7 @@ dependencies = [
  "sw-password",
  "sw-pkcs12",
  "sw-pki",
+ "sw-release",
  "sw-sig",
  "sw-store",
  "sw-testkit",

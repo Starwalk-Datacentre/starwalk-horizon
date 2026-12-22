@@ -1,6 +1,6 @@
 [package]
 name = "sw-password"
-description = "Passwords of Horizon's people (contract C7 7.2): argon2id, the rules of a new password, and the list of common passwords that are refused. Used by the web process and the setup program."
+description = "Passwords of Horizon's people (contract C7 7.2): argon2id, the rules of a new password, the list of common passwords that are refused, and the key of a backup (C9 10.2)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

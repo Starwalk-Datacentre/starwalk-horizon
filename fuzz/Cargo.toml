@@ -24,6 +24,7 @@ sw-horizon = { path = "../crates/sw-horizon" }
 sw-pki = { path = "../crates/sw-pki" }
 sw-pkcs12 = { path = "../crates/sw-pkcs12" }
 sw-release = { path = "../crates/sw-release" }
+sw-backup = { path = "../crates/sw-backup" }
 
 # Step 1.1, contracts C1 to C4 and C10. The targets of later steps are added with the crates they test.
 
@@ -275,6 +276,13 @@ bench = false
 [[bin]]
 name = "parts_parse"
 path = "fuzz_targets/parts_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "backup_parse"
+path = "fuzz_targets/backup_parse.rs"
 test = false
 doc = false
 bench = false

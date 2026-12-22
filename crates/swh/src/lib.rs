@@ -1,6 +1,8 @@
 //! `swh`, the tool of a Horizon host, run as root (contract C9): the installer's work, going live, finishing
-//! setup, enrolling this machine, recovery and the doctor.
+//! setup, enrolling this machine, backup and restore, upgrades, recovery and the doctor.
 
+pub mod backup;
+pub mod data;
 pub mod doctor;
 pub mod enrol;
 pub mod files;
@@ -11,6 +13,10 @@ pub mod install;
 pub mod paths;
 pub mod recover;
 pub mod report;
+pub mod restore;
+pub mod uninstall;
+pub mod upgrade;
+pub mod version;
 
 /// Why a command did not do its work, and its exit code (C9 5.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,3 +50,15 @@ impl std::fmt::Display for Fail {
 }
 
 impl std::error::Error for Fail {}
+
+/// Asks before something that changes the host: only `yes`, typed at the terminal, goes on.
+pub(crate) fn confirm(host: &dyn host::Host, question: &str) -> Result<(), Fail> {
+    let answer = host
+        .answer(question)
+        .map_err(|why| Fail::Failed(why.to_string()))?;
+    if answer == "yes" {
+        Ok(())
+    } else {
+        Err(Fail::Failed("nothing was changed".to_owned()))
+    }
+}

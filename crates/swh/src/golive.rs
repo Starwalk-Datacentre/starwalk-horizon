@@ -20,7 +20,7 @@ use crate::{Fail, files};
 /// The two CA keys, by their credential names.
 const KEYS: [&str; 2] = ["access-ca-key", "agent-ca-key"];
 /// The longest the units take to be up.
-const UP_WITHIN: Duration = Duration::from_secs(20);
+pub(crate) const UP_WITHIN: Duration = Duration::from_secs(20);
 
 /// The request of setup, removed when this is dropped.
 struct Request(PathBuf);
@@ -118,12 +118,23 @@ fn seal(paths: &Paths, host: &dyn Host) -> Result<(), Fail> {
     let [access, agent] = answer.rest.as_slice() else {
         return Err(Fail::Failed("the issuer sent no keys".to_owned()));
     };
-    fs::create_dir_all(paths.sealed()).map_err(failed("the sealed folder"))?;
     let keys = [
         Zeroizing::new(access.clone()),
         Zeroizing::new(agent.clone()),
     ];
-    for (name, key) in KEYS.iter().zip(&keys) {
+    seal_keys(paths, host, &keys)
+}
+
+/// Seals the two CA keys to this host, the access key first, and writes the drop-in that the issuer loads them
+/// with. A restore does the same with the keys of its file.
+pub(crate) fn seal_keys(
+    paths: &Paths,
+    host: &dyn Host,
+    keys: &[Zeroizing<Vec<u8>>; 2],
+) -> Result<(), Fail> {
+    let sealed = seals(host);
+    fs::create_dir_all(paths.sealed()).map_err(failed("the sealed folder"))?;
+    for (name, key) in KEYS.iter().zip(keys) {
         keep(paths, host, name, key, sealed)?;
     }
     let load = if sealed {
@@ -149,7 +160,7 @@ fn seal(paths: &Paths, host: &dyn Host) -> Result<(), Fail> {
     Ok(())
 }
 
-fn wait_for(host: &dyn Host, units: &[&str], within: Duration) -> Result<(), Fail> {
+pub(crate) fn wait_for(host: &dyn Host, units: &[&str], within: Duration) -> Result<(), Fail> {
     let started = Instant::now();
     loop {
         let down: Vec<&&str> = units.iter().filter(|u| !active(host, u)).collect();

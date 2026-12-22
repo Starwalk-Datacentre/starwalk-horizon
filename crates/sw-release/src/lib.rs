@@ -203,6 +203,20 @@ pub fn url(version: &str, file: &str) -> String {
     format!("https://github.com/{REPOSITORY}/releases/download/v{version}/{file}")
 }
 
+/// The version of the newest release, as its list of checksums names it. GitHub's newest is never a candidate.
+/// The list is fetched into `folder`. Nothing is trusted on it: the version it names is checked when it is
+/// downloaded, and an older one than what is installed is refused.
+///
+/// # Errors
+/// [`Refusal`] when there is none, or its list names no one version.
+pub fn latest(folder: &Path, tools: &dyn Tools) -> Result<String, Refusal> {
+    let from = format!("https://github.com/{REPOSITORY}/releases/latest/download/{SUMS}");
+    tools.fetch(&from, &folder.join(SUMS), MOST_SUMS)?;
+    version_of(&list(folder)?)
+        .map(str::to_owned)
+        .ok_or_else(|| Refusal("The newest release names no version.".to_owned()))
+}
+
 /// Whether this is `<major>.<minor>.<patch>`, with `-<pre release>` of letters, digits, `.` and `-` or
 /// without.
 #[must_use]
@@ -335,7 +349,7 @@ pub fn listed(
     let found = sw_sig::sha256(&bytes).map_err(|_| Refusal("No hash.".to_owned()))?;
     if found != *wanted {
         return Err(Refusal(format!(
-            "{name} does not match SHA256SUMS. Nothing was sent."
+            "{name} does not match SHA256SUMS. Nothing was taken from it."
         )));
     }
     Ok((bytes, *wanted))
@@ -548,6 +562,19 @@ mod tests {
             let why = download(&folder("other"), version, processor, &Stand::new()).unwrap_err();
             assert!(why.0.contains(words), "{why}");
         }
+    }
+
+    #[test]
+    fn the_newest_release_is_named_by_its_list() {
+        let mut stand = Stand::new();
+        assert!(latest(&folder("no-latest"), &stand).is_err());
+        let sums = stand.files[0].1.clone();
+        stand.files.push((
+            "https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/latest/download/SHA256SUMS"
+                .to_owned(),
+            sums,
+        ));
+        assert_eq!(latest(&folder("latest"), &stand), Ok(VERSION.to_owned()));
     }
 
     #[test]

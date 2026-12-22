@@ -18,6 +18,9 @@ sw-pki = { path = "../sw-pki" }
 sw-horizon = { path = "../sw-horizon" }
 sw-store = { path = "../sw-store" }
 sw-password = { path = "../sw-password" }
+sw-backup = { path = "../sw-backup" }
+sw-release = { path = "../sw-release" }
+signal-hook.workspace = true
 zeroize.workspace = true
 rustix.workspace = true
 

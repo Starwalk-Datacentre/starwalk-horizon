@@ -8,20 +8,27 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs::File;
 use std::io::{self, Write as _};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use starwalk_horizon_issuer as issuer;
-use sw_docs::{Icall, Op};
+use sw_docs::hcall::{Hcall, Verb};
+use sw_docs::{Enrol, ErrorDoc, Icall, Op};
+use sw_frame::{ERROR_TYPE, Frame, OK_TYPE};
+use sw_sig::{Namespace, Signer};
+use sw_text::PublicKey;
 use swh::host::{Host, Output};
 use swh::paths::Paths;
 use swh::report::Report;
+use zeroize::Zeroizing;
 
 pub(crate) fn now() -> u64 {
     SystemTime::now()
@@ -47,14 +54,28 @@ pub(crate) struct State {
     pub active: BTreeSet<String>,
     /// Units that do not start.
     pub failing: BTreeSet<String>,
+    /// Units whose start systemd refuses.
+    pub refused: BTreeSet<String>,
     /// The node installer refuses this host.
     pub node_refuses: bool,
     pub owners: BTreeMap<PathBuf, (u32, u32)>,
     pub ran: Vec<String>,
+    /// What is typed at the terminal, one line for each question.
+    pub typed: VecDeque<String>,
+    /// Releases whose `apply` fails after it has done its work, as one that does not come up.
+    pub broken: BTreeSet<String>,
+    /// Releases that change the database when they start, as a migration does.
+    pub migrates: BTreeSet<String>,
+    /// Releases whose doctor finds something wrong.
+    pub sick: BTreeSet<String>,
+    /// Files that are not their owner's.
+    pub foreign: BTreeSet<PathBuf>,
 }
 
 /// The stand-in machine.
 pub(crate) struct Machine {
+    /// The issuer of this host, started again with the sealed keys when its unit is.
+    pub issuer: RefCell<Option<Issuer>>,
     pub paths: Paths,
     pub state: RefCell<State>,
 }
@@ -74,6 +95,7 @@ impl Machine {
         state.groups.insert("root".to_owned(), 0);
         state.env.insert("SUDO_USER".to_owned(), "admin".to_owned());
         Machine {
+            issuer: RefCell::new(None),
             paths,
             state: RefCell::new(state),
         }
@@ -85,6 +107,80 @@ impl Machine {
 
     pub(crate) fn clear(&self) {
         self.state.borrow_mut().ran.clear();
+    }
+
+    /// What systemd does when the issuer's unit starts again: it unseals the keys into the credentials that the
+    /// drop-in names. The stand-in's seal is the key behind `SEALED:`.
+    fn restart_issuer(&self) {
+        if self.issuer.borrow().is_none() {
+            return;
+        }
+        let credentials = self.paths.layout.run.join("credentials");
+        let _ = std::fs::remove_dir_all(&credentials);
+        std::fs::create_dir_all(&credentials).unwrap();
+        let drop_in = std::fs::read_to_string(self.paths.issuer_drop_in()).unwrap_or_default();
+        for line in drop_in.lines().filter_map(|l| l.split_once('=')) {
+            let Some((name, path)) = line.1.split_once(':') else {
+                continue;
+            };
+            let kept = std::fs::read(path).unwrap();
+            let key = kept.strip_prefix(b"SEALED:").unwrap_or(&kept);
+            std::fs::write(credentials.join(name), key).unwrap();
+        }
+        // The old one goes first: it holds the socket.
+        drop(self.issuer.borrow_mut().take());
+        *self.issuer.borrow_mut() = Some(Issuer::start_with(&self.paths, Some(credentials)));
+    }
+
+    /// What `tar` does with a release archive: its folder, with the programs.
+    fn unpack(&self, args: &[&str]) {
+        let ["-xzf", archive, "-C", into, "--no-same-owner"] = args else {
+            panic!("tar {args:?}");
+        };
+        let name = Path::new(archive).file_name().unwrap().to_string_lossy();
+        let bin = Path::new(into)
+            .join(name.strip_suffix(".tar.gz").unwrap())
+            .join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for program in swh::install::PROGRAMS {
+            std::fs::write(bin.join(program), format!("#!{program} of {name}\n")).unwrap();
+        }
+    }
+
+    /// The `swh` of a release, which its folder names, doing what that release would do.
+    fn release_swh(&self, program: &str, args: &[&str]) -> Output {
+        let real = std::fs::canonicalize(program).unwrap();
+        let folder = real.parent().and_then(Path::parent).unwrap();
+        let folder = folder.file_name().unwrap().to_string_lossy();
+        let version = sw_release::archive(&format!("{folder}.tar.gz"))
+            .map_or_else(|| folder.to_string(), |(version, _)| version.to_owned());
+        let failed = |why: &str| Err(swh::Fail::Failed(why.to_owned()));
+        let (result, said) = match args {
+            ["version"] => (Ok(()), format!("swh {version}\n")),
+            ["apply", release] => {
+                let (result, said) = printed(|out| {
+                    swh::upgrade::apply(&self.paths, self, Path::new(release), &version, out)
+                });
+                if self.state.borrow().migrates.contains(&version) {
+                    migrate(&self.paths);
+                }
+                if self.state.borrow().broken.contains(&version) {
+                    (failed("not up: starwalk-horizon-web.service"), said)
+                } else {
+                    (result, said)
+                }
+            }
+            ["doctor"] if self.state.borrow().sick.contains(&version) => {
+                (failed("1 thing is wrong"), String::new())
+            }
+            ["doctor"] => printed(|out| swh::doctor::doctor(&self.paths, self, out)),
+            _ => panic!("swh {args:?}"),
+        };
+        Output {
+            success: result.is_ok(),
+            stdout: said.into_bytes(),
+            stderr: result.err().map_or_else(String::new, |why| why.to_string()),
+        }
     }
 
     fn systemctl(&self, args: &[&str]) -> Output {
@@ -111,7 +207,19 @@ impl Machine {
                 success: units(&args[1..]).iter().all(|u| state.active.contains(u)),
                 ..Output::default()
             },
+            Some("restart" | "start")
+                if units(&args[1..]).iter().any(|u| state.refused.contains(u)) =>
+            {
+                Output {
+                    success: false,
+                    stderr: "Job failed.".to_owned(),
+                    ..Output::default()
+                }
+            }
             Some("restart" | "start") => {
+                if args.contains(&"starwalk-horizon-issuer.service") && args[0] == "restart" {
+                    self.restart_issuer();
+                }
                 for unit in units(&args[1..]) {
                     if unit == "starwalk-horizon-setup.service" {
                         std::fs::write(self.paths.layout.setup().join("code"), "7K2F9QXM\n")
@@ -160,6 +268,21 @@ impl Host for Machine {
         let next = |map: &BTreeMap<String, u32>| map.values().max().map_or(990, |v| v + 1).max(990);
         Ok(match name.as_str() {
             "systemctl" => self.systemctl(args),
+            "tar" => {
+                self.unpack(args);
+                done
+            }
+            "swh" => self.release_swh(program, args),
+            "userdel" => {
+                let mut state = self.state.borrow_mut();
+                state.users.remove(args[0]);
+                state.groups.remove(args[0]);
+                done
+            }
+            "groupdel" => {
+                self.state.borrow_mut().groups.remove(args[0]);
+                done
+            }
             "timedatectl" => Output {
                 success: true,
                 stdout: if self.state.borrow().synced {
@@ -248,6 +371,26 @@ impl Host for Machine {
         self.state.borrow().arch.clone()
     }
 
+    fn secret(&self, _prompt: &str) -> io::Result<Zeroizing<String>> {
+        self.answer("").map(Zeroizing::new)
+    }
+
+    fn answer(&self, _prompt: &str) -> io::Result<String> {
+        self.state
+            .borrow_mut()
+            .typed
+            .pop_front()
+            .ok_or_else(|| io::Error::other("there is no terminal"))
+    }
+
+    fn owned_by(&self, _file: &File, path: &Path, _uid: u32) -> io::Result<bool> {
+        Ok(!self.state.borrow().foreign.contains(path))
+    }
+
+    fn owner(&self, path: &Path) -> Option<(u32, u32)> {
+        self.state.borrow().owners.get(path).copied()
+    }
+
     fn env(&self, name: &str) -> Option<String> {
         self.state.borrow().env.get(name).cloned()
     }
@@ -331,9 +474,15 @@ pub(crate) struct Issuer {
 
 impl Issuer {
     pub(crate) fn start(paths: &Paths) -> Issuer {
+        Issuer::start_with(paths, None)
+    }
+
+    /// Starts an issuer that loads its keys from these credentials.
+    pub(crate) fn start_with(paths: &Paths, credentials: Option<PathBuf>) -> Issuer {
+        let _ = std::fs::remove_file(paths.layout.issuer_root_socket());
         let inner = issuer::Issuer::start(issuer::StartOptions {
             layout: issuer::Layout::under(&paths.layout.state),
-            credentials: None,
+            credentials,
             clock: Arc::new(issuer::ManualClock::new(i64::try_from(now()).unwrap() - 5)),
             words: Arc::new(issuer::Words::parse(issuer::words::EMBEDDED).unwrap()),
             log: quiet,
@@ -397,3 +546,75 @@ pub(crate) fn note(text: &str) {
 
 /// A mutex of bytes that a helper thread fills.
 pub(crate) type Held = Arc<Mutex<Vec<Vec<Vec<u8>>>>>;
+
+/// The node's helper, as far as enrolment and its key go. It keeps what it is given to enrol with.
+pub(crate) fn helper(paths: &Paths) -> (Held, PublicKey) {
+    let taken: Held = Arc::new(Mutex::new(Vec::new()));
+    let report = Signer::from_seed(&[5; 32]).unwrap().public().clone();
+    let listener = UnixListener::bind(&paths.node_socket).unwrap();
+    let (keep, report_key) = (taken.clone(), report.clone());
+    let mut enrolled = false;
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let Ok(frame) = sw_frame::read_frame(&mut stream, &sw_frame::ROOT_DOOR) else {
+                continue;
+            };
+            let call = Hcall::parse(&frame.parts[0]).unwrap();
+            if frame.ftype == Verb::Key.type_byte() {
+                // As the helper answers: its report key, or that it is not enrolled.
+                let (ftype, parts) = if enrolled {
+                    let line = format!("{report_key}\n").into_bytes();
+                    (OK_TYPE, vec![Hcall::default().to_bytes().unwrap(), line])
+                } else {
+                    let error = ErrorDoc::new("not_enrolled").to_bytes().unwrap();
+                    (ERROR_TYPE, vec![error])
+                };
+                let bytes = Frame::new(ftype, parts).to_bytes().unwrap();
+                stream.write_all(&bytes).unwrap();
+                continue;
+            }
+            let answer = if frame.ftype == Verb::EnrolBegin.type_byte() {
+                let tls = Signer::from_seed(&[9; 32]).unwrap();
+                let enrol = Enrol {
+                    node: call.node.unwrap(),
+                    public_key: tls.public().clone(),
+                    report_key: report_key.clone(),
+                    time: now(),
+                }
+                .to_bytes()
+                .unwrap();
+                let signature = tls.sign(Namespace::Csr, &enrol).unwrap();
+                vec![Hcall::default().to_bytes().unwrap(), enrol, signature]
+            } else {
+                keep.lock().unwrap().push(frame.parts.clone());
+                enrolled = true;
+                vec![Hcall::default().to_bytes().unwrap()]
+            };
+            let bytes = Frame::new(OK_TYPE, answer).to_bytes().unwrap();
+            stream.write_all(&bytes).unwrap();
+        }
+    });
+    (taken, report)
+}
+
+/// Gives `app.db` the next version, as a release with a new schema would when it starts.
+pub(crate) fn migrate(paths: &Paths) {
+    let mut bytes = std::fs::read(paths.layout.app_db()).unwrap();
+    let version = u32::from_be_bytes(bytes[60..64].try_into().unwrap()) + 1;
+    bytes[60..64].copy_from_slice(&version.to_be_bytes());
+    std::fs::write(paths.layout.app_db(), bytes).unwrap();
+}
+
+/// A host that the installer has run on.
+pub(crate) fn installed(name: &str) -> (Base, Machine) {
+    let base = Base::new(name);
+    let paths = base.paths();
+    let release = base.release();
+    let machine = Machine::new(paths.clone());
+    printed(|out| swh::install::install(&paths, &machine, &release, "checked", out))
+        .0
+        .unwrap();
+    std::fs::create_dir_all(&paths.layout.run).unwrap();
+    (base, machine)
+}

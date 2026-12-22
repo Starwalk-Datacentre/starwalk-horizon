@@ -1,18 +1,22 @@
-//! `swh doctor` (C9 10): the units, ports, files, certificates, the denylist, the clock and the disk, each with
-//! what to do when it is wrong.
+//! `swh doctor` (C9 10): the units, ports, files and their modes, certificate dates, the denylist, the clock and
+//! the disk, each with what to do when it is wrong.
 
+use std::fs;
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sw_docs::{Config, Denylist};
 
 use crate::host::{Host, active};
+use crate::install::{FOLDERS, SETUP_ONLY, numbers};
 use crate::paths::Paths;
 use crate::report::Report;
-use crate::{Fail, files};
+use crate::{Fail, data, files};
 
-/// A listener certificate with fewer days than this left is a warning.
+/// A certificate with this many days left, or fewer, is a warning.
 const DAYS: i64 = 30;
 /// Past this many entries the denylist is a warning (C7 10: at most 300).
 const DENIED: usize = 250;
@@ -39,6 +43,33 @@ impl Doctor<'_, '_> {
     fn warn(&mut self, what: &str) {
         self.out.line(&format!("warning {what}"));
     }
+
+    /// The days that the certificate in a file has left: wrong once it has run out, a warning near the end
+    /// (C9 10). `renew` renews it, and is empty for a CA root, which nothing renews yet.
+    fn dated(&mut self, what: &str, path: &Path, renew: &str) {
+        let said = |days: i64| format!("the certificate of {what}, {days} days left");
+        match seconds_left(path) {
+            None => self.check(
+                false,
+                &format!("the certificate of {what}"),
+                "it cannot be read",
+            ),
+            Some(left) if left <= 0 => {
+                self.check(
+                    false,
+                    &format!("the certificate of {what} has run out"),
+                    renew,
+                );
+            }
+            Some(left) if left / 86_400 <= DAYS => {
+                self.warn(&said(left / 86_400));
+                if !renew.is_empty() {
+                    self.out.line(&format!("        {renew}"));
+                }
+            }
+            Some(left) => self.check(true, &said(left / 86_400), ""),
+        }
+    }
 }
 
 fn listening(port: u16) -> bool {
@@ -46,14 +77,84 @@ fn listening(port: u16) -> bool {
     TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok()
 }
 
-/// The days a listener's certificate has left, from its identity file.
-fn days_left(path: &Path) -> Option<i64> {
+/// The seconds that the certificate in a file has left, less than none when it has run out.
+fn seconds_left(path: &Path) -> Option<i64> {
     let text = String::from_utf8(sw_files::read(path, 16 * 1024).ok()??).ok()?;
     let from = text.find("-----BEGIN CERTIFICATE-----")?;
     let der = sw_pki::pem_decode(text.get(from..)?, "CERTIFICATE").ok()?;
     let ends = sw_pki::inspect(&der).ok()?.not_after;
     let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
-    Some((ends - now) / 86_400)
+    Some(ends - now)
+}
+
+/// A file or folder that has not the owner, group and mode of C9 6, with how to set them. One that is not there
+/// is not looked at.
+fn misplaced(
+    host: &dyn Host,
+    path: &Path,
+    owner: &str,
+    group: &str,
+    mode: u32,
+) -> Option<(String, String)> {
+    let shown = path.display().to_string();
+    let found = match fs::symlink_metadata(path) {
+        Ok(found) => found,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(e) => return Some((shown, e.to_string())),
+    };
+    if found.file_type().is_symlink() {
+        return Some((shown, "it is a link: move it away".to_owned()));
+    }
+    let owned = numbers(host, owner, group)
+        .ok()
+        .is_some_and(|wanted| host.owner(path).is_none_or(|now| now == wanted));
+    if owned && found.permissions().mode() & 0o7777 == mode {
+        return None;
+    }
+    let fix = format!("sudo chown {owner}:{group} {shown} && sudo chmod {mode:o} {shown}");
+    Some((shown, fix))
+}
+
+/// The folders, data and keys of C9 6, those that are not as it says.
+fn files_and_modes(paths: &Paths, host: &dyn Host, finished: bool) -> Vec<(String, String)> {
+    let mut wrong = Vec::new();
+    let state = &paths.layout.state;
+    for (name, owner, group, mode) in FOLDERS {
+        if finished && SETUP_ONLY.contains(&name) {
+            continue;
+        }
+        let folder = if name.is_empty() {
+            state.clone()
+        } else {
+            state.join(name)
+        };
+        if !files::there(&folder) {
+            wrong.push((folder.display().to_string(), "it is missing".to_owned()));
+        }
+        wrong.extend(misplaced(host, &folder, owner, group, mode));
+    }
+    let listed = data::held(paths).unwrap_or_default();
+    for place in listed.iter().filter_map(|item| data::place(paths, item)) {
+        wrong.extend(misplaced(
+            host,
+            &place.path,
+            place.owner,
+            place.group,
+            place.mode,
+        ));
+    }
+    for (path, owner, group) in [
+        (paths.layout.web_identity(), "swh-issuer", "swh-web"),
+        (paths.layout.agent_identity(), "swh-issuer", "swh-agent"),
+    ] {
+        wrong.extend(misplaced(host, &path, owner, group, 0o640));
+    }
+    if let Ok(entries) = fs::read_dir(paths.sealed()) {
+        for entry in entries.flatten() {
+            wrong.extend(misplaced(host, &entry.path(), "root", "root", 0o600));
+        }
+    }
+    wrong
 }
 
 /// `swh doctor`.
@@ -113,8 +214,9 @@ pub fn doctor(paths: &Paths, host: &dyn Host, out: &mut Report<'_>) -> Result<()
         ("the access CA root", paths.layout.access_ca()),
         ("the agent CA root", paths.layout.agent_ca()),
     ] {
-        if config.is_some() {
-            doctor.check(files::there(&path), what, "setup makes it at step 5");
+        // One that is there is told by its date, below.
+        if config.is_some() && !files::there(&path) {
+            doctor.check(false, what, "setup makes it at step 5");
         }
     }
     if files::there(&paths.layout.denylist()) {
@@ -135,30 +237,31 @@ pub fn doctor(paths: &Paths, host: &dyn Host, out: &mut Report<'_>) -> Result<()
             ),
         }
     }
-    for (what, path) in [
-        ("the people listener", paths.layout.web_identity()),
-        ("the agent listener", paths.layout.agent_identity()),
+    for (what, path, renew) in [
+        (
+            "the people listener",
+            paths.layout.web_identity(),
+            "sudo systemctl restart starwalk-horizon-issuer",
+        ),
+        (
+            "the agent listener",
+            paths.layout.agent_identity(),
+            "sudo systemctl restart starwalk-horizon-issuer",
+        ),
+        ("the access CA root", paths.layout.access_ca(), ""),
+        ("the agent CA root", paths.layout.agent_ca(), ""),
     ] {
         if !files::there(&path) {
             continue;
         }
-        match days_left(&path) {
-            Some(days) if days > DAYS => doctor.check(
-                true,
-                &format!("the certificate of {what}, {days} days left"),
-                "",
-            ),
-            Some(days) => doctor.check(
-                false,
-                &format!("the certificate of {what}, {days} days left"),
-                "sudo systemctl restart starwalk-horizon-issuer",
-            ),
-            None => doctor.check(
-                false,
-                &format!("the certificate of {what}"),
-                "it cannot be read",
-            ),
-        }
+        doctor.dated(what, &path, renew);
+    }
+    let wrong = files_and_modes(paths, host, finished);
+    if wrong.is_empty() {
+        doctor.check(true, "files and folders have their owners and modes", "");
+    }
+    for (what, fix) in wrong {
+        doctor.check(false, &what, &fix);
     }
     let synced = host
         .run(

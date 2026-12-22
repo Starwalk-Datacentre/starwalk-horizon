@@ -471,6 +471,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "sw-api",
+ "sw-backup",
  "sw-docs",
  "sw-frame",
  "sw-horizon",
@@ -494,6 +495,17 @@ version = "0.1.0-rc.1"
 dependencies = [
  "sw-docs",
  "sw-text",
+]
+
+[[package]]
+name = "sw-backup"
+version = "0.1.0-rc.1"
+dependencies = [
+ "aws-lc-rs",
+ "sw-docs",
+ "sw-horizon",
+ "sw-text",
+ "zeroize",
 ]
 
 [[package]]

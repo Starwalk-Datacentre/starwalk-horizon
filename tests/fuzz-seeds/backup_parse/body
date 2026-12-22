@@ -1,0 +1,14 @@
+config 1
+ckey/access-ca 1
+kkey/agent-ca 1
+kpublic/access-ca.pem 1
+apublic/agent-ca.pem 1
+apublic/denylist 1
+dissuer/state 1
+sissuer/nodes/web-1 1
+nagent/web-1 1
+rlistener/web-1 1
+pinbox/01797603000-000001-report-web-1 1
+fweb/app.db 1
+bview/view.db 1
+v
