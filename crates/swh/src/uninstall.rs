@@ -36,8 +36,8 @@ fn say(paths: &Paths, units: usize, purge: bool, out: &mut Report<'_>) {
     out.line("It leaves:");
     if !purge {
         out.line("  - the data in /etc/starwalk and /var/lib/starwalk, and the users that own it.");
-        out.line("    get.sh does not install over it, and no swh stays here to remove it.");
-        out.line("    For a copy first: sudo swh backup --output FILE. To remove it now: --purge.");
+        out.line("    Run get.sh again and Horizon is back on it.");
+        out.line("    For a copy first: sudo swh backup --output FILE. To remove it too: --purge.");
     }
     if paths.backups.is_dir() {
         out.line("  - the snapshots in /var/backups/starwalk, which hold its data");
@@ -89,7 +89,7 @@ pub fn uninstall(
     folder_gone(&paths.opt)?;
     folder_gone(&paths.layout.run)?;
     if !purge {
-        out.line("Horizon is removed. Its data is kept.");
+        out.line("Horizon is removed. Its data is kept: run get.sh again to put it back.");
         return Ok(());
     }
     if let Some(etc) = paths.layout.config.parent() {

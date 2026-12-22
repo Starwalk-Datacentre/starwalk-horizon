@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crate::host::{Host, active, must, systemctl};
 use crate::paths::Paths;
 use crate::report::Report;
-use crate::{Fail, files};
+use crate::{Fail, data, doctor, files, finish, golive, restore};
 
 /// The users of C9 6.
 pub const USERS: [&str; 5] = [
@@ -193,7 +193,7 @@ fn existing(path: &Path) -> PathBuf {
 }
 
 /// Step 1: the host (C9 5.2).
-fn check_host(paths: &Paths, host: &dyn Host, release_dir: &Path) -> Result<Found, Fail> {
+fn check_host(paths: &Paths, host: &dyn Host) -> Result<Found, Fail> {
     if !host.root() {
         return Err(unusable("run it with sudo"));
     }
@@ -248,15 +248,6 @@ fn check_host(paths: &Paths, host: &dyn Host, release_dir: &Path) -> Result<Foun
         found
             .notes
             .push("Warning: this machine has less than 1 GiB of memory.".to_owned());
-    }
-    let node = release_dir.join("bin/starwalk-node-priv");
-    if let Some(node) = node.to_str()
-        && host.run(node, &["check"], None).is_ok_and(|o| !o.success)
-    {
-        found.notes.push(
-            "Apps cannot run here yet: setup offers another server, and names what is missing."
-                .to_owned(),
-        );
     }
     Ok(found)
 }
@@ -471,7 +462,12 @@ pub(crate) fn bring(
             fs::remove_file(paths.units.join(&name)).map_err(failed(&name))?;
         }
     }
-    units(paths, host)
+    units(paths, host)?;
+    // `uninstall` removes the drop-in that loads the CA keys: an install that has them gets it again.
+    if golive::keys_kept(paths) {
+        golive::load_keys(paths, host)?;
+    }
+    Ok(())
 }
 
 /// The program that holds a port, if `ss` can tell.
@@ -483,19 +479,31 @@ fn holder(host: &dyn Host, port: u16) -> Option<String> {
     text.get(from..)?.split('"').next().map(str::to_owned)
 }
 
-/// Step 5: the ports are free, or held by Horizon from an earlier run.
-fn check_ports(host: &dyn Host) -> Result<String, Fail> {
-    for (port, loopback, unit) in [
-        (PEOPLE_PORT, false, "starwalk-horizon-web.service"),
-        (AGENT_PORT, false, "starwalk-horizon-agent.service"),
+/// The note for a machine that cannot run apps, which setup then does not offer as a server.
+fn apps_note(host: &dyn Host, release_dir: &Path) -> Option<String> {
+    let node = release_dir.join("bin/starwalk-node-priv");
+    let found = host.run(node.to_str()?, &["check"], None);
+    found.is_ok_and(|o| !o.success).then(|| {
+        "Apps cannot run here yet: setup offers another server, and names what is missing."
+            .to_owned()
+    })
+}
+
+/// Step 5: the ports are free, or held by Horizon from an earlier run. The port of setup counts only while
+/// there is a setup.
+fn check_ports(host: &dyn Host, people: u16, agent: u16, setup: bool) -> Result<String, Fail> {
+    let ports = [
+        (people, false, "starwalk-horizon-web.service"),
+        (agent, false, "starwalk-horizon-agent.service"),
         (SETUP_PORT, true, "starwalk-horizon-setup.service"),
-    ] {
+    ];
+    for (port, loopback, unit) in ports.into_iter().take(if setup { 3 } else { 2 }) {
         if !host.port_free(port, loopback) && !active(host, unit) {
             let by = holder(host, port).map_or_else(String::new, |name| format!(" ({name})"));
             return Err(unusable(format!("another program uses port {port}{by}")));
         }
     }
-    Ok(format!("{PEOPLE_PORT} and {AGENT_PORT} are free"))
+    Ok(format!("{people} and {agent} are free"))
 }
 
 /// Starts the issuer's sockets and setup, and gives the code that setup wrote.
@@ -615,11 +623,71 @@ fn step<T>(
     }
 }
 
+/// The installer on a host that `swh uninstall` left: setup has finished and the programs are not there. It
+/// puts Horizon back over the data that was kept, without asking, and changes nothing before that data is seen
+/// to be one this release can use (C9 5.5).
+fn over_kept_data(
+    paths: &Paths,
+    host: &dyn Host,
+    release_dir: &Path,
+    checked: &str,
+    out: &mut Report<'_>,
+) -> Result<(), Fail> {
+    let version = env!("CARGO_PKG_VERSION");
+    out.line("Setup finished here before, and the data was kept. Horizon goes back on it.");
+    let found = step(out, 1, "Checking this host", || {
+        let found = check_host(paths, host)?;
+        data::readable(paths)?;
+        if !golive::keys_kept(paths) {
+            return Err(unusable(
+                "a CA key file is missing, so the data that was kept cannot be used. With a backup: move \
+                 /etc/starwalk and /var/lib/starwalk aside, run get.sh, then sudo swh restore --input FILE",
+            ));
+        }
+        let detail = found.detail.clone();
+        Ok((found, detail))
+    })?;
+    for note in &found.notes {
+        out.line(&format!("      {note}"));
+    }
+    step(out, 2, "Checking the clock", || {
+        check_clock(host).map(|d| ((), d))
+    })?;
+    let downloading = format!("Downloading v{version}");
+    step(out, 3, &downloading, || Ok(((), checked.to_owned())))?;
+    step(out, 4, "Installing the software", || {
+        bring(paths, host, release_dir, version)?;
+        Ok(((), "the data is as it was".to_owned()))
+    })?;
+    let (people, agent) = finish::config(paths).map_or((PEOPLE_PORT, AGENT_PORT), |config| {
+        (config.people_port, config.agent_port)
+    });
+    step(out, 5, "Checking ports", || {
+        check_ports(host, people, agent, false)
+            .map(|d| ((), d))
+            .map_err(|why| match why {
+                Fail::Unusable(why) => Fail::Unusable(format!(
+                    "{why}. Horizon is installed and not started: free the port, run sudo swh uninstall, \
+                     and run get.sh again"
+                )),
+                other => other,
+            })
+    })?;
+    step(out, 6, "Starting Horizon", || {
+        restore::start_issuer(host)?;
+        restore::start_horizon(host)?;
+        Ok(((), format!("ports {people} and {agent}")))
+    })?;
+    out.line("");
+    out.line("Horizon is back, on the data that was kept. People sign in as before.");
+    doctor::doctor(paths, host, out)
+}
+
 /// `swh install <release folder>`, run by `get.sh`, which says what it checked.
 ///
 /// # Errors
-/// [`Fail::Unusable`] for a host that cannot run Horizon, [`Fail::SetUp`] when it is set up already, and
-/// [`Fail::Failed`] for a step that did not work.
+/// [`Fail::Unusable`] for a host that cannot run Horizon or data it cannot use, [`Fail::SetUp`] when it is set
+/// up and installed already, and [`Fail::Failed`] for a step that did not work.
 pub fn install(
     paths: &Paths,
     host: &dyn Host,
@@ -628,16 +696,20 @@ pub fn install(
     out: &mut Report<'_>,
 ) -> Result<(), Fail> {
     if paths.layout.setup_done().exists() {
-        return Err(Fail::SetUp);
+        // The programs are not there after `swh uninstall`, which keeps the data.
+        if files::there(&paths.opt.join("current")) {
+            return Err(Fail::SetUp);
+        }
+        return over_kept_data(paths, host, release_dir, checked, out);
     }
     let version = env!("CARGO_PKG_VERSION");
     let found = step(out, 1, "Checking this host", || {
-        check_host(paths, host, release_dir).map(|found| {
+        check_host(paths, host).map(|found| {
             let detail = found.detail.clone();
             (found, detail)
         })
     })?;
-    for note in &found.notes {
+    for note in found.notes.iter().chain(&apps_note(host, release_dir)) {
         out.line(&format!("      {note}"));
     }
     step(out, 2, "Checking the clock", || {
@@ -653,7 +725,7 @@ pub fn install(
         Ok(((), "nothing is started yet".to_owned()))
     })?;
     step(out, 5, "Checking ports", || {
-        check_ports(host).map(|d| ((), d))
+        check_ports(host, PEOPLE_PORT, AGENT_PORT, true).map(|d| ((), d))
     })?;
     let code = step(out, 6, "Starting setup", || {
         start_setup(paths, host).map(|code| {

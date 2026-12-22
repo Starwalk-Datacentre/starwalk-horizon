@@ -23,8 +23,9 @@ use sw_horizon::registry::{self, Lookup};
 use sw_release::{Refusal, Tools};
 use sw_sig::Signer;
 use sw_store::{First, NewProposal, People, Role, Session, State, StoredSignature, View};
+use swh::host::Host;
 use swh::paths::Paths;
-use swh::{Fail, backup, golive, recover, restore, uninstall, upgrade};
+use swh::{Fail, backup, golive, install, recover, restore, uninstall, upgrade};
 
 const PASSPHRASE: &str = "correct horse battery";
 const SECURITY_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=";
@@ -144,8 +145,17 @@ fn finished(name: &str, ports: &[TcpListener; 2], mode: Mode) -> (Base, Machine)
     )
     .unwrap();
     let position = Stored { epoch: 1, rseq: 5 }.to_bytes().unwrap();
-    fs::write(paths.layout.positions().join(server), position).unwrap();
-    fs::write(paths.layout.inbox().join(INBOX), b"a frame").unwrap();
+    for (file, held, mode) in [
+        (
+            paths.layout.positions().join(server),
+            position.as_slice(),
+            0o600,
+        ),
+        (paths.layout.inbox().join(INBOX), &b"a frame"[..], 0o640),
+    ] {
+        fs::write(&file, held).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    }
     drop(View::open(&paths.layout.view_db()).unwrap());
     fs::write(paths.layout.setup_done(), b"").unwrap();
     // Setup's own folders go when it has finished.
@@ -699,6 +709,89 @@ fn upgrade() {
     back.unwrap_or_else(|e| panic!("{e}\n{said}"));
     assert!(said.contains("Today's data is kept."), "{said}");
     assert!(people(&paths).person("ops-three").unwrap().is_some());
+}
+
+/// What `get.sh` runs, on a host that `finished` set up.
+fn install_again(machine: &Machine, release: &Path) -> (Result<(), Fail>, String) {
+    printed(|out| install::install(&machine.paths, machine, release, "checked", out))
+}
+
+/// Whether the issuer, started again now, holds its keys.
+fn issuer_can_issue(machine: &Machine) -> bool {
+    machine
+        .run(
+            "/usr/bin/systemctl",
+            &["restart", "starwalk-horizon-issuer.service"],
+            None,
+        )
+        .unwrap();
+    machine.issuer.borrow().as_ref().unwrap().inner.ready()
+}
+
+/// The `installer_rerun` case of C9 13 after `uninstall`.
+#[test]
+fn installer_rerun_after_uninstall() {
+    let listening = ports();
+    let (base, machine) = finished("again", &listening, Mode::Separate);
+    let paths = machine.paths.clone();
+    let release = base.release();
+    // Set up and installed: refused, as before.
+    assert_eq!(
+        install_again(&machine, &release).0.unwrap_err(),
+        Fail::SetUp
+    );
+    assert!(issuer_can_issue(&machine));
+
+    type_in(&machine, &["yes"]);
+    printed(|out| uninstall::uninstall(&paths, &machine, false, false, out))
+        .0
+        .unwrap();
+    // Without the drop-in that uninstall removed, the issuer has nothing to issue with.
+    assert!(!issuer_can_issue(&machine));
+
+    // A database of a newer release: nothing is changed.
+    for database in [paths.layout.app_db(), paths.layout.view_db()] {
+        let held = fs::read(&database).unwrap();
+        let mut newer = held.clone();
+        newer[60..64].copy_from_slice(&99_u32.to_be_bytes());
+        fs::write(&database, newer).unwrap();
+        let (refused, said) = install_again(&machine, &release);
+        assert!(why(refused).contains("a newer release"), "{said}");
+        assert!(!paths.opt.join("current").exists() && !paths.issuer_drop_in().exists());
+        fs::write(&database, held).unwrap();
+    }
+
+    // A missing key: the same.
+    let key = paths.sealed().join("access-ca-key.cred");
+    let aside = paths.sealed().join("aside");
+    fs::rename(&key, &aside).unwrap();
+    let (refused, said) = install_again(&machine, &release);
+    assert!(why(refused).contains("a CA key file is missing"), "{said}");
+    assert!(!paths.opt.join("current").exists() && !paths.issuer_drop_in().exists());
+    fs::rename(&aside, &key).unwrap();
+
+    let (result, said) = install_again(&machine, &release);
+    result.unwrap_or_else(|why| panic!("{why}: {said}"));
+    assert!(said.contains("Horizon goes back on it"), "{said}");
+    assert!(said.contains("Horizon is back"), "{said}");
+    assert!(
+        said.contains("ok      the CA keys for the issuer"),
+        "{said}"
+    );
+    assert!(!said.contains("setup?code="), "{said}");
+    assert!(issuer_can_issue(&machine));
+    assert!(fs::symlink_metadata(paths.bin.join("swh")).is_ok());
+    assert!(people(&paths).person("admin-ops").unwrap().is_some());
+    for unit in [
+        "starwalk-horizon-web.service",
+        "starwalk-horizon-agent.service",
+    ] {
+        assert!(machine.state.borrow().active.contains(unit), "{unit}");
+    }
+    assert_eq!(
+        install_again(&machine, &release).0.unwrap_err(),
+        Fail::SetUp
+    );
 }
 
 #[test]

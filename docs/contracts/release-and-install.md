@@ -1,6 +1,6 @@
 # C9 Release and install
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 20 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 20 with points A to C?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `node-policy.md` (C3), `policy-bundle.md` (C4), `access.md` (C7) and `proposal-api.md` (C8). The screens for this contract are in the design canvas: Install, Setup 1 to 6 and First run home. Core's install pages are the model: `docs/install.md` and `docs/verifying-releases.md` in starwalk-ca.
 
@@ -108,11 +108,21 @@ It starts nothing that listens on the network. It does not change a firewall. It
 
 ### 5.5 Running it again
 
-While setup is unfinished, it starts setup again with a new code. When setup has finished it exits 3 and says so: a new package for a person is `swh recover` (C7 11).
+While setup is unfinished, it starts setup again with a new code. When setup has finished and Horizon is installed it exits 3 and says so: a new package for a person is `swh recover` (C7 11).
+
+A host has **kept data** when setup has finished and `/opt/starwalk/current` is not there, which is what `swh uninstall` leaves. There the installer puts Horizon back, without asking:
+
+1. It checks the host, the clock and the release, as steps 1 to 3 do.
+2. It stops, and changes nothing, when a kept database is newer than this release reads, or when a CA key file is missing. It says which.
+3. It puts back the users, the folders with their owners and modes, the programs, `/usr/bin/swh` and the units.
+4. It writes the issuer's drop-in again, for the key files that were kept. Without it the issuer holds no keys: pages load, and nothing can be issued, renewed or backed up.
+5. It checks the ports, starts Horizon and runs `doctor`.
+
+There is no wizard, code or new access package. People sign in as before. A node on the same machine is not touched. A release newer than the data moves the data forward, as an upgrade does, and keeps no snapshot. If step 3 or a later one fails, it says which. `swh` is then installed, so `swh doctor` and `swh uninstall` work.
 
 ### 5.6 Exit codes
 
-`0` done. `1` failed, with the step. `2` the host cannot be used, with the check. `3` already set up. `64` wrong use.
+`0` done. `1` failed, with the step. `2` the host cannot be used, with the check. `3` already set up and installed. `64` wrong use.
 
 ## 6. What goes where
 
@@ -274,7 +284,7 @@ An app runs as its own system user under rootless Podman, made by the helper. Th
 
 | Command | Does |
 |---|---|
-| `swh doctor` | Checks units, ports, files and their modes, certificate dates (a warning at 30 days), the denylist, the clock and the disk. Says what to fix. Exit 0 or 1 |
+| `swh doctor` | Checks units, ports, files and their modes, certificate dates (a warning at 30 days), the denylist, the clock and the disk, and after setup that the issuer is given both CA keys. Says what to fix. Exit 0 or 1 |
 | `swh upgrade [version]` | Shows the version and asks. Snapshots config and state to `/var/backups/starwalk`. Checks the release (section 4). Installs it beside the old one, switches `current`, restarts, runs `doctor`. Puts the old one back if that fails. It refuses a version older than the one installed |
 | `swh upgrade --rollback` | Switches back to the version before (10.3) |
 | `swh uninstall [--dry-run] [--purge]` | Removes the software and units. Keeps `/etc/starwalk` and `/var/lib/starwalk` unless `--purge` |
@@ -344,7 +354,7 @@ It is readable without the passphrase. Every part authenticates it, so a change 
 
 **`swh upgrade`** takes a snapshot before it switches. **`--rollback`** switches back to the release before. It keeps today's data when that release reads the same database versions, and restores the snapshot only when it does not. Neither removes a denylist entry or brings a revoked server back.
 
-**`swh uninstall`** keeps the users while it keeps their files, and never touches a node or its apps.
+**`swh uninstall`** keeps the users while it keeps their files, and never touches a node or its apps. When it keeps the data, it says that the installer puts Horizon back (5.5).
 
 ## 11. Worked example
 
@@ -382,7 +392,7 @@ The config for a single machine is in section 7, the first person in section 8, 
 - `backup_parse`: arbitrary bytes into the header and body readers of a backup and a snapshot. Fuzz.
 - `installer_preflight`: each check in section 5.2, passing and failing, on a test image for each supported distribution.
 - `installer_verify`: a damaged file, a wrong signature, no `cosign`, no `cosign` with `SW_REQUIRE_SIGNATURE=1`.
-- `installer_rerun`: before setup, during setup, after setup (exit 3).
+- `installer_rerun`: before setup, during setup, after setup (exit 3), and after `uninstall` (Horizon is back and the issuer can issue).
 - `layout`: every path in section 6 has the owner and mode it lists. Every unit has the hardening it lists.
 - `setup_code`: a wrong code, the sixth wrong code, a reused token, a second session.
 - `setup_golive`: a bad `config` is refused and nothing starts. A good one starts three units. The first person is imported once and the file is deleted.

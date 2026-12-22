@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sw_backup::{BodyWriter, Item, Kind, MOST_ENTRIES, SnapshotHeader};
 use sw_horizon::{files, inbox, registry};
-use sw_store::{People, View};
+use sw_store::{PEOPLE_VERSION, People, VIEW_VERSION, View};
 
 use crate::Fail;
 use crate::host::{Host, active, systemctl};
@@ -182,6 +182,22 @@ pub(crate) fn schema_at(path: &Path) -> Result<u32, Fail> {
     let mut head = [0u8; 100];
     file.read_exact(&mut head).map_err(failed(&what))?;
     schema_of(&head).ok_or_else(|| Fail::Failed(format!("{what} is not a database")))
+}
+
+/// Refuses databases that a newer release wrote: this one could not open them (C9 5.5).
+pub(crate) fn readable(paths: &Paths) -> Result<(), Fail> {
+    for (path, newest) in [
+        (paths.layout.app_db(), PEOPLE_VERSION),
+        (paths.layout.view_db(), VIEW_VERSION),
+    ] {
+        if i64::from(schema_at(&path)?) > newest {
+            return Err(Fail::Unusable(format!(
+                "{} was written by a newer release: run get.sh of that release, or of a newer one",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// What writes to Horizon's data, stopped while it is copied. Apps on the servers keep running.

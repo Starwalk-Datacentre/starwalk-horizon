@@ -137,18 +137,40 @@ pub(crate) fn seal_keys(
     for (name, key) in KEYS.iter().zip(keys) {
         keep(paths, host, name, key, sealed)?;
     }
-    let load = if sealed {
-        "LoadCredentialEncrypted"
-    } else {
-        "LoadCredential"
-    };
-    let mut drop_in = "[Service]\n".to_owned();
+    load_keys(paths, host)
+}
+
+/// The drop-in that loads the CA keys, from the key files that are there, sealed or plain. `None` when one of
+/// the two is missing.
+fn drop_in(paths: &Paths) -> Option<String> {
+    let mut text = "[Service]\n".to_owned();
     for name in KEYS {
-        drop_in.push_str(&format!(
-            "{load}={name}:{}\n",
-            kept(paths, name, sealed).display()
-        ));
+        let (load, path) = [(true, "LoadCredentialEncrypted"), (false, "LoadCredential")]
+            .into_iter()
+            .map(|(sealed, load)| (load, kept(paths, name, sealed)))
+            .find(|(_, path)| files::there(path))?;
+        text.push_str(&format!("{load}={name}:{}\n", path.display()));
     }
+    Some(text)
+}
+
+/// Whether both CA keys are kept on this host.
+pub(crate) fn keys_kept(paths: &Paths) -> bool {
+    drop_in(paths).is_some()
+}
+
+/// Whether the issuer's unit is told to load both CA keys (C9 10, `doctor`).
+pub(crate) fn keys_given(paths: &Paths) -> bool {
+    drop_in(paths).is_some_and(|wanted| {
+        fs::read_to_string(paths.issuer_drop_in()).is_ok_and(|found| found == wanted)
+    })
+}
+
+/// Writes the drop-in that has the issuer load the CA keys. Without it the issuer holds no keys. `uninstall`
+/// removes it, so whatever puts a release in place over an install that has its keys writes it again.
+pub(crate) fn load_keys(paths: &Paths, host: &dyn Host) -> Result<(), Fail> {
+    let drop_in =
+        drop_in(paths).ok_or_else(|| Fail::Failed("a CA key file is missing".to_owned()))?;
     let path = paths.issuer_drop_in();
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(failed("the drop-in folder"))?;

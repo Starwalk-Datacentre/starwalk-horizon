@@ -598,4 +598,25 @@ fn the_doctor_names_what_is_wrong() {
         said.contains("chmod 644") && said.contains("chown swh-web:swh-web"),
         "{said}"
     );
+    // The issuer's unit not told to load the CA keys: it runs, and can issue nothing.
+    std::fs::remove_file(paths.issuer_drop_in()).unwrap();
+    let (result, said) = printed(|out| doctor::doctor(&paths, &machine, out));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "3 things are wrong",
+        "{said}"
+    );
+    assert!(
+        said.contains("wrong   the CA keys for the issuer"),
+        "{said}"
+    );
+    assert!(
+        said.contains("swh uninstall, which keeps the data"),
+        "{said}"
+    );
+    // With a key file gone, only a backup brings it back.
+    std::fs::remove_file(paths.sealed().join("access-ca-key.cred")).unwrap();
+    let (_, said) = printed(|out| doctor::doctor(&paths, &machine, out));
+    assert!(said.contains("swh restore --input FILE"), "{said}");
+    assert!(!said.contains("swh uninstall"), "{said}");
 }

@@ -14,7 +14,7 @@ use crate::host::{Host, active};
 use crate::install::{FOLDERS, SETUP_ONLY, numbers};
 use crate::paths::Paths;
 use crate::report::Report;
-use crate::{Fail, data, files};
+use crate::{Fail, data, files, golive};
 
 /// A certificate with this many days left, or fewer, is a warning.
 const DAYS: i64 = 30;
@@ -209,6 +209,16 @@ pub fn doctor(paths: &Paths, host: &dyn Host, out: &mut Report<'_>) -> Result<()
         }
         None if finished => doctor.check(false, "horizon.conf", "it is missing or damaged"),
         None => doctor.warn("Horizon is not live yet: setup step 5 does that"),
+    }
+    if finished {
+        // The issuer runs without its keys too, so its unit being up says nothing about them.
+        let fix = if golive::keys_kept(paths) {
+            "sudo swh uninstall, which keeps the data, then run get.sh again"
+        } else {
+            // `uninstall` would be no help here: `get.sh` refuses data without its keys.
+            "a key file is missing: sudo swh restore --input FILE, with your last backup"
+        };
+        doctor.check(golive::keys_given(paths), "the CA keys for the issuer", fix);
     }
     for (what, path) in [
         ("the access CA root", paths.layout.access_ca()),
