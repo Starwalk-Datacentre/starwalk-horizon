@@ -10,6 +10,8 @@
 #![deny(clippy::significant_drop_in_scrutinee)]
 
 mod api;
+mod apps;
+mod audit;
 pub mod door;
 mod handover;
 mod http;

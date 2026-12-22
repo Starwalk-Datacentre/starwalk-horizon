@@ -1,6 +1,6 @@
 # C8 Proposal API
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 14 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 14 with those answers?", he answered "Apply it (Recommended)". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 14 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 14 with those answers?", he answered "Apply it (Recommended)". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". See `conventions.md` section 11. Revision 16 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 16 to C8?", he answered "Apply it (Recommended)".
 
 Uses `conventions.md` (C1), `intent.md` (C2), `agent-protocol.md` (C5), `reports-and-receipts.md` (C6) and `access.md` (C7).
 
@@ -70,6 +70,7 @@ Approving happens in the terminal, never in a browser (Rohan's decision). So thi
 | `epoch`, `rseq` | `uint` | no | Where the node's chain stands (C6 9). Step 1.5c writes them |
 | `rdigest` | `digest` | no | The digest of the receipt at that place |
 | `seq` | `uint` | no | The number of the last report seen |
+| `bundle` | `uint` | no | The highest policy version of a bundle that this `sw` sent for the node |
 
 ## 4. Signing in
 
@@ -129,11 +130,13 @@ Proposals are made in the web UI, by Operators and Admins. `sw` does not create 
 
 - `GET /api/v1/proposals` lists the proposals that have not ended and that the node has not decided for good: a receipt other than a refusal for the signatures, the clock or an internal fault (C10 9.2) is for good.
 - **Roles.** A Viewer, an Operator and an Admin list and read proposals. An Auditor reads the report and the receipts, and nothing else here (C7 8). An Operator and an Admin submit a signature and read logs. Only an Admin revokes, enrols and submits a bundle. Any person registers their own keys.
+- `GET /api/v1/nodes/<name>/receipts?epoch=E&after=N` answers the receipts of that epoch after `after`, in `rseq` order. When there is none, it is 200 with no body.
+- `POST /api/v1/bundles` stores the bundle and queues it for every enrolled, active node that the policy's `applies_to` names. A node enrolled later does not get it until it is sent again. A policy that names no such node is `not_found`. The same bytes sent twice are fine.
 - `PUT /api/v1/keys` makes the person's keys exactly the ones in the document: the others are removed and the new ones are added, all or nothing. A key that another person holds is `conflict`. A software key is `forbidden` where Horizon's switch is off.
 - `POST /api/v1/proposals/<id>/signature` takes a list of one part, the signature file. The answer is a `starwalk-proposals` with that one proposal and its count. A proposal that is not there or has ended is `not_found`. A good signature of a key that is not the caller's is `forbidden`. A file that is not a signature, or is for another namespace or other bytes, is `bad_signature`. A second signature of one key, or a ninth signature, is `conflict`.
 - A call that changes something has a `Content-Length`, which is `0` when there is no body. A call with no body that has one of more than `0`, or has a `Content-Type`, is `bad_format`.
 
-**Logs.** The call is for Operators and Admins, because an app may print a secret into its log (C6 7). `lines` is 1 to 1000 and defaults to 200. `since` is as in C5 8. Horizon sends one `READ` with `logs` to the node and waits up to 15 seconds for the `LOGS` frame (C5 8). It answers the frame's three parts as they came. `sw` checks the signature against the node's pinned key and the digest of the body (C6 7 and 9) before it prints anything. A second call for the same node within 2 seconds is `rate`. A node with no session is `node_offline`, and a node that does not answer in time is `timeout`.
+**Logs.** The call is for Operators and Admins, because an app may print a secret into its log (C6 7). `lines` is 1 to 1000 and defaults to 200. `since` is as in C5 8. Horizon sends one `READ` with `logs` to the node and waits up to 15 seconds for the `LOGS` frame (C5 8). It answers the frame's three parts as they came. `sw` checks the signature against the node's pinned key and the digest of the body (C6 7 and 9) before it prints anything. A second call for the same node within 2 seconds is `rate`. A node with no session is `node_offline`, and a node that does not answer in time is `timeout`. A node that has not reported for 100 seconds counts as having no session. A node that Horizon does not know or has revoked, and an app that the node's newest report does not name, are `not_found`.
 
 **Revoking a node.** The call is for Admins. Horizon asks the issuer to revoke the node by name. The issuer puts the serials of the node's current and previous certificates on the denylist with the reason `revoked` (C7 10, C10 8), and Horizon ends the node's session with `BYE` and `denied` (C5 6), and marks the node `revoked`. The name stays taken: enrolling it again needs `--replace` (section 6). Revoking cuts the node off from Horizon only. The node keeps running its apps, and it still refuses anything that was not signed (C2). Root on the Horizon host can do the same with `swh node revoke <name>` (C9 10).
 
@@ -197,9 +200,16 @@ A taken Horizon can skip all of this. The node checks everything again (C2 5).
 | `sw node add <user@host> --name <node> [--release <folder>] [--host-key-fp <fingerprint>] [--replace] [--key <file>] [--owner-key <file>]` | Adds a server (section 6). `--release` is needed when the server has no StarWalk software yet |
 | `sw node pin <node>` | Pins a node that another Admin added. It shows the fingerprint of the report key that Horizon holds, and the command that prints it on the node, and pins only when you say that they match (C6 9) |
 | `sw node revoke <node>` | Cuts a node off (section 5), after you type its name |
+| `sw receipts <node> [--all]` | Checks the server's report and receipts against the key you pinned (C6 9), and prints the receipts it has not shown before. With `--all`, every receipt of the journal. It ends with `ok`, or with one or more of `gap`, `restart`, `stale`, `behind` and `forged`. Only `ok` exits 0. On `restart` it asks you to type the server's name to accept the new journal |
+| `sw logs <node> <app> [--lines <N>] [--since <age>]` | Fetches the newest lines of an app's log and prints them only after they check out against the pinned key. A byte that is neither printable ASCII nor a line end is written as `?`. `N` is 1 to 1000, 200 by default. `<age>` is such as `15m`, `2h` or `3d`, at most 7 days. If the server signed them more than 10 minutes ago or ahead, it says `stale` and exits 1 |
+| `sw bundle submit <policy> <signature>...` | Checks that the policy reads (C3) and that each of 1 to 3 signatures is over it, then sends them. Admins only. The owner signs beforehand with `ssh-keygen -Y sign -n starwalk-policy` |
 | `sw version` | Prints the version |
 
-The exit status is 0 when it did what was asked, 1 when Horizon or something else refused or failed, 2 when `sw` stopped before it asked for anything (no `ssh-keygen` that can use a security key, a file that is wrong), 3 when the person ended it (Ctrl-C, or no touch), and 64 for a command it does not know. The commands of the last part of step 1.5 (`receipts`, `logs`, `bundle`) are added by their own revision.
+The exit status is 0 when it did what was asked, 1 when Horizon or something else refused or failed, 2 when `sw` stopped before it asked for anything (no `ssh-keygen` that can use a security key, a file that is wrong), 3 when the person ended it (Ctrl-C, or no touch), and 64 for a command it does not know.
+
+`receipts` and `logs` need the server pinned. Without a pin they say to run `sw node pin`, and exit 2.
+
+A report that the pinned key did not sign is `forged`. If an Admin added the server again, `sw node pin` shows the new key to compare on the server itself.
 
 ## 6. Enrolling a node
 
@@ -413,4 +423,8 @@ key = /Users/admin-ops/.ssh/id_ed25519_sk
 | Someone adds a hardened server again with `sw` | Its policy stays as root left it. Only root on the server changes it |
 | A hostile `starwalk-enrol` | A refusal unless the proof verifies. No certificate is built from anything but the key and the name |
 | A flood of calls | `rate`, after a handshake only a valid certificate can finish |
+| A taken Horizon answering `sw logs` with an old answer | `sw` prints the time the server signed it, and says `stale` past 10 minutes. Inside that the lines are the server's own, but maybe not the newest |
+| A taken Horizon that holds a bundle back from a server | `sw receipts` says `behind` on the computer that sent it. Another Admin's `sw` does not know the bundle and cannot tell |
+| A taken server that signs log lines holding terminal control codes | Nothing on the admin's terminal: `sw` writes them as `?` |
+| A bundle that no owner key signed | Refused by the server, with a receipt (C4 5). Horizon and `sw` check only its form |
 | A taken web process | The stored signatures and proposals, and the power to enrol nodes and add people. It cannot sign anything a node accepts |

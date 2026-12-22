@@ -2,6 +2,7 @@
 //! (C7 7.2), and packages waiting to be downloaded once (C7 5). All in memory.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
@@ -11,6 +12,8 @@ use crate::session::{hex, sha256, unhex32};
 pub(crate) const PER_MINUTE: usize = 120;
 /// The most sign in attempts of `sw` for one certificate in a minute (C8 7).
 const LOGINS_PER_MINUTE: usize = 10;
+/// A node serves one read of logs at a time, and this long apart (C8 5).
+const BETWEEN_LOGS: Duration = Duration::from_secs(2);
 /// Past this many wrong passwords in a minute, across the listener, the answer is `rate`.
 const WRONG_PER_MINUTE: usize = 20;
 /// Five wrong passwords for one person in this long lock their login for as long again.
@@ -32,6 +35,8 @@ pub(crate) struct Limits {
     requests: HashMap<String, VecDeque<u64>>,
     logins: HashMap<[u8; 32], VecDeque<u64>>,
     wrong: VecDeque<u64>,
+    /// The reads of logs of each node: nothing while one waits, else when the last one ended.
+    logs: HashMap<String, Option<Instant>>,
 }
 
 impl Limits {
@@ -63,6 +68,25 @@ impl Limits {
                 Ok(())
             }
         }
+    }
+
+    /// Takes the one read of logs of a node, or gives the seconds to wait: one is waiting, or the last one
+    /// ended less than 2 seconds ago. The node serves none closer than that (C10 4.2).
+    pub(crate) fn logs(&mut self, node: &str) -> Result<(), u64> {
+        let busy = match self.logs.get(node) {
+            Some(None) => true,
+            Some(Some(ended)) => ended.elapsed() < BETWEEN_LOGS,
+            None => false,
+        };
+        if busy {
+            return Err(BETWEEN_LOGS.as_secs());
+        }
+        self.logs.insert(node.to_owned(), None);
+        Ok(())
+    }
+
+    pub(crate) fn logs_ended(&mut self, node: &str) {
+        self.logs.insert(node.to_owned(), Some(Instant::now()));
     }
 
     /// The seconds to wait while too many wrong passwords have come in.

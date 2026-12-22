@@ -12,7 +12,7 @@ use crate::door::Client;
 use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
-use crate::{login, members, proposals, servers, signing};
+use crate::{apps, audit, login, members, proposals, servers, signing};
 use sw_horizon::form::Form;
 
 pub(crate) type Reply = Response<Full<Bytes>>;
@@ -227,6 +227,12 @@ async fn signed_in(
         (Some(form), ["proposals", "remove"]) => proposals::removal(&ctx, &form).await,
         (None, ["proposals", short]) => proposals::show(&ctx, short),
         (Some(_), ["proposals", short, "send"]) => proposals::send_again(&ctx, short).await,
+        (None, ["apps"]) => apps::list(&ctx),
+        (None, ["apps", node, name]) => apps::show(&ctx, node, name),
+        (None, ["apps", node, name, "logs"]) => apps::logs_form(&ctx, node, name),
+        (Some(form), ["apps", node, name, "logs"]) => apps::logs(&ctx, node, name, &form).await,
+        (None, ["audit"]) => audit::log(&ctx),
+        (None, ["policy"]) => audit::policy(&ctx),
         (None, ["servers"]) => servers::list(&ctx),
         (None, ["add-server"]) => servers::add(&ctx),
         (None, ["servers", name]) => servers::show(&ctx, name),

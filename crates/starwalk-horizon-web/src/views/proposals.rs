@@ -43,7 +43,7 @@ impl Standing {
         )
     }
 
-    fn pill(&self) -> Html {
+    pub(crate) fn pill(&self) -> Html {
         match self {
             Standing::Unsigned => dot_pill("Waiting for signatures", Tone::Warn),
             Standing::Sent => dot_pill("Sent to the server", Tone::Mute),

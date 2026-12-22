@@ -1100,6 +1100,7 @@ dependencies = [
  "sw-docs",
  "sw-files",
  "sw-frame",
+ "sw-journal",
  "sw-pkcs12",
  "sw-pki",
  "sw-policy",

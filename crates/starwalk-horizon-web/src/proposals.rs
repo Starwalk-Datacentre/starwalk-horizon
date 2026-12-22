@@ -67,23 +67,10 @@ pub(crate) fn list(ctx: &Ctx<'_>) -> Reply {
     };
     let mut rows = Vec::new();
     for proposal in stored {
-        let held = app.people().signatures(&proposal.id);
-        let held = match held {
-            Ok(held) => held,
-            Err(why) => return ctx.failed(&format!("the proposals: {why}")),
-        };
-        let progress = relay::progress(app, &proposal, &held);
-        rows.push(view::Row {
-            short: short(&proposal.id),
-            standing: standing(now, &proposal, &progress),
-            action: proposal.action,
-            app: proposal.app,
-            node: proposal.node,
-            environment: proposal.environment,
-            proposer: proposal.proposer,
-            expires: proposal.expires,
-            signatures: held.len(),
-        });
+        match row(ctx, proposal) {
+            Ok(row) => rows.push(row),
+            Err(reply) => return reply,
+        }
     }
     // What can still be signed first, the soonest to end on top, then what is over, the newest on top.
     rows.sort_by(|a, b| match (a.standing.open(), b.standing.open()) {
@@ -99,6 +86,41 @@ pub(crate) fn list(ctx: &Ctx<'_>) -> Reply {
         &["Proposals"],
         body,
     )
+}
+
+/// A proposal as a list shows it, with what its server said about it.
+pub(crate) fn row(ctx: &Ctx<'_>, proposal: Proposal) -> Result<view::Row, Reply> {
+    let app = ctx.app;
+    let held = app.people().signatures(&proposal.id);
+    let held = held.map_err(|why| ctx.failed(&format!("the proposals: {why}")))?;
+    let progress = relay::progress(app, &proposal, &held);
+    Ok(view::Row {
+        short: short(&proposal.id),
+        standing: standing(app.now(), &proposal, &progress),
+        action: proposal.action,
+        app: proposal.app,
+        node: proposal.node,
+        environment: proposal.environment,
+        proposer: proposal.proposer,
+        expires: proposal.expires,
+        signatures: held.len(),
+    })
+}
+
+/// The proposals that people can still act on, the soonest to end first.
+pub(crate) fn waiting(ctx: &Ctx<'_>) -> Result<Vec<view::Row>, Reply> {
+    let now = ctx.app.now();
+    let stored = ctx.app.people().proposals(now, MOST_LISTED);
+    let stored = stored.map_err(|why| ctx.failed(&format!("the proposals: {why}")))?;
+    let mut rows = Vec::new();
+    for proposal in stored {
+        let row = row(ctx, proposal)?;
+        if row.standing.open() {
+            rows.push(row);
+        }
+    }
+    rows.sort_by_key(|row| row.expires);
+    Ok(rows)
 }
 
 fn open_b_first(a_is_open: bool) -> std::cmp::Ordering {

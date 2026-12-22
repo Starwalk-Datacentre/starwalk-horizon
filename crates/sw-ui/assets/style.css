@@ -102,6 +102,10 @@ tbody th { font-weight: 500; }
 tbody td { font-weight: 400; }
 tbody tr:hover th, tbody tr:hover td { background: #0d0d0d; }
 
+/* text as it is, such as a policy or log lines */
+pre.text { margin: 0; padding: 14px 20px; border-top: 1px solid var(--line); font: 400 12px/1.6 var(--mono); color: var(--mut); white-space: pre; overflow-x: auto; max-height: 560px; overflow-y: auto; }
+.text-note { padding: 8px 20px; border-top: 1px solid var(--line); }
+
 /* forms */
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field > label, .label { font-size: 13px; font-weight: 500; }

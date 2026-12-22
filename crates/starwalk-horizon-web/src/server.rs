@@ -49,6 +49,8 @@ pub struct Timing {
     pub clean: Duration,
     /// How often setup's hand over is looked for, until setup has finished.
     pub handover: Duration,
+    /// How long a node has to answer a read of logs (C8 5).
+    pub logs: Duration,
 }
 
 impl Default for Timing {
@@ -62,6 +64,7 @@ impl Default for Timing {
             identity: seconds(60),
             clean: seconds(5),
             handover: seconds(1),
+            logs: seconds(15),
         }
     }
 }
@@ -167,6 +170,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
         signing_in: tokio::sync::Mutex::new(()),
         changing: tokio::sync::Mutex::new(()),
         body_wait: timing.head,
+        logs_wait: timing.logs,
     });
     // What setup left is there before the first connection.
     handover::import(&app);

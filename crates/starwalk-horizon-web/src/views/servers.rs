@@ -163,7 +163,7 @@ fn state_words(state: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn apps_table(apps: &[ReportApp], now: u64) -> Html {
+fn apps_table(node: &str, apps: &[ReportApp], now: u64) -> Html {
     let rows: Vec<Vec<Html>> = apps
         .iter()
         .map(|app| {
@@ -174,7 +174,7 @@ fn apps_table(apps: &[ReportApp], now: u64) -> Html {
                 _ => Tone::Mute,
             };
             vec![
-                html! { b { (app.name) } div class="small mono dim" { (app.environment) } },
+                html! { a href=(format!("/apps/{node}/{}", app.name)) { b { (app.name) } } div class="small mono dim" { (app.environment) } },
                 pill(&app.state, tone),
                 html! {
                     span class="mono" { (app.image.registry) "/" (app.image.path) }
@@ -272,7 +272,7 @@ pub(crate) fn one(s: &Shown<'_>) -> Html {
                             (link("Propose a deploy", "/proposals/new", Button::Second))
                         }
                     } @else {
-                        (card_flush("Apps on this server", "", Icon::Play, apps_table(&report.apps, s.now)))
+                        (card_flush("Apps on this server", "", Icon::Play, apps_table(&node.name, &report.apps, s.now)))
                     }
                 } @else {
                     div class="empty" {

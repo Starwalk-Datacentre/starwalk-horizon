@@ -134,6 +134,26 @@ impl Folder {
         }
     }
 
+    /// The names of the files in the folder, sorted: at most 1000, and none that is not UTF-8.
+    ///
+    /// # Errors
+    /// [`Fail::Refused`].
+    pub fn names(&self) -> Result<Vec<String>, Fail> {
+        let entries =
+            fs::read_dir(&self.path).map_err(|why| io_fail("Cannot read", &self.path, &why))?;
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|why| io_fail("Cannot read", &self.path, &why))?;
+            if let Ok(name) = entry.file_name().into_string()
+                && names.len() < 1000
+            {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
     /// Where the folder is.
     #[must_use]
     pub fn path(&self) -> &Path {

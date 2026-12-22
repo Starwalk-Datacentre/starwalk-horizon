@@ -188,6 +188,41 @@ pub(crate) fn queue(
     Ok(true)
 }
 
+/// Queues an owner bundle for one node, in place of any of it that waits. Says whether it queued it: not when
+/// the node's outbox is full.
+///
+/// # Errors
+/// What went wrong, as text for the log.
+pub(crate) fn queue_bundle(
+    app: &App,
+    node: &str,
+    id: &str,
+    policy: &[u8],
+    signatures: &[&[u8]],
+) -> Result<bool, String> {
+    let work = Work {
+        kind: WorkKind::Bundle,
+        id: id.to_owned(),
+        digest: sha256(policy).map_err(|r| r.code().to_owned())?,
+        signatures: u32::try_from(signatures.len()).map_err(|e| e.to_string())?,
+    }
+    .to_bytes()
+    .map_err(|r| r.code().to_owned())?;
+    let mut parts = vec![work, policy.to_vec()];
+    parts.extend(signatures.iter().map(|s| s.to_vec()));
+    let frame = Frame::new(Kind::Work.byte(), parts)
+        .to_bytes()
+        .map_err(|r| r.as_str().to_owned())?;
+    for name in outbox::list(&app.layout, node).map_err(|e| e.to_string())? {
+        if name.id == id && name.asks() == Asks::Work {
+            outbox::remove(&app.layout, node, &name).map_err(|e| e.to_string())?;
+        }
+    }
+    let queued = outbox::queue(&app.layout, node, id, Asks::Work, &frame, app.now())
+        .map_err(|e| e.to_string())?;
+    Ok(queued.is_some())
+}
+
 /// Queues a proposal's file now, as a signature has come or a person asked for it again.
 ///
 /// # Errors

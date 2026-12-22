@@ -1,6 +1,8 @@
 //! The pages, built from the parts of `sw-ui` after the approved design (docs/mockup). They take what to show
 //! and write it: every decision is made before them.
 
+pub(crate) mod apps;
+pub(crate) mod audit;
 pub(crate) mod errors;
 pub(crate) mod front;
 pub(crate) mod home;
@@ -172,8 +174,11 @@ fn status(app: &App, client: &Client, days: u64) -> Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     Home,
+    Apps,
     Proposals,
     Servers,
+    Audit,
+    Policy,
     Keys,
 }
 
@@ -196,6 +201,12 @@ pub(crate) fn app_page(
             href: "/",
         },
         NavItem {
+            key: "apps",
+            icon: Icon::Play,
+            label: "Apps",
+            href: "/apps",
+        },
+        NavItem {
             key: "proposals",
             icon: Icon::Inbox,
             label: "Proposals",
@@ -208,13 +219,27 @@ pub(crate) fn app_page(
         label: "Servers",
         href: "/servers",
     }];
-    let trust = [NavItem {
-        key: "keys",
-        icon: Icon::Key,
-        label: "Keys and access",
-        href: "/keys",
-    }];
-    let nav = [
+    let trust = [
+        NavItem {
+            key: "audit",
+            icon: Icon::Log,
+            label: "Audit log",
+            href: "/audit",
+        },
+        NavItem {
+            key: "policy",
+            icon: Icon::Shield,
+            label: "Node policy",
+            href: "/policy",
+        },
+        NavItem {
+            key: "keys",
+            icon: Icon::Key,
+            label: "Keys and access",
+            href: "/keys",
+        },
+    ];
+    let mut nav = vec![
         NavGroup {
             label: "Platform",
             items: &platform,
@@ -228,6 +253,10 @@ pub(crate) fn app_page(
             items: &trust,
         },
     ];
+    // An Auditor does not see apps or servers (C7 8), so the menu does not offer them.
+    if client.role == Role::Auditor {
+        nav.retain(|group| group.label == "Trust");
+    }
     let who = Who {
         name: client.person.clone(),
         detail: format!("{} · cert {days} d", app.config.org),
@@ -241,8 +270,11 @@ pub(crate) fn app_page(
             title,
             active: match section {
                 Section::Home => "home",
+                Section::Apps => "apps",
                 Section::Proposals => "proposals",
                 Section::Servers => "servers",
+                Section::Audit => "audit",
+                Section::Policy => "policy",
                 Section::Keys => "keys",
             },
             nav: &nav,

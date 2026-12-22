@@ -71,6 +71,24 @@ impl Chain {
         }
     }
 
+    /// A node as `sw` left it, from what it recorded (C6 9): the journal's epoch, the newest receipt it holds
+    /// with its digest, and the number of the newest report it checked. With no receipt, the next is the first
+    /// of the epoch.
+    #[must_use]
+    pub fn resume(
+        node: &str,
+        key: &PublicKey,
+        epoch: u32,
+        last: Option<(u32, [u8; 32])>,
+        seq: Option<u32>,
+    ) -> Chain {
+        let mut chain = Chain::new(node, key);
+        chain.epoch = Some(epoch);
+        chain.digests.extend(last);
+        chain.seq = seq;
+        chain
+    }
+
     /// The newest receipt verified: its epoch, number and digest.
     #[must_use]
     pub fn last(&self) -> Option<(u32, u32, [u8; 32])> {

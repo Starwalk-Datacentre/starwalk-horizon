@@ -12,14 +12,17 @@ mod common;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{Browser, Person, TLS13, World, config, now, sha256};
 use rustls::ClientConfig;
 use starwalk_horizon_web::{Clock, Timing};
 use sw_api::reply::{self, Response};
 use sw_api::{Fail, PARTS, TEXT};
-use sw_docs::{Action, Challenge, Deploy, Intent, Keys, Proposals, SessionDoc};
+use sw_docs::{
+    Action, Challenge, Deploy, Intent, Keys, Logs, NodeRecord, Policy, Proposals, Read,
+    RecordState, Report, ReportApp, SessionDoc, Star, Work, WorkKind,
+};
 use sw_horizon::outbox::{self, Asks};
 use sw_horizon::registry;
 use sw_sig::Namespace;
@@ -46,6 +49,7 @@ impl Horizon {
         };
         let timing = Timing {
             clean: Duration::from_millis(100),
+            logs: Duration::from_secs(3),
             ..Timing::default()
         };
         let mut cfg = config();
@@ -529,6 +533,25 @@ fn roles() {
         // Every role reads a report, of a node that is enrolled: none is here.
         let report = api.call("GET", "/api/v1/nodes/app-1/report", None).unwrap();
         assert_eq!(report.status, 404, "{name}");
+        let receipts = "/api/v1/nodes/app-1/receipts?epoch=1&after=0";
+        let receipts = api.call("GET", receipts, None).unwrap();
+        assert_eq!(receipts.status, 404, "{name} reads receipts");
+        let logs = "/api/v1/nodes/app-1/apps/shop/logs";
+        let logs = api.call("GET", logs, None).unwrap();
+        assert_eq!(
+            logs.status,
+            if writes { 404 } else { 403 },
+            "{name} reads logs"
+        );
+        let junk = sw_api::parts::write(&[b"junk", b"junk"]).unwrap();
+        let sent = api
+            .call("POST", "/api/v1/bundles", Some((PARTS, &junk)))
+            .unwrap();
+        assert_eq!(
+            sent.status,
+            if role == Role::Admin { 400 } else { 403 },
+            "{name} sends a bundle"
+        );
         // Only an Admin enrols and revokes.
         if role != Role::Admin {
             let body = enrolment("app-1", 7, 7, horizon.now.load(Ordering::SeqCst));
@@ -983,4 +1006,325 @@ fn node_revoke() {
         registry::look(&horizon.world.layout, "web-1"),
         registry::Lookup::Active(_)
     ));
+}
+
+/// Someone with a role, a security key and a live sign in.
+fn signed_in(horizon: &Horizon, name: &str, role: Role, seed: u8) -> Api {
+    let person = horizon.person(name, role);
+    let key = TestKey::new(seed).unwrap();
+    horizon.register(name, &key);
+    let mut api = horizon.client(&person);
+    api.sign_in(&key);
+    api
+}
+
+/// The registry's record of a node, as enrolling writes it.
+fn enrolled(horizon: &Horizon, node: &str, state: RecordState) {
+    let record = NodeRecord {
+        node: node.to_owned(),
+        report_key: TestKey::new(9).unwrap().software().unwrap(),
+        state,
+        enrolled: now(),
+        by: "admin-ops".to_owned(),
+        changed: now(),
+    };
+    registry::write(&horizon.world.layout, &record).unwrap();
+}
+
+/// A report of `app-1` that names these apps, received now.
+fn report(horizon: &Horizon, seq: u32, apps: &[&str]) {
+    let at = horizon.now.load(Ordering::SeqCst);
+    let apps = apps
+        .iter()
+        .map(|name| ReportApp {
+            name: (*name).to_owned(),
+            environment: "production".to_owned(),
+            generation: 1,
+            image: Image {
+                registry: "registry.example.com".to_owned(),
+                path: (*name).to_owned(),
+                digest: [7; 32],
+            },
+            state: "running".to_owned(),
+            since: at,
+            restarts: 0,
+            port: Some(20000),
+        })
+        .collect();
+    let document = Report {
+        node: "app-1".to_owned(),
+        epoch: 1,
+        seq,
+        time: at,
+        rseq: 0,
+        rdigest: [0; 32],
+        agent_version: (0, 1, 0),
+        policy_version: 1,
+        policy_digest: [1; 32],
+        policy_source: "local".to_owned(),
+        state: "ok".to_owned(),
+        clock_synced: true,
+        cert_expires: at + 90 * 86_400,
+        uptime: 10,
+        os: "Debian GNU/Linux 13".to_owned(),
+        kernel: "6.12".to_owned(),
+        arch: "aarch64".to_owned(),
+        runtime: "podman 5.4.2".to_owned(),
+        cpu_percent: 1,
+        memory_percent: 2,
+        disk_percent: 3,
+        apps,
+    }
+    .to_bytes()
+    .unwrap();
+    sw_store::View::open(&horizon.world.layout.view_db())
+        .unwrap()
+        .put_report("app-1", 1, seq, at, &document, b"signature")
+        .unwrap();
+}
+
+/// The node's side of a read of logs: what waits for it in the outbox.
+fn asked_logs(horizon: &Horizon) -> Read {
+    let mut found = None;
+    wait_for("a read in the outbox", || {
+        found = files(horizon)
+            .iter()
+            .find(|name| name.asks() == Asks::Read)
+            .and_then(|name| {
+                let frame = outbox::read(&horizon.world.layout, "app-1", name).ok()??;
+                Read::parse(&frame.parts[0]).ok()
+            });
+        found.is_some()
+    });
+    found.unwrap()
+}
+
+/// The node's answer, put where the parse process puts it. Gives the header and its signature.
+fn answer_logs(horizon: &Horizon, read: &Read, body: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let header = Logs {
+        node: "app-1".to_owned(),
+        id: read.id.clone(),
+        app: "shop".to_owned(),
+        time: now(),
+        lines: 1,
+        bytes: u32::try_from(body.len()).unwrap(),
+        truncated: false,
+        body: sha256(body),
+    }
+    .to_bytes()
+    .unwrap();
+    let signature = TestKey::new(9)
+        .unwrap()
+        .sign_software(Namespace::Report, &header)
+        .unwrap();
+    sw_store::View::open(&horizon.world.layout.view_db())
+        .unwrap()
+        .put_logs("app-1", "shop", &read.id, now(), &header, &signature, body)
+        .unwrap();
+    (header, signature)
+}
+
+fn is_rate(response: &Response) -> bool {
+    response.status == 429 && matches!(refusal(response), Some(Fail::Rate(_)))
+}
+
+/// C8 `logs_call`: the roles that may and may not, a node with no session, a node that does not answer, and a
+/// second call within 2 seconds. What `sw` checks of the answer, its digest and its key, is in `sw.rs`.
+#[test]
+fn logs_call() {
+    const LOGS: &str = "/api/v1/nodes/app-1/apps/shop/logs";
+    let horizon = Horizon::start("logs", false);
+    let admin = signed_in(&horizon, "admin-ops", Role::Admin, 41);
+    let operator = signed_in(&horizon, "operator-one", Role::Operator, 42);
+    let viewer = signed_in(&horizon, "viewer-one", Role::Viewer, 43);
+    let auditor = signed_in(&horizon, "auditor-one", Role::Auditor, 44);
+    let get = |api: &Api, target: &str| api.call("GET", target, None).unwrap();
+
+    expect(&get(&admin, LOGS), 404, Fail::NotFound);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    // Enrolled and never heard from, then not heard from for too long.
+    expect(&get(&admin, LOGS), 503, Fail::NodeOffline);
+    report(&horizon, 1, &["shop"]);
+    horizon.later(101);
+    expect(&get(&admin, LOGS), 503, Fail::NodeOffline);
+    report(&horizon, 2, &["shop"]);
+    let other = "/api/v1/nodes/app-1/apps/web/logs";
+    expect(&get(&admin, other), 404, Fail::NotFound);
+    expect(&get(&viewer, LOGS), 403, Fail::Forbidden);
+    expect(&get(&auditor, LOGS), 403, Fail::Forbidden);
+    let ancient = format!("{LOGS}?since=1");
+    expect(&get(&admin, &ancient), 400, Fail::BadFormat);
+    assert!(files(&horizon).is_empty(), "none of these reached the node");
+
+    // A node that does not answer. The read does not wait for it in the outbox after that.
+    let asked = Instant::now();
+    expect(&get(&admin, LOGS), 504, Fail::Timeout);
+    assert!(asked.elapsed() >= Duration::from_secs(3));
+    assert!(files(&horizon).is_empty());
+    assert!(is_rate(&get(&operator, LOGS)), "too soon after the last");
+    std::thread::sleep(Duration::from_millis(2100));
+
+    // It answers, and what it said comes back as it came.
+    let since = horizon.now.load(Ordering::SeqCst) - 3600;
+    let target = format!("{LOGS}?lines=50&since={since}");
+    std::thread::scope(|scope| {
+        let node = scope.spawn(|| {
+            let read = asked_logs(&horizon);
+            assert!(read.logs);
+            assert_eq!(read.app.as_deref(), Some("shop"));
+            assert_eq!((read.lines, read.since), (Some(50), Some(since)));
+            assert!(is_rate(&get(&operator, LOGS)), "one at a time");
+            answer_logs(&horizon, &read, b"one line\n")
+        });
+        let got = get(&admin, &target);
+        let (header, signature) = node.join().unwrap();
+        assert_eq!(got.status, 200, "{:?}", refusal(&got));
+        let parts = sw_api::parts::parse(&got.body).unwrap();
+        assert_eq!(
+            parts,
+            [header.as_slice(), signature.as_slice(), b"one line\n"]
+        );
+    });
+
+    // A node that was cut off is not asked.
+    enrolled(&horizon, "app-1", RecordState::Revoked);
+    std::thread::sleep(Duration::from_millis(2100));
+    expect(&get(&admin, LOGS), 404, Fail::NotFound);
+}
+
+fn put_receipt(horizon: &Horizon, rseq: u32) {
+    sw_store::View::open(&horizon.world.layout.view_db())
+        .unwrap()
+        .put_receipt(&sw_store::ReceiptRow {
+            node: "app-1",
+            epoch: 1,
+            rseq,
+            received: now(),
+            kind: "intent",
+            reference: None,
+            app: None,
+            item: &[0; 32],
+            document: format!("receipt {rseq}").as_bytes(),
+            signature: format!("signature {rseq}").as_bytes(),
+        })
+        .unwrap();
+}
+
+/// C8 5: the receipts of a journal, 15 at a call, in order, each with its signature.
+#[test]
+fn receipts_call() {
+    let horizon = Horizon::start("receipts", false);
+    let auditor = signed_in(&horizon, "auditor-one", Role::Auditor, 44);
+    let get = |query: &str| {
+        let target = format!("/api/v1/nodes/app-1/receipts?{query}");
+        auditor.call("GET", &target, None).unwrap()
+    };
+    expect(&get("epoch=1&after=0"), 404, Fail::NotFound);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    let none = get("epoch=1&after=0");
+    assert_eq!((none.status, none.body.is_empty()), (200, true));
+    // Stored out of order, as they may come in.
+    for rseq in (1..=17).rev() {
+        put_receipt(&horizon, rseq);
+    }
+    let first = get("epoch=1&after=0");
+    let parts = sw_api::parts::parse(&first.body).unwrap();
+    assert_eq!(parts.len(), 30);
+    assert_eq!(parts[..2], [b"receipt 1".as_slice(), b"signature 1"]);
+    assert_eq!(parts[28..], [b"receipt 15".as_slice(), b"signature 15"]);
+    let next = get("epoch=1&after=15");
+    let parts = sw_api::parts::parse(&next.body).unwrap();
+    assert_eq!(parts[..2], [b"receipt 16".as_slice(), b"signature 16"]);
+    assert_eq!(parts.len(), 4);
+    for query in ["epoch=1&after=17", "epoch=2&after=0"] {
+        let past = get(query);
+        assert_eq!((past.status, past.body.is_empty()), (200, true), "{query}");
+    }
+    // A node that was cut off keeps its history.
+    enrolled(&horizon, "app-1", RecordState::Revoked);
+    assert_eq!(get("epoch=1&after=16").status, 200);
+}
+
+/// The files that wait for a node.
+fn waiting(horizon: &Horizon, node: &str) -> Vec<outbox::Name> {
+    outbox::list(&horizon.world.layout, node).unwrap()
+}
+
+/// C8 5: an owner's policy and its signatures are kept and queued for the nodes that it names.
+#[test]
+fn bundle_submit() {
+    let horizon = Horizon::start("bundle", false);
+    let admin = signed_in(&horizon, "admin-ops", Role::Admin, 41);
+    let owner = TestKey::new(50).unwrap();
+    let send = |parts: &[&[u8]]| {
+        let body = sw_api::parts::write(parts).unwrap();
+        admin
+            .call("POST", "/api/v1/bundles", Some((PARTS, &body)))
+            .unwrap()
+    };
+    let mut read = Policy::first("app-1", "admin-ops", None);
+    read.policy_version = 2;
+    let policy = read.to_bytes().unwrap();
+    let signature = owner
+        .sign_hardware(Namespace::Policy, &policy, 0x01, 1)
+        .unwrap();
+
+    // It names no node that is enrolled.
+    expect(&send(&[&policy, &signature]), 404, Fail::NotFound);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    // What is not a signature over these bytes is refused here, and nothing is queued.
+    let other = owner
+        .sign_hardware(Namespace::Policy, b"something else", 0x01, 1)
+        .unwrap();
+    expect(&send(&[&policy, &other]), 400, Fail::BadSignature);
+    let intent = owner
+        .sign_hardware(Namespace::Intent, &policy, 0x01, 1)
+        .unwrap();
+    expect(&send(&[&policy, &intent]), 400, Fail::BadSignature);
+    expect(
+        &send(&[&policy, b"not a signature"]),
+        400,
+        Fail::BadSignature,
+    );
+    expect(&send(&[&policy]), 400, Fail::BadFormat);
+    let four: [&[u8]; 5] = [&policy, &signature, &signature, &signature, &signature];
+    expect(&send(&four), 400, Fail::BadFormat);
+    expect(&send(&[b"not a policy", &signature]), 400, Fail::BadFormat);
+    assert!(waiting(&horizon, "app-1").is_empty());
+
+    let sent = send(&[&policy, &signature]);
+    assert_eq!((sent.status, sent.body.is_empty()), (200, true));
+    let names = waiting(&horizon, "app-1");
+    assert_eq!(names.len(), 1);
+    let frame = outbox::read(&horizon.world.layout, "app-1", &names[0])
+        .unwrap()
+        .unwrap();
+    let work = Work::parse(&frame.parts[0]).unwrap();
+    assert_eq!(
+        (work.kind, work.signatures, work.digest),
+        (WorkKind::Bundle, 1, sha256(&policy))
+    );
+    assert_eq!(frame.parts[1..], [policy.clone(), signature.clone()]);
+    let held = horizon.world.people().bundles(10).unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!((held[0].version, held[0].applies_to.as_str()), (2, "app-1"));
+    assert_eq!(held[0].submitter, "admin-ops");
+
+    // The same bytes again: the same bundle, and still one file of it.
+    assert_eq!(send(&[&policy, &signature]).status, 200);
+    assert_eq!(horizon.world.people().bundles(10).unwrap().len(), 1);
+    assert_eq!(waiting(&horizon, "app-1").len(), 1);
+
+    // One for every node goes to those that are enrolled and not cut off.
+    enrolled(&horizon, "edge-1", RecordState::Active);
+    enrolled(&horizon, "web-1", RecordState::Revoked);
+    read.applies_to = Star::All;
+    read.policy_version = 3;
+    let policy = read.to_bytes().unwrap();
+    let signature = owner
+        .sign_hardware(Namespace::Policy, &policy, 0x01, 2)
+        .unwrap();
+    assert_eq!(send(&[&policy, &signature]).status, 200);
+    assert_eq!(waiting(&horizon, "edge-1").len(), 1);
+    assert!(waiting(&horizon, "web-1").is_empty());
 }

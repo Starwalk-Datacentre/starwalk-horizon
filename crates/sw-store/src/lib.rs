@@ -22,10 +22,10 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
 pub use people::{
-    ApiSession, Certificate, First, NewProposal, People, Person, Proposal, Role, Session, State,
-    StoredSignature,
+    ApiSession, Bundle, Certificate, First, How, NewProposal, People, Person, Proposal, Role,
+    Session, SignIn, State, StoredSignature,
 };
-pub use view::{Put, ReceiptRow, SignedReport, View};
+pub use view::{HeldLogs, HeldReceipt, Put, ReceiptRow, SignedReport, View};
 
 /// Why the storage did not do what was asked.
 #[derive(Debug)]
@@ -133,11 +133,16 @@ fn open_to_write(
         transaction.execute_batch(schema)?;
         transaction.execute_batch(&format!("PRAGMA user_version = {version};"))?;
     } else if found != version {
-        let step = upgrades
-            .iter()
-            .find(|(from, _)| *from == found)
-            .ok_or(Error::Version(found))?;
-        transaction.execute_batch(step.1)?;
+        // One step at a time: each takes the database up by one version.
+        let mut at = found;
+        while at != version {
+            let step = upgrades
+                .iter()
+                .find(|(from, _)| *from == at)
+                .ok_or(Error::Version(found))?;
+            transaction.execute_batch(step.1)?;
+            at += 1;
+        }
         transaction.execute_batch(&format!("PRAGMA user_version = {version};"))?;
     }
     transaction.commit()?;

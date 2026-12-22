@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use common::{World, config, now, sha256};
+use common::{World, answer_read, config, now, sha256};
 use starwalk_horizon_web::{Clock, Timing};
 use sw_cli::Fail;
 use sw_cli::commands::{self, Cx, LoginArgs, system_now};
@@ -26,10 +26,12 @@ use sw_cli::folder::Folder;
 use sw_cli::node::{self, AddArgs, HostKey, Look, Root, Server, Wait};
 use sw_cli::release::Release;
 use sw_cli::tty::Tty;
+use sw_cli::{bundle, journal};
 use sw_docs::hcall::{Hcall, Verb};
 use sw_docs::policy::Star;
 use sw_docs::{
-    Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Policy, Report, SwNode,
+    Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Policy, Receipt, ReceiptKind,
+    ReceiptSignature, Report, ReportApp, SwNode,
 };
 use sw_horizon::{outbox, registry};
 use sw_sig::{Namespace, Require, verify};
@@ -862,6 +864,412 @@ fn sw_adds_pins_and_revokes_a_server() {
     assert!(
         matches!(&none, Err(Fail::Failed(why)) if why.contains("no server named edge-1")),
         "{none:?}"
+    );
+    drop(web);
+    let _ = std::fs::remove_dir_all(work);
+}
+
+/// What a pretended server writes and signs: receipts in a chain, and reports that name the newest one. Its
+/// report key is the one `Pretend` enrolled with.
+struct Signs<'a> {
+    world: &'a World,
+    key: TestKey,
+}
+
+impl Signs<'_> {
+    /// Stores receipt `rseq` of `epoch`, signed with `key`, and gives the digest that the next one names.
+    fn receipt(&self, key: &TestKey, epoch: u32, rseq: u32, prev: [u8; 32]) -> [u8; 32] {
+        let (document, signature) = receipt_of(key, epoch, rseq, prev);
+        self.store(epoch, rseq, &document, &signature);
+        sha256(&document)
+    }
+
+    fn store(&self, epoch: u32, rseq: u32, document: &[u8], signature: &[u8]) {
+        sw_store::View::open(&self.world.layout.view_db())
+            .unwrap()
+            .put_receipt(&sw_store::ReceiptRow {
+                node: "web-1",
+                epoch,
+                rseq,
+                received: now(),
+                kind: "intent",
+                reference: Some(ID),
+                app: Some("shop"),
+                item: &[0; 32],
+                document,
+                signature,
+            })
+            .unwrap();
+    }
+
+    /// Stores a report that names receipt `rseq` with this digest. It was signed `age` seconds ago.
+    fn report(&self, epoch: u32, seq: u32, rseq: u32, rdigest: [u8; 32], age: u64) {
+        let at = now() - age;
+        let report = Report {
+            node: "web-1".to_owned(),
+            epoch,
+            seq,
+            time: at,
+            rseq,
+            rdigest,
+            agent_version: (0, 1, 0),
+            policy_version: 1,
+            policy_digest: [0; 32],
+            policy_source: "local".to_owned(),
+            state: "ok".to_owned(),
+            clock_synced: true,
+            cert_expires: at + 90 * 86_400,
+            uptime: 10,
+            os: "Debian GNU/Linux 13".to_owned(),
+            kernel: "6.12".to_owned(),
+            arch: "aarch64".to_owned(),
+            runtime: "podman 5.4.2".to_owned(),
+            cpu_percent: 1,
+            memory_percent: 2,
+            disk_percent: 3,
+            apps: vec![ReportApp {
+                name: "shop".to_owned(),
+                environment: "production".to_owned(),
+                generation: 1,
+                image: Image {
+                    registry: "registry.example.com".to_owned(),
+                    path: "shop".to_owned(),
+                    digest: [7; 32],
+                },
+                state: "running".to_owned(),
+                since: at,
+                restarts: 0,
+                port: Some(20000),
+            }],
+        }
+        .to_bytes()
+        .unwrap();
+        let signature = self.key.sign_software(Namespace::Report, &report).unwrap();
+        sw_store::View::open(&self.world.layout.view_db())
+            .unwrap()
+            .put_report("web-1", epoch, seq, now(), &report, &signature)
+            .unwrap();
+    }
+}
+
+fn receipt_of(key: &TestKey, epoch: u32, rseq: u32, prev: [u8; 32]) -> (Vec<u8>, Vec<u8>) {
+    let document = Receipt {
+        node: "web-1".to_owned(),
+        epoch,
+        rseq,
+        prev,
+        time: now(),
+        kind: ReceiptKind::Intent,
+        digest: [7; 32],
+        reference: Some(ID.to_owned()),
+        result: "applied".to_owned(),
+        code: "ok".to_owned(),
+        policy_version: 1,
+        app: Some("shop".to_owned()),
+        generation: Some(rseq),
+        signatures: vec![ReceiptSignature {
+            key: Some([3; 32]),
+            person: Some("admin-ops".to_owned()),
+            flags: Some(5),
+            counter: Some(1),
+            result: "counted".to_owned(),
+        }],
+    }
+    .to_bytes()
+    .unwrap();
+    let signature = key.sign_software(Namespace::Report, &document).unwrap();
+    (document, signature)
+}
+
+/// `sw receipts`, `sw logs` and `sw bundle submit` against the real web process, with a server that is
+/// pretended.
+#[test]
+fn sw_checks_receipts_and_logs_and_submits_bundles() {
+    let mut world = World::new("sw-journal");
+    world.serve_issuer();
+    let (package, passphrase) = package_for(&world, "admin-ops", Role::Admin);
+    let work = std::env::temp_dir().join(format!("sw-journal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let (key_file, key) = make_key(&work);
+    world
+        .people()
+        .add_key("admin-ops", &key.to_string(), now())
+        .unwrap();
+    let mut cfg = config();
+    cfg.software_keys = true;
+    let web = world.web_with(Timing::default(), Clock::default(), cfg);
+    let package_path = work.join("starwalk-access-admin-ops.p12");
+    std::fs::write(&package_path, &package).unwrap();
+    let release = release_folder(&work);
+    let folder = Folder::open(work.join("config").join("starwalk")).unwrap();
+    let mut typist = Typist {
+        passphrase,
+        asked: 0,
+        said: Vec::new(),
+        shown: String::new(),
+        answers: VecDeque::new(),
+    };
+    let run = |typist: &mut Typist, act: &mut dyn FnMut(&mut Cx<'_>) -> Result<(), Fail>| {
+        typist.said.clear();
+        typist.shown.clear();
+        act(&mut Cx {
+            folder: folder.clone(),
+            tty: typist,
+            now: system_now,
+            keygen: Some(ssh_keygen()),
+        })
+    };
+    run(&mut typist, &mut |cx| {
+        commands::login(
+            cx,
+            &LoginArgs {
+                horizon: Some(format!("127.0.0.1:{}", web.address().port())),
+                package: Some(package_path.clone()),
+                key: Some(key_file.clone()),
+            },
+        )
+        .map(|_| ())
+    })
+    .unwrap();
+    let soon = Wait {
+        every: std::time::Duration::from_millis(20),
+        most: std::time::Duration::from_millis(300),
+    };
+    let receipts = |typist: &mut Typist, all: bool| {
+        run(typist, &mut |cx| journal::receipts(cx, "web-1", all, soon))
+    };
+    // Nothing is shown of a server that is not pinned.
+    let unpinned = receipts(&mut typist, false);
+    assert!(
+        matches!(&unpinned, Err(Fail::Refused(why)) if why.contains("sw node pin web-1")),
+        "{unpinned:?}"
+    );
+
+    let args = AddArgs {
+        destination: "you@10.0.0.33".to_owned(),
+        node: "web-1".to_owned(),
+        release: Some(release),
+        ..AddArgs::default()
+    };
+    let mut server = Pretend::new(&world, 70, false);
+    typist.answers.push_back("yes".to_owned());
+    run(&mut typist, &mut |cx| {
+        node::add_on(cx, &mut server, &args, soon)
+    })
+    .unwrap();
+    let signs = Signs {
+        world: &world,
+        key: TestKey::new(71).unwrap(),
+    };
+    let other = TestKey::new(99).unwrap();
+    let pin = || pin_of(&folder, "web-1").unwrap();
+
+    // No receipt yet. The same report a second time says nothing new, and no newer one comes.
+    receipts(&mut typist, false).unwrap();
+    assert_eq!(typist.shown, "web-1: ok\n");
+    assert!(typist.said.iter().any(|l| l == "No new receipts."));
+    assert_eq!(
+        (pin().epoch, pin().rseq, pin().seq),
+        (Some(70), None, Some(1))
+    );
+    let again = receipts(&mut typist, false);
+    assert!(
+        matches!(&again, Err(Fail::Failed(why)) if why == "web-1: stale"),
+        "{again:?}"
+    );
+    assert!(
+        typist
+            .said
+            .iter()
+            .any(|l| l.starts_with("Waiting for the next report"))
+    );
+
+    // Two receipts, shown once.
+    let first = signs.receipt(&signs.key, 70, 1, [0; 32]);
+    let second = signs.receipt(&signs.key, 70, 2, first);
+    signs.report(70, 2, 2, second, 0);
+    receipts(&mut typist, false).unwrap();
+    let lines: Vec<&str> = typist.shown.lines().collect();
+    assert_eq!(lines.len(), 3, "{}", typist.shown);
+    assert!(
+        lines[0].starts_with("    1  ")
+            && lines[0]
+                .ends_with("applied  shop generation 1 intent 7k2f9qxm, signed by admin-ops"),
+        "{}",
+        lines[0]
+    );
+    assert!(lines[1].starts_with("    2  "));
+    assert_eq!(lines[2], "web-1: ok");
+    assert_eq!((pin().rseq, pin().rdigest), (Some(2), Some(second)));
+    signs.report(70, 3, 2, second, 0);
+    receipts(&mut typist, false).unwrap();
+    assert_eq!(typist.shown, "web-1: ok\n");
+    signs.report(70, 4, 2, second, 0);
+    receipts(&mut typist, true).unwrap();
+    assert_eq!(typist.shown.lines().count(), 3);
+
+    // Receipt 3 is held back: the report names receipt 4, and the chain breaks. The place does not move.
+    let (third, third_signature) = receipt_of(&signs.key, 70, 3, second);
+    let fourth = signs.receipt(&signs.key, 70, 4, sha256(&third));
+    signs.report(70, 5, 4, fourth, 0);
+    let gap = receipts(&mut typist, false);
+    assert!(
+        matches!(&gap, Err(Fail::Failed(why)) if why == "web-1: gap"),
+        "{gap:?}"
+    );
+    assert_eq!(pin().rseq, Some(2));
+    signs.store(70, 3, &third, &third_signature);
+    signs.report(70, 6, 4, fourth, 0);
+    receipts(&mut typist, false).unwrap();
+    assert_eq!(typist.shown.lines().count(), 3);
+    assert_eq!(pin().rseq, Some(4));
+
+    // A report that was signed long ago.
+    signs.report(70, 7, 4, fourth, 700);
+    let old = receipts(&mut typist, false);
+    assert!(
+        matches!(&old, Err(Fail::Failed(why)) if why == "web-1: stale"),
+        "{old:?}"
+    );
+
+    // A bundle that was sent and that the server does not run yet: `behind`.
+    let owner = TestKey::new(60).unwrap();
+    let mut policy = Policy::first("web-1", "admin-ops", Some(&owner.hardware().unwrap()));
+    policy.policy_version = 9;
+    let policy = policy.to_bytes().unwrap();
+    let policy_file = work.join("policy");
+    std::fs::write(&policy_file, &policy).unwrap();
+    let good = work.join("policy.sig");
+    std::fs::write(
+        &good,
+        owner
+            .sign_hardware(Namespace::Policy, &policy, 1, 1)
+            .unwrap(),
+    )
+    .unwrap();
+    let wrong = work.join("wrong.sig");
+    std::fs::write(
+        &wrong,
+        owner
+            .sign_hardware(Namespace::Policy, b"another", 1, 1)
+            .unwrap(),
+    )
+    .unwrap();
+    let submit = |typist: &mut Typist, file: &Path, signature: &Path| {
+        run(typist, &mut |cx| {
+            bundle::submit(cx, file, &[signature.to_path_buf()])
+        })
+    };
+    let refused = submit(&mut typist, &policy_file, &wrong);
+    assert!(
+        matches!(&refused, Err(Fail::Refused(why)) if why.contains("not a signature of this policy")),
+        "{refused:?}"
+    );
+    let not_one = submit(&mut typist, &wrong, &good);
+    assert!(
+        matches!(&not_one, Err(Fail::Refused(why)) if why.contains("does not read as a policy")),
+        "{not_one:?}"
+    );
+    assert_eq!(pin().bundle, None);
+    submit(&mut typist, &policy_file, &good).unwrap();
+    assert_eq!(pin().bundle, Some(9));
+    assert_eq!(outbox::list(&world.layout, "web-1").unwrap().len(), 1);
+    signs.report(70, 8, 4, fourth, 0);
+    let behind = receipts(&mut typist, false);
+    assert!(
+        matches!(&behind, Err(Fail::Failed(why)) if why == "web-1: behind"),
+        "{behind:?}"
+    );
+    let mut told = pin();
+    told.bundle = None;
+    std::fs::write(
+        folder.path().join("nodes").join("web-1"),
+        told.to_bytes().unwrap(),
+    )
+    .unwrap();
+
+    // A new journal is taken only when the server's name is typed.
+    let start = signs.receipt(&signs.key, 80, 1, [0; 32]);
+    signs.report(80, 1, 1, start, 0);
+    typist.answers.push_back("no".to_owned());
+    let refused = receipts(&mut typist, false);
+    assert!(
+        matches!(&refused, Err(Fail::Failed(why)) if why == "web-1: restart"),
+        "{refused:?}"
+    );
+    assert_eq!((pin().epoch, pin().rseq), (Some(70), Some(4)));
+    typist.answers.push_back("web-1".to_owned());
+    receipts(&mut typist, false).unwrap();
+    assert_eq!(typist.shown.lines().count(), 2);
+    assert_eq!((pin().epoch, pin().rseq), (Some(80), Some(1)));
+
+    // The logs: shown only when they are what the pinned key signed.
+    let logs = |typist: &mut Typist| {
+        run(typist, &mut |cx| {
+            journal::logs(cx, "web-1", "shop", Some(10), Some(900))
+        })
+    };
+    signs.report(80, 2, 1, start, 0);
+    let lines = b"GET /healthz 200\n\x1b[2Jcleared\n";
+    for (key, sent, age, expected) in [
+        (&signs.key, lines.as_slice(), 0, ""),
+        (&other, lines.as_slice(), 0, "not signed by the key"),
+        (
+            &signs.key,
+            b"other lines\n".as_slice(),
+            0,
+            "is not what web-1 signed",
+        ),
+        (&signs.key, lines.as_slice(), 700, "stale"),
+    ] {
+        let layout = world.layout.clone();
+        let result = std::thread::scope(|scope| {
+            let answer = scope.spawn(|| answer_read(&layout, "web-1", key, lines, sent, age));
+            let result = logs(&mut typist);
+            answer.join().unwrap();
+            result
+        });
+        if expected.is_empty() {
+            result.unwrap();
+            assert_eq!(typist.shown, "GET /healthz 200\n?[2Jcleared\n");
+            assert!(
+                typist
+                    .said
+                    .iter()
+                    .any(|l| l.starts_with("web-1, shop: 2 lines")),
+                "{:?}",
+                typist.said
+            );
+        } else {
+            assert!(
+                matches!(&result, Err(Fail::Failed(why)) if why.contains(expected)),
+                "{expected}: {result:?}"
+            );
+            assert_eq!(typist.shown, "", "{expected}");
+        }
+    }
+    let unknown = run(&mut typist, &mut |cx| {
+        journal::logs(cx, "web-1", "nothing", None, None)
+    });
+    assert!(
+        matches!(&unknown, Err(Fail::Failed(why)) if why.contains("no server web-1 with an app nothing")),
+        "{unknown:?}"
+    );
+
+    // A receipt that another key signed. Nothing is kept of what was seen with it.
+    let (forged, signature) = receipt_of(&other, 80, 2, start);
+    signs.store(80, 2, &forged, &signature);
+    signs.report(80, 3, 2, sha256(&forged), 0);
+    let found = receipts(&mut typist, false);
+    assert!(
+        matches!(&found, Err(Fail::Failed(why)) if why == "web-1: forged"),
+        "{found:?}"
+    );
+    assert_eq!(typist.shown, "");
+    assert_eq!(
+        (pin().epoch, pin().rseq, pin().seq),
+        (Some(80), Some(1), Some(1))
     );
     drop(web);
     let _ = std::fs::remove_dir_all(work);

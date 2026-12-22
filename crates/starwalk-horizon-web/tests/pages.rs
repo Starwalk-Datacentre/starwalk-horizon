@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use common::{Browser, Person, TLS13, World, now, sha256};
+use common::{Browser, Person, TLS13, World, answer_read, now, sha256};
 use rustls::ClientConfig;
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Clock, Timing};
@@ -1149,4 +1149,247 @@ fn servers_pages() {
     );
     assert_eq!(admin.get("/servers/app-1/remove").status, 303);
     assert!(!admin.get("/").text().contains("app-1"));
+}
+
+/// The Apps, App, Logs, Audit log and Node policy pages, and what each role sees of them (C7 8).
+#[test]
+fn app_and_audit_pages() {
+    use starwalk_horizon_web::nodes;
+    let (world, web, mut admin, csrf, _) = horizon("apps");
+    let empty = admin.get("/apps");
+    assert_eq!(empty.status, 200, "{}", empty.text());
+    assert!(empty.text().contains("No app runs yet"), "{}", empty.text());
+    for (path, words) in [
+        ("/audit", "No server has decided anything yet."),
+        ("/policy", "No server yet."),
+    ] {
+        let page = admin.get(path);
+        assert_eq!(page.status, 200);
+        assert!(page.text().contains(words), "{words}: {}", page.text());
+    }
+
+    // A server with one app, two receipts and a bundle that was sent to it.
+    let key = sw_testkit::TestKey::new(7).unwrap();
+    nodes::enrol(
+        &world.layout,
+        "app-1",
+        key.software().unwrap(),
+        "admin-ops",
+        now(),
+    )
+    .unwrap();
+    let wire = |name: &str| {
+        std::fs::read(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../docs/contracts/examples/wire")
+                .join(name),
+        )
+        .unwrap()
+    };
+    let report = wire("report");
+    let parsed = sw_docs::Report::parse(&report).unwrap();
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    view.put_report(
+        "app-1",
+        parsed.epoch,
+        parsed.seq,
+        now(),
+        &report,
+        b"signature",
+    )
+    .unwrap();
+    for (name, rseq, app) in [("receipt1", 1, None), ("receipt2", 2, Some("shop"))] {
+        view.put_receipt(&sw_store::ReceiptRow {
+            node: "app-1",
+            epoch: parsed.epoch,
+            rseq,
+            received: now(),
+            kind: "intent",
+            reference: None,
+            app,
+            item: &[0; 32],
+            document: &wire(name),
+            signature: b"signature",
+        })
+        .unwrap();
+    }
+    let policy = wire("../policy");
+
+    world
+        .people()
+        .add_bundle(
+            &sw_store::Bundle {
+                id: "bundle-one".to_owned(),
+                digest: sha256(&policy),
+                version: 9,
+                applies_to: "app-1".to_owned(),
+                policy: policy.clone(),
+                signatures: Vec::new(),
+                submitter: "admin-ops".to_owned(),
+                created: now(),
+            },
+            &["app-1".to_owned()],
+        )
+        .unwrap();
+
+    let list = admin.get("/apps").text();
+    for words in [
+        "href=\"/apps/app-1/shop\"",
+        "registry.example.com/shop",
+        "app-1 · production",
+        "New resource",
+    ] {
+        assert!(list.contains(words), "{words}: {list}");
+    }
+    let page = admin.get("/apps/app-1/shop");
+    assert_eq!(page.status, 200);
+    for words in [
+        "What the server reports",
+        "sha256:3f9a41c21e7b05d4",
+        "What the server decided",
+        "Applied",
+        "admin-dev, admin-lead",
+        "sw receipts app-1",
+        "href=\"/apps/app-1/shop/logs\"",
+    ] {
+        assert!(page.text().contains(words), "{words}: {}", page.text());
+    }
+    for path in [
+        "/apps/app-1/nothing",
+        "/apps/web-9/shop",
+        "/apps/app-1/Shop",
+    ] {
+        assert_eq!(admin.get(path).status, 404, "{path}");
+    }
+    assert!(
+        admin
+            .get("/servers/app-1")
+            .text()
+            .contains("href=\"/apps/app-1/shop\"")
+    );
+
+    // Logs: the form asks nothing of the server. A button does, and what it wrote is shown escaped.
+    let form = admin.get("/apps/app-1/shop/logs");
+    assert_eq!(form.status, 200);
+    assert!(form.text().contains("How many lines"), "{}", form.text());
+    assert!(
+        sw_horizon::outbox::list(&world.layout, "app-1")
+            .unwrap()
+            .is_empty()
+    );
+    let fetch = |visitor: &mut Visitor, token: &str, lines: &str, since: &str| {
+        visitor.post(
+            "/apps/app-1/shop/logs",
+            &[("csrf", token), ("lines", lines), ("since", since)],
+        )
+    };
+    let bad = fetch(&mut admin, &csrf, "0", "0");
+    assert_eq!(bad.status, 422);
+    assert!(bad.text().contains("A number from 1 to 1000."));
+    assert_eq!(fetch(&mut admin, &csrf, "10", "77").status, 422);
+    assert_eq!(fetch(&mut admin, "another", "10", "0").status, 403);
+    let lines = b"<script>alert(1)</script>\nready\n";
+    let layout = world.layout.clone();
+    let shown = std::thread::scope(|scope| {
+        let answer = scope.spawn(|| answer_read(&layout, "app-1", &key, lines, lines, 0));
+        let shown = fetch(&mut admin, &csrf, "10", "900");
+        answer.join().unwrap();
+        shown
+    });
+    assert_eq!(shown.status, 200);
+    for words in [
+        "&lt;script&gt;alert(1)&lt;/script&gt;\nready",
+        "checked by Horizon",
+        "2 lines",
+    ] {
+        assert!(shown.text().contains(words), "{words}: {}", shown.text());
+    }
+    assert!(!shown.text().contains("<script>"));
+    let again = fetch(&mut admin, &csrf, "10", "0");
+    assert!(
+        again.text().contains("at most once every 2 seconds"),
+        "{}",
+        again.text()
+    );
+
+    // A change was carried out, so home leads with what waits, and the first steps are gone.
+    let quiet = admin.get("/").text();
+    assert!(quiet.contains("Nothing is waiting."), "{quiet}");
+    assert!(!quiet.contains("From here to your first deploy"), "{quiet}");
+    let image = "docker.io/traefik/whoami@sha256:1c7d4b2f9a8e6d3c5b7a9f1e0d2c4b6a8f0e1d3c5b7a9f2e4d6c8b0a1f3e5d7c";
+    let made = admin.post(
+        "/proposals/new",
+        &[
+            ("csrf", &csrf),
+            ("node", "app-1"),
+            ("app", "shop"),
+            ("environment", "production"),
+            ("image", image),
+            ("port", "8080"),
+            ("health", "tcp"),
+            ("reason", "Ship the fix"),
+            ("lifetime", "3600"),
+        ],
+    );
+    assert_eq!(made.status, 303, "{}", made.text());
+    let location = made.header("location").unwrap();
+    let approve = format!("sw approve {}", location.rsplit('/').next().unwrap());
+    let home = admin.get("/").text();
+    for words in ["Waiting for approval", "Deploy shop", approve.as_str()] {
+        assert!(home.contains(words), "{words}: {home}");
+    }
+    let page = admin.get("/apps/app-1/shop").text();
+    assert!(page.contains("Waiting for signatures"), "{page}");
+
+    let audit = admin.get("/audit").text();
+    for words in [
+        "What servers decided",
+        "Policy bundle",
+        "SHA256:O6yycnyl9UV8…",
+        "version 42",
+        "admin-dev, admin-lead",
+        "Sign ins",
+        "Signed in",
+        "Password",
+        "href=\"/servers/app-1\"",
+    ] {
+        assert!(audit.contains(words), "{words}: {audit}");
+    }
+    let held = admin.get("/policy").text();
+    for words in [
+        "Reported by each server",
+        "v7",
+        "a bundle",
+        "Policy bundle, version 9",
+        "format = starwalk-policy",
+        "for app-1",
+    ] {
+        assert!(held.contains(words), "{words}: {held}");
+    }
+
+    // A Viewer sees apps and the audit log, and no logs.
+    let (mut viewer, viewers) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    let seen = viewer.get("/apps/app-1/shop");
+    assert_eq!(seen.status, 200);
+    assert!(!seen.text().contains("/logs\""), "{}", seen.text());
+    assert_eq!(viewer.get("/apps/app-1/shop/logs").status, 403);
+    assert_eq!(fetch(&mut viewer, &viewers, "10", "0").status, 403);
+    assert_eq!(viewer.get("/policy").status, 200);
+    let home = viewer.get("/").text();
+    assert!(home.contains("Deploy shop"), "{home}");
+    assert!(!home.contains("sw approve"), "{home}");
+
+    // An Auditor gets the audit log and the node policy, and is offered nothing else.
+    let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-lee", Role::Auditor);
+    for path in ["/apps", "/apps/app-1/shop", "/apps/app-1/shop/logs"] {
+        assert_eq!(auditor.get(path).status, 403, "{path}");
+    }
+    let home = auditor.get("/").text();
+    assert!(home.contains("What servers decided"), "{home}");
+    for words in ["href=\"/apps\"", "href=\"/servers", "href=\"/proposals"] {
+        assert!(!home.contains(words), "{words}: {home}");
+    }
+    let held = auditor.get("/policy");
+    assert_eq!(held.status, 200);
+    assert!(!held.text().contains("href=\"/servers"), "{}", held.text());
 }

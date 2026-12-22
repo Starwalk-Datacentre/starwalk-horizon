@@ -4,6 +4,8 @@
 //! was opened on that same certificate. A call is checked in this order, and stops at the first refusal: the
 //! shape of the request (`sw-api`), the limits, the body, the token, the role, and then what it asks for.
 
+mod bundles;
+pub(crate) mod journal;
 mod keys;
 mod login;
 pub(crate) mod nodes;
@@ -75,8 +77,14 @@ async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> A
         Call::Report(node) => nodes::report(app, node),
         Call::Enrol { replace } => nodes::enrol(app, client, &bytes, replace).await,
         Call::Revoke(node) => nodes::revoke(app, client, node).await,
-        // Receipts, logs and bundles come with the last part of step 1.5.
-        _ => Err(Fail::NotFound),
+        Call::Receipts { node, epoch, after } => journal::receipts(app, node, epoch, after),
+        Call::Logs {
+            node,
+            app: name,
+            lines,
+            since,
+        } => journal::logs(app, client, node, name, lines, since).await,
+        Call::Bundle => bundles::submit(app, client, &bytes).await,
     }
 }
 

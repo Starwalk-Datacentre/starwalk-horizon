@@ -37,6 +37,46 @@ pub struct SignedReport {
     pub signature: Vec<u8>,
 }
 
+/// A receipt as it is held, with the node it is of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldReceipt {
+    pub node: String,
+    /// When Horizon received it.
+    pub received: u64,
+    pub document: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+/// The newest logs of an app, with the id of the read that they answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldLogs {
+    pub id: String,
+    /// When Horizon received them.
+    pub received: u64,
+    pub document: Vec<u8>,
+    pub signature: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
+fn receipt_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, Vec<u8>, Vec<u8>)> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+}
+
+fn held_receipts(
+    rows: impl Iterator<Item = rusqlite::Result<(String, i64, Vec<u8>, Vec<u8>)>>,
+) -> Result<Vec<HeldReceipt>, Error> {
+    rows.map(|row| {
+        let (node, received, document, signature) = row?;
+        Ok(HeldReceipt {
+            node,
+            received: unsigned(received)?,
+            document,
+            signature,
+        })
+    })
+    .collect()
+}
+
 /// A receipt to store.
 #[derive(Clone, Copy, Debug)]
 pub struct ReceiptRow<'a> {
@@ -245,6 +285,89 @@ impl View {
             Ok((unsigned(received)?, document))
         })
         .collect()
+    }
+
+    /// The receipts of an epoch after `after`, in order, at most `most` (C8 5).
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn receipts_after(
+        &self,
+        node: &str,
+        epoch: u32,
+        after: u32,
+        most: u32,
+    ) -> Result<Vec<HeldReceipt>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT node, received, document, signature FROM receipt
+             WHERE node = ?1 AND epoch = ?2 AND rseq > ?3 ORDER BY rseq LIMIT ?4",
+        )?;
+        let rows = statement.query_map(params![node, epoch, after, most], receipt_row)?;
+        held_receipts(rows)
+    }
+
+    /// The newest receipts of every node, newest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn recent_receipts(&self, most: u32) -> Result<Vec<HeldReceipt>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT node, received, document, signature FROM receipt
+             ORDER BY received DESC, node, epoch DESC, rseq DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map(params![most], receipt_row)?;
+        held_receipts(rows)
+    }
+
+    /// The newest receipts of an app on a node, newest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn app_receipts(
+        &self,
+        node: &str,
+        app: &str,
+        most: u32,
+    ) -> Result<Vec<HeldReceipt>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT node, received, document, signature FROM receipt
+             WHERE node = ?1 AND app = ?2 ORDER BY epoch DESC, rseq DESC LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![node, app, most], receipt_row)?;
+        held_receipts(rows)
+    }
+
+    /// The newest logs held of an app.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn logs(&self, node: &str, app: &str) -> Result<Option<HeldLogs>, Error> {
+        let row = self
+            .connection
+            .query_row(
+                "SELECT id, received, document, signature, body FROM log WHERE node = ?1 AND app = ?2",
+                params![node, app],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Vec<u8>>(2)?,
+                        r.get::<_, Vec<u8>>(3)?,
+                        r.get::<_, Vec<u8>>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(|(id, received, document, signature, body)| {
+            Ok(HeldLogs {
+                id,
+                received: unsigned(received)?,
+                document,
+                signature,
+                body,
+            })
+        })
+        .transpose()
     }
 
     /// The number of receipts held for a node.

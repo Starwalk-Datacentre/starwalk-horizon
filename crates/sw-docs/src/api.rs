@@ -558,9 +558,11 @@ pub struct SwNode {
     pub rdigest: Option<[u8; 32]>,
     /// The number of the last report seen.
     pub seq: Option<u32>,
+    /// The highest policy version of a bundle that this `sw` sent for the node.
+    pub bundle: Option<u32>,
 }
 
-const SWNODE: [Field<'static>; 7] = [
+const SWNODE: [Field<'static>; 8] = [
     Field::required("node", Type::NAME),
     Field::required("report_key", Type::PUBKEY),
     Field::required("pinned", Type::TIME),
@@ -568,6 +570,7 @@ const SWNODE: [Field<'static>; 7] = [
     Field::optional("rseq", Type::UINT),
     Field::optional("rdigest", Type::DIGEST),
     Field::optional("seq", Type::UINT),
+    Field::optional("bundle", Type::UINT),
 ];
 
 /// The format of a pinned node.
@@ -592,6 +595,7 @@ impl SwNode {
                 None => None,
             },
             seq: optional_uint(&doc, "seq")?,
+            bundle: optional_uint(&doc, "bundle")?,
         };
         node.check()?;
         Ok(node)
@@ -616,6 +620,7 @@ impl SwNode {
         put_opt(&mut doc, "rseq", self.rseq.map(Value::Uint));
         put_opt(&mut doc, "rdigest", self.rdigest.map(Value::Digest));
         put_opt(&mut doc, "seq", self.seq.map(Value::Uint));
+        put_opt(&mut doc, "bundle", self.bundle.map(Value::Uint));
         sw_text::write(&doc, &SWNODE_SCHEMA)
     }
 }

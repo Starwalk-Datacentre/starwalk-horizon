@@ -10,6 +10,7 @@ use sw_cli::commands::{self, Cx, LoginArgs, system_now};
 use sw_cli::folder::{self, Folder};
 use sw_cli::node::{self, AddArgs};
 use sw_cli::tty::{Terminal, Tty as _};
+use sw_cli::{bundle, journal};
 
 const USAGE: &str = "usage: sw <command>
   login [--horizon HOST[:PORT]] [--package FILE] [--key FILE]   sign in with your security key
@@ -20,6 +21,9 @@ const USAGE: &str = "usage: sw <command>
            [--host-key-fp FP] [--replace] [--key FILE] [--owner-key FILE]
   node pin NAME                                                 pin a server that another Admin added
   node revoke NAME                                              cut a server off
+  receipts NAME [--all]                                         check what a server decided
+  logs NAME APP [--lines N] [--since AGE]                       the newest lines of an app's log
+  bundle submit POLICY SIGNATURE...                             send an owner's policy to its servers
   version";
 
 fn usage() -> Fail {
@@ -34,10 +38,10 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
         _ => return Err(usage()),
     };
     let wrong = |e: lexopt::Error| Fail::Usage(format!("{e}\n{USAGE}"));
-    // `node` has commands of its own.
-    let word = if word == "node" {
+    // `node` and `bundle` have commands of their own.
+    let word = if word == "node" || word == "bundle" {
         match parser.next().map_err(wrong)? {
-            Some(Value(sub)) => format!("node {}", sub.string().map_err(wrong)?),
+            Some(Value(sub)) => format!("{word} {}", sub.string().map_err(wrong)?),
             _ => return Err(usage()),
         }
     } else {
@@ -46,6 +50,11 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
     let mut add = AddArgs::default();
     let mut login = LoginArgs::default();
     let mut reference: Option<String> = None;
+    let mut app: Option<String> = None;
+    let mut lines: Option<u32> = None;
+    let mut since: Option<u64> = None;
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut all = false;
     while let Some(arg) = parser.next().map_err(wrong)? {
         match (word.as_str(), arg) {
             ("login", Long("horizon")) => {
@@ -57,9 +66,32 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
             ("login" | "approve", Long("key")) => {
                 login.key = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?)
             }
-            ("approve" | "node pin" | "node revoke", Value(given)) if reference.is_none() => {
+            ("approve" | "node pin" | "node revoke" | "receipts" | "logs", Value(given))
+                if reference.is_none() =>
+            {
                 reference = Some(given.string().map_err(wrong)?)
             }
+            ("receipts", Long("all")) => all = true,
+            ("logs", Value(given)) if app.is_none() => app = Some(given.string().map_err(wrong)?),
+            ("logs", Long("lines")) => {
+                let text = parser.value().map_err(wrong)?.string().map_err(wrong)?;
+                let given = text
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=sw_api::MOST_LINES).contains(n));
+                lines = Some(given.ok_or_else(|| {
+                    Fail::Usage(format!("--lines is 1 to 1000, not {text}.\n{USAGE}"))
+                })?);
+            }
+            ("logs", Long("since")) => {
+                let text = parser.value().map_err(wrong)?.string().map_err(wrong)?;
+                since = Some(journal::age(&text).ok_or_else(|| {
+                    Fail::Usage(format!(
+                        "--since is an age such as 15m, 2h or 3d, at most 7d, not {text}.\n{USAGE}"
+                    ))
+                })?);
+            }
+            ("bundle submit", Value(given)) => files.push(PathBuf::from(given)),
             ("node add", Value(given)) if add.destination.is_empty() => {
                 add.destination = given.string().map_err(wrong)?
             }
@@ -92,6 +124,17 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
         }
         ("node pin", Some(node)) => Command::NodePin(node),
         ("node revoke", Some(node)) => Command::NodeRevoke(node),
+        ("receipts", Some(node)) => Command::Receipts { node, all },
+        ("logs", Some(node)) => match app {
+            Some(app) => Command::Logs {
+                node,
+                app,
+                lines,
+                since,
+            },
+            None => return Err(usage()),
+        },
+        ("bundle submit", None) if files.len() >= 2 => Command::Bundle(files),
         ("version", None) => Command::Version,
         _ => return Err(usage()),
     })
@@ -105,6 +148,18 @@ enum Command {
     NodeAdd(Box<AddArgs>),
     NodePin(String),
     NodeRevoke(String),
+    Receipts {
+        node: String,
+        all: bool,
+    },
+    Logs {
+        node: String,
+        app: String,
+        lines: Option<u32>,
+        since: Option<u64>,
+    },
+    /// The policy, then its signatures.
+    Bundle(Vec<PathBuf>),
     Version,
 }
 
@@ -129,6 +184,19 @@ fn run() -> Result<(), Fail> {
         Command::NodeAdd(args) => node::add(&mut cx, &args),
         Command::NodePin(name) => node::pin(&mut cx, &name),
         Command::NodeRevoke(name) => node::revoke(&mut cx, &name),
+        Command::Receipts { node, all } => {
+            journal::receipts(&mut cx, &node, all, journal::NEXT_REPORT)
+        }
+        Command::Logs {
+            node,
+            app,
+            lines,
+            since,
+        } => journal::logs(&mut cx, &node, &app, lines, since),
+        Command::Bundle(files) => {
+            let (policy, signatures) = files.split_first().ok_or_else(usage)?;
+            bundle::submit(&mut cx, policy, signatures)
+        }
         Command::Version => Ok(()),
     }
 }

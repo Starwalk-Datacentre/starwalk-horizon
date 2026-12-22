@@ -3,6 +3,7 @@
 use sw_api::Fail;
 use sw_docs::{Challenge, SessionDoc};
 use sw_sig::{Namespace, Require, new_id, verify};
+use sw_store::How;
 use sw_text::{KeyKind, PublicKey};
 
 use super::{Answer, from_refusal, internal, text};
@@ -111,11 +112,19 @@ pub(super) fn answer(app: &App, client: &Client, body: &[u8]) -> Answer {
     }
     let keys = trusted(app, &client.person)?;
     let blobs: Vec<&[u8]> = keys.iter().map(PublicKey::blob).collect();
-    let verified = verify(signature, signed, Namespace::Request, &blobs, Require::Any)
-        .map_err(from_refusal)?;
+    let verified = verify(signature, signed, Namespace::Request, &blobs, Require::Any);
     // A security key must have been touched (C8 4).
-    if verified.kind == KeyKind::Hardware && !verified.user_present() {
-        return Err(Fail::Unauthorized);
+    let touched = verified
+        .as_ref()
+        .is_ok_and(|v| v.kind != KeyKind::Hardware || v.user_present());
+    if !touched {
+        // The audit log lists it. The challenge was this person's own, so a stranger cannot fill the log.
+        let noted = app
+            .people()
+            .refused_key(&client.person, &client.serial, now);
+        noted.map_err(|why| internal(app, &why))?;
+        (app.log)(&format!("{} was refused a sign in with sw", client.person));
+        return Err(verified.err().map_or(Fail::Unauthorized, from_refusal));
     }
     let token = new_id().map_err(from_refusal)?;
     let expires = now.saturating_add(SESSION_LIFE);
@@ -127,7 +136,9 @@ pub(super) fn answer(app: &App, client: &Client, body: &[u8]) -> Answer {
         expires,
     );
     opened.map_err(|why| internal(app, &why))?;
-    let noted = app.people().signed_in(&client.person, now);
+    let noted = app
+        .people()
+        .signed_in(&client.person, &client.serial, How::Key, now);
     noted.map_err(|why| internal(app, &why))?;
     (app.log)(&format!("{} signed in with sw", client.person));
     let session = SessionDoc {

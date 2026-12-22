@@ -33,6 +33,8 @@ pub(crate) struct App {
     pub changing: tokio::sync::Mutex<()>,
     /// The longest a form's body may take to arrive.
     pub body_wait: Duration,
+    /// How long a node has to answer a read of logs (C8 5).
+    pub logs_wait: Duration,
 }
 
 /// A lock that a panic cannot poison: release builds abort on a panic, and a test's panic fails the test.

@@ -1,6 +1,8 @@
 //! The real node agent and root helper against the real listener, with the parse process behind it: C5
 //! `delivery` and the session, renewal and report of the C5 and C6 lists, "again against the real listener and
-//! parse process" (docs/phase1-plan.md step 1.4). The helper's actions are a stand-in that does nothing.
+//! parse process" (docs/phase1-plan.md step 1.4). And the roadmap's line for step 1.5: each forged, replayed,
+//! expired, out of scope or unsigned intent is refused through the whole system. The helper's actions are a
+//! stand-in that only counts.
 #![cfg(test)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -9,7 +11,7 @@ mod common;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,7 +28,7 @@ use starwalk_node_priv::system::{NodeFacts, System};
 use sw_docs::hcall::{Hcall, Verb};
 use sw_docs::policy::{Environment, Policy, Signer, Star};
 use sw_docs::wire::{Read, Work, WorkKind};
-use sw_docs::{Action, Deploy, Enrol, Icall, Intent, Op, OwnerFile, Report};
+use sw_docs::{Action, Deploy, Enrol, Icall, Intent, Op, OwnerFile, Receipt, Report};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks};
 use sw_sig::{Namespace, sha256};
@@ -73,11 +75,12 @@ impl System for TestSystem {
     }
 }
 
-/// Actions that wait while the gate is shut.
+/// Actions that wait while the gate is shut, and count what they are asked to do.
 #[derive(Debug, Default)]
 struct Gate {
     shut: Mutex<bool>,
     opened: Condvar,
+    ran: AtomicUsize,
 }
 
 impl Gate {
@@ -89,6 +92,7 @@ impl Gate {
 
 impl Actions for Gate {
     fn run(&self, _job: &Job) -> Outcome {
+        self.ran.fetch_add(1, Ordering::SeqCst);
         let mut shut = self.shut.lock().unwrap();
         while *shut {
             shut = self.opened.wait(shut).unwrap();
@@ -110,10 +114,10 @@ fn key(seed: u8) -> TestKey {
 }
 
 fn policy(version: u32) -> Policy {
-    let signer = |person: &str, seed: u8| Signer {
+    let signer = |person: &str, seed: u8, apps: Star| Signer {
         person: person.to_owned(),
         keys: vec![key(seed).hardware().unwrap()],
-        apps: Star::All,
+        apps,
         actions: Star::Only(vec!["deploy".to_owned(), "remove".to_owned()]),
     };
     Policy {
@@ -135,11 +139,19 @@ fn policy(version: u32) -> Policy {
             verify_required: None,
         }],
         apps: Vec::new(),
-        signers: vec![signer("admin-lead", 1), signer("admin-dev", 2)],
+        signers: vec![
+            signer("admin-lead", 1, Star::All),
+            signer("admin-dev", 2, Star::All),
+            signer("admin-blog", 3, Star::Only(vec!["blog".to_owned()])),
+        ],
     }
 }
 
 fn intent(number: u32) -> Vec<u8> {
+    draft(number).to_bytes().unwrap()
+}
+
+fn draft(number: u32) -> Intent {
     Intent {
         id: format!("7k2f9qxm4a8b6c3d5e1g0h2{number:03}"),
         node: NODE.to_owned(),
@@ -163,8 +175,6 @@ fn intent(number: u32) -> Vec<u8> {
         }),
         reason: "A test".to_owned(),
     }
-    .to_bytes()
-    .unwrap()
 }
 
 /// The `WORK` frame of an item, signed by the two admins (an intent) or the owner (a bundle).
@@ -182,6 +192,23 @@ fn work(kind: WorkKind, id: &str, item: &[u8]) -> Vec<u8> {
     let mut parts = vec![header.to_bytes().unwrap(), item.to_vec()];
     for &seed in seeds {
         parts.push(key(seed).sign_hardware(namespace, item, 0x01, 1).unwrap());
+    }
+    Frame::new(Kind::Work.byte(), parts).to_bytes().unwrap()
+}
+
+/// A `WORK` frame that carries `item`, with signatures made over `signed` by these keys. A control plane that
+/// was taken over can put anything here.
+fn crafted(id: &str, item: &[u8], signed: &[u8], seeds: &[u8]) -> Vec<u8> {
+    let header = Work {
+        kind: WorkKind::Intent,
+        id: id.to_owned(),
+        digest: sha256(item).unwrap(),
+        signatures: u32::try_from(seeds.len()).unwrap(),
+    };
+    let mut parts = vec![header.to_bytes().unwrap(), item.to_vec()];
+    for &seed in seeds {
+        let signature = key(seed).sign_hardware(Namespace::Intent, signed, 0x01, 1);
+        parts.push(signature.unwrap());
     }
     Frame::new(Kind::Work.byte(), parts).to_bytes().unwrap()
 }
@@ -481,4 +508,172 @@ fn delivery() {
         "a cut off node still sends"
     );
     again.stop();
+}
+
+/// What the node decided about an item: the result and the code of its receipt.
+fn decided(world: &World, item: &[u8]) -> Option<(String, String)> {
+    let digest = sha256(item).unwrap();
+    parsed(world)
+        .recent_receipts(100)
+        .unwrap()
+        .iter()
+        .map(|held| Receipt::parse(&held.document).unwrap())
+        .find(|receipt| receipt.digest == digest)
+        .map(|receipt| (receipt.result, receipt.code))
+}
+
+/// Everything that Horizon could try without the people's keys, or with a signature that must not count, put
+/// straight into its outbox. The node refuses each one, says why in a signed receipt, and runs nothing.
+#[test]
+fn refusals() {
+    let mut world = World::new("refusals");
+    std::fs::create_dir_all(world.layout.state.join("view")).unwrap();
+    world.serve_issuer();
+    let mut options = Options::new(world.layout.clone(), "127.0.0.1:0".parse().unwrap(), quiet);
+    options.timing = Timing {
+        ping: Duration::from_secs(5),
+        idle: Duration::from_secs(15),
+        // The node takes ten decisions a minute. The listener's own count is not what is tested here.
+        work_a_minute: 100,
+        ..quick()
+    };
+    let listener = start(options).unwrap();
+    let mut node = Node::new(&world, listener.address().port());
+    node.start_agent();
+    wait_for("the first receipt", || receipts(&world) == 1);
+    let work_id = |n: u32| format!("4k2f9qxm4a8b6c3d5e1g0h2{n:03}");
+    let ran = || node.gate.ran.load(Ordering::SeqCst);
+    let mut held = 1;
+    let mut refuse = |n: u32, item: &[u8], frame: Vec<u8>, code: &str| {
+        queue(&world, &work_id(n), &frame);
+        held += 1;
+        wait_for(code, || receipts(&world) == held);
+        assert_eq!(
+            decided(&world, item),
+            Some(("refused".to_owned(), code.to_owned())),
+            "{code}"
+        );
+        assert_eq!(ran(), 0, "{code}");
+    };
+
+    // Forged: the people signed one intent, and another is sent with their signatures.
+    let signed = intent(1);
+    let mut other = draft(1);
+    other.reason = "Another".to_owned();
+    let other = other.to_bytes().unwrap();
+    let frame = crafted(&work_id(1), &other, &signed, &[1, 2]);
+    refuse(1, &other, frame, "bad_signature");
+    // Signed by keys that the node's policy does not name.
+    let item = intent(2);
+    let frame = crafted(&work_id(2), &item, &item, &[98, 99]);
+    refuse(2, &item, frame, "unknown_signer");
+    // One person where two are needed.
+    let item = intent(3);
+    let frame = crafted(&work_id(3), &item, &item, &[1]);
+    refuse(3, &item, frame, "not_enough_signers");
+    // A person who may sign for another app only.
+    let item = intent(4);
+    let frame = crafted(&work_id(4), &item, &item, &[3]);
+    refuse(4, &item, frame, "scope_denied");
+    // Past its end.
+    let mut late = draft(5);
+    (late.created, late.expires) = (now() - 700, now() - 100);
+    let item = late.to_bytes().unwrap();
+    let frame = crafted(&work_id(5), &item, &item, &[1, 2]);
+    refuse(5, &item, frame, "expired");
+    // Signed for another server.
+    let mut elsewhere = draft(6);
+    elsewhere.node = "app-2".to_owned();
+    let item = elsewhere.to_bytes().unwrap();
+    let frame = crafted(&work_id(6), &item, &item, &[1, 2]);
+    refuse(6, &item, frame, "wrong_node");
+    // Outside what the node's policy allows: an image from a registry that it does not name.
+    let mut outside = draft(7);
+    let Action::Deploy(deploy) = &mut outside.action else {
+        unreachable!("the draft is a deploy");
+    };
+    deploy.image.registry = "other.example.com".to_owned();
+    let item = outside.to_bytes().unwrap();
+    let frame = crafted(&work_id(7), &item, &item, &[1, 2]);
+    refuse(7, &item, frame, "policy_denied");
+
+    // Unsigned: no such frame is a `WORK`. The outbox does not take it, and one written there by hand is not
+    // sent. The node has nothing to decide, so there is no receipt.
+    let item = intent(8);
+    let header = Work {
+        kind: WorkKind::Intent,
+        id: work_id(8),
+        digest: sha256(&item).unwrap(),
+        signatures: 1,
+    };
+    let unsigned = Frame::new(
+        Kind::Work.byte(),
+        vec![header.to_bytes().unwrap(), item.clone()],
+    )
+    .to_bytes()
+    .unwrap();
+    assert!(
+        outbox::queue(
+            &world.layout,
+            NODE,
+            &work_id(8),
+            Asks::Work,
+            &unsigned,
+            now()
+        )
+        .is_err()
+    );
+    let name = outbox::Name {
+        queued: now(),
+        id: work_id(8),
+        ending: "work",
+    };
+    let folder = world.layout.outbox().join(NODE);
+    std::fs::write(folder.join(name.file_name()), &unsigned).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        (receipts(&world), decided(&world, &item), ran()),
+        (8, None, 0)
+    );
+
+    // A good one runs, once. Delivered again under another name it is known, and nothing happens.
+    let good = intent(10);
+    queue(
+        &world,
+        &work_id(10),
+        &crafted(&work_id(10), &good, &good, &[1, 2]),
+    );
+    wait_for("the good one", || receipts(&world) == 9);
+    assert_eq!(
+        decided(&world, &good),
+        Some(("applied".to_owned(), "ok".to_owned()))
+    );
+    queue(
+        &world,
+        &work_id(11),
+        &crafted(&work_id(11), &good, &good, &[1, 2]),
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((receipts(&world), ran()), (9, 1));
+
+    // Another intent under the id that was used, and one older than what runs.
+    let mut again = draft(10);
+    again.generation = 11;
+    let item = again.to_bytes().unwrap();
+    for (n, item, code) in [(12, item, "replayed"), (13, intent(9), "old_generation")] {
+        queue(
+            &world,
+            &work_id(n),
+            &crafted(&work_id(n), &item, &item, &[1, 2]),
+        );
+        let held = if n == 12 { 10 } else { 11 };
+        wait_for(code, || receipts(&world) == held);
+        assert_eq!(
+            decided(&world, &item),
+            Some(("refused".to_owned(), code.to_owned())),
+            "{code}"
+        );
+    }
+    assert_eq!(ran(), 1);
+    listener.stop();
 }

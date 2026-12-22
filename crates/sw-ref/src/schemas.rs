@@ -508,6 +508,7 @@ pub static SWNODE: Schema = flat(
         opt("rseq", Ty::Uint),
         opt("rdigest", Ty::Digest),
         opt("seq", Ty::Uint),
+        opt("bundle", Ty::Uint),
     ],
 );
 

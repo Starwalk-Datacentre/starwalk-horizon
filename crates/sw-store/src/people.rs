@@ -9,8 +9,40 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{Error, open_to_write, signed, unsigned};
 
-const VERSION: i64 = 3;
-const SCHEMA: &str = "
+const VERSION: i64 = 4;
+/// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
+macro_rules! version_4 {
+    () => {
+        "
+CREATE TABLE sign_in (
+    at INTEGER NOT NULL,
+    person TEXT NOT NULL,
+    serial TEXT NOT NULL,
+    how TEXT NOT NULL CHECK (how IN ('password', 'key')),
+    ok INTEGER NOT NULL
+) STRICT;
+CREATE INDEX sign_in_at ON sign_in (at);
+CREATE TABLE bundle (
+    id TEXT PRIMARY KEY NOT NULL,
+    digest BLOB NOT NULL UNIQUE,
+    version INTEGER NOT NULL,
+    applies_to TEXT NOT NULL,
+    policy BLOB NOT NULL,
+    signatures BLOB NOT NULL,
+    submitter TEXT NOT NULL,
+    created INTEGER NOT NULL
+) STRICT;
+CREATE TABLE bundle_node (
+    bundle TEXT NOT NULL REFERENCES bundle (id),
+    node TEXT NOT NULL,
+    PRIMARY KEY (bundle, node)
+) STRICT;
+"
+    };
+}
+const TO_VERSION_4: &str = version_4!();
+const SCHEMA: &str = concat!(
+    "
 CREATE TABLE person (
     name TEXT PRIMARY KEY NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer', 'auditor')),
@@ -75,7 +107,9 @@ CREATE TABLE proposal_signature (
     added INTEGER NOT NULL,
     PRIMARY KEY (proposal, key)
 ) STRICT;
-";
+",
+    version_4!()
+);
 
 /// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
 const TO_VERSION_3: &str = "
@@ -271,6 +305,83 @@ pub struct Proposal {
     pub sent: u32,
 }
 
+/// How a person signed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// In the browser, with their password.
+    Password,
+    /// With `sw`, with their signing key.
+    Key,
+}
+
+impl How {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            How::Password => "password",
+            How::Key => "key",
+        }
+    }
+}
+
+/// One sign in that was tried, as the audit log lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    pub at: u64,
+    pub person: String,
+    /// The serial of the certificate that it came in on.
+    pub serial: String,
+    pub how: How,
+    /// Whether it got in.
+    pub ok: bool,
+}
+
+/// An owner bundle that was sent to nodes: a policy and its signatures (C4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bundle {
+    /// Horizon's own name for it, which the work files carry.
+    pub id: String,
+    /// The SHA-256 of the policy.
+    pub digest: [u8; 32],
+    pub version: u32,
+    /// The nodes it names, or `*`, as the policy says.
+    pub applies_to: String,
+    pub policy: Vec<u8>,
+    /// The signature files, as a list of parts (C8 3).
+    pub signatures: Vec<u8>,
+    pub submitter: String,
+    pub created: u64,
+}
+
+/// Sign ins are kept as long as a node keeps its journal, and never more than this many of those that got in
+/// and as many of those that did not, so that refused tries never push out the others.
+const KEEP_SIGN_INS: u64 = 90 * 86_400;
+const MOST_SIGN_INS: u32 = 10_000;
+
+fn note_sign_in(
+    connection: &Connection,
+    person: &str,
+    serial: &str,
+    how: How,
+    ok: bool,
+    now: u64,
+) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO sign_in (at, person, serial, how, ok) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![signed(now)?, person, serial, how.as_str(), ok],
+    )?;
+    connection.execute(
+        "DELETE FROM sign_in WHERE at < ?1",
+        [signed(now.saturating_sub(KEEP_SIGN_INS))?],
+    )?;
+    connection.execute(
+        "DELETE FROM sign_in WHERE rowid IN (SELECT rowid FROM sign_in WHERE ok = ?1
+         ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?2)",
+        params![ok, MOST_SIGN_INS],
+    )?;
+    Ok(())
+}
+
 /// A signature on a proposal, and who gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredSignature {
@@ -414,7 +525,13 @@ impl People {
     /// [`Error`].
     pub fn open(path: &Path) -> Result<People, Error> {
         Ok(People {
-            connection: open_to_write(path, 0o600, VERSION, SCHEMA, &[(2, TO_VERSION_3)])?,
+            connection: open_to_write(
+                path,
+                0o600,
+                VERSION,
+                SCHEMA,
+                &[(2, TO_VERSION_3), (3, TO_VERSION_4)],
+            )?,
         })
     }
 
@@ -570,8 +687,9 @@ impl People {
     ///
     /// # Errors
     /// [`Error`].
-    pub fn signed_in(&mut self, name: &str, now: u64) -> Result<(), Error> {
+    pub fn signed_in(&mut self, name: &str, serial: &str, how: How, now: u64) -> Result<(), Error> {
         let transaction = self.connection.transaction()?;
+        note_sign_in(&transaction, name, serial, how, true, now)?;
         transaction.execute(
             "UPDATE person SET last_sign_in = ?2 WHERE name = ?1",
             params![name, signed(now)?],
@@ -585,12 +703,169 @@ impl People {
     ///
     /// # Errors
     /// [`Error`].
-    pub fn failed(&mut self, name: &str, now: u64) -> Result<(), Error> {
-        self.connection.execute(
+    pub fn failed(&mut self, name: &str, serial: &str, now: u64) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
             "INSERT INTO failure (person, at) VALUES (?1, ?2)",
             params![name, signed(now)?],
         )?;
+        note_sign_in(&transaction, name, serial, How::Password, false, now)?;
+        transaction.commit()?;
         Ok(())
+    }
+
+    /// Records a sign in with `sw` that was refused. It counts toward no lock: that is the password's.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn refused_key(&mut self, name: &str, serial: &str, now: u64) -> Result<(), Error> {
+        note_sign_in(&self.connection, name, serial, How::Key, false, now)
+    }
+
+    /// The newest sign ins, newest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn sign_ins(&self, most: u32) -> Result<Vec<SignIn>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT at, person, serial, how, ok FROM sign_in ORDER BY at DESC, rowid DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map([most], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, bool>(4)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (at, person, serial, how, ok) = row?;
+            let how = match how.as_str() {
+                "password" => How::Password,
+                "key" => How::Key,
+                _ => return Err(Error::Value),
+            };
+            Ok(SignIn {
+                at: unsigned(at)?,
+                person,
+                serial,
+                how,
+                ok,
+            })
+        })
+        .collect()
+    }
+
+    /// Keeps a bundle and the nodes it goes to. One whose policy is held already keeps its name, and the nodes
+    /// are added to it. Gives the name.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn add_bundle(&mut self, bundle: &Bundle, nodes: &[String]) -> Result<String, Error> {
+        let transaction = self.connection.transaction()?;
+        let held: Option<String> = transaction
+            .query_row(
+                "SELECT id FROM bundle WHERE digest = ?1",
+                [bundle.digest.as_slice()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let id = match held {
+            Some(id) => {
+                transaction.execute(
+                    "UPDATE bundle SET signatures = ?2 WHERE id = ?1",
+                    params![id, bundle.signatures],
+                )?;
+                id
+            }
+            None => {
+                transaction.execute(
+                    "INSERT INTO bundle (id, digest, version, applies_to, policy, signatures, submitter, created)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        bundle.id,
+                        bundle.digest.as_slice(),
+                        bundle.version,
+                        bundle.applies_to,
+                        bundle.policy,
+                        bundle.signatures,
+                        bundle.submitter,
+                        signed(bundle.created)?
+                    ],
+                )?;
+                bundle.id.clone()
+            }
+        };
+        for node in nodes {
+            transaction.execute(
+                "INSERT OR IGNORE INTO bundle_node (bundle, node) VALUES (?1, ?2)",
+                params![id, node],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(id)
+    }
+
+    /// The newest bundles, newest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn bundles(&self, most: u32) -> Result<Vec<Bundle>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, digest, version, applies_to, policy, signatures, submitter, created FROM bundle
+             ORDER BY created DESC, version DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map([most], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Vec<u8>>(4)?,
+                r.get::<_, Vec<u8>>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (id, held, version, applies_to, policy, signatures, submitter, created) = row?;
+            Ok(Bundle {
+                id,
+                digest: digest(held)?,
+                version: u32::try_from(version).map_err(|_| Error::Value)?,
+                applies_to,
+                policy,
+                signatures,
+                submitter,
+                created: unsigned(created)?,
+            })
+        })
+        .collect()
+    }
+
+    /// The nodes a bundle went to, by name.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn bundle_nodes(&self, id: &str) -> Result<Vec<String>, Error> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT node FROM bundle_node WHERE bundle = ?1 ORDER BY node")?;
+        let rows = statement.query_map([id], |r| r.get::<_, String>(0))?;
+        rows.map(|row| Ok(row?)).collect()
+    }
+
+    /// The proposals of an app on a node, newest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn proposals_of(&self, node: &str, app: &str, most: u32) -> Result<Vec<Proposal>, Error> {
+        let mut statement = self.connection.prepare(&format!(
+            "{PROPOSAL} WHERE node = ?1 AND app = ?2 ORDER BY created DESC, rowid DESC LIMIT ?3"
+        ))?;
+        let rows = statement.query_map(params![node, app, most], proposal_row)?;
+        rows.map(|row| proposal_of(row?)).collect()
     }
 
     /// The times of the wrong passwords of a person since `since`, oldest first.
@@ -1143,7 +1418,7 @@ impl People {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
-    use super::{First, NewProposal, People, Role, Session, State, StoredSignature};
+    use super::{Bundle, First, How, NewProposal, People, Role, Session, State, StoredSignature};
 
     fn open(name: &str) -> (std::path::PathBuf, People) {
         let dir = std::env::temp_dir().join(format!("swh-people-{}-{name}", std::process::id()));
@@ -1223,7 +1498,7 @@ mod tests {
             .unwrap();
         assert_eq!(people.api_session(&[5; 32]).unwrap().unwrap().expires, 3610);
         drop(people);
-        for version in [1, 4] {
+        for version in [1, 5] {
             let other = rusqlite::Connection::open(&path).unwrap();
             other
                 .execute_batch(&format!("PRAGMA user_version = {version};"))
@@ -1428,10 +1703,12 @@ mod tests {
         people.purge(151, 0).unwrap();
         assert_eq!(people.session(&[9; 32]).unwrap(), None);
 
-        people.failed("admin-kim", 100).unwrap();
-        people.failed("admin-kim", 120).unwrap();
+        people.failed("admin-kim", "aa", 100).unwrap();
+        people.failed("admin-kim", "aa", 120).unwrap();
         assert_eq!(people.failures("admin-kim", 110).unwrap(), [120]);
-        people.signed_in("admin-kim", 130).unwrap();
+        people
+            .signed_in("admin-kim", "aa", How::Password, 130)
+            .unwrap();
         assert!(people.failures("admin-kim", 0).unwrap().is_empty());
 
         people
@@ -1487,5 +1764,95 @@ mod tests {
         assert_eq!(people.certificate("aa").unwrap(), None);
         assert!(people.keys().unwrap().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sign_ins_are_listed_newest_first_and_old_ones_go() {
+        let (dir, mut people) = open("sign-ins");
+        let day = 86_400;
+        people
+            .signed_in("admin-ops", "aa", How::Password, day)
+            .unwrap();
+        people.failed("admin-ops", "aa", day + 1).unwrap();
+        people.refused_key("admin-ops", "aa", day + 2).unwrap();
+        people
+            .signed_in("admin-ops", "aa", How::Key, day + 3)
+            .unwrap();
+        let list = people.sign_ins(10).unwrap();
+        let shown: Vec<(u64, How, bool)> = list.iter().map(|s| (s.at, s.how, s.ok)).collect();
+        assert_eq!(
+            shown,
+            [
+                (day + 3, How::Key, true),
+                (day + 2, How::Key, false),
+                (day + 1, How::Password, false),
+                (day, How::Password, true)
+            ]
+        );
+        // A refused key counts toward no lock: only the wrong password is a failure.
+        assert_eq!(people.failures("admin-ops", 0).unwrap(), Vec::<u64>::new());
+        people
+            .signed_in("admin-ops", "aa", How::Password, 91 * day + 2)
+            .unwrap();
+        let kept: Vec<u64> = people.sign_ins(10).unwrap().iter().map(|s| s.at).collect();
+        assert_eq!(kept, [91 * day + 2, day + 3, day + 2]);
+        drop(people);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_bundle_sent_twice_keeps_its_name() {
+        let (dir, mut people) = open("bundles");
+        let mut bundle = Bundle {
+            id: "01hzy3k6q8m4t2v0b9d7f5g3j1".to_owned(),
+            digest: [7; 32],
+            version: 8,
+            applies_to: "*".to_owned(),
+            policy: b"policy".to_vec(),
+            signatures: b"one".to_vec(),
+            submitter: "admin-ops".to_owned(),
+            created: 100,
+        };
+        let first = people.add_bundle(&bundle, &["web-1".to_owned()]).unwrap();
+        bundle.id = "01hzy3k6q8m4t2v0b9d7f5g3j2".to_owned();
+        bundle.signatures = b"two".to_vec();
+        let again = people.add_bundle(&bundle, &["app-1".to_owned()]).unwrap();
+        assert_eq!(first, again);
+        let held = people.bundles(10).unwrap();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].signatures, b"two");
+        assert_eq!(held[0].version, 8);
+        assert_eq!(people.bundle_nodes(&first).unwrap(), ["app-1", "web-1"]);
+        drop(people);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An upgraded database has the tables of a new one.
+    #[test]
+    fn a_version_3_database_takes_the_step_to_the_same_tables() {
+        let tables = |people: &People| -> Vec<String> {
+            let mut statement = people
+                .connection
+                .prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
+                .unwrap();
+            statement
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let (fresh_dir, fresh) = open("fresh-4");
+        let (dir, old) = open("from-3");
+        old.connection
+            .execute_batch(
+                "DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
+            )
+            .unwrap();
+        drop(old);
+        let upgraded = People::open(&dir.join("app.db")).unwrap();
+        assert_eq!(tables(&upgraded), tables(&fresh));
+        drop((upgraded, fresh));
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(fresh_dir).unwrap();
     }
 }

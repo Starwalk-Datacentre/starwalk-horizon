@@ -6,24 +6,29 @@ use std::sync::Arc;
 
 use hyper::StatusCode;
 use sw_docs::config::Mode;
-use sw_docs::{Icall, Op};
+use sw_docs::{Icall, Op, ReceiptKind};
 use sw_horizon::issuer;
 use sw_password::{code_digest, new_code};
-use sw_store::{Person, Role, State};
+use sw_store::{How, Person, Role, State};
 use sw_text::Type;
 use sw_ui::Html;
 use zeroize::Zeroizing;
 
+use crate::audit;
 use crate::door::Client;
 use crate::handover;
 use crate::http::{Reply, attachment, page, redirect};
+use crate::proposals;
 use crate::session::Signed;
 use crate::state::{App, lock};
+use crate::views::audit::Decided;
 use crate::views::{self, Section, errors, home, people};
 use sw_horizon::form::Form;
 
 /// How long an activation code is good (C7 6).
 const CODE_LIFE: u64 = 24 * 60 * 60;
+/// How far the home page looks back for a sign in with `sw` and for a change that a server carried out.
+const RECENT: u32 = 200;
 
 /// A signed in request.
 pub(crate) struct Ctx<'a> {
@@ -105,7 +110,31 @@ impl Ctx<'_> {
 }
 
 pub(crate) fn home(ctx: &Ctx<'_>) -> Reply {
+    // An Auditor sees neither apps nor servers (C7 8), so the audit log is their first page.
+    if ctx.client.role == Role::Auditor {
+        return audit::log(ctx);
+    }
     let app = ctx.app;
+    let waiting = match proposals::waiting(ctx) {
+        Ok(waiting) => waiting,
+        Err(reply) => return reply,
+    };
+    let sign_ins = app.people().sign_ins(RECENT);
+    let signed_with_sw = match sign_ins {
+        Ok(sign_ins) => sign_ins
+            .iter()
+            .any(|s| s.ok && s.how == How::Key && s.person == ctx.client.person),
+        Err(why) => return ctx.failed(&format!("the people: {why}")),
+    };
+    let held = views::view(app).map(|view| view.recent_receipts(RECENT));
+    let deployed = match held {
+        Some(Ok(held)) => held
+            .iter()
+            .filter_map(Decided::of)
+            .any(|d| d.kind == ReceiptKind::Intent && d.result == "applied"),
+        Some(Err(why)) => return ctx.failed(&format!("the view: {why}")),
+        None => false,
+    };
     let has_key = app.people().keys().map(|keys| {
         keys.iter()
             .any(|(person, _, _)| *person == ctx.client.person)
@@ -122,6 +151,10 @@ pub(crate) fn home(ctx: &Ctx<'_>) -> Reply {
         single: app.config.mode == Mode::Single,
         has_key,
         nodes: &nodes,
+        waiting: &waiting,
+        writer: ctx.writer().is_ok(),
+        signed_with_sw,
+        deployed,
     });
     ctx.view(StatusCode::OK, Section::Home, "Home", &["Home"], body)
 }

@@ -1,8 +1,11 @@
 //! The first page after sign in (the first run board): what to do next, and the servers with their last report.
 
-use sw_ui::{Html, Icon, Tone, banner, card, dot_pill, html, icon, page_head, pill, rail};
+use sw_ui::{
+    Button, Html, Icon, Tone, banner, card, cmd, dot_pill, html, icon, link, page_head, pill, rail,
+};
 
 use super::Node;
+use super::proposals::Row;
 
 /// What the home page shows.
 #[derive(Debug)]
@@ -15,6 +18,14 @@ pub(crate) struct Home<'a> {
     /// Whether this person has a signing key registered.
     pub has_key: bool,
     pub nodes: &'a [Node],
+    /// The proposals that wait, the soonest to end first.
+    pub waiting: &'a [Row],
+    /// An Admin or an Operator, who signs.
+    pub writer: bool,
+    /// Whether this person has signed in with `sw` lately.
+    pub signed_with_sw: bool,
+    /// Whether a server has carried out a change.
+    pub deployed: bool,
 }
 
 /// The places of up to four servers on the star chart, around the platform.
@@ -63,47 +74,108 @@ fn server_rows(nodes: &[Node], now: u64) -> Html {
     }
 }
 
-pub(crate) fn home(h: &Home<'_>) -> Html {
+/// The most proposals that the home page lists.
+const MOST_WAITING: usize = 5;
+
+fn waiting_card(h: &Home<'_>) -> Html {
+    let more = h.waiting.len().saturating_sub(MOST_WAITING);
+    card(
+        "Waiting for approval",
+        "Signing happens in your terminal. This page cannot approve anything.",
+        Some(Icon::Inbox),
+        link("All proposals", "/proposals", Button::Second),
+        "",
+        html! {
+            @if h.waiting.is_empty() {
+                p class="mut" { "Nothing is waiting." }
+            }
+            @for row in h.waiting.iter().take(MOST_WAITING) {
+                div class="check" {
+                    div class="grow stack-sm" {
+                        div class="row" {
+                            a class="grow-1" href=(format!("/proposals/{}", row.short)) { b { (if row.action == "remove" { "Remove" } else { "Deploy" }) " " (row.app) } }
+                            (row.standing.pill())
+                        }
+                        div class="small mono" {
+                            (row.node) " · " (row.environment) " · by " (row.proposer) " · " (row.signatures) " signed · ends in " ((row.expires.saturating_sub(h.now) / 60).max(1)) " min"
+                        }
+                        @if h.writer { div { (cmd(&format!("sw approve {}", row.short))) } }
+                    }
+                }
+            }
+            @if more > 0 {
+                p class="small" { "And " (more) " more, on the Proposals page." }
+            }
+        },
+    )
+}
+
+fn first_deploy(h: &Home<'_>) -> Html {
     let installed = if h.finished {
         "You finished setup, so it closed for good."
     } else {
         "Setup closes for good once you finish it."
     };
-    let done = if h.has_key { 2 } else { 1 };
+    let state = |done: bool, next: bool| {
+        if done {
+            "done"
+        } else if next {
+            "now"
+        } else {
+            "todo"
+        }
+    };
     let steps = [
         ("done", "Horizon installed", installed, ""),
         (
-            "now",
+            state(h.signed_with_sw, true),
             "Install sw on your computer",
             "The tool that adds your servers and signs your changes. The Add a server page says how to get it.",
             "",
         ),
         (
-            if h.has_key { "done" } else { "todo" },
+            state(h.has_key, h.signed_with_sw),
             "Register your security key",
             "So that servers can know who may approve changes. It is on the Keys page.",
             "",
         ),
         (
-            "todo",
-            "Deploy the sample app",
-            "Propose it, then approve it with a touch in your terminal. Not in this build yet.",
+            state(false, h.has_key && !h.nodes.is_empty()),
+            "Deploy an app",
+            "Propose a container by digest under Proposals, then approve it with a touch in your terminal.",
             "",
         ),
     ];
-    let subtitle = if h.finished {
-        "Setup finished and closed, and it cannot start again."
-    } else {
-        "Finish setup on its page, and this Horizon is ready."
+    let done = steps.iter().filter(|step| step.0 == "done").count();
+    card(
+        "Your first deploy",
+        "From here to your first deploy",
+        Some(Icon::Play),
+        pill(&format!("{done} of 4 done"), Tone::Mute),
+        "",
+        rail(&steps),
+    )
+}
+
+pub(crate) fn home(h: &Home<'_>) -> Html {
+    let subtitle = match (h.finished, h.waiting.len()) {
+        (false, _) => "Finish setup on its page, and this Horizon is ready.".to_owned(),
+        (true, 0) if !h.deployed => {
+            "Setup finished and closed, and it cannot start again.".to_owned()
+        }
+        (true, 0) => "Nothing is waiting for a signature.".to_owned(),
+        (true, 1) => "One proposal waits for signatures.".to_owned(),
+        (true, n) => format!("{n} proposals wait for signatures."),
     };
     html! {
         @if !h.finished {
             (banner(Tone::Ok, "Your first sign in worked", "Go back to the setup page and press Finish."))
         }
-        (page_head(&crate::time::long(h.now), &format!("Welcome, {}", h.name), subtitle, html! {}))
+        (page_head(&crate::time::long(h.now), &format!("Welcome, {}", h.name), &subtitle, html! {}))
         div class="row row-stretch" {
             div class="grow-3 stack" {
-                (card("Your first deploy", "From here to your first deploy", Some(Icon::Play), pill(&format!("{done} of 4 done"), Tone::Mute), "", rail(&steps)))
+                @if h.deployed || !h.waiting.is_empty() { (waiting_card(h)) }
+                @if !h.deployed { (first_deploy(h)) }
             }
             div class="grow-2 stack" {
                 (card("Your servers", if h.single { "This machine is the first star" } else { "Each server reports every 30 seconds" }, Some(Icon::Server), html! {}, "", html! {

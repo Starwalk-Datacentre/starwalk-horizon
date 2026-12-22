@@ -130,7 +130,7 @@ impl Default for Wait {
     }
 }
 
-fn name(node: &str) -> Result<(), Fail> {
+pub(crate) fn name(node: &str) -> Result<(), Fail> {
     Scalar::Name.parse(node).map(|_| ()).map_err(|_| {
         Fail::Refused(format!(
             "{node} is not a server name. Use small letters, digits and hyphens, such as web-1."
@@ -163,16 +163,16 @@ fn note(cx: &mut Cx<'_>, line: &str) {
     cx.tty.say(&format!("      {line}"));
 }
 
-fn ask(cx: &mut Cx<'_>, prompt: &str) -> Result<String, Fail> {
+pub(crate) fn ask(cx: &mut Cx<'_>, prompt: &str) -> Result<String, Fail> {
     cx.tty
         .line(prompt)
         .map_err(|why| Fail::Refused(format!("Cannot ask: {why}")))
 }
 
 /// A report as Horizon holds it: the document, and the node's signature over it.
-struct Held {
-    document: Vec<u8>,
-    signature: Vec<u8>,
+pub(crate) struct Held {
+    pub(crate) document: Vec<u8>,
+    pub(crate) signature: Vec<u8>,
 }
 
 /// The newest report Horizon holds for a node.
@@ -207,7 +207,7 @@ fn not_a_report() -> Fail {
 }
 
 /// The report, if `key` signed it and it is the node's.
-fn verified(held: &Held, key: &PublicKey, node: &str) -> Option<Report> {
+pub(crate) fn verified(held: &Held, key: &PublicKey, node: &str) -> Option<Report> {
     verify(
         &held.signature,
         &held.document,
@@ -220,15 +220,15 @@ fn verified(held: &Held, key: &PublicKey, node: &str) -> Option<Report> {
     (report.node == node).then_some(report)
 }
 
-/// The key that `sw` pinned for a node, if it pinned one.
-fn pinned(cx: &Cx<'_>, node: &str) -> Result<Option<PublicKey>, Fail> {
+/// What `sw` keeps about a node it has pinned, if it pinned it (C8 3.1).
+pub(crate) fn record(cx: &Cx<'_>, node: &str) -> Result<Option<SwNode>, Fail> {
     let Some(bytes) = cx.folder.sub("nodes")?.read(node, MOST_PIN)? else {
         return Ok(None);
     };
     SwNode::parse(&bytes)
         .ok()
         .filter(|pin| pin.node == node)
-        .map(|pin| Some(pin.report_key))
+        .map(Some)
         .ok_or_else(|| {
             Fail::Refused(format!(
                 "sw's record of {node} is not one it wrote. Remove {}.",
@@ -237,19 +237,36 @@ fn pinned(cx: &Cx<'_>, node: &str) -> Result<Option<PublicKey>, Fail> {
         })
 }
 
+/// Writes the record of a node.
+pub(crate) fn save(cx: &Cx<'_>, pin: &SwNode) -> Result<(), Fail> {
+    let bytes = pin
+        .to_bytes()
+        .map_err(|why| Fail::Failed(format!("Cannot write the pin ({}).", why.code())))?;
+    cx.folder.sub("nodes")?.write(&pin.node, &bytes)
+}
+
+/// The key that `sw` pinned for a node, if it pinned one.
+fn pinned(cx: &Cx<'_>, node: &str) -> Result<Option<PublicKey>, Fail> {
+    Ok(record(cx, node)?.map(|pin| pin.report_key))
+}
+
+/// Pins a key for a node. Where the node's journal stands belongs to the key, so it starts again. The bundles
+/// that were sent for the name stay known.
 fn pin_key(cx: &Cx<'_>, node: &str, key: &PublicKey) -> Result<(), Fail> {
-    let pin = SwNode {
-        node: node.to_owned(),
-        report_key: key.clone(),
-        pinned: (cx.now)(),
-        epoch: None,
-        rseq: None,
-        rdigest: None,
-        seq: None,
-    }
-    .to_bytes()
-    .map_err(|why| Fail::Failed(format!("Cannot write the pin ({}).", why.code())))?;
-    cx.folder.sub("nodes")?.write(node, &pin)
+    let bundle = record(cx, node).ok().flatten().and_then(|old| old.bundle);
+    save(
+        cx,
+        &SwNode {
+            node: node.to_owned(),
+            report_key: key.clone(),
+            pinned: (cx.now)(),
+            epoch: None,
+            rseq: None,
+            rdigest: None,
+            seq: None,
+            bundle,
+        },
+    )
 }
 
 /// `sw node add`, over the person's own `ssh`.

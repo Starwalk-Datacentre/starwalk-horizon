@@ -20,9 +20,11 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Clock, Options, Timing, start};
 use sw_docs::config::Mode;
-use sw_docs::{Config, Icall, Op};
-use sw_horizon::Layout;
+use sw_docs::{Config, Icall, Logs, Op, Read};
+use sw_horizon::{Layout, outbox};
+use sw_sig::Namespace;
 use sw_store::{People, Role, State};
+use sw_testkit::TestKey;
 
 pub(crate) fn now() -> u64 {
     SystemTime::now()
@@ -362,4 +364,52 @@ pub(crate) fn kept_out(address: SocketAddr, config: Arc<ClientConfig>) -> bool {
     Browser::connect(address, config)
         .and_then(|mut b| b.get())
         .is_none()
+}
+
+/// What a server answers to the read that waits for it: a header signed with `key`, which gives the length
+/// and digest of `said`, and the lines `sent`. `age` is how long ago the header says it was signed.
+pub(crate) fn answer_read(
+    layout: &Layout,
+    node: &str,
+    key: &TestKey,
+    said: &[u8],
+    sent: &[u8],
+    age: u64,
+) {
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    let (name, read) = loop {
+        let found = outbox::list(layout, node)
+            .unwrap()
+            .into_iter()
+            .find(|name| name.asks() == outbox::Asks::Read)
+            .and_then(|name| {
+                let frame = outbox::read(layout, node, &name).ok()??;
+                Read::parse(&frame.parts[0]).ok().map(|read| (name, read))
+            });
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(std::time::Instant::now() < until, "no read came");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // As the listener does once a read is answered.
+    outbox::remove(layout, node, &name).unwrap();
+    let app = read.app.clone().unwrap();
+    let header = Logs {
+        node: node.to_owned(),
+        id: read.id.clone(),
+        app: app.clone(),
+        time: now() - age,
+        lines: 2,
+        bytes: u32::try_from(said.len()).unwrap(),
+        truncated: false,
+        body: sha256(said),
+    }
+    .to_bytes()
+    .unwrap();
+    let signature = key.sign_software(Namespace::Report, &header).unwrap();
+    sw_store::View::open(&layout.view_db())
+        .unwrap()
+        .put_logs(node, &app, &read.id, now(), &header, &signature, sent)
+        .unwrap();
 }

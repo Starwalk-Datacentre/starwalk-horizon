@@ -7,7 +7,7 @@ use hyper::StatusCode;
 use sw_docs::{Icall, Op};
 use sw_horizon::issuer;
 use sw_password::code_digest;
-use sw_store::{Person, State};
+use sw_store::{How, Person, State};
 use zeroize::Zeroizing;
 
 use crate::door::Client;
@@ -94,7 +94,9 @@ async fn enter(app: &Arc<App>, client: &Client) -> Reply {
         Ok(cookie) => cookie,
         Err(why) => return internal(app, &why),
     };
-    let noted = app.people().signed_in(&client.person, app.now());
+    let noted = app
+        .people()
+        .signed_in(&client.person, &client.serial, How::Password, app.now());
     if let Err(why) = noted {
         return internal(app, &format!("the people: {why}"));
     }
@@ -201,7 +203,7 @@ pub(crate) async fn sign_in(app: &Arc<App>, client: &Client, form: &Form) -> Rep
         return enter(app, client).await;
     }
     lock(&app.limits).wrong(now);
-    let noted = app.people().failed(&client.person, now);
+    let noted = app.people().failed(&client.person, &client.serial, now);
     if let Err(why) = noted {
         return internal(app, &format!("the people: {why}"));
     }
