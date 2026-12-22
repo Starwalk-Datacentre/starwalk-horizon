@@ -1,4 +1,5 @@
-# The fuzz targets, one for each fuzz name in the contracts (docs/phase1-plan.md section 14).
+# The fuzz targets, one for each fuzz name in the contracts (docs/phase1-plan.md section 14), and one for each
+# other parser of input from the network.
 # Its own workspace, built with a pinned nightly (fuzz/rust-toolchain.toml), as core does.
 [package]
 name = "starwalk-fuzz"
@@ -22,6 +23,7 @@ sw-journal = { path = "../crates/sw-journal" }
 sw-horizon = { path = "../crates/sw-horizon" }
 sw-pki = { path = "../crates/sw-pki" }
 sw-pkcs12 = { path = "../crates/sw-pkcs12" }
+sw-release = { path = "../crates/sw-release" }
 
 # Step 1.1, contracts C1 to C4 and C10. The targets of later steps are added with the crates they test.
 
@@ -144,6 +146,13 @@ bench = false
 [[bin]]
 name = "stored_parse"
 path = "fuzz_targets/stored_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sums_parse"
+path = "fuzz_targets/sums_parse.rs"
 test = false
 doc = false
 bench = false

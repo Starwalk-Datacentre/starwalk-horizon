@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use sw_api::{PARTS, parts};
 use sw_docs::{Enrol, NodeConf, OwnerFile, Policy, Report, SwNode, hcall::Hcall, hcall::Verb};
+use sw_release::Signature;
 use sw_sig::{Namespace, Require, claimed_key, verify};
 use sw_text::{KeyKind, PublicKey, Scalar};
 
@@ -112,6 +113,8 @@ pub struct AddArgs {
     pub key: Option<String>,
     /// The owner key's file, when it is not the signing key.
     pub owner_key: Option<String>,
+    /// `SW_REQUIRE_SIGNATURE=1`: only a release whose signature `cosign` verified.
+    pub require_signature: bool,
 }
 
 /// How long `sw node add` waits for the server's first report.
@@ -275,7 +278,27 @@ fn pin_key(cx: &Cx<'_>, node: &str, key: &PublicKey) -> Result<(), Fail> {
 /// A [`Fail`] that says what to do.
 pub fn add(cx: &mut Cx<'_>, args: &AddArgs) -> Result<(), Fail> {
     let mut server = ssh::Ssh::new(&args.destination)?;
-    add_on(cx, &mut server, args, Wait::default())
+    add_on(
+        cx,
+        &mut server,
+        &sw_release::Installed,
+        args,
+        Wait::default(),
+    )
+}
+
+/// The version of the server software that this `sw` downloads: its own.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// With `SW_REQUIRE_SIGNATURE=1`, only a signature that `cosign` verified is taken (C9 4).
+fn required(require: bool, signature: Signature) -> Result<Signature, Fail> {
+    let why = match signature {
+        Signature::Verified => return Ok(signature),
+        _ if !require => return Ok(signature),
+        Signature::NoCosign => "cosign is not installed here",
+        Signature::Absent => "the release folder holds no signature",
+    };
+    Err(Fail::Refused(format!("SW_REQUIRE_SIGNATURE=1, and {why}.")))
 }
 
 /// The keys of the first policy: the signer and the owner, when they are security keys.
@@ -353,6 +376,7 @@ fn proof(begun: &[u8], node: &str) -> Result<(Enrol, Vec<u8>, Vec<u8>), Fail> {
 pub fn add_on(
     cx: &mut Cx<'_>,
     server: &mut dyn Server,
+    tools: &dyn sw_release::Tools,
     args: &AddArgs,
     wait: Wait,
 ) -> Result<(), Fail> {
@@ -364,9 +388,13 @@ pub fn add_on(
         .as_deref()
         .map(fingerprint_form)
         .transpose()?;
-    if let Some(folder) = &args.release {
-        release::check(folder)?;
-    }
+    let given = match &args.release {
+        Some(folder) => Some(required(
+            args.require_signature,
+            release::check(folder, tools)?,
+        )?),
+        None => None,
+    };
     let live = ensure(cx, args.key.clone())?;
     let keys = keys(cx, &live, args)?;
     if !args.replace && report_of(cx, &live, node)?.is_some() {
@@ -426,35 +454,29 @@ pub fn add_on(
         Some(bytes) => Some((kept_policy(&bytes, node)?, bytes)),
         None => None,
     };
-    let release = match (&args.release, look.installed) {
-        (_, true) => None,
-        (Some(folder), false) => Some(release::load(folder, &look.arch)?),
-        (None, false) => {
-            return Err(Fail::Refused(
-                "The server has no StarWalk software yet. Give the release files with --release FOLDER."
-                    .to_owned(),
-            ));
-        }
+    let release = if look.installed {
+        step(cx, 3, "Installing the agent", "it is installed already");
+        None
+    } else {
+        step(
+            cx,
+            3,
+            "Installing the agent",
+            "unprivileged, with its root helper",
+        );
+        let (release, signature) = if let (Some(folder), Some(signature)) = (&args.release, given) {
+            (release::load(folder, &look.arch)?, signature)
+        } else {
+            if args.require_signature && !tools.cosign_present() {
+                required(true, Signature::NoCosign)?;
+            }
+            note(cx, &format!("Downloading v{VERSION} from GitHub."));
+            release::download(VERSION, &look.arch, tools)?
+        };
+        required(args.require_signature, signature)?;
+        note(cx, &release::checked(&release.name, signature));
+        Some(release)
     };
-
-    match &release {
-        Some(release) => {
-            step(
-                cx,
-                3,
-                "Installing the agent",
-                "unprivileged, with its root helper",
-            );
-            note(
-                cx,
-                &format!(
-                    "{} matches SHA256SUMS. Its signature is not checked yet.",
-                    release.name
-                ),
-            );
-        }
-        None => step(cx, 3, "Installing the agent", "it is installed already"),
-    }
     if root == Root::Asks {
         note(cx, "sudo on the server asks for your password.");
     }
@@ -695,7 +717,18 @@ pub fn revoke(cx: &mut Cx<'_>, node: &str) -> Result<(), Fail> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{fingerprint_form, name};
+    use super::{Signature, fingerprint_form, name, required};
+
+    #[test]
+    fn a_required_signature_is_one_that_cosign_verified() {
+        use Signature::{Absent, NoCosign, Verified};
+        for (require, signature) in [(true, Verified), (false, NoCosign), (false, Absent)] {
+            assert!(required(require, signature).is_ok());
+        }
+        for signature in [NoCosign, Absent] {
+            assert!(required(true, signature).is_err(), "{signature:?}");
+        }
+    }
 
     #[test]
     fn what_a_person_types_is_read() {

@@ -11,6 +11,7 @@ mod fuzz;
 mod names;
 mod out;
 mod package;
+mod release_checks;
 mod secrets;
 
 use std::process::ExitCode;
@@ -21,8 +22,9 @@ const USAGE: &str = "usage: cargo xtask <command>
   no-secrets                       no private key in the tree
   names [--step 1.N] [--report]    every test and fuzz name that the contracts give must exist
   budgets <dir>                    size and static link budgets of the release binaries in <dir>
-  package                          the release file for this Linux machine, its SHA256SUMS and
-                                   get.sh, into target/package/
+  package [--auditable]            the release files that this machine builds, into target/package/
+  release-version                  for the release workflow: a tag is on main and is the version
+  release-verify <dir> [--unsigned]  the files of a release, checked as a person would check them
   deps                             the second reader stays independent, and the node programs
                                    gain no crates
   fuzz [--seconds N] [target...]   every fuzz target for N seconds each (60), seeded from the
@@ -49,7 +51,9 @@ fn main() -> ExitCode {
         "no-secrets" => secrets::run(),
         "names" => names::run(rest),
         "budgets" => budgets::run(rest),
-        "package" => package::run(),
+        "package" => package::run(rest),
+        "release-version" => release_checks::version(rest),
+        "release-verify" => release_checks::verify(rest),
         "deps" => deps::run(),
         "fuzz" => fuzz::run(rest),
         _ => {

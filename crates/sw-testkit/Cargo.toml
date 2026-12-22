@@ -19,6 +19,13 @@ sw-frame = { path = "../sw-frame", optional = true }
 rustls = { workspace = true, optional = true, features = ["tls12"] }
 rcgen = { workspace = true, optional = true }
 
+# The system tools that get.sh runs, made up, for its test (C9 `installer_verify`).
+[[bin]]
+name = "sw-fake-tool"
+path = "src/bin/sw-fake-tool.rs"
+test = false
+doc = false
+
 [features]
 horizon = ["dep:sw-frame", "dep:rustls", "dep:rcgen"]
 

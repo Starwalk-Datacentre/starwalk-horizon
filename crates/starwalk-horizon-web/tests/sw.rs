@@ -546,6 +546,23 @@ impl Server for Pretend<'_> {
     }
 }
 
+/// No network and no `cosign`: nothing in these tests downloads.
+struct Offline;
+
+impl sw_release::Tools for Offline {
+    fn fetch(&self, url: &str, _: &Path, _: u64) -> Result<(), sw_release::Refusal> {
+        panic!("{url} was asked for");
+    }
+
+    fn cosign_present(&self) -> bool {
+        false
+    }
+
+    fn cosign_verify(&self, _: &Path, _: &str, _: &Path) -> Result<bool, sw_release::Refusal> {
+        Ok(false)
+    }
+}
+
 /// A release folder of made up files, as `cargo xtask package` lays one out.
 fn release_folder(work: &Path) -> PathBuf {
     let folder = work.join("release");
@@ -627,7 +644,7 @@ fn sw_adds_pins_and_revokes_a_server() {
     let add = |typist: &mut Typist, server: &mut Pretend<'_>, args: &AddArgs| {
         let mut result = Ok(());
         cx(typist, &mut |cx| {
-            result = node::add_on(cx, server, args, wait);
+            result = node::add_on(cx, server, &Offline, args, wait);
         });
         result
     };
@@ -1055,7 +1072,7 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
     let mut server = Pretend::new(&world, 70, false);
     typist.answers.push_back("yes".to_owned());
     run(&mut typist, &mut |cx| {
-        node::add_on(cx, &mut server, &args, soon)
+        node::add_on(cx, &mut server, &Offline, &args, soon)
     })
     .unwrap();
     let signs = Signs {

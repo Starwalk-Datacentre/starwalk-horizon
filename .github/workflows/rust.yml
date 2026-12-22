@@ -2,7 +2,7 @@ name: rust
 
 # Lint, tests, supply chain checks, a minute of fuzzing for each target and the static builds with
 # their budgets (docs/phase1-plan.md). The same checks run locally with `cargo xtask ci`, and the
-# fuzz job with `cargo xtask fuzz`. The release workflow comes in step 1.6.
+# fuzz job with `cargo xtask fuzz`. A tagged release is built and signed by release.yml.
 
 on:
   push:

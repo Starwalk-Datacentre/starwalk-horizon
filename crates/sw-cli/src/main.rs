@@ -181,7 +181,11 @@ fn run() -> Result<(), Fail> {
         Command::Logout => commands::logout(&mut cx),
         Command::Proposals => commands::proposals(&mut cx),
         Command::Approve(reference, key) => commands::approve(&mut cx, &reference, key),
-        Command::NodeAdd(args) => node::add(&mut cx, &args),
+        Command::NodeAdd(mut args) => {
+            args.require_signature =
+                std::env::var_os("SW_REQUIRE_SIGNATURE").is_some_and(|value| value == "1");
+            node::add(&mut cx, &args)
+        }
         Command::NodePin(name) => node::pin(&mut cx, &name),
         Command::NodeRevoke(name) => node::revoke(&mut cx, &name),
         Command::Receipts { node, all } => {

@@ -1,0 +1,135 @@
+name: release
+
+# A tag v<version> on main, equal to the version in Cargo.toml, releases the files of contract C9 3: built,
+# attested, signed keyless, checked as a person would check them, then published. Run by hand it is a dry
+# run: it builds the files and checks their names and checksums, and signs and publishes nothing.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Read only by default, and each job asks for what it needs. The jobs that compile code never get a write
+# token or an identity to sign with (release-build.yml).
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # main's history, for the check that the tag is on it
+      - name: toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - id: v
+        run: cargo xtask release-version
+
+  build:
+    needs: version
+    permissions:
+      contents: read
+      id-token: write       # used only by release-build.yml's attest job
+      attestations: write   # likewise
+    uses: ./.github/workflows/release-build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  # Signed here, in release.yml: get.sh and sw check for this file's identity, so it must not move.
+  # This job runs no code of this repository.
+  sign:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write       # the short lived Sigstore certificate
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, for the two installer stubs
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: the installers, and SHA256SUMS over every file
+        run: |
+          install -m 644 packaging/get.sh packaging/node/node-install.sh dist/
+          cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name == 'push'
+        with:
+          cosign-release: v3.1.6
+      - name: sign (keyless)
+        if: github.event_name == 'push'
+        run: |
+          cd dist
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign sign-blob --yes --bundle get.sh.sigstore.json get.sh
+          cosign sign-blob --yes --bundle node-install.sh.sigstore.json node-install.sh
+          cosign sign-blob --yes --bundle "starwalk-$VERSION-x86_64.tar.gz.sigstore.json" "starwalk-$VERSION-x86_64.tar.gz"
+          cosign sign-blob --yes --bundle "starwalk-$VERSION-aarch64.tar.gz.sigstore.json" "starwalk-$VERSION-aarch64.tar.gz"
+          cosign sign-blob --yes --bundle "sw-$VERSION-linux-x86_64.tar.gz.sigstore.json" "sw-$VERSION-linux-x86_64.tar.gz"
+          cosign sign-blob --yes --bundle "sw-$VERSION-linux-aarch64.tar.gz.sigstore.json" "sw-$VERSION-linux-aarch64.tar.gz"
+          cosign sign-blob --yes --bundle "sw-$VERSION-macos-x86_64.tar.gz.sigstore.json" "sw-$VERSION-macos-x86_64.tar.gz"
+          cosign sign-blob --yes --bundle "sw-$VERSION-macos-aarch64.tar.gz.sigstore.json" "sw-$VERSION-macos-aarch64.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          path: dist/*
+          retention-days: 7
+
+  # What a person would check, before anything is published. A release that a person could not verify never
+  # goes out.
+  verify:
+    needs: [version, sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name == 'push'
+        with:
+          cosign-release: v3.1.6
+      - name: check the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo xtask release-verify dist ${{ github.event_name != 'push' && '--unsigned' || '' }}
+
+  publish:
+    needs: [version, verify]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write       # create the GitHub release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: dist
+      # gh uploads every file to a draft first and publishes only once all are in.
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "$GITHUB_REF_NAME" ${{ needs.version.outputs.prerelease == 'true' && '--prerelease' || '' }}

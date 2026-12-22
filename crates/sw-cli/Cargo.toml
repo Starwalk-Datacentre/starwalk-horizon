@@ -27,6 +27,7 @@ sw-pkcs12 = { path = "../sw-pkcs12" }
 sw-files = { path = "../sw-files" }
 sw-frame = { path = "../sw-frame" }
 sw-journal = { path = "../sw-journal" }
+sw-release = { path = "../sw-release" }
 rustls.workspace = true
 lexopt.workspace = true
 rustix.workspace = true

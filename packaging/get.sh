@@ -1,13 +1,20 @@
 #!/bin/sh
 # Installs StarWalk Horizon on this machine. Read it before you run it.
 #
-# It checks the release file against its SHA-256, unpacks it and hands over to swh, which does the rest and
-# says what it does. It installs software only: nothing listens on the network until you finish setup.
+# It takes a release, checks the signature of its list of checksums when cosign is installed, checks the
+# release against that list, unpacks it and hands over to swh, which does the rest and says what it does. It
+# installs software only: nothing listens on the network until you finish setup.
 #
-# Usage: sudo sh get.sh [starwalk-<version>-<arch>.tar.gz]
-# This build installs from a file on this machine. Downloading a release comes with the first one.
+# Usage: sudo bash get.sh                  the newest release
+#        sudo bash get.sh 0.1.0            that version
+#        sudo bash get.sh FILE             a release file on this machine, with its SHA256SUMS beside it
+#
+# With SW_REQUIRE_SIGNATURE=1 it installs nothing whose signature cosign did not verify.
 set -eu
 umask 022
+
+repository=Starwalk-Datacentre/starwalk-horizon
+issuer=https://token.actions.githubusercontent.com
 
 fail() {
     echo "get.sh: $2" >&2
@@ -21,34 +28,90 @@ case "$(uname -m)" in
     aarch64 | arm64) arch=aarch64 ;;
     *) fail 2 "$(uname -m) is not supported: x86_64 or aarch64" ;;
 esac
+[ "$#" -le 1 ] || fail 64 "usage: sudo bash get.sh [version or release file]"
 
-if [ "$#" -ge 1 ]; then
-    tarball=$1
-else
-    here=$(dirname "$0")
-    tarball=
-    for found in "$here"/starwalk-*-"$arch".tar.gz; do
-        [ -f "$found" ] || continue
-        [ -z "$tarball" ] || fail 64 "more than one release beside this script: name the one to install"
-        tarball=$found
-    done
-    [ -n "$tarball" ] || fail 64 "name the release file: sudo sh get.sh starwalk-<version>-$arch.tar.gz"
-fi
-[ -f "$tarball" ] || fail 1 "$tarball is not there"
-
-name=$(basename "$tarball")
-sums=$(dirname "$tarball")/SHA256SUMS
-[ -f "$sums" ] || fail 1 "SHA256SUMS is not beside $name"
-wanted=$(awk -v file="$name" '$2 == file || $2 == "*" file { print $1 }' "$sums")
-[ -n "$wanted" ] || fail 1 "SHA256SUMS does not list $name"
-got=$(sha256sum "$tarball" | awk '{ print $1 }')
-[ "$got" = "$wanted" ] || fail 1 "$name does not match SHA256SUMS"
-checked="checksums match, a local file without a signature"
-[ "${SW_REQUIRE_SIGNATURE:-0}" != 1 ] || fail 1 "SW_REQUIRE_SIGNATURE=1: this local file has no signature"
-
+# Everything is checked and unpacked in a folder that only root writes.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-tar -xzf "$tarball" -C "$work" --no-same-owner
+
+# Digits and dots, with a pre release of letters, digits, dots and dashes or without.
+version_is() {
+    case "$1" in
+        *[!0-9A-Za-z.-]*) fail 64 "$1 is not a version" ;;
+        [0-9]*.[0-9]*.[0-9]*) ;;
+        *) fail 64 "$1 is not a version" ;;
+    esac
+}
+
+fetch() {
+    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$work/$1" \
+        "https://github.com/$repository/releases/download/v$version/$1" \
+        || fail 1 "could not download $1 of release v$version"
+}
+
+if [ "$#" -eq 1 ] && [ -f "$1" ]; then
+    name=$(basename "$1")
+    from=$(dirname "$1")
+    version=${name#starwalk-}
+    version=${version%-"$arch".tar.gz}
+    [ "$name" = "starwalk-$version-$arch.tar.gz" ] || fail 64 "$name is not a release for $arch"
+    version_is "$version"
+    [ -f "$from/SHA256SUMS" ] || fail 1 "SHA256SUMS is not beside $name"
+    cp "$1" "$work/$name"
+    cp "$from/SHA256SUMS" "$work/SHA256SUMS"
+    [ ! -f "$from/SHA256SUMS.sigstore.json" ] || cp "$from/SHA256SUMS.sigstore.json" "$work/"
+else
+    command -v curl >/dev/null 2>&1 || fail 1 "curl is needed to download the release"
+    version=${1:-}
+    if [ -z "$version" ]; then
+        version=$(curl -fsSL --proto '=https' --tlsv1.2 \
+            "https://api.github.com/repos/$repository/releases/latest" \
+            | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -n 1)
+        [ -n "$version" ] || fail 1 "could not find the newest release: name a version"
+    fi
+    version=${version#v}
+    version_is "$version"
+    name=starwalk-$version-$arch.tar.gz
+    fetch SHA256SUMS
+    ! command -v cosign >/dev/null 2>&1 || fetch SHA256SUMS.sigstore.json
+    fetch "$name"
+fi
+
+# The signature of the list, by the release workflow at the tag of this version.
+if ! command -v cosign >/dev/null 2>&1; then
+    unsigned="cosign is not installed"
+elif [ ! -f "$work/SHA256SUMS.sigstore.json" ]; then
+    unsigned="there is no signature beside it"
+else
+    unsigned=
+    # Before 2.4 cosign cannot read this signature, and from 3.0.0 to 3.1.2 a swapped signature file can fool
+    # it (GHSA-fx35-mq7g-6g98). Version 2 is told to read only the form that cannot be used that way.
+    form=
+    case "$(cosign version 2>/dev/null | awk '$1 == "GitVersion:" { print $2 }')" in
+        v[01].* | v2.[0-3].* | v3.0.* | v3.1.[0-2] | v3.1.[0-2][-+]*)
+            fail 1 "this cosign cannot be trusted with the check: update it to 3.1.3 or later, or remove it" ;;
+        v2.*) form=--new-bundle-format ;;
+    esac
+    if ! said=$(cosign verify-blob ${form:+"$form"} --bundle "$work/SHA256SUMS.sigstore.json" \
+        --certificate-identity "https://github.com/$repository/.github/workflows/release.yml@refs/tags/v$version" \
+        --certificate-oidc-issuer "$issuer" "$work/SHA256SUMS" 2>&1); then
+        echo "$said" >&2
+        fail 1 "the signature of SHA256SUMS does not verify: nothing was installed"
+    fi
+fi
+if [ -z "$unsigned" ]; then
+    checked="checksums and signature match"
+else
+    [ "${SW_REQUIRE_SIGNATURE:-0}" != 1 ] || fail 1 "SW_REQUIRE_SIGNATURE=1, and $unsigned"
+    checked="checksums match, the signature is not checked: $unsigned"
+fi
+
+wanted=$(awk -v file="$name" '$2 == file || $2 == "*" file { print $1 }' "$work/SHA256SUMS")
+[ -n "$wanted" ] || fail 1 "SHA256SUMS does not list $name"
+got=$(sha256sum "$work/$name" | awk '{ print $1 }')
+[ "$got" = "$wanted" ] || fail 1 "$name does not match SHA256SUMS"
+
+tar -xzf "$work/$name" -C "$work" --no-same-owner
 folder=$work/${name%.tar.gz}
 [ -x "$folder/bin/swh" ] || fail 1 "$name holds no release"
 

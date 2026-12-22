@@ -63,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> u8 {
         let code = match step {
             Step::Run(f) => f(),
             Step::Cargo(args) => cargo(args),
-            Step::Release(target) => release(target),
+            Step::Release(target) => release(target, false),
             Step::Names => names::run(&["--report".to_string()]),
             // Each directory holds the programs of one profile; the others are skipped there.
             Step::Budgets => PROGRAMS
@@ -97,11 +97,15 @@ pub(crate) const PROGRAMS: [(&str, &str); 9] = [
     ("release-agent", "starwalk-node-priv"),
 ];
 
-pub(crate) fn release(target: Option<&str>) -> u8 {
+/// Each program on its own, with `cargo auditable` for a release, which names the crates inside it.
+pub(crate) fn release(target: Option<&str>, auditable: bool) -> u8 {
     PROGRAMS
         .iter()
         .map(|(profile, package)| {
             let mut args = vec!["build", "--locked", "--profile", profile, "-p", package];
+            if auditable {
+                args.insert(0, "auditable");
+            }
             if let Some(target) = target {
                 args.extend(["--target", target]);
             }
@@ -134,7 +138,7 @@ pub(crate) fn static_target() -> Option<&'static str> {
 }
 
 /// Runs cargo (the one that started us, when there is one) with the output shown.
-fn cargo(args: &[&str]) -> u8 {
+pub(crate) fn cargo(args: &[&str]) -> u8 {
     let program = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     match Command::new(program).args(args).status() {
         Ok(status) if status.success() => 0,

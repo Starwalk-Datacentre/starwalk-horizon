@@ -96,7 +96,10 @@ fn installer_rerun() {
     for line in [
         "[1/6] ok Checking this host        Debian GNU/Linux 13 (trixie), x86_64, systemd 257",
         "[2/6] ok Checking the clock        in sync",
-        "[3/6] ok Downloading v0.0.0        checksums match, a local file",
+        &format!(
+            "[3/6] ok {:<26}checksums match, a local file",
+            format!("Downloading v{}", env!("CARGO_PKG_VERSION"))
+        ),
         "[5/6] ok Checking ports            8443 and 9443 are free",
         "ssh -L 7443:127.0.0.1:7443 admin@203.0.113.7",
         "http://localhost:7443/setup?code=7K2F9QXM",
@@ -176,7 +179,8 @@ fn layout() {
         }
     }
     let current = std::fs::read_link(machine.paths.opt.join("current")).unwrap();
-    assert_eq!(current, machine.paths.opt.join("releases/0.0.0"));
+    let release = format!("releases/{}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(current, machine.paths.opt.join(release));
     for name in swh::install::PROGRAMS {
         let program = current.join("bin").join(name);
         assert_eq!(
