@@ -57,7 +57,7 @@ Working names, until the founder confirms them. The libraries live under `crates
 | `starwalk-node` | `swn-agent` | C5, C6 |
 | `starwalk-node-priv` | Root, started by systemd for each connection | C2 to C6, C9 9 |
 
-Everything we write is Rust (Rohan, 19 Dec 2026). The checks of the repository are in `xtask/`, which has no dependencies: `cargo xtask ci` runs locally what CI runs, and `docs-style`, `no-secrets`, `names`, `budgets` and `deps` are its parts. The only scripts are the two installer stubs, `get.sh` and `node-install.sh`: a few lines of POSIX shell that download the Rust installer, check it and start it. Rohan agreed this exception, with SQLite and a browser side of HTML and CSS only, on 19 Dec 2026 (`docs/design.md` section 15).
+Everything we write is Rust (Rohan, 19 Dec 2026). The checks of the repository are in `xtask/`, which has no dependencies: `cargo xtask ci` runs locally what CI runs, and `docs-style`, `no-secrets`, `names`, `budgets` and `deps` are its parts. The only script files are the two installer stubs, `get.sh` and `node-install.sh`: a few lines of POSIX shell that download the Rust installer, check it and start it. Rohan agreed this exception, with SQLite and a browser side of HTML and CSS only, on 19 Dec 2026. On 22 Dec 2026 he agreed a fourth: the shell commands `sw node add` sends over SSH (`docs/design.md` section 15).
 
 ```
 crates/             the libraries and programs above, and sw-ref, the second reader

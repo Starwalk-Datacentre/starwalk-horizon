@@ -296,15 +296,16 @@ Domains and public certificates for apps (phase 3), builds (phase 5), people and
 
 ## 15. What is not Rust
 
-Everything we write is Rust: the product, the tests, the checks and the generators (Rohan, 19 Dec 2026). This section lists what is not, so that nothing is hidden. Rohan agreed the three exceptions in 15.1 on 19 Dec 2026: asked "Are the three exceptions fine?", he answered "Approve all three".
+Everything we write is Rust: the product, the tests, the checks and the generators (Rohan, 19 Dec 2026). This section lists what is not, so that nothing is hidden. Rohan agreed the first three exceptions in 15.1 on 19 Dec 2026: asked "Are the three exceptions fine?", he answered "Approve all three". He agreed the fourth on 22 Dec 2026: asked "Should I add the exception, or rework it?", he answered "Add the exception".
 
-### 15.1 The three exceptions
+### 15.1 The four exceptions
 
 | What | Where it is used | Why it is not Rust | What keeps it small |
 |---|---|---|---|
 | The installer stubs `get.sh` and `node-install.sh` | The first command on a new machine | A bare machine has nothing else to start with, and one link is how people install | A few lines of POSIX shell that download the Rust installer, check it and start it. All the logic is Rust. The script is short enough to read before it is run (14.2) |
 | SQLite | Horizon's two databases, in the web and parse programs only | The stores written in Rust are years younger, and a damaged record of what is deployed costs more than a rare bug in a C library that needs SQL or a database file we never take from outside | Defensive mode, no trusted schema, no symlinks, bound parameters only, one storage module. The web process opens the database that the parse process writes read only |
 | HTML and CSS in the browser | The web UI (section 8) | A browser runs HTML and CSS. JavaScript and WebAssembly would add a second language and a larger attack surface | Pages are rendered on the server, with a strict content security policy, no script and no WebAssembly |
+| The commands `sw` sends over SSH | `sw node add`, on the server it adds | SSH hands a command to the server's shell, and a new server has none of our programs yet | A few short POSIX shell commands that look at the server, copy files, check their SHA-256, start the installer stub and the node helper, and tidy up. The choices are made in Rust. A value put into a command is checked or quoted. Root checks a sent file before it uses it |
 
 ### 15.2 Not ours, and agreed before
 
@@ -325,4 +326,5 @@ Not decided yet: the edge proxy of phase 3 (domains and certificates for apps). 
 | A memory bug in SQLite is used against the web or the parse process | Code in that one process: no CA key, no node key and no way to run anything on a node. It sees Horizon's own data, which holds ciphertext of secrets. SQL never comes from outside and a database file is never taken from outside, so the bug has little to reach |
 | A memory bug in AWS-LC | The same as in core. The signature checks are tested against OpenSSH and fuzzed |
 | A mistake in an installer stub | A wrong install on the machine being installed, at install time. A swapped download is covered in 14.9 |
+| A mistake in a command `sw` sends | The wrong thing run as root on the server being added. The command runs on no other machine |
 | Script in the browser | There is none. Text from a node cannot become a script, because no script runs |
