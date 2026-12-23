@@ -310,6 +310,11 @@ impl<S: Read + Write> Session<'_, S> {
         if let Err(error) = self.ctx.queue.add(place, &receipt, &signature) {
             self.log(&format!("cannot keep a receipt: {error}"));
         }
+        // The helper writes receipts on its own too, such as after a reload. Horizon takes them only in order,
+        // so one that this queue lacks is fetched and goes first.
+        if self.ctx.queue.unbroken(self.stored).map_err(lost)? < place {
+            let _ = self.refill();
+        }
         self.send_receipts()
     }
 
@@ -335,6 +340,9 @@ impl<S: Read + Write> Session<'_, S> {
     fn send_queued(&mut self) -> Result<bool, End> {
         let mut damaged = false;
         let places = self.ctx.queue.places().map_err(lost)?;
+        // Past this place one is missing, and the helper could not give it yet. What lies behind it goes too, in
+        // case the missing one is lost for good, and goes again the next time, because Horizon may refuse it.
+        let whole = self.ctx.queue.unbroken(self.stored).map_err(lost)?;
         for place in places {
             if place <= self.stored || self.sent.contains(&place) {
                 continue;
@@ -342,7 +350,9 @@ impl<S: Read + Write> Session<'_, S> {
             match self.ctx.queue.get(place).map_err(lost)? {
                 Some((receipt, signature)) => {
                     self.send(Kind::Receipt, vec![receipt, signature])?;
-                    self.sent.insert(place);
+                    if place <= whole {
+                        self.sent.insert(place);
+                    }
                 }
                 None => damaged = true,
             }

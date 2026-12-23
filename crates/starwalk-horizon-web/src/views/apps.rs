@@ -4,8 +4,8 @@
 
 use sw_docs::{Logs, ReportApp};
 use sw_ui::{
-    Button, Field, Html, Icon, Tone, banner, button, card, card_flush, dot_pill, field, html, icon,
-    kv, link, page_head, pill, table,
+    Button, Field, Html, Icon, Tone, banner, button, card, card_flush, cmd, dot_pill, field, html,
+    icon, kv, link, page_head, pill, table,
 };
 
 use super::audit::{Decided, result, signers, what};
@@ -97,6 +97,8 @@ pub(crate) struct Shown<'a> {
     pub running: Option<(&'a ReportApp, bool)>,
     /// An Admin or an Operator proposes and reads logs.
     pub writer: bool,
+    /// The server's address, when it is this machine. Horizon does not know where the others are.
+    pub here: Option<&'a str>,
     /// What was proposed for it, newest first.
     pub proposals: &'a [Row],
     /// What the server decided about it, newest first.
@@ -173,6 +175,12 @@ pub(crate) fn one(s: &Shown<'_>) -> Html {
                 }
             }
             div class="grow-2 stack" {
+                @if let Some(port) = s.running.and_then(|(app, _)| app.port) {
+                    (card("Open it", "From your own computer", Some(Icon::Term), html! {}, "", html! {
+                        (cmd(&format!("ssh -L 8080:127.0.0.1:{port} you@{}", s.here.unwrap_or("<address>"))))
+                        p class="mut" { "Leave it running and open http://localhost:8080. The app listens on the server itself and not on the network. A reverse proxy on that server can use 127.0.0.1:" (port) "." }
+                    }))
+                }
                 (card("How it is checked", "", Some(Icon::Shield), html! {}, "", html! {
                     p class="mut" { "The server signs each report and receipt with its own key, and Horizon checked it. To check them against your own copy of that key, run " span class="mono" { "sw receipts " (s.node) } "." }
                 }))

@@ -102,6 +102,8 @@ pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str) -> Reply {
         name,
         running,
         writer: ctx.writer().is_ok(),
+        here: (ctx.app.config.node.as_deref() == Some(node))
+            .then_some(ctx.app.config.address.as_str()),
         proposals: &rows,
         decided: &decided,
     });

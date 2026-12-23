@@ -844,3 +844,32 @@ fn receipts_go_before_the_report_that_names_them() {
         }
     }
 }
+
+/// A decision right after a receipt that the helper wrote on its own: Horizon takes receipts only in order (C10
+/// 9.3), so the older one goes first. Sent the other way round, the newer one was refused, counted as sent and
+/// never tried again, and everything after it was held back until the session ended.
+#[test]
+fn a_decision_does_not_overtake_an_older_receipt() {
+    let mut node = Node::new();
+    node.start_agent();
+    let (mut session, hello) = node.welcomed();
+    receipt(&mut session);
+    stored(&mut session, hello.epoch, 1);
+    std::fs::write(
+        node.layout.etc_dir.join("policy"),
+        policy(2).to_bytes().unwrap(),
+    )
+    .unwrap();
+    node.root(Verb::Reload, &Hcall::default(), Vec::new());
+    // Nobody the policy knows signed it, so the server refuses it at once, with a receipt.
+    session
+        .send(Kind::Work, work(WorkKind::Intent, &intent(901, 1), &[9]))
+        .unwrap();
+    ack(&mut session);
+    let (local, decided) = (receipt(&mut session), receipt(&mut session));
+    assert_eq!((local.rseq, local.code.as_str()), (2, "policy_changed"));
+    assert_eq!((decided.rseq, decided.result.as_str()), (3, "refused"));
+    stored(&mut session, hello.epoch, 2);
+    stored(&mut session, hello.epoch, 3);
+    wait_for("the queue empties", || queued(&node.paths) == 0);
+}

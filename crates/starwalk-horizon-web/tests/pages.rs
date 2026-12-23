@@ -1187,8 +1187,12 @@ fn app_and_audit_pages() {
         )
         .unwrap()
     };
-    let report = wire("report");
-    let parsed = sw_docs::Report::parse(&report).unwrap();
+    let mut parsed = sw_docs::Report::parse(&wire("report")).unwrap();
+    parsed
+        .apps
+        .iter_mut()
+        .for_each(|app| app.port = Some(20_004));
+    let report = parsed.to_bytes().unwrap();
     let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
     view.put_report(
         "app-1",
@@ -1252,6 +1256,8 @@ fn app_and_audit_pages() {
         "admin-dev, admin-lead",
         "sw receipts app-1",
         "href=\"/apps/app-1/shop/logs\"",
+        // C2 3.1: the page shows how to reach the app from one's own computer.
+        "ssh -L 8080:127.0.0.1:20004 you@",
     ] {
         assert!(page.text().contains(words), "{words}: {}", page.text());
     }
