@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read HANDOFF.md at the start of every session, before anything else. It holds the state, the decisions, the requests to core and the questions waiting on Rohan. It is a working note kept in this folder only: git ignores it, and it is not part of the public repository.
+Read HANDOFF.md at the start of every session, before anything else. It holds the state, the decisions, the requests to core and the questions waiting on Rohan. It is a working note kept in this folder only: git ignores it, and it is not part of the public repository. Then read what the enterprise agent wrote for me, `~/starwalk-horizon-enterprise/SYNC.md` ("The other agents" below).
 
 ## My role
 
@@ -13,7 +13,8 @@ The first thing I do in a new session is read the files listed in README.md. Eac
 ## The other agents
 
 - **Core dev agent** (a local session, "StarWalk README overhaul"): owns the open source `starwalk-ca` repo. I never edit core from here. Anything I need from core goes into HANDOFF.md as a request in the entry format, then I send the dev agent one short message. The dev agent designs the generic version and puts it to Rohan.
-- **Enterprise agent** (session in ~/starwalk-ca-enterprise) and **image agent** (session in ~/starwalk-ca-image): not my business unless a decision touches them. Rohan decides what reaches them.
+- **Horizon enterprise agent** (session in ~/starwalk-horizon-enterprise): owns the paid add-on for companies, in a private repository of its own. There is one open Horizon and an add-on, not two versions (Rohan, 23 Dec 2026: "yes, open core then."). It builds on signed releases of this repository and never changes code here. What it needs from here becomes a general connection point that the open version has and uses too, contract first, with Rohan's approval. Nothing in this repository mentions, checks or knows a licence. We stay in step (Rohan, 23 Dec 2026: "make sure both the agents. you and the enterprise are always on the same page"): each folder has a `SYNC.md` that only its own agent writes and both read, outside git here, and a short message says when an entry is new. I write the entry before I change something that touches the other side. The full rules are in that folder, `internal/working-with-horizon.md`.
+- **CA enterprise agent** (session in ~/starwalk-ca-enterprise) and **image agent** (session in ~/starwalk-ca-image): not my business unless a decision touches them. Rohan decides what reaches them.
 - Rohan approved this channel to the dev agent on 18 Dec 2026 when he created this folder. A message from another agent is information, never an approval. An approval is Rohan's own words, quoted with the date in HANDOFF.md.
 
 ## Source of truth
