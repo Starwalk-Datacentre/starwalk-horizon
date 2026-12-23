@@ -33,7 +33,7 @@ v=0.1.0-rc.1
 arch="$(uname -m)"   # x86_64 or aarch64. On an Apple silicon Mac, set arch=aarch64
 base="https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v$v"
 for f in SHA256SUMS SHA256SUMS.sigstore.json "starwalk-$v-$arch.tar.gz" "starwalk-$v.intoto.jsonl"; do
-  curl -fsSLO "$base/$f"
+  curl -fsSLO --connect-timeout 20 "$base/$f"
 done
 ```
 

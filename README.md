@@ -42,7 +42,7 @@ sudo apt install curl podman uidmap dbus-user-session passt slirp4netns
 Then install Horizon with one line:
 
 ```sh
-curl -fsSL https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh | sudo bash -s -- 0.1.0-rc.1
+curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh | sudo bash -s -- 0.1.0-rc.1
 ```
 
 It ends with an SSH command and a link. Run the one, open the other, and a short setup in your browser
@@ -57,7 +57,7 @@ does the rest. Nothing is open to your network until that setup has made your ce
 We would too:
 
 ```sh
-curl -fsSL https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh -o get.sh
+curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh -o get.sh
 less get.sh
 sudo bash get.sh 0.1.0-rc.1
 ```

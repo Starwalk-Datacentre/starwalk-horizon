@@ -166,6 +166,13 @@ fn installer_verify() {
             "{log}"
         );
         assert_eq!(log.contains("api.github.com"), args.is_empty(), "{log}");
+        // It never downloads in silence or without a limit on time.
+        assert!(!log.contains("no limit on time"), "{log}");
+        assert!(
+            said(&output).contains("get.sh: downloading starwalk-0.1.0-x86_64.tar.gz"),
+            "{}",
+            said(&output)
+        );
     }
 
     // A cosign that a swapped signature file can fool is not used, and version 2 is told which form to read.

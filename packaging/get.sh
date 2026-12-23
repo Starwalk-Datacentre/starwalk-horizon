@@ -43,9 +43,20 @@ version_is() {
     esac
 }
 
+# GitHub answers from several addresses, and a network can have one that never answers. Without a time limit
+# curl waits minutes on it and says nothing. With 20 seconds for connecting it leaves a dead address after 10
+# and takes the next. A transfer that stops for 30 seconds is dropped and tried again.
+get() {
+    curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        --connect-timeout 20 --speed-limit 1000 --speed-time 30 --retry 3 "$@"
+}
+
 fetch() {
-    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$work/$1" \
-        "https://github.com/$repository/releases/download/v$version/$1" \
+    # The release itself is large: on a terminal it shows how far it is.
+    shown=-sS
+    if [ "$1" = "$name" ] && [ -t 2 ]; then shown=--progress-bar; fi
+    echo "get.sh: downloading $1" >&2
+    get "$shown" -o "$work/$1" "https://github.com/$repository/releases/download/v$version/$1" \
         || fail 1 "could not download $1 of release v$version"
 }
 
@@ -64,8 +75,7 @@ else
     command -v curl >/dev/null 2>&1 || fail 1 "curl is needed to download the release"
     version=${1:-}
     if [ -z "$version" ]; then
-        version=$(curl -fsSL --proto '=https' --tlsv1.2 \
-            "https://api.github.com/repos/$repository/releases/latest" \
+        version=$(get -sS "https://api.github.com/repos/$repository/releases/latest" \
             | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -n 1)
         [ -n "$version" ] || fail 1 "could not find the newest release: name a version"
     fi
@@ -92,6 +102,7 @@ else
             fail 1 "this cosign cannot be trusted with the check: update it to 3.1.3 or later, or remove it" ;;
         v2.*) form=--new-bundle-format ;;
     esac
+    echo "get.sh: checking the signature" >&2
     if ! said=$(cosign verify-blob ${form:+"$form"} --bundle "$work/SHA256SUMS.sigstore.json" \
         --certificate-identity "https://github.com/$repository/.github/workflows/release.yml@refs/tags/v$version" \
         --certificate-oidc-issuer "$issuer" "$work/SHA256SUMS" 2>&1); then

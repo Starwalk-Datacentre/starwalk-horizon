@@ -28,6 +28,19 @@ fn say(line: &str) -> std::io::Result<()> {
 fn curl(args: &[String]) -> std::io::Result<ExitCode> {
     let url = args.last().cloned().unwrap_or_default();
     log(&format!("curl {url}"))?;
+    // Without these, one dead address or one stalled transfer holds an install up.
+    let limits = [
+        "--connect-timeout",
+        "--speed-limit",
+        "--speed-time",
+        "--retry",
+    ];
+    if limits
+        .iter()
+        .any(|limit| !args.iter().any(|arg| arg == limit))
+    {
+        log(&format!("curl with no limit on time: {url}"))?;
+    }
     let into = args
         .iter()
         .position(|arg| arg == "-o")

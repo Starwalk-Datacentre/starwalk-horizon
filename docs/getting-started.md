@@ -28,7 +28,7 @@ On Fedora, RHEL, Rocky or Alma it is `sudo dnf install podman shadow-utils passt
 Then install Horizon:
 
 ```sh
-curl -fsSL https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh | sudo bash -s -- 0.1.0-rc.1
+curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh | sudo bash -s -- 0.1.0-rc.1
 ```
 
 It checks the machine, downloads the release, checks it and installs it. It ends with two things to do:
@@ -85,8 +85,8 @@ v=0.1.0-rc.1
 os="$(uname -s | sed 's/Darwin/macos/; s/Linux/linux/')"
 arch="$(uname -m | sed 's/arm64/aarch64/')"
 base="https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v$v"
-curl -fsSLO "$base/sw-$v-$os-$arch.tar.gz"
-curl -fsSLO "$base/SHA256SUMS"
+curl -fsSLO --connect-timeout 20 "$base/sw-$v-$os-$arch.tar.gz"
+curl -fsSLO --connect-timeout 20 "$base/SHA256SUMS"
 shasum -a 256 --ignore-missing -c SHA256SUMS
 ```
 
