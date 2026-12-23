@@ -32,6 +32,7 @@ jobs:
         run: |
           cargo xtask no-secrets
           cargo xtask docs-style
+          cargo xtask guide
           cargo xtask deps
       - name: rustfmt
         run: cargo fmt --all --check

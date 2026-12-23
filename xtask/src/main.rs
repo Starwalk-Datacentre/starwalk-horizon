@@ -8,6 +8,7 @@ mod ci;
 mod deps;
 mod docs_style;
 mod fuzz;
+mod guide;
 mod names;
 mod out;
 mod package;
@@ -19,6 +20,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: cargo xtask <command>
   ci [--fast]                      everything CI runs, in order, stopping at the first failure
   docs-style                       the writing rules for the docs
+  guide                            the guide's links, form and entries, against the source
   no-secrets                       no private key in the tree
   names [--step 1.N] [--report]    every test and fuzz name that the contracts give must exist
   budgets <dir>                    size and static link budgets of the release binaries in <dir>
@@ -48,6 +50,7 @@ fn main() -> ExitCode {
     let code = match command {
         "ci" => ci::run(rest),
         "docs-style" => docs_style::run(),
+        "guide" => guide::run(),
         "no-secrets" => secrets::run(),
         "names" => names::run(rest),
         "budgets" => budgets::run(rest),

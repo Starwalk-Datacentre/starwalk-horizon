@@ -57,7 +57,7 @@ These bind every crate in this repo. They hold core's promise: a taken control p
 - No `unsafe`. No `unwrap`, `expect` or `panic` outside tests. Release builds abort on panic.
 - Secrets zeroized on drop, never in argv, the environment or a log.
 - One crypto library, AWS-LC (`aws-lc-rs`), as core. OpenSSL bindings banned. One written exception: the `argon2` crate for password hashing (argon2id), because aws-lc-rs has none (Rohan, 18 Dec 2026, with batch C).
-- Every document ends with a table of what an attacker gets.
+- Every document ends with a table of what an attacker gets. The guide in `docs/guide/` has one full table on its security page, and one line of care on each page with a risk (Rohan, 23 Dec 2026, with the documentation plan).
 - Public claims stay narrow. Never write "compliant".
 
 ## Signing and pushing

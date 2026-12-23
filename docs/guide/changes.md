@@ -1,0 +1,25 @@
+# What changed
+
+What is new in each release, for the people who use it. The newest is first.
+
+## Not released yet
+
+- **A server's answer no longer gets stuck.** After a change of the server's rules, the answer to the next deploy could stay on the server until its agent was restarted.
+- **An app's page shows the command that opens the app** from your own computer.
+
+## 0.1.0-rc.2, 23 December 2026
+
+- **The installer no longer hangs.** On some networks one of GitHub's addresses never answers. The installer now gives up on it quickly, tries the next one and shows how far it is.
+- **Backup and restore.** [One encrypted file](backup.md) brings your Horizon back.
+- **Upgrade and go back.** [One command each](upgrade.md), with a snapshot in between.
+- **Uninstall.** It keeps your data unless you ask otherwise. Run the installer again and Horizon is back.
+- **`swh doctor` checks more**, and says what to run for each fault.
+- **`sw node add` downloads the release by itself.**
+
+Known faults: a server's answer can [stay on its side](troubleshooting.md#a-proposal-stays-on-sent-to) until its agent is restarted, and `reload` [does not say](server-rules.md#check-that-the-new-rules-count) when a rules file has a mistake.
+
+Coming from 0.1.0-rc.1? It has [no `upgrade` command](upgrade.md#from-010-rc1).
+
+## 0.1.0-rc.1, 22 December 2026
+
+The first release candidate. Propose, approve, deploy, roll back, logs, receipts, people and servers.
