@@ -103,6 +103,7 @@ fn installer_rerun() {
         "[5/6] ok Checking ports            8443 and 9443 are free",
         "ssh -L 7443:127.0.0.1:7443 admin@203.0.113.7",
         "http://localhost:7443/setup?code=7K2F9QXM",
+        "Stuck? https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/main/docs/guide/quick-start.md",
     ] {
         assert!(said.contains(line), "{line}: {said}");
     }

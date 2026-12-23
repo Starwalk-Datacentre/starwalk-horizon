@@ -110,6 +110,9 @@ pub const PROGRAMS: [&str; 8] = [
 ];
 
 /// Setup's port, on the loopback, and the two ports people and servers use unless setup changes them.
+/// Where the last line of the installer leads (C9 5.3).
+const GUIDE: &str =
+    "https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/main/docs/guide/quick-start.md";
 const SETUP_PORT: u16 = 7443;
 const PEOPLE_PORT: u16 = 8443;
 const AGENT_PORT: u16 = 9443;
@@ -583,7 +586,7 @@ fn ready(host: &dyn Host, code: &str, out: &mut Report<'_>) {
     out.line("");
     out.line("  On this machine's own screen? Open the link there. No tunnel needed.");
     out.line("");
-    out.line("  Stuck? https://starwalk.tech/horizon/docs/quick-start");
+    out.line(&format!("  Stuck? {GUIDE}"));
     firewall(host, out);
 }
 

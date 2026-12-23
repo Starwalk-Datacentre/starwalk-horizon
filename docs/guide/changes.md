@@ -2,6 +2,10 @@
 
 What is new in each release, for the people who use it. The newest is first.
 
+## Not released yet
+
+- **The installer's "Stuck?" link** leads to the guide on GitHub.
+
 ## 0.1.0-rc.3, 23 December 2026
 
 - **A server's answer no longer gets stuck.** After a change of the server's rules, the answer to the next deploy could stay on the server until its agent was restarted.
