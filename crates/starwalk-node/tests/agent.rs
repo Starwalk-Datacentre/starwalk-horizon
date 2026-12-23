@@ -201,6 +201,7 @@ struct Node {
     helper: Option<Handle>,
     stop: Arc<AtomicBool>,
     agent: Option<std::thread::JoinHandle<()>>,
+    timing: Timing,
 }
 
 impl Drop for Node {
@@ -272,6 +273,7 @@ impl Node {
             helper: Some(helper),
             stop: Arc::new(AtomicBool::new(false)),
             agent: None,
+            timing: timing(),
         };
         node.enrol();
         node
@@ -325,7 +327,7 @@ impl Node {
     fn agent(&self) -> Agent {
         Agent {
             paths: self.paths.clone(),
-            timing: timing(),
+            timing: self.timing,
             version: (0, 1, 0),
             log: quiet,
         }
@@ -851,10 +853,13 @@ fn receipts_go_before_the_report_that_names_them() {
 #[test]
 fn a_decision_does_not_overtake_an_older_receipt() {
     let mut node = Node::new();
+    // A report brings every older receipt with it, so there is none between the change and the work.
+    node.timing.report_every = Duration::from_secs(600);
     node.start_agent();
     let (mut session, hello) = node.welcomed();
     receipt(&mut session);
     stored(&mut session, hello.epoch, 1);
+    session.expect(Kind::Report, SOON).unwrap();
     std::fs::write(
         node.layout.etc_dir.join("policy"),
         policy(2).to_bytes().unwrap(),
