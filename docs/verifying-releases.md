@@ -29,7 +29,7 @@ Every StarWalk Horizon release is built by GitHub Actions from a tag in this rep
 ## Download
 
 ```sh
-v=0.1.0-rc.1
+v=0.1.0-rc.2
 arch="$(uname -m)"   # x86_64 or aarch64. On an Apple silicon Mac, set arch=aarch64
 base="https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v$v"
 for f in SHA256SUMS SHA256SUMS.sigstore.json "starwalk-$v-$arch.tar.gz" "starwalk-$v.intoto.jsonl"; do
@@ -96,7 +96,7 @@ On an installed machine, `cargo audit bin /opt/starwalk/current/bin/*` checks th
 With `SW_REQUIRE_SIGNATURE=1`, `get.sh` and `sw node add` refuse anything whose signature `cosign` did not verify:
 
 ```sh
-sudo SW_REQUIRE_SIGNATURE=1 bash get.sh v0.1.0-rc.1
+sudo SW_REQUIRE_SIGNATURE=1 bash get.sh v0.1.0-rc.2
 ```
 
 Name a pre release like this. Without a version, `get.sh` takes the newest release that is not a pre release.

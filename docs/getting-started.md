@@ -28,7 +28,7 @@ On Fedora, RHEL, Rocky or Alma it is `sudo dnf install podman shadow-utils passt
 Then install Horizon:
 
 ```sh
-curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh | sudo bash -s -- 0.1.0-rc.1
+curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.2/get.sh | sudo bash -s -- 0.1.0-rc.2
 ```
 
 It checks the machine, downloads the release, checks it and installs it. It ends with two things to do:
@@ -81,7 +81,7 @@ If your browser says the connection was refused or that a certificate is needed,
 `sw` is the small program that shows you a change and signs it. This works on Linux and on a Mac:
 
 ```sh
-v=0.1.0-rc.1
+v=0.1.0-rc.2
 os="$(uname -s | sed 's/Darwin/macos/; s/Linux/linux/')"
 arch="$(uname -m | sed 's/arm64/aarch64/')"
 base="https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v$v"
@@ -200,7 +200,40 @@ sw login --horizon 10.0.0.5 --package ~/Downloads/starwalk-access-NAME.p12 --key
 - **A proposal stays on "Sent to" for more than a few minutes.** The server may have answered, with the answer stuck on its side. This is a known fault in this release. `sudo systemctl restart starwalk-node` on that server sends it.
 - **A server refuses a change.** The proposal's page says why. The server has the last word, so the answer is in its own rules, in `/etc/starwalk-node/policy`.
 
-There is no upgrade or uninstall command in this release, so use a machine you can wipe.
+## Back up, upgrade, remove
+
+All of these run on the Horizon server.
+
+```sh
+sudo swh backup --output horizon.backup
+```
+
+It asks for a passphrase of at least 12 characters and writes Horizon's own data into one encrypted file: people, servers, settings and CA keys. Your apps' containers are not in it. Keep the file off that machine, and the passphrase apart from it. To put a backup back, install Horizon, then run `sudo swh restore --input horizon.backup`.
+
+To move to a newer release, name its version in place of `VERSION`:
+
+```sh
+sudo swh upgrade VERSION
+```
+
+It downloads the release, checks it, takes a snapshot and installs it. `sudo swh upgrade --rollback` goes back to the release before. The node agents on your servers are not upgraded by this.
+
+`0.1.0-rc.1` has no `upgrade` command. If setup is not finished there, run the newer release's installer again. If it is, download the newer release and run its own `swh`. This takes no snapshot, so there is no rollback.
+
+```sh
+v=0.1.0-rc.2
+arch="$(uname -m)"
+base="https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v$v"
+curl -fsSLO --connect-timeout 20 "$base/starwalk-$v-$arch.tar.gz"
+curl -fsSLO --connect-timeout 20 "$base/SHA256SUMS"
+sha256sum --ignore-missing -c SHA256SUMS && tar -xzf "starwalk-$v-$arch.tar.gz" && sudo "starwalk-$v-$arch/bin/swh" apply "$PWD/starwalk-$v-$arch"
+```
+
+```sh
+sudo swh uninstall
+```
+
+This removes Horizon's software and keeps its data. Run `get.sh` again and Horizon is back on it. With `--purge` the data goes too, and that cannot be undone.
 
 ## What an attacker gets
 
@@ -210,4 +243,5 @@ There is no upgrade or uninstall command in this release, so use a machine you c
 | Has your access package, without its passphrase | Nothing they can use |
 | Has the package, the passphrase and your password | What you see in Horizon, and the power to propose. No change on a server without your signing key |
 | Reads your software key file, if you switched those on | With a way to send the change, any deploy or removal the server's rules let you sign. A security key prevents this |
+| Has a backup file and its passphrase | Horizon's CA keys and password hashes. Still no change on a server without your signing key |
 | Changes the release you download | A refusal from the checksums. [Verifying releases](verifying-releases.md) says what those do not catch |

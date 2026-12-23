@@ -491,7 +491,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sw-api"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "sw-docs",
  "sw-text",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "sw-backup"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "aws-lc-rs",
  "sw-docs",
@@ -510,25 +510,25 @@ dependencies = [
 
 [[package]]
 name = "sw-docs"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "sw-text",
 ]
 
 [[package]]
 name = "sw-files"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "sw-frame"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 
 [[package]]
 name = "sw-horizon"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "rustix",
  "rustls",
@@ -542,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "sw-journal"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "sw-docs",
  "sw-frame",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "sw-pkcs12"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "aws-lc-rs",
  "zeroize",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "sw-pki"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "aws-lc-rs",
  "rcgen",
@@ -571,14 +571,14 @@ dependencies = [
 
 [[package]]
 name = "sw-release"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "sw-sig",
 ]
 
 [[package]]
 name = "sw-sig"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "aws-lc-rs",
  "sw-text",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "sw-text"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 
 [[package]]
 name = "syn"

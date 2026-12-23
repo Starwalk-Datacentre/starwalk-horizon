@@ -42,7 +42,7 @@ sudo apt install curl podman uidmap dbus-user-session passt slirp4netns
 Then install Horizon with one line:
 
 ```sh
-curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh | sudo bash -s -- 0.1.0-rc.1
+curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.2/get.sh | sudo bash -s -- 0.1.0-rc.2
 ```
 
 It ends with an SSH command and a link. Run the one, open the other, and a short setup in your browser
@@ -57,9 +57,9 @@ does the rest. Nothing is open to your network until that setup has made your ce
 We would too:
 
 ```sh
-curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.1/get.sh -o get.sh
+curl -fsSL --connect-timeout 20 https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.1.0-rc.2/get.sh -o get.sh
 less get.sh
-sudo bash get.sh 0.1.0-rc.1
+sudo bash get.sh 0.1.0-rc.2
 ```
 
 It checks the download against the release's `SHA256SUMS`, and against its signature if you have
@@ -178,8 +178,9 @@ Horizon is young. Better that you know now than after an evening of setup.
 | One server or many | Secrets and databases |
 | Logs, server load and app state | Builds from a git push |
 | Signed receipts and an audit log | Compose files and one click apps |
-| Several people, with roles | Backup, upgrade and uninstall commands |
-| Rules on each server for who may deploy what | [StarWalk CA](https://github.com/Starwalk-Datacentre/starwalk-ca) for certificates between your servers |
+| Several people, with roles | [StarWalk CA](https://github.com/Starwalk-Datacentre/starwalk-ca) for certificates between your servers |
+| Rules on each server for who may deploy what | |
+| Backup, restore, upgrade and uninstall | |
 
 The [roadmap](docs/roadmap.md) has the order. There are no dates in it.
 
