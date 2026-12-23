@@ -11,9 +11,9 @@ Include what you can: the file or document, what you think is wrong, how to repr
 
 ## State of the project
 
-StarWalk Horizon is at release candidate 0.1.0-rc.3. It is for trying out, and nobody outside the project has audited it. The design, the contracts in `docs/contracts/` and the build plans are public so that people can review them too. A flaw in a design or in a contract is as welcome a report as a flaw in code.
+StarWalk Horizon 0.1.0 is its first release. It is an early one, for trying out and not for production, and nobody outside the project has audited it. The design, the contracts in `docs/contracts/` and the build plans are public so that people can review them too. A flaw in a design or in a contract is as welcome a report as a flaw in code.
 
-[Verifying releases](docs/verifying-releases.md) shows how to check a release. With the first stable release, this file will also list the supported versions and the response times.
+[Verifying releases](docs/verifying-releases.md) shows how to check a release. With the first stable release, 1.0, this file will also list the supported versions and the response times.
 
 ## Scope
 

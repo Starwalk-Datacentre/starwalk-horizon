@@ -48,6 +48,6 @@ This is for Horizon and your servers on different machines.
 
 - Nobody outside the project has audited it.
 - Signing is tested with a stand-in for the hardware, and not yet with a physical security key.
-- It is a release candidate. Do not use it for production.
+- It is an early release. Do not use it for production.
 
 The [design](../design.md) has all of this in detail, and the [contracts](../contracts/README.md) hold every format and protocol. If you find a hole, please [tell us privately](../../SECURITY.md).

@@ -2,9 +2,16 @@
 
 What is new in each release, for the people who use it. The newest is first.
 
-## Not released yet
+## 0.1.0, 23 December 2026
 
+The first full release. It does the same as the last release candidate, and these are new:
+
+- **`sudo swh upgrade` needs no version.** It takes the newest full release.
 - **The installer's "Stuck?" link** leads to the guide on GitHub.
+
+It is an early release, so [know its limits](security.md#what-we-have-not-done-yet) first. Signing is not yet tested with a physical security key.
+
+Coming from a release candidate? [Upgrade](upgrade.md#upgrade) Horizon, then install `sw` again, then update your servers.
 
 ## 0.1.0-rc.3, 23 December 2026
 

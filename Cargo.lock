@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "starwalk-horizon-agent"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "rustix",
  "rustls",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "starwalk-horizon-issuer"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "listenfd",
@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "starwalk-horizon-parse"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "sw-docs",
  "sw-files",
@@ -972,7 +972,7 @@ dependencies = [
 
 [[package]]
 name = "starwalk-horizon-setup"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "http-body-util",
@@ -997,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "starwalk-horizon-web"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "http-body-util",
@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "starwalk-node"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "rustls",
  "signal-hook",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "starwalk-node-priv"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "listenfd",
  "rustix",
@@ -1071,7 +1071,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sw-api"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "sw-docs",
  "sw-sig",
@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "sw-backup"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "sw-docs",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "sw-check"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "sw-docs",
  "sw-frame",
@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "sw-cli"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "lexopt",
  "rustix",
@@ -1125,25 +1125,25 @@ dependencies = [
 
 [[package]]
 name = "sw-docs"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "sw-text",
 ]
 
 [[package]]
 name = "sw-files"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "sw-frame"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 
 [[package]]
 name = "sw-horizon"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "rustix",
  "rustls",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "sw-journal"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "sw-docs",
  "sw-frame",
@@ -1168,7 +1168,7 @@ dependencies = [
 
 [[package]]
 name = "sw-password"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "sw-pkcs12"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "rcgen",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "sw-pki"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "rcgen",
@@ -1200,7 +1200,7 @@ dependencies = [
 
 [[package]]
 name = "sw-policy"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "sw-docs",
  "sw-sig",
@@ -1210,21 +1210,21 @@ dependencies = [
 
 [[package]]
 name = "sw-ref"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
 ]
 
 [[package]]
 name = "sw-release"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "sw-sig",
 ]
 
 [[package]]
 name = "sw-sig"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "sw-text",
@@ -1232,14 +1232,14 @@ dependencies = [
 
 [[package]]
 name = "sw-store"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "rusqlite",
 ]
 
 [[package]]
 name = "sw-testkit"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "rcgen",
@@ -1251,18 +1251,18 @@ dependencies = [
 
 [[package]]
 name = "sw-text"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 
 [[package]]
 name = "sw-ui"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "maud",
 ]
 
 [[package]]
 name = "swh"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 dependencies = [
  "rustix",
  "signal-hook",
@@ -1628,7 +1628,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0-rc.3"
+version = "0.1.0"
 
 [[package]]
 name = "yasna"

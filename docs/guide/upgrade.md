@@ -4,12 +4,12 @@ How to move to a newer release, how to undo that, and how to leave.
 
 ## Upgrade
 
-[Make a backup](backup.md) first. Then look at [the releases](https://github.com/Starwalk-Datacentre/starwalk-horizon/releases) for the newest version, and use it in place of `VERSION`.
+[Make a backup](backup.md) first. [What changed](changes.md) says what is new.
 
 **On Horizon's machine**:
 
 ```sh
-sudo swh upgrade VERSION
+sudo swh upgrade
 ```
 
 It downloads the release, checks it, takes a snapshot and asks before it starts. Your apps keep running. If the new release does not come up, it puts the old one back by itself.
@@ -17,7 +17,7 @@ It downloads the release, checks it, takes a snapshot and asks before it starts.
 **You should see** "Upgraded to" and the version.
 
 > [!NOTE]
-> Name the version for now. Without one, `swh` looks for the newest finished release, and so far there are only release candidates.
+> This takes the newest full release. For another one, such as a release candidate, put its version at the end. [All releases](https://github.com/Starwalk-Datacentre/starwalk-horizon/releases)
 
 This upgrades Horizon and nothing else. Do the rest after it, in this order:
 
@@ -59,7 +59,7 @@ That release has no `upgrade` command. If you did not finish setup there, run th
 **On Horizon's machine**:
 
 ```sh
-v=0.1.0-rc.3
+v=0.1.0
 arch="$(uname -m)"
 base="https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v$v"
 curl -fsSLO --connect-timeout 20 "$base/starwalk-$v-$arch.tar.gz"
