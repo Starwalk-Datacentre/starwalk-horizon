@@ -2,7 +2,7 @@
 
 What is new in each release, for the people who use it. The newest is first.
 
-## Not released yet
+## 0.1.0-rc.3, 23 December 2026
 
 - **A server's answer no longer gets stuck.** After a change of the server's rules, the answer to the next deploy could stay on the server until its agent was restarted.
 - **One line installs `sw`** on your own computer.
@@ -12,6 +12,9 @@ What is new in each release, for the people who use it. The newest is first.
 - **The installer installs the release it came with.** You no longer name a version.
 - **Upgrade in this order:** Horizon, then `sw`, then your servers. [Why](upgrade.md#upgrade)
 - **An app's page shows the command that opens the app** from your own computer.
+- **`sw receipts` no longer says `forged`** of a server that only has newer software.
+
+Coming from 0.1.0-rc.2? [Upgrade](upgrade.md#upgrade) with `sudo swh upgrade 0.1.0-rc.3`, then install `sw` again, then update your servers.
 
 ## 0.1.0-rc.2, 23 December 2026
 
