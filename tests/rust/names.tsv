@@ -74,6 +74,9 @@ C9	config_parse	1.4	fuzz
 C9	person_parse	1.4	fuzz
 C9	installer_preflight	1.4	test
 C9	installer_verify	1.6	test
+C9	installer_sw	1.6	test
+C9	installer_whole	1.6	test
+C9	software_keys	1.6	test
 C9	installer_rerun	1.4	test
 C9	layout	1.4	test
 C9	setup_code	1.4	test
@@ -113,6 +116,7 @@ C10	listener_stored	1.4	test
 C10	registry_flow	1.4	test
 C10	inbox_flow	1.4	test
 C10	outbox_flow	1.4	test
+C10	reload_invalid	1.4	test
 # batch D additions (revision 4)
 C2	deploy_switch	1.3	test
 C4	bundle_duplicate	1.2	test

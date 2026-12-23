@@ -512,6 +512,7 @@ impl Server for Pretend<'_> {
             policy_version: 1,
             policy_digest: [0; 32],
             policy_source: "local".to_owned(),
+            max_validity: Some(3600),
             state: "ok".to_owned(),
             clock_synced: true,
             cert_expires: now() + 90 * 86_400,
@@ -933,6 +934,7 @@ impl Signs<'_> {
             policy_version: 1,
             policy_digest: [0; 32],
             policy_source: "local".to_owned(),
+            max_validity: Some(3600),
             state: "ok".to_owned(),
             clock_synced: true,
             cert_expires: at + 90 * 86_400,
@@ -961,10 +963,14 @@ impl Signs<'_> {
         }
         .to_bytes()
         .unwrap();
-        let signature = self.key.sign_software(Namespace::Report, &report).unwrap();
+        self.put(&self.key, epoch, seq, &report);
+    }
+
+    fn put(&self, key: &TestKey, epoch: u32, seq: u32, report: &[u8]) {
+        let signature = key.sign_software(Namespace::Report, report).unwrap();
         sw_store::View::open(&self.world.layout.view_db())
             .unwrap()
-            .put_report("web-1", epoch, seq, now(), &report, &signature)
+            .put_report("web-1", epoch, seq, now(), report, &signature)
             .unwrap();
     }
 }
@@ -1274,10 +1280,25 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
         "{unknown:?}"
     );
 
+    // A report of newer software, which this sw cannot read. It is no forgery when the pinned key signed it.
+    let newer = b"format = starwalk-report\nversion = 2\n";
+    for (seq, key, expected) in [
+        (3, &signs.key, "the server has newer software"),
+        (4, &other, "web-1: forged"),
+    ] {
+        signs.put(key, 80, seq, newer);
+        let found = receipts(&mut typist, false);
+        assert!(
+            matches!(&found, Err(Fail::Failed(why)) if why.contains(expected)),
+            "{found:?}"
+        );
+        assert_eq!(pin().rseq, Some(1));
+    }
+
     // A receipt that another key signed. Nothing is kept of what was seen with it.
     let (forged, signature) = receipt_of(&other, 80, 2, start);
     signs.store(80, 2, &forged, &signature);
-    signs.report(80, 3, 2, sha256(&forged), 0);
+    signs.report(80, 5, 2, sha256(&forged), 0);
     let found = receipts(&mut typist, false);
     assert!(
         matches!(&found, Err(Fail::Failed(why)) if why == "web-1: forged"),

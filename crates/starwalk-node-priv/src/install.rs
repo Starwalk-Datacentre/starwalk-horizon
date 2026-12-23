@@ -298,7 +298,11 @@ mod linux {
                 "starwalk-node.service",
             ],
         )?;
-        say("the node is installed. Enrol it from your own machine");
+        say(if Path::new("/etc/starwalk-node/node.conf").exists() {
+            "the node is updated. It is enrolled already, and its rules and apps are as they were"
+        } else {
+            "the node is installed. Enrol it from your own machine"
+        });
         Ok(())
     }
 }

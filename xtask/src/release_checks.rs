@@ -328,6 +328,18 @@ mod tests {
         assert_eq!(expected("0.1.0", true).len(), 12 + 1);
     }
 
+    /// `get.sh` installs the release it comes with (C9 5), so its version moves with `Cargo.toml`.
+    #[test]
+    fn get_sh_names_this_release() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/get.sh");
+        let text = std::fs::read_to_string(path).unwrap();
+        let named: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("release="))
+            .collect();
+        assert_eq!(named, [super::VERSION]);
+    }
+
     #[test]
     fn get_sh_and_sw_check_the_identity_that_is_signed() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");

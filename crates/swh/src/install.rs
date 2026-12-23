@@ -582,6 +582,8 @@ fn ready(host: &dyn Host, code: &str, out: &mut Report<'_>) {
     ));
     out.line("");
     out.line("  On this machine's own screen? Open the link there. No tunnel needed.");
+    out.line("");
+    out.line("  Stuck? https://starwalk.tech/horizon/docs/quick-start");
     firewall(host, out);
 }
 

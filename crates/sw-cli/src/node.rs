@@ -211,6 +211,17 @@ fn not_a_report() -> Fail {
 
 /// The report, if `key` signed it and it is the node's.
 pub(crate) fn verified(held: &Held, key: &PublicKey, node: &str) -> Option<Report> {
+    signed(held, key)?;
+    let report = Report::parse(&held.document).ok()?;
+    (report.node == node).then_some(report)
+}
+
+/// Whether `key` signed a report that this `sw` cannot read, as one of newer software than its own.
+pub(crate) fn unreadable(held: &Held, key: &PublicKey) -> bool {
+    signed(held, key).is_some() && Report::parse(&held.document).is_err()
+}
+
+fn signed(held: &Held, key: &PublicKey) -> Option<()> {
     verify(
         &held.signature,
         &held.document,
@@ -218,9 +229,8 @@ pub(crate) fn verified(held: &Held, key: &PublicKey, node: &str) -> Option<Repor
         &[key.blob()],
         Require::Software,
     )
-    .ok()?;
-    let report = Report::parse(&held.document).ok()?;
-    (report.node == node).then_some(report)
+    .ok()
+    .map(|_| ())
 }
 
 /// What `sw` keeps about a node it has pinned, if it pinned it (C8 3.1).

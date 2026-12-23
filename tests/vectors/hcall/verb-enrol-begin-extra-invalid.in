@@ -1,4 +1,4 @@
 format = starwalk-hcall
 version = 1
-replace = yes
-owner = yes
+node = app-3
+invalid = x

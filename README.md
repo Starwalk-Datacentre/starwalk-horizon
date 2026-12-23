@@ -27,7 +27,7 @@ One Linux machine is enough to try it, and a spare VM is ideal. On Debian or Ubu
 
 ```sh
 sudo apt update && sudo apt install curl podman uidmap dbus-user-session passt slirp4netns
-curl -fsSL https://gethorizon.starwalk.tech | sudo bash -s -- 0.1.0-rc.2
+curl -fsSL https://gethorizon.starwalk.tech | sudo bash
 ```
 
 [Read the script first](docs/guide/verify-a-release.md#read-the-installer-first), or see [other systems](docs/guide/files-and-ports.md#podman-on-other-systems).

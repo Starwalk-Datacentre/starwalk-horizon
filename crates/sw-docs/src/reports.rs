@@ -331,6 +331,9 @@ pub struct Report {
     pub policy_digest: [u8; 32],
     /// `bundle`, `local` or `none`.
     pub policy_source: String,
+    /// The longest life of an intent under the policy in force, 60 to 86400 seconds. `None` with no policy, and from a
+    /// helper of before revision 21.
+    pub max_validity: Option<u32>,
     /// `ok`, `quarantine`, `policy_invalid` or `no_policy`.
     pub state: String,
     /// The kernel reports a synchronised clock.
@@ -357,7 +360,7 @@ pub struct Report {
     pub apps: Vec<ReportApp>,
 }
 
-const REPORT_TOP: [Field<'static>; 21] = [
+const REPORT_TOP: [Field<'static>; 22] = [
     Field::required("node", Type::NAME),
     Field::required("epoch", Type::UINT),
     Field::required("seq", Type::UINT),
@@ -368,6 +371,7 @@ const REPORT_TOP: [Field<'static>; 21] = [
     Field::required("policy_version", Type::UINT),
     Field::required("policy_digest", Type::DIGEST),
     Field::required("policy_source", Type::CODE),
+    Field::optional("max_validity", Type::UINT),
     Field::required("state", Type::CODE),
     Field::required("clock_synced", Type::BOOL),
     Field::required("cert_expires", Type::TIME),
@@ -427,6 +431,7 @@ impl Report {
             policy_version: uint(&doc, "policy_version")?,
             policy_digest: digest(&doc, "policy_digest")?,
             policy_source: text(&doc, "policy_source")?,
+            max_validity: doc.uint("max_validity"),
             state: text(&doc, "state")?,
             clock_synced: boolean(&doc, "clock_synced")?,
             cert_expires: time(&doc, "cert_expires")?,
@@ -451,6 +456,9 @@ impl Report {
             &self.state,
             &["ok", "quarantine", "policy_invalid", "no_policy"],
         )?;
+        if let Some(longest) = self.max_validity {
+            in_range(longest, 60, 86_400)?;
+        }
         in_range(self.cpu_percent, 0, 100)?;
         in_range(self.memory_percent, 0, 100)?;
         in_range(self.disk_percent, 0, 100)?;
@@ -480,6 +488,7 @@ impl Report {
         doc.set("policy_version", Value::Uint(self.policy_version));
         doc.set("policy_digest", Value::Digest(self.policy_digest));
         doc.set("policy_source", Value::Code(self.policy_source.clone()));
+        put_opt(&mut doc, "max_validity", self.max_validity.map(Value::Uint));
         doc.set("state", Value::Code(self.state.clone()));
         doc.set("clock_synced", Value::Bool(self.clock_synced));
         doc.set("cert_expires", Value::Time(self.cert_expires));

@@ -68,7 +68,7 @@ Only new receipts are shown. `--all` shows them from the beginning. When the las
 | `gap` | A receipt is missing. Horizon holds one back, or has lost it. In this release it can also be a false alarm: run `sudo systemctl restart starwalk-node` on the server and look again |
 | `restart` | The server's record started again. It was added again, or lost its records. If you know why, type the server's name to accept it |
 | `behind` | The server has older rules than the newest you sent. Give it half a minute, then look at what it decided |
-| `forged` | Something is not signed by the key you pinned. If an Admin added the server again, pin it again. If nobody did, treat Horizon as taken over |
+| `forged` | Something is not signed by the key you pinned. If an Admin added the server again, pin it again. If nobody did, treat Horizon as taken over. One false alarm: `sw` from 0.1.0-rc.2 or before says this of every server with newer software, so [install `sw` again](quick-start.md#4-install-sw) first |
 
 ## The audit log
 

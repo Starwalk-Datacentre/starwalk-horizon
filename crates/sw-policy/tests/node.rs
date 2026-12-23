@@ -7,7 +7,7 @@ mod common;
 use common::{NOW, change, empty_state, example, intent_text, policy_text};
 use sw_docs::{AppRecord, NodeState, Open, Seen};
 use sw_policy::files::{
-    Facts, Folder, Kind, MAX_POLICY_BYTES, Opened, PolicyFiles, Unusable, load, usable,
+    Facts, Folder, Kind, MAX_POLICY_BYTES, Opened, PolicyFiles, Unusable, explain, load, usable,
 };
 use sw_policy::state::{Journal, Owed, Start, action_ended, recover};
 use sw_policy::stored::{Verdict, stored};
@@ -546,3 +546,175 @@ Help: app-1 reported policy v7, which asks for 2 signers in production.
 Signed so far: admin-dev. Expires in 59 minutes.
 Touch your key to sign as admin-lead, or press Ctrl-C.
 ";
+
+/// Every mistake that people make by hand gets its line and its reason, and a file that loads gets none (C10 4.3).
+/// `explain` and `load` must never disagree on whether a file can be used.
+#[test]
+fn a_file_that_cannot_be_used_says_why() {
+    let good = policy_text();
+    let line_of = |text: &str| good.lines().position(|l| l.starts_with(text)).unwrap() + 1;
+    let first_key = good.lines().find(|l| l.starts_with("key_1 = ")).unwrap();
+    let registries = good
+        .lines()
+        .find(|l| l.starts_with("registries = "))
+        .unwrap();
+    let why = |text: &str| {
+        let bytes = text.as_bytes().to_vec();
+        let opened = Opened {
+            facts: facts(bytes.len() as u64),
+            folders: FOLDERS.to_vec(),
+            bytes: bytes.clone(),
+        };
+        let said = explain("app-1", Some(&opened));
+        let loaded = load(
+            "app-1",
+            &Files {
+                policy: Some((facts(bytes.len() as u64), bytes)),
+                last_good: None,
+            },
+        );
+        assert_eq!(said.is_some(), loaded.invalid, "{said:?}: {text}");
+        if let Some(said) = &said {
+            assert!(sw_text::Type::TEXT.check(said).is_ok(), "{said}");
+        }
+        said
+    };
+    assert_eq!(why(&good), None);
+    let at = |line: usize, words: &str| Some((line, words.to_owned()));
+    for (from, to, expected) in [
+        (
+            registries,
+            "registries = ghcr.io, registry.example.com",
+            at(line_of("registries"), "space in it"),
+        ),
+        (
+            registries,
+            "registries = registry.example.com,ghcr.io",
+            at(line_of("registries"), "alphabetical"),
+        ),
+        (
+            registries,
+            "registries  = registry.example.com",
+            at(line_of("registries"), "not a setting"),
+        ),
+        (
+            registries,
+            "registries = registry.example.com ",
+            at(line_of("registries"), "at the start or the end"),
+        ),
+        (
+            registries,
+            "registrys = registry.example.com",
+            at(line_of("registries"), "does not have"),
+        ),
+        (
+            registries,
+            "# registries\nregistries = registry.example.com",
+            at(line_of("registries"), "a comment"),
+        ),
+        (
+            registries,
+            "\tregistries = registry.example.com",
+            at(line_of("registries"), "a tab"),
+        ),
+        (
+            registries,
+            "registries = registry.example.com\r",
+            at(line_of("registries"), "Windows"),
+        ),
+        (
+            first_key,
+            &format!("{first_key} me@laptop"),
+            at(line_of("key_1"), "comment at its end"),
+        ),
+        (
+            "max_validity = 3600",
+            "max_validity = an hour",
+            at(line_of("max_validity"), "does not take"),
+        ),
+        (
+            "max_validity = 3600\n",
+            "",
+            at(line_of("max_validity"), "one before it is missing"),
+        ),
+        ("max_validity = 3600", "max_validity = 86401", None),
+        (
+            "\n[environment production]",
+            "\n\n[environment production]",
+            at(line_of("[environment production]"), "empty line"),
+        ),
+        (
+            "signers = 2\n\n[environment staging]",
+            "signers = 2\n[environment staging]",
+            at(line_of("[environment staging]") - 1, "after one empty line"),
+        ),
+        (
+            "[environment production]",
+            "[environment zone]",
+            at(line_of("[environment staging]"), "alphabetical order"),
+        ),
+        ("applies_to = app-1", "applies_to = app-2", None),
+        ("power_config = no", "power_config = yes", None),
+    ] {
+        assert!(good.contains(from), "{from:?}");
+        let said = why(&good.replacen(from, to, 1)).unwrap_or_else(|| panic!("{to:?} loads"));
+        match expected {
+            Some((line, words)) => assert!(
+                said.starts_with(&format!("line {line}: ")) && said.contains(&words),
+                "{to:?}: {said}, and not line {line}, {words}"
+            ),
+            None => assert!(!said.starts_with("line "), "{to:?}: {said}"),
+        }
+    }
+    assert!(why(good.trim_end()).unwrap().contains("press Enter"));
+    assert!(why("").unwrap().contains("empty"));
+    let writable = Opened {
+        facts: Facts {
+            mode: 0o666,
+            ..facts(9)
+        },
+        folders: FOLDERS.to_vec(),
+        bytes: Vec::new(),
+    };
+    assert!(
+        explain("app-1", Some(&writable))
+            .unwrap()
+            .contains("chmod 644")
+    );
+    assert!(explain("app-1", None).is_some());
+}
+
+/// The reason and the reader agree on every policy of the shared vectors, good and bad, and on each cut short.
+#[test]
+fn the_reason_and_the_reader_agree() {
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors/policy");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "in") {
+            continue;
+        }
+        let whole = std::fs::read(&path).unwrap();
+        // A few vectors are larger than a file may be, and need no cuts.
+        let cuts = if whole.len() > 4096 { 1 } else { 8 };
+        for part in 1..=cuts {
+            let bytes = whole[..whole.len() * part / cuts].to_vec();
+            let opened = Opened {
+                facts: facts(bytes.len() as u64),
+                folders: FOLDERS.to_vec(),
+                bytes: bytes.clone(),
+            };
+            let read = sw_docs::Policy::parse(&bytes);
+            let usable = read.is_ok_and(|p| p.applies_to.contains("app-1"))
+                && bytes.len() as u64 <= MAX_POLICY_BYTES;
+            let said = explain("app-1", Some(&opened));
+            assert_eq!(said.is_none(), usable, "{}: {said:?}", path.display());
+            if let Some(said) = said {
+                assert!(sw_text::Type::TEXT.check(&said).is_ok(), "{said}");
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen > 100, "{seen}");
+}

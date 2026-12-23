@@ -14,6 +14,7 @@ pub mod paths;
 pub mod recover;
 pub mod report;
 pub mod restore;
+pub mod trial;
 pub mod uninstall;
 pub mod upgrade;
 pub mod version;

@@ -56,12 +56,17 @@ pub fn install_node(paths: &Paths, host: &dyn Host) -> Result<(), Fail> {
 }
 
 /// What the helper answers on its root socket.
-enum Helper {
+pub(crate) enum Helper {
     Ok(Vec<Vec<u8>>),
     Refused(String),
 }
 
-fn ask(paths: &Paths, verb: Verb, call: &Hcall, parts: Vec<Vec<u8>>) -> Result<Helper, Fail> {
+pub(crate) fn ask(
+    paths: &Paths,
+    verb: Verb,
+    call: &Hcall,
+    parts: Vec<Vec<u8>>,
+) -> Result<Helper, Fail> {
     let mut all = vec![call.to_bytes().map_err(refused("the call"))?];
     all.extend(parts);
     let answer = sw_frame::ask(

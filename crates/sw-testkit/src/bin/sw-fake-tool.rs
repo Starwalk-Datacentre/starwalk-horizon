@@ -1,7 +1,9 @@
-//! Made up system tools for the test of `get.sh` (contract C9 `installer_verify`): `id`, `uname`, `curl`,
-//! `cosign` and the release's own `swh`, chosen by the name it is run as. Tests only.
+//! Made up system tools for the tests of `get.sh` (contract C9 `installer_verify`, `installer_sw`): `id`,
+//! `uname`, `curl`, `cosign`, `sudo`, `install`, `mv` and the release's own `swh`, chosen by the name it is run
+//! as. `sudo`, `install` and `mv` change nothing and are only written down. Tests only.
 //!
 //! `SW_FAKE_LOG` is the file that each call is written to. `SW_FAKE_RELEASE` is the folder that `curl` serves.
+//! `SW_FAKE_UID` is the user, 0 without it, and `SW_FAKE_SYSTEM` what `uname` answers, as `Darwin arm64`.
 //! `SW_FAKE_SIGNATURE=bad` makes `cosign` refuse, and `SW_FAKE_COSIGN` is the version that it says it is.
 
 use std::io::Write as _;
@@ -69,9 +71,18 @@ fn run(args: &[String]) -> std::io::Result<ExitCode> {
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     match name {
-        "id" => say("0")?,
-        "uname" if args.get(1).is_some_and(|arg| arg == "-s") => say("Linux")?,
-        "uname" => say("x86_64")?,
+        "id" => say(&std::env::var("SW_FAKE_UID").unwrap_or_else(|_| "0".to_owned()))?,
+        "uname" => {
+            let system =
+                std::env::var("SW_FAKE_SYSTEM").unwrap_or_else(|_| "Linux x86_64".to_owned());
+            let (kernel, processor) = system.split_once(' ').unwrap_or_default();
+            let kind = args.get(1).is_some_and(|arg| arg == "-s");
+            say(if kind { kernel } else { processor })?;
+        }
+        "sudo" | "install" | "mv" => log(&format!(
+            "{name} {}",
+            args.get(1..).unwrap_or_default().join(" ")
+        ))?,
         "curl" => return curl(args),
         "cosign" if args.get(1).is_some_and(|arg| arg == "version") => {
             let version = std::env::var("SW_FAKE_COSIGN").unwrap_or_else(|_| "v3.1.6".to_owned());

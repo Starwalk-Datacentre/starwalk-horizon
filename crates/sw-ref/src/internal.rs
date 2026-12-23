@@ -149,7 +149,9 @@ fn answer_meets(doc: &Doc, answers: &[(&str, &[&str])], name: &str) -> bool {
 pub fn check_hcall_answer(raw: &[u8], name: &str) -> Result<Doc, Refuse> {
     rule_for(&HELPER_VERBS, name)?;
     let doc = text::check(raw, &HCALL)?;
-    if !answer_meets(&doc, &HELPER_ANSWERS, name) {
+    // `reload` alone may say why the policy file cannot be used (C10 4.2).
+    let says_why = name == "reload" && doc.top_keys().eq(["invalid"]);
+    if !says_why && !answer_meets(&doc, &HELPER_ANSWERS, name) {
         return Err(Refuse::bad(
             "the keys of the answer are not the keys of the verb",
         ));

@@ -113,6 +113,7 @@ fn report(node: &str, seq: u32) -> Vec<u8> {
         policy_version: 3,
         policy_digest: [2; 32],
         policy_source: "bundle".to_owned(),
+        max_validity: Some(3600),
         state: "ok".to_owned(),
         clock_synced: true,
         cert_expires: 1_805_000_000,

@@ -5,6 +5,12 @@ What is new in each release, for the people who use it. The newest is first.
 ## Not released yet
 
 - **A server's answer no longer gets stuck.** After a change of the server's rules, the answer to the next deploy could stay on the server until its agent was restarted.
+- **One line installs `sw`** on your own computer.
+- **`swh software-keys`** sets up [a trial without a security key](without-a-security-key.md) in one command, and ends it in one.
+- **`reload` says what is wrong.** It names the line of the rules file, and what to write instead.
+- **The forms offer only the time that your servers accept**, so an approval no longer fails for being too long.
+- **The installer installs the release it came with.** You no longer name a version.
+- **Upgrade in this order:** Horizon, then `sw`, then your servers. [Why](upgrade.md#upgrade)
 - **An app's page shows the command that opens the app** from your own computer.
 
 ## 0.1.0-rc.2, 23 December 2026

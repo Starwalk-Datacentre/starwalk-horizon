@@ -1,6 +1,6 @@
 # C6 Reports and receipts
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `intent.md` (C2), `node-policy.md` (C3), `policy-bundle.md` (C4) and `agent-protocol.md` (C5).
 
@@ -40,7 +40,7 @@ The helper keeps its receipts in a journal, a root only file that it only append
 
 ## 5. The receipt
 
-Format name `starwalk-receipt`, version 1. At most 16384 bytes. The helper writes one for every item it decides on: every intent and every bundle, accepted or refused, and a hand edit of the policy (kind `local`).
+Format name `starwalk-receipt`, version 1. At most 16384 bytes. The helper writes one for every item it decides on: every intent and every bundle, accepted or refused, and a hand edit of the policy that changes the rules in force (kind `local`). A policy file that cannot be used changes nothing, so it gives no receipt: the report says `policy_invalid`.
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
@@ -92,6 +92,7 @@ Format name `starwalk-report`, version 1. At most 524288 bytes. Signed. One ever
 | `policy_version` | `uint` | yes | The policy in force. 0 if none |
 | `policy_digest` | `digest` | yes | SHA-256 of the policy file in force |
 | `policy_source` | `code` | yes | `bundle` if the file is the last installed bundle, `local` if it differs, `none` if there is no policy |
+| `max_validity` | `uint` | no | 60 to 86400. The longest life of an intent under the policy in force (C3 3.1). Absent when there is no policy, and in a report from before revision 21. Horizon offers a person no longer time than this. The node still decides |
 | `state` | `code` | yes | `ok`, `quarantine` (lost state, C2 6), `policy_invalid` or `no_policy` |
 | `clock_synced` | `bool` | yes | The kernel reports a synchronised clock |
 | `cert_expires` | `time` | yes | When the node's TLS certificate ends, as the agent gives it (C10 7). The helper does not check it, so it is for display |

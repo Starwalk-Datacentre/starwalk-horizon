@@ -1,3 +1,4 @@
 format = starwalk-hcall
 version = 1
-owner = yes
+kind = intent
+invalid = x

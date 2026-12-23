@@ -20,7 +20,7 @@ Open **Proposals** and choose **Propose a deploy**. Admins and Operators can do 
 | Memory, CPU | Empty means the limit in the server's rules. You can ask for less, never for more. 1000 millicores are one core |
 | Wait | How many seconds the health check may take to pass. Empty means 30, and 600 is the most |
 | Reason | One line for the person who signs |
-| Expires | People must sign before then. A new server accepts **In 1 hour** only. [Allow more time](server-rules.md#give-people-more-time-to-approve) |
+| Expires | People must sign before then. The list ends at the longest time that a server accepts, which is **In 1 hour** for a new one. [Allow more time](server-rules.md#give-people-more-time-to-approve) |
 
 Nothing runs after you press **Propose deploy**. Horizon has written it down, and that is all.
 

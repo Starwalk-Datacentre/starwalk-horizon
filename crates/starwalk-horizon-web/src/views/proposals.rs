@@ -510,20 +510,40 @@ impl Default for DeployForm {
     }
 }
 
-fn lifetime_select(chosen: &str) -> Html {
-    let choices = [
-        ("3600", "In 1 hour"),
-        ("14400", "In 4 hours"),
-        ("43200", "In 12 hours"),
-        ("86400", "In 24 hours"),
-    ];
+/// The times that a form offers when the most that a server accepts is this many seconds. A server that accepts less
+/// than an hour gets its own time.
+pub(crate) fn lifetimes(most: u64) -> Vec<(u64, String)> {
+    let mut found: Vec<(u64, String)> = [3600, 14_400, 43_200, 86_400]
+        .into_iter()
+        .filter(|seconds| *seconds <= most)
+        .map(|seconds| (seconds, format!("In {}", spell(seconds))))
+        .collect();
+    if found.is_empty() {
+        found.push((most, format!("In {}", spell(most))));
+    }
+    found
+}
+
+/// A time in words, rounded down to whole minutes.
+pub(crate) fn spell(seconds: u64) -> String {
+    let (n, what) = if seconds >= 3600 && seconds.is_multiple_of(3600) {
+        (seconds / 3600, "hour")
+    } else {
+        (seconds / 60, "minute")
+    };
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+fn lifetime_select(chosen: &str, longest: &[u64], error: &str) -> Html {
+    let choices = lifetimes(longest.iter().copied().max().unwrap_or(3600));
     html! {
         div class="field" {
             label for="lifetime" { "Expires" }
-            select class="input" id="lifetime" name="lifetime" {
-                @for (value, label) in choices { option value=(value) selected[value == chosen] { (label) } }
+            select class=(if error.is_empty() { "input" } else { "input input-bad" }) id="lifetime" name="lifetime" {
+                @for (value, label) in &choices { option value=(value) selected[value.to_string() == chosen] { (label) } }
             }
-            span class="hint" { "People must sign before then. A server's policy sets the longest it accepts: one hour, unless its owner changed it." }
+            @if !error.is_empty() { span class="error" { (error) } }
+            span class="hint" { "People must sign before then. Each server's rules set the longest it accepts, and no longer time is offered here." }
         }
     }
 }
@@ -554,6 +574,7 @@ pub(crate) fn deploy_form(
     typed: &DeployForm,
     problems: &Problems,
     nodes: &[String],
+    longest: &[u64],
 ) -> Html {
     let servers: Vec<(String, String)> = nodes.iter().map(|n| (n.clone(), n.clone())).collect();
     let environments = [("production", "production"), ("staging", "staging")]
@@ -596,7 +617,7 @@ pub(crate) fn deploy_form(
                     (card("For the people who sign", "", Some(Icon::Key), html! {}, "", html! {
                         div class="stack" {
                             (field(&Field { name: "reason", label: "Reason", value: &typed.reason, error: problems.of("reason"), hint: "One line. The people who sign read it.", ..Field::default() }))
-                            (lifetime_select(&typed.lifetime))
+                            (lifetime_select(&typed.lifetime, longest, problems.of("lifetime")))
                         }
                     }))
                     div { (submit("Propose deploy", Button::Primary)) }
@@ -631,6 +652,7 @@ pub(crate) fn removal_form(
     typed: &RemovalForm,
     problems: &Problems,
     targets: &[(String, String, String)],
+    longest: &[u64],
 ) -> Html {
     let options: Vec<(String, String)> = targets
         .iter()
@@ -658,7 +680,7 @@ pub(crate) fn removal_form(
                                 (choice("target", "App", &typed.target, &options, problems.of("target"), ""))
                                 (field(&Field { name: "confirm", label: "Type the app name to confirm", value: &typed.confirm, error: problems.of("confirm"), hint: "This stops a removal made by accident.", mono: true, ..Field::default() }))
                                 (field(&Field { name: "reason", label: "Reason", value: &typed.reason, error: problems.of("reason"), hint: "One line. The people who sign read it.", ..Field::default() }))
-                                (lifetime_select(lifetime))
+                                (lifetime_select(lifetime, longest, problems.of("lifetime")))
                             }
                         }))
                         div { (submit("Propose removal", Button::Danger)) }

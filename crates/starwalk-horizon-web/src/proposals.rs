@@ -223,9 +223,46 @@ pub(crate) async fn send_again(ctx: &Ctx<'_>, reference: &str) -> Reply {
     redirect(&format!("/proposals/{}", short(&proposal.id)))
 }
 
-/// The enrolled nodes' names, for the forms.
-fn node_names(app: &App) -> Vec<String> {
-    views::nodes(app).into_iter().map(|n| n.name).collect()
+/// How long an approval may live on a server that does not say, which is what a new server accepts (C6 6).
+const AN_HOUR: u64 = 3600;
+
+/// The enrolled nodes' names, for the forms, each with the longest life of an approval that it accepts.
+fn node_names(app: &App) -> (Vec<String>, Vec<u64>) {
+    views::nodes(app)
+        .into_iter()
+        .map(|n| {
+            let longest = n
+                .report
+                .and_then(|r| r.max_validity)
+                .map_or(AN_HOUR, u64::from);
+            (n.name, longest)
+        })
+        .unzip()
+}
+
+/// The time that a form names, if this server accepts one so long.
+///
+/// # Errors
+/// What to say beside the field.
+fn lifetime(form: &Form, node: &str, names: &[String], longest: &[u64]) -> Result<u64, String> {
+    let most = names
+        .iter()
+        .zip(longest)
+        .find(|(name, _)| *name == node)
+        .map_or(AN_HOUR, |(_, most)| *most);
+    let every = view::lifetimes(longest.iter().copied().max().unwrap_or(AN_HOUR));
+    let chosen = every
+        .iter()
+        .find(|(seconds, _)| seconds.to_string() == form.get("lifetime"))
+        .ok_or("Choose when it expires.")?
+        .0;
+    if chosen > most {
+        return Err(format!(
+            "{node} accepts at most {}. Root can allow more in its rules, with max_validity.",
+            view::spell(most)
+        ));
+    }
+    Ok(chosen)
 }
 
 /// `GET /proposals/new`.
@@ -233,12 +270,12 @@ pub(crate) fn deploy_form(ctx: &Ctx<'_>) -> Reply {
     if let Err(denied) = ctx.writer() {
         return denied;
     }
-    let nodes = node_names(ctx.app);
+    let (nodes, longest) = node_names(ctx.app);
     let mut typed = DeployForm::default();
     if let Some(first) = nodes.first() {
         first.clone_into(&mut typed.node);
     }
-    let body = view::deploy_form(&csrf(ctx), &typed, &Problems::default(), &nodes);
+    let body = view::deploy_form(&csrf(ctx), &typed, &Problems::default(), &nodes, &longest);
     ctx.view(
         StatusCode::OK,
         Section::Proposals,
@@ -246,16 +283,6 @@ pub(crate) fn deploy_form(ctx: &Ctx<'_>) -> Reply {
         &["Proposals", "Propose a deploy"],
         body,
     )
-}
-
-fn lifetime(form: &Form) -> Option<u64> {
-    match form.get("lifetime") {
-        "3600" => Some(3600),
-        "14400" => Some(14_400),
-        "43200" => Some(43_200),
-        "86400" => Some(86_400),
-        _ => None,
-    }
 }
 
 fn number(text: &str, low: u32, high: u32) -> Option<u32> {
@@ -487,9 +514,9 @@ pub(crate) async fn deploy(ctx: &Ctx<'_>, form: &Form) -> Reply {
         reason: form.get("reason").to_owned(),
         lifetime: form.get("lifetime").to_owned(),
     };
-    let nodes = node_names(&app);
+    let (nodes, longest) = node_names(&app);
     let again = |problems: Problems| {
-        let body = view::deploy_form(&csrf(ctx), &typed, &problems, &nodes);
+        let body = view::deploy_form(&csrf(ctx), &typed, &problems, &nodes, &longest);
         page(
             StatusCode::UNPROCESSABLE_ENTITY,
             views::app_page(
@@ -503,12 +530,13 @@ pub(crate) async fn deploy(ctx: &Ctx<'_>, form: &Form) -> Reply {
             ),
         )
     };
-    let Some(lasts) = lifetime(form) else {
-        return again(form_error("Choose when it expires."));
-    };
     let (deploy, node, app_name, environment) = match deploy_of(&typed, &nodes) {
         Ok(found) => found,
         Err(problems) => return again(problems),
+    };
+    let lasts = match lifetime(form, &node, &nodes, &longest) {
+        Ok(lasts) => lasts,
+        Err(why) => return again(Problems(vec![("lifetime", why)])),
     };
     match make(
         ctx,
@@ -557,6 +585,7 @@ pub(crate) fn removal_form(ctx: &Ctx<'_>) -> Reply {
         &RemovalForm::default(),
         &Problems::default(),
         &found,
+        &node_names(ctx.app).1,
     );
     ctx.view(
         StatusCode::OK,
@@ -581,8 +610,9 @@ pub(crate) async fn removal(ctx: &Ctx<'_>, form: &Form) -> Reply {
         lifetime: form.get("lifetime").to_owned(),
     };
     let found = targets(&app);
+    let (nodes, longest) = node_names(&app);
     let again = |problems: Problems| {
-        let body = view::removal_form(&csrf(ctx), &typed, &problems, &found);
+        let body = view::removal_form(&csrf(ctx), &typed, &problems, &found, &longest);
         page(
             StatusCode::UNPROCESSABLE_ENTITY,
             views::app_page(
@@ -613,12 +643,10 @@ pub(crate) async fn removal(ctx: &Ctx<'_>, form: &Form) -> Reply {
         ));
     }
     reason(&typed.reason, &mut problems);
-    let lasts = lifetime(form);
-    if lasts.is_none() {
-        problems
-            .0
-            .push(("form", "Choose when it expires.".to_owned()));
-    }
+    let on = chosen.map_or("", |(node, _, _)| node.as_str());
+    let lasts = lifetime(form, on, &nodes, &longest)
+        .map_err(|why| problems.0.push(("lifetime", why)))
+        .ok();
     let (Some((node, name, environment)), Some(lasts), false) = (chosen, lasts, problems.any())
     else {
         return again(problems);

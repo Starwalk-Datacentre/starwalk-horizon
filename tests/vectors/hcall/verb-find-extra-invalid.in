@@ -1,4 +1,4 @@
 format = starwalk-hcall
 version = 1
 digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-owner = yes
+invalid = x

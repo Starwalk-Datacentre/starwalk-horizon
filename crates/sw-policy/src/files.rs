@@ -5,6 +5,7 @@
 //! reads them from Linux.
 
 use sw_docs::Policy;
+use sw_docs::policy::SCHEMA;
 
 /// The most bytes in a policy file (C3 4).
 pub const MAX_POLICY_BYTES: u64 = 65_536;
@@ -153,6 +154,105 @@ pub fn load(node: &str, files: &impl PolicyFiles) -> Loaded {
             keep_as_last_good: false,
         },
     }
+}
+
+/// Why the policy file cannot be used, for the person who edits it, or `None` when it can. The words are ours: none
+/// come from the file, so they are safe to print and to put in an answer (C10 4.3).
+#[must_use]
+pub fn explain(node: &str, file: Option<&Opened>) -> Option<String> {
+    let Some(file) = file else {
+        return Some("there is no file".to_owned());
+    };
+    if let Err(why) = usable(&file.facts, &file.folders, MAX_POLICY_BYTES) {
+        let words = match why {
+            Unusable::Missing => "there is no file",
+            Unusable::NotAFile => "it is a link or not a regular file",
+            Unusable::NotRootOwned => "it does not belong to root: run sudo chown root:root on it",
+            Unusable::Writable => "others than root may write it: run sudo chmod 644 on it",
+            Unusable::Folder => "others than root may write a folder above it",
+            Unusable::TooLarge => "it is larger than 64 KiB",
+        };
+        return Some(words.to_owned());
+    }
+    let bytes = &file.bytes;
+    if let Some(number) = sw_text::refused_at(bytes, &SCHEMA) {
+        return Some(format!("line {number}: {}", wrong_line(bytes, number)));
+    }
+    match sw_text::parse(bytes, &SCHEMA).and_then(|doc| Policy::from_document(&doc)) {
+        // No one line is at fault.
+        Err(_) if bytes.is_empty() => Some("it is empty".to_owned()),
+        Err(_) if !bytes.ends_with(b"\n") => {
+            Some("the last line has no end: press Enter after it".to_owned())
+        }
+        Err(_) => Some("it has a line that is too long".to_owned()),
+        Ok(policy) => match policy.broken_rule() {
+            Some(rule) => Some(rule.to_owned()),
+            None if !policy.applies_to.contains(node) => {
+                Some(format!("applies_to does not name this server, {node}"))
+            }
+            None => None,
+        },
+    }
+}
+
+/// What is wrong with a line that the reader refused: the mistakes that people make by hand, and otherwise that it is
+/// not what belongs there.
+fn wrong_line(bytes: &[u8], number: usize) -> &'static str {
+    let line = |n: usize| bytes.split(|b| *b == b'\n').nth(n.wrapping_sub(1));
+    // Behind the last line there is one more, empty piece.
+    let lines = bytes.iter().filter(|b| **b == b'\n').count();
+    let Some(raw) = line(number).filter(|_| number <= lines) else {
+        return "something is missing at the end";
+    };
+    let text = String::from_utf8_lossy(raw);
+    if raw.ends_with(b"\r") {
+        return "it ends as on Windows. Save the file with Unix line ends";
+    }
+    if !raw.iter().all(|b| (0x20..=0x7e).contains(b)) {
+        return "it has a tab, or a character that is not plain ASCII";
+    }
+    if text.is_empty() {
+        return "an empty line belongs only before a section, one at a time";
+    }
+    if text.trim_start().starts_with('#') || text.trim_start().starts_with("//") {
+        return "a comment. The file takes none";
+    }
+    if text.starts_with(' ') || text.ends_with(' ') {
+        return "a space at the start or the end";
+    }
+    if text.starts_with('[') {
+        let before = line(number.wrapping_sub(1)).unwrap_or_default();
+        return if before.is_empty() {
+            "a section that does not belong here. The order is environment, app, signer, and each kind is in alphabetical order"
+        } else {
+            "a section starts after one empty line, or a setting before it is missing"
+        };
+    }
+    let name = |key: &str| key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let Some((key, value)) = text.split_once(" = ").filter(|(key, _)| name(key)) else {
+        return "it is not a setting. A setting is a name, a space, an equals sign, a space and a value";
+    };
+    let known = SCHEMA
+        .fields
+        .iter()
+        .chain(SCHEMA.sections.iter().flat_map(|s| s.fields))
+        .find(|field| field.name == key);
+    let Some(field) = known else {
+        return "a setting that this file does not have";
+    };
+    if field.ty.check(value).is_ok() {
+        return "a setting that does not belong here, or one before it is missing. The settings have a fixed order";
+    }
+    if key.starts_with("key_") {
+        return "not a public key alone. Leave out the comment at its end";
+    }
+    if value.contains(", ") || value.contains(" ,") {
+        return "a list with a space in it. Only commas go between";
+    }
+    if value.contains(',') {
+        return "a list that is not in alphabetical order, or has something in it twice or of the wrong form";
+    }
+    "a value that this setting does not take"
 }
 
 /// The bytes as a policy for this node: they parse, keep the rules of C3 3.3, and name it.

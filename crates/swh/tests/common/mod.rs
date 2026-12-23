@@ -553,6 +553,7 @@ pub(crate) fn helper(paths: &Paths) -> (Held, PublicKey) {
     let report = Signer::from_seed(&[5; 32]).unwrap().public().clone();
     let listener = UnixListener::bind(&paths.node_socket).unwrap();
     let (keep, report_key) = (taken.clone(), report.clone());
+    let (rules, refuses) = (paths.policy.clone(), paths.policy.with_extension("refused"));
     let mut enrolled = false;
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -574,7 +575,16 @@ pub(crate) fn helper(paths: &Paths) -> (Held, PublicKey) {
                 stream.write_all(&bytes).unwrap();
                 continue;
             }
-            let answer = if frame.ftype == Verb::EnrolBegin.type_byte() {
+            let answer = if frame.ftype == Verb::Reload.type_byte() {
+                // A file it cannot use, or any file while a test has it refuse.
+                let good = sw_docs::Policy::parse(&std::fs::read(&rules).unwrap()).is_ok();
+                let refused = !good || std::fs::remove_file(&refuses).is_ok();
+                let call = Hcall {
+                    invalid: refused.then(|| "line 5: a comment".to_owned()),
+                    ..Hcall::default()
+                };
+                vec![call.to_bytes().unwrap()]
+            } else if frame.ftype == Verb::EnrolBegin.type_byte() {
                 let tls = Signer::from_seed(&[9; 32]).unwrap();
                 let enrol = Enrol {
                     node: call.node.unwrap(),

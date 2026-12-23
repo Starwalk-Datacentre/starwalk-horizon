@@ -1558,3 +1558,54 @@ fn enrol_finish_again_after_a_crash() {
     assert!(!new.exists());
     assert_eq!(node.report().state, "ok");
 }
+
+/// `reload` says what happened (C10 4.2 and 5 rule 5): a changed file gives a receipt, the same file nothing, and a
+/// file that cannot be used the reason and no receipt, also when a report has seen it first.
+#[test]
+fn reload_invalid() {
+    let node = Node::enrolled();
+    let path = node.layout.etc_dir.join("policy");
+    let reload = || {
+        let parts = node
+            .root(Verb::Reload, &Hcall::default(), Vec::new())
+            .unwrap();
+        let call = Hcall::parse(&parts[0]).unwrap();
+        call.check(Verb::Reload, sw_docs::hcall::Direction::Answer)
+            .unwrap();
+        (call.invalid, parts.len())
+    };
+    assert_eq!(reload(), (None, 1));
+    let second = String::from_utf8(policy(2).to_bytes().unwrap()).unwrap();
+    std::fs::write(&path, &second).unwrap();
+    assert_eq!(reload(), (None, 3));
+    assert_eq!(reload(), (None, 1));
+    let before = node.report();
+
+    let comment = second.replacen("max_validity", "# a note\nmax_validity", 1);
+    std::fs::write(&path, &comment).unwrap();
+    let report = node.report();
+    assert_eq!(
+        (report.state.as_str(), report.policy_version),
+        ("policy_invalid", 2)
+    );
+    assert_eq!(
+        report.rseq, before.rseq,
+        "a file that changes nothing gives no receipt"
+    );
+    let (why, parts) = reload();
+    assert_eq!(parts, 1);
+    assert!(
+        why.as_deref()
+            .is_some_and(|w| w.starts_with("line 5: a comment")),
+        "{why:?}"
+    );
+    // Asked again, it says so again.
+    assert!(reload().0.is_some());
+
+    // The file from before: the rules in force never changed, so there is nothing to record.
+    std::fs::write(&path, &second).unwrap();
+    assert_eq!(reload(), (None, 1));
+    let after = node.report();
+    assert_eq!((after.state.as_str(), after.rseq), ("ok", before.rseq));
+    assert_eq!(after.max_validity, Some(3600));
+}

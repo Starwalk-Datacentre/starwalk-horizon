@@ -59,7 +59,7 @@ pub use limits::{
     MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LINES, MAX_LINE_BYTES, MAX_LIST_ITEMS,
     MAX_SIGNATURE_FILE_BYTES, MAX_SIGNATURES, MAX_VALUE_CHARS,
 };
-pub use parse::{parse, read_document, read_limited};
+pub use parse::{parse, read_document, read_limited, refused_at};
 pub use pubkey::{KeyKind, PublicKey};
 pub use refusal::Refusal;
 pub use schema::{Field, Schema, SectionKind};

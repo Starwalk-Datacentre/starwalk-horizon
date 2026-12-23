@@ -15,6 +15,8 @@ pub struct Paths {
     pub bin: PathBuf,
     /// The node helper's root socket, for enrolling this machine.
     pub node_socket: PathBuf,
+    /// `/etc/starwalk-node/policy`: the rules of this machine's node.
+    pub policy: PathBuf,
     /// `/etc/os-release`.
     pub os_release: PathBuf,
     /// `/var/backups/starwalk`, root's: the snapshots that an upgrade and a restore take.
@@ -33,6 +35,7 @@ impl Paths {
             units: PathBuf::from("/etc/systemd/system"),
             bin: PathBuf::from("/usr/bin"),
             node_socket: PathBuf::from("/run/starwalk-node/root.sock"),
+            policy: PathBuf::from("/etc/starwalk-node/policy"),
             os_release: PathBuf::from("/etc/os-release"),
             backups: PathBuf::from("/var/backups/starwalk"),
             systemd: PathBuf::from("/run/systemd/system"),
@@ -48,6 +51,7 @@ impl Paths {
             units: base.join("units"),
             bin: base.join("bin"),
             node_socket: base.join("node.sock"),
+            policy: base.join("policy"),
             os_release: base.join("os-release"),
             backups: base.join("backups"),
             systemd: base.join("systemd"),

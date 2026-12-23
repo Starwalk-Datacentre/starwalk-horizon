@@ -225,7 +225,11 @@ impl Policy {
         Ok(policy)
     }
 
-    fn from_document(doc: &Document) -> Result<Policy, Refusal> {
+    /// The values of a document that was read under [`SCHEMA`], before the rules of C3 3.3 ([`Policy::check`]).
+    ///
+    /// # Errors
+    /// `internal` for a document of another schema.
+    pub fn from_document(doc: &Document) -> Result<Policy, Refusal> {
         let registries = doc
             .get("registries")
             .and_then(Value::as_list)
@@ -297,68 +301,102 @@ impl Policy {
     /// # Errors
     /// `bad_format` for a rule that is broken.
     pub fn check(&self) -> Result<(), Refusal> {
+        rule(self.broken_rule().is_none())
+    }
+
+    /// The first rule of C3 3.1 and 3.3 that this policy breaks, in words for the person who edits the file, or
+    /// `None`. The words are fixed: none are taken from the policy.
+    #[must_use]
+    pub fn broken_rule(&self) -> Option<&'static str> {
+        let outside = |n: u32, low: u32, high: u32| in_range(n, low, high).is_err();
         // The fields of 3.1.
-        rule(self.policy_version >= 1)?;
-        in_range(self.max_validity, 60, 86_400)?;
-        in_range(self.memory_mb_per_app, 16, 65_536)?;
-        if let Some(cpu) = self.cpu_millis_per_app {
-            in_range(cpu, 50, 64_000)?;
+        if self.policy_version < 1 {
+            return Some("policy_version is at least 1");
         }
-        in_range(self.apps_max, 1, 200)?;
-        if let Some(first) = self.app_ports_first {
-            rule(first >= 1024)?;
+        if outside(self.max_validity, 60, 86_400) {
+            return Some("max_validity is from 60 to 86400");
         }
-        // `power_config` and `power_self_update` have no actions yet and must be `no`.
-        rule(!self.power_config && !self.power_self_update)?;
+        if outside(self.memory_mb_per_app, 16, 65_536) {
+            return Some("memory_mb_per_app is from 16 to 65536");
+        }
+        if self
+            .cpu_millis_per_app
+            .is_some_and(|cpu| outside(cpu, 50, 64_000))
+        {
+            return Some("cpu_millis_per_app is from 50 to 64000");
+        }
+        if outside(self.apps_max, 1, 200) {
+            return Some("apps_max is from 1 to 200");
+        }
+        if self.app_ports_first.is_some_and(|first| first < 1024) {
+            return Some("app_ports_first is at least 1024");
+        }
+        if self.power_config || self.power_self_update {
+            return Some("power_config and power_self_update must be no in this version");
+        }
 
         // The port range, with its defaults filled in, is not backwards and holds one stable
         // port for each app and 8 more for the temporary ports of health checks.
         let (first, last) = self.ports();
-        rule(last >= first)?;
-        let ports = u32::from(last) - u32::from(first) + 1;
-        rule(ports >= self.apps_max + 8)?;
+        let ports = u32::from(last).saturating_sub(u32::from(first)) + 1;
+        if last < first || ports < self.apps_max + 8 {
+            return Some("the port range is too small: it needs apps_max and 8 more");
+        }
 
         // The sections of 3.2.
         for (i, environment) in self.environments.iter().enumerate() {
-            in_range(environment.signers, 1, 8)?;
-            rule(
-                !self
-                    .environments
-                    .iter()
-                    .take(i)
-                    .any(|e| e.name == environment.name),
-            )?;
+            if outside(environment.signers, 1, 8) {
+                return Some("signers is from 1 to 8 in every environment");
+            }
+            if self
+                .environments
+                .iter()
+                .take(i)
+                .any(|e| e.name == environment.name)
+            {
+                return Some("an environment is there twice");
+            }
         }
         for (i, pin) in self.apps.iter().enumerate() {
-            // Every `[app]` names an environment that exists.
-            rule(self.environment(&pin.environment).is_some())?;
-            rule(!self.apps.iter().take(i).any(|p| p.app == pin.app))?;
+            if self.environment(&pin.environment).is_none() {
+                return Some("an [app] names an environment that is not in the file");
+            }
+            if self.apps.iter().take(i).any(|p| p.app == pin.app) {
+                return Some("an [app] is there twice");
+            }
         }
         let mut seen: Vec<&PublicKey> = Vec::new();
         for (i, signer) in self.signers.iter().enumerate() {
-            rule(
-                !self
-                    .signers
-                    .iter()
-                    .take(i)
-                    .any(|s| s.person == signer.person),
-            )?;
-            rule((1..=4).contains(&signer.keys.len()))?;
+            if self
+                .signers
+                .iter()
+                .take(i)
+                .any(|s| s.person == signer.person)
+            {
+                return Some("a [signer] is there twice");
+            }
+            if !(1..=4).contains(&signer.keys.len()) {
+                return Some("a [signer] has 1 to 4 keys");
+            }
             for key in &signer.keys {
                 // A key appears once in the whole file: under two people, or twice under one.
-                rule(!seen.contains(&key))?;
+                if seen.contains(&key) {
+                    return Some("the same key is in the file twice");
+                }
                 seen.push(key);
-                // With `power_software_keys = no`, no signer has a software key.
-                rule(self.power_software_keys || key.kind() == KeyKind::Hardware)?;
-            }
-            // Every action named is one that version 1 knows.
-            if let Star::Only(actions) = &signer.actions {
-                for action in actions {
-                    one_of(action, &ACTIONS)?;
+                if !self.power_software_keys && key.kind() != KeyKind::Hardware {
+                    return Some("a signer has a software key, and power_software_keys is no");
                 }
             }
+            if let Star::Only(actions) = &signer.actions
+                && actions
+                    .iter()
+                    .any(|action| one_of(action, &ACTIONS).is_err())
+            {
+                return Some("actions are deploy and remove");
+            }
         }
-        Ok(())
+        None
     }
 
     /// The document that holds this policy, in the form of [`SCHEMA`].

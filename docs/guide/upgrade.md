@@ -19,7 +19,28 @@ It downloads the release, checks it, takes a snapshot and asks before it starts.
 > [!NOTE]
 > Name the version for now. Without one, `swh` looks for the newest finished release, and so far there are only release candidates.
 
-This upgrades Horizon. The software on your servers keeps its version, and so does `sw` on your computer. [Install `sw` again](quick-start.md#4-install-sw) from the same release.
+This upgrades Horizon and nothing else. Do the rest after it, in this order:
+
+1. **`sw` on your computer**: [install it again](quick-start.md#4-install-sw).
+2. **The software on your servers**, as below.
+
+> [!IMPORTANT]
+> Horizon goes first, then `sw`, then the servers. An older Horizon refuses the reports of a newer server and shows it as it was before. An older `sw` calls such a server `forged`.
+
+**On Horizon's machine**, if it also runs your apps:
+
+```sh
+sudo /opt/starwalk/current/bin/starwalk-node-priv install /opt/starwalk/current/bin
+```
+
+**On your own computer**, for each other server, with its address and name:
+
+```sh
+sw login
+sw node add you@10.0.0.7 --name app-2 --replace
+```
+
+The server gets the new software and a new certificate. Its rules and its apps stay.
 
 ## Go back
 
@@ -29,7 +50,7 @@ This upgrades Horizon. The software on your servers keeps its version, and so do
 sudo swh upgrade --rollback
 ```
 
-This returns to the release before. It keeps today's data if the older release can read it, and otherwise uses the snapshot. It never brings back a person or a server that you removed.
+This returns to the release before. It keeps today's data if the older release can read it, and otherwise uses the snapshot. It never brings back a person or a server that you removed. If your servers have the newer software already, the older Horizon may refuse their reports, so go back before you upgrade them.
 
 ## From 0.1.0-rc.1
 

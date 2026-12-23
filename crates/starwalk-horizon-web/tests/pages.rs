@@ -847,21 +847,47 @@ fn proposals_pages() {
     let list = admin.get("/proposals");
     assert!(list.text().contains("Deploy shop"), "{}", list.text());
     assert!(list.text().contains("Waiting for signatures"));
-    // The same app again goes one version further.
-    let second = admin.post(
-        "/proposals/new",
-        &[
-            ("csrf", &csrf),
-            ("node", "app-1"),
-            ("app", "shop"),
-            ("environment", "production"),
-            ("image", image),
-            ("port", "8080"),
-            ("health", "tcp"),
-            ("reason", "Again"),
-            ("lifetime", "14400"),
-        ],
+    // The same app again goes one version further. The server does not say how long an approval may live, so the
+    // form offers an hour. Once its report allows four, they are offered and taken (C6 6).
+    let again = [
+        ("csrf", csrf.as_str()),
+        ("node", "app-1"),
+        ("app", "shop"),
+        ("environment", "production"),
+        ("image", image),
+        ("port", "8080"),
+        ("health", "tcp"),
+        ("reason", "Again"),
+        ("lifetime", "14400"),
+    ];
+    assert!(!admin.get("/proposals/new").text().contains("In 4 hours"));
+    let long = admin.post("/proposals/new", &again);
+    assert_eq!(long.status, 422);
+    assert!(
+        long.text().contains("Choose when it expires."),
+        "{}",
+        long.text()
     );
+    let mut allows = sw_docs::Report::parse(&report).unwrap();
+    allows.max_validity = Some(20_000);
+    allows.seq += 1;
+    sw_store::View::open(&world.layout.view_db())
+        .unwrap()
+        .put_report(
+            "app-1",
+            allows.epoch,
+            allows.seq,
+            now(),
+            &allows.to_bytes().unwrap(),
+            b"signature",
+        )
+        .unwrap();
+    let form = admin.get("/proposals/new").text();
+    assert!(
+        form.contains("In 4 hours") && !form.contains("In 12 hours"),
+        "{form}"
+    );
+    let second = admin.post("/proposals/new", &again);
     assert_eq!(second.status, 303);
     assert!(
         admin

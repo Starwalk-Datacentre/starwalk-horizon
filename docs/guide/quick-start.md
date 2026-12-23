@@ -29,7 +29,7 @@ This is for Debian and Ubuntu. [Fedora, RHEL, Rocky, Alma and Arch](files-and-po
 **On the server**, install Horizon:
 
 ```sh
-curl -fsSL https://gethorizon.starwalk.tech | sudo bash -s -- 0.1.0-rc.2
+curl -fsSL https://gethorizon.starwalk.tech | sudo bash
 ```
 
 > [!TIP]
@@ -103,24 +103,12 @@ Not on a Mac? Setup shows the steps for Linux, Windows and Firefox beside the do
 **On your own computer**, a Mac or Linux:
 
 ```sh
-v=0.1.0-rc.2
-os="$(uname -s | sed 's/Darwin/macos/; s/Linux/linux/')"
-arch="$(uname -m | sed 's/arm64/aarch64/')"
-base="https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v$v"
-curl -fsSLO "$base/sw-$v-$os-$arch.tar.gz"
-curl -fsSLO "$base/SHA256SUMS"
-shasum -a 256 --ignore-missing -c SHA256SUMS
+curl -fsSL https://gethorizon.starwalk.tech | sh -s -- sw
 ```
 
-**You should see** a line that ends in `OK`. Stop if it does not. Does your Linux have no `shasum`? Then the last line is `sha256sum --ignore-missing -c SHA256SUMS`.
+It checks the download and puts one file in place, `/usr/local/bin/sw`. It asks for your computer's password for that step, because only root may change the program that shows you what you approve.
 
-**On your own computer**, put it in place:
-
-```sh
-tar -xzf "sw-$v-$os-$arch.tar.gz"
-sudo install -d /usr/local/bin
-sudo install "sw-$v-$os-$arch/sw" /usr/local/bin/sw
-```
+**You should see** `sw`, its version, and "is installed".
 
 **On your own computer**, sign in once. Put your username in the file name:
 

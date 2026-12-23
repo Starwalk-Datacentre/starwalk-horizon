@@ -764,8 +764,40 @@ impl Writer {
         {
             self.keep_last_good(&in_force.bytes);
         }
+        let before = self.policy_digest();
         self.policy = loaded.in_force;
-        self.policy_changed()
+        // A file that cannot be used leaves the rules as they were, and that is no change (C10 5 rule 5).
+        (self.policy_digest() != before)
+            .then(|| self.policy_changed())
+            .flatten()
+    }
+
+    /// `reload` (C10 4.2): takes a change of the file, and says why a file cannot be used, also when a report has
+    /// looked at it before.
+    fn reload(&mut self) -> Answer {
+        let changed = self.check_policy();
+        let mut first = call();
+        if self.invalid
+            && let Some(node) = &self.node
+        {
+            let file = Files(&self.parts.layout).policy();
+            // The reason is ASCII and short. If it did not fit, the answer still has to say that there is one.
+            let why = files::explain(node, file.as_ref())
+                .unwrap_or_else(|| "it cannot be read".to_owned());
+            let answer = Hcall {
+                invalid: Some(why.chars().take(200).collect()),
+                ..Hcall::default()
+            };
+            first = match answer.to_bytes() {
+                Ok(bytes) => bytes,
+                Err(_) => return Answer::Error("internal"),
+            };
+        }
+        let mut parts = vec![first];
+        if let Some((receipt, signature)) = changed {
+            parts.extend([receipt, signature]);
+        }
+        Answer::Ok(parts)
     }
 
     fn policy_changed(&mut self) -> Option<Pair> {
@@ -1024,10 +1056,7 @@ impl Writer {
             Command::Reload { reply } => {
                 let answer = match self.enrolled() {
                     Err(code) => Answer::Error(code),
-                    Ok(_) => match self.check_policy() {
-                        Some((receipt, signature)) => Answer::Ok(vec![call(), receipt, signature]),
-                        None => Answer::Ok(vec![call()]),
-                    },
+                    Ok(_) => self.reload(),
                 };
                 let _ = reply.send(answer);
             }
@@ -1402,6 +1431,7 @@ impl Writer {
             policy_version: self.policy_version(),
             policy_digest: zero_if_none(digest),
             policy_source: source.to_owned(),
+            max_validity: self.policy.as_ref().map(|p| p.policy.max_validity),
             state: word.to_owned(),
             clock_synced: table.clock_synced,
             cert_expires,

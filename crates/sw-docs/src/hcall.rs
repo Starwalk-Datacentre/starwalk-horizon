@@ -10,7 +10,7 @@ use sw_text::{Document, Field, Fields, Refusal, Schema, Type, Value};
 
 use crate::common::{in_range, one_of, put_opt, rule};
 
-const FIELDS: [Field<'static>; 12] = [
+const FIELDS: [Field<'static>; 13] = [
     Field::optional("kind", Type::CODE),
     Field::optional("id", Type::ID),
     Field::optional("app", Type::NAME),
@@ -23,6 +23,7 @@ const FIELDS: [Field<'static>; 12] = [
     Field::optional("node", Type::NAME),
     Field::optional("replace", Type::BOOL),
     Field::optional("owner", Type::BOOL),
+    Field::optional("invalid", Type::TEXT),
 ];
 
 /// The format of a helper call: `starwalk-hcall`, version 1, at most 2048 bytes and 16 lines.
@@ -150,6 +151,7 @@ impl Verb {
             (Direction::Request, Verb::Logs) => (&["id", "app"], &["lines", "since"]),
             (Direction::Request, Verb::EnrolBegin) => (&["node"], &["replace"]),
             (Direction::Request, Verb::EnrolFinish) => (&["owner"], &[]),
+            (Direction::Answer, Verb::Reload) => (&[], &["invalid"]),
             // The rest have no key, and their answers have none.
             _ => (&[], &[]),
         }
@@ -186,6 +188,8 @@ pub struct Hcall {
     pub replace: Option<bool>,
     /// `enrol-finish`: whether an owner file comes with it.
     pub owner: Option<bool>,
+    /// The answer to `reload`: why the policy file cannot be used, in the helper's own words.
+    pub invalid: Option<String>,
 }
 
 impl Hcall {
@@ -210,6 +214,7 @@ impl Hcall {
             node: doc.string("node").map(str::to_owned),
             replace: doc.boolean("replace"),
             owner: doc.boolean("owner"),
+            invalid: doc.string("invalid").map(str::to_owned),
         };
         call.check_values()?;
         Ok(call)
@@ -231,6 +236,7 @@ impl Hcall {
             ("node", self.node.is_some()),
             ("replace", self.replace.is_some()),
             ("owner", self.owner.is_some()),
+            ("invalid", self.invalid.is_some()),
         ];
         present
             .into_iter()
@@ -283,6 +289,7 @@ impl Hcall {
         put_opt(&mut doc, "node", self.node.clone().map(Value::Name));
         put_opt(&mut doc, "replace", self.replace.map(Value::Bool));
         put_opt(&mut doc, "owner", self.owner.map(Value::Bool));
+        put_opt(&mut doc, "invalid", self.invalid.clone().map(Value::Text));
         doc
     }
 

@@ -1950,6 +1950,33 @@ fn limit_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
         t.push('\n');
         t.into_bytes()
     };
+    // C6 6: how long an approval may live, 60 to 86400, or not said at all
+    let mut g = Group::new(set, "report");
+    let after = "policy_source = ";
+    let with = |line: &str| -> String {
+        let mut t = String::new();
+        for l in report.lines() {
+            t.push_str(l);
+            t.push('\n');
+            if l.starts_with(after) {
+                t.push_str(line);
+            }
+        }
+        t
+    };
+    for (case, value, good) in [
+        ("max-validity-60", "60", true),
+        ("max-validity-86400", "86400", true),
+        ("max-validity-59", "59", false),
+        ("max-validity-86401", "86401", false),
+    ] {
+        g.expect(
+            case,
+            with(&format!("max_validity = {value}\n")).as_bytes(),
+            None,
+            good,
+        )?;
+    }
     let denylist = |n: usize| -> Vec<u8> {
         let mut t = String::from("format = starwalk-denylist\nversion = 1\nupdated = 1797603000\n");
         for i in 0..n {
@@ -2557,6 +2584,30 @@ fn call_cases(set: &mut Set) -> Result<(), String> {
                 Some(verb),
                 Code::BadFormat,
             )?;
+        }
+        if group == "hcall-answer" {
+            // C10 4.2: `reload` alone may say why the policy file cannot be used
+            let says = |more: &str| {
+                format!(
+                    "format = starwalk-hcall\nversion = 1\n{more}invalid = line 5: a comment. The file takes none\n"
+                )
+            };
+            g.expect(
+                "verb-reload-invalid",
+                says("").as_bytes(),
+                Some("reload"),
+                true,
+            )?;
+            for (case, more, verb) in [
+                (
+                    "verb-reload-invalid-and-another-key",
+                    "node = app-1\n",
+                    "reload",
+                ),
+                ("verb-find-invalid", "", "find"),
+            ] {
+                g.expect_code(case, says(more).as_bytes(), Some(verb), Code::BadFormat)?;
+            }
         }
         // a verb that answers with the call alone
         g.expect(

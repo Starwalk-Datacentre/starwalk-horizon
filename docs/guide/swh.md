@@ -8,6 +8,8 @@ What each command of `swh` does. `swh` runs on Horizon's machine, as root.
 | `sudo swh setup` | Prints a new setup link, as long as setup is not finished |
 | `sudo swh recover NAME` | Makes [a new access package](lost-something.md#as-root-on-horizons-machine) for a person and stops their old certificate. `--reset-password` also makes an activation code |
 | `sudo swh node revoke NAME` | Cuts a server off from Horizon, for when the pages cannot be reached. Its apps keep running |
+| `sudo swh software-keys on --person NAME --key 'LINE'` | Lets a person approve with an ordinary SSH key, [for a trial](without-a-security-key.md). It registers the key and, if Horizon shares the machine with your apps, adds it to that machine's rules. `LINE` is the line of the `.pub` file |
+| `sudo swh software-keys off` | Takes security keys only again, and removes the ordinary ones from this machine's rules |
 | `sudo swh backup --output FILE` | Writes [a backup](backup.md) into one encrypted file |
 | `sudo swh restore --input FILE` | Puts a backup back. `--verify-only` only checks the file |
 | `sudo swh upgrade VERSION` | [Moves to another release](upgrade.md), after a check, a snapshot and your `yes` |
@@ -25,5 +27,5 @@ The software on a server has a command line of its own. You need two of its comm
 
 | Command | What it does |
 |---|---|
-| `sudo /usr/lib/starwalk-node/starwalk-node-priv reload` | Reads [the rules](server-rules.md) again after you changed them |
+| `sudo /usr/lib/starwalk-node/starwalk-node-priv reload` | Reads [the rules](server-rules.md) again after you changed them, and says which line is wrong if they cannot be used |
 | `sudo /usr/lib/starwalk-node/starwalk-node-priv key` | Prints the key the server signs with, [to pin it](logs-and-receipts.md#pin-a-servers-key) |

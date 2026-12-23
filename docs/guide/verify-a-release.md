@@ -9,10 +9,10 @@ How to read the installer before you run it, and how to check that a download is
 ```sh
 curl -fsSL https://gethorizon.starwalk.tech -o get.sh
 less get.sh
-sudo bash get.sh 0.1.0-rc.2
+sudo bash get.sh
 ```
 
-The short address leads to the script of the newest release on GitHub. You can also take it [from there](https://github.com/Starwalk-Datacentre/starwalk-horizon/releases) yourself.
+The short address leads to the script of the newest release on GitHub. The script installs the release it came with, and one line near its top says which. You can also take it [from there](https://github.com/Starwalk-Datacentre/starwalk-horizon/releases) yourself.
 
 ## What it checks by itself
 
@@ -25,7 +25,14 @@ To accept only a checked signature, [install `cosign`](https://docs.sigstore.dev
 **On the server**, then:
 
 ```sh
-sudo SW_REQUIRE_SIGNATURE=1 bash get.sh 0.1.0-rc.2
+sudo SW_REQUIRE_SIGNATURE=1 bash get.sh
+```
+
+**On your own computer**, the same for `sw`:
+
+```sh
+curl -fsSL https://gethorizon.starwalk.tech -o get.sh
+SW_REQUIRE_SIGNATURE=1 sh get.sh sw
 ```
 
 `sw node add` and `swh upgrade` know the same setting.

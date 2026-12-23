@@ -258,6 +258,12 @@ fn newest_report(cx: &mut Cx<'_>, live: &Live, pin: &SwNode) -> Result<(Report, 
         document: document.to_vec(),
         signature: signature.to_vec(),
     };
+    // Signed by the pinned key, so nobody forged it: the server is newer than this sw.
+    if node::unreadable(&held, &pin.report_key) {
+        return Err(Fail::Failed(format!(
+            "The report of {node} is signed by its key, and this sw cannot read it: the server has newer software. Install sw again, from the newest release."
+        )));
+    }
     let report = node::verified(&held, &pin.report_key, node).ok_or_else(|| {
         cx.tty.say(&explain(Word::Forged, node));
         Fail::Failed(format!("{node}: forged"))

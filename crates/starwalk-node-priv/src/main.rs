@@ -7,10 +7,13 @@ use std::time::Duration;
 
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
 use starwalk_node_priv::health;
+use sw_docs::Policy;
 use sw_docs::hcall::{Hcall, Verb};
 use sw_text::{Scalar, Value};
 
 const RUN_DIR: &str = "/run/starwalk-node";
+
+const POLICY: &str = "/etc/starwalk-node/policy";
 
 const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> | \
 enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
@@ -38,6 +41,40 @@ fn print_rest(parts: &[Vec<u8>]) -> Result<(), String> {
         out(part)?;
     }
     Ok(())
+}
+
+/// What `reload` prints: the rules in force and who may sign, or why the file cannot be used (C10 5 rule 5).
+fn reloaded(parts: &[Vec<u8>]) -> Result<(), String> {
+    let call = parts
+        .first()
+        .and_then(|first| Hcall::parse(first).ok())
+        .ok_or("the helper's answer is not one")?;
+    if let Some(why) = call.invalid {
+        return Err(format!(
+            "The rules in {POLICY} cannot be used.\n  {why}\nThe rules from before stay in force."
+        ));
+    }
+    let policy = std::fs::read(POLICY)
+        .map_err(|e| format!("{POLICY}: {e}"))
+        .and_then(|bytes| {
+            Policy::parse(&bytes).map_err(|_| format!("{POLICY} changed just now: run it again"))
+        })?;
+    let people: Vec<&str> = policy.signers.iter().map(|s| s.person.as_str()).collect();
+    let people = if people.is_empty() {
+        "nobody".to_owned()
+    } else {
+        people.join(", ")
+    };
+    let taken = if parts.len() > 1 {
+        "The new rules are in force"
+    } else {
+        "Nothing changed. These rules are in force already"
+    };
+    out(format!(
+        "{taken}: version {}.\nWho may sign: {people}.\n",
+        policy.policy_version
+    )
+    .as_bytes())
 }
 
 /// The health check of a deploy, which the helper runs as a program of its own (C9 9).
@@ -92,7 +129,7 @@ fn run(args: &[String]) -> Result<(), String> {
             client::send(&root_socket(), &request).map(|_| ())
         }
         ["key"] => print_rest(&ask(Verb::Key, &Hcall::default(), Vec::new())?),
-        ["reload"] => print_rest(&ask(Verb::Reload, &Hcall::default(), Vec::new())?),
+        ["reload"] => reloaded(&ask(Verb::Reload, &Hcall::default(), Vec::new())?),
         ["install-bundle", policy, signatures @ ..] if (1..=3).contains(&signatures.len()) => {
             let read = |path: &str| std::fs::read(path).map_err(|e| format!("{path}: {e}"));
             let mut parts = vec![read(policy)?];

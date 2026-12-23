@@ -1062,6 +1062,7 @@ fn report(horizon: &Horizon, seq: u32, apps: &[&str]) {
         policy_version: 1,
         policy_digest: [1; 32],
         policy_source: "local".to_owned(),
+        max_validity: Some(3600),
         state: "ok".to_owned(),
         clock_synced: true,
         cert_expires: at + 90 * 86_400,

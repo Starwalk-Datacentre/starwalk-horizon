@@ -17,7 +17,7 @@ use sw_horizon::registry::{self, Lookup};
 use sw_sig::Signer;
 use sw_store::{First, People, Role, State};
 use swh::paths::Paths;
-use swh::{Fail, doctor, enrol, finish, golive, recover};
+use swh::{Fail, doctor, enrol, finish, golive, recover, trial};
 
 const SECURITY_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=";
 
@@ -619,4 +619,178 @@ fn the_doctor_names_what_is_wrong() {
     let (_, said) = printed(|out| doctor::doctor(&paths, &machine, out));
     assert!(said.contains("swh restore --input FILE"), "{said}");
     assert!(!said.contains("swh uninstall"), "{said}");
+}
+
+/// `swh software-keys` (C9 10.4), in both modes, twice in a row, and everything it refuses.
+#[test]
+fn software_keys() {
+    const SOFT: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/Q";
+    let pasted = format!("{SOFT} admin@laptop\n");
+    let web = "starwalk-horizon-web.service";
+    for mode in [Mode::Single, Mode::Separate] {
+        let single = mode == Mode::Single;
+        let (_base, machine, _issuer) = at_step_five(&format!("software-{single}"), mode);
+        let paths = machine.paths.clone();
+        go(&machine).0.unwrap();
+        let (_taken, _report) = helper(&paths);
+        first_person(&paths, Some(SECURITY_KEY));
+        {
+            let mut people = People::open(&paths.layout.app_db()).unwrap();
+            for (name, state) in [("admin-lee", State::Active), ("admin-gone", State::Revoked)] {
+                people.add(name, Role::Admin, state, now()).unwrap();
+            }
+        }
+        let key = sw_text::PublicKey::parse(SECURITY_KEY).unwrap();
+        let first = Policy::first("this-machine", "admin-ops", Some(&key));
+        if single {
+            // A machine that is not enrolled has no rules to change.
+            let why = printed(|o| trial::on(&paths, &machine, "admin-ops", &pasted, o)).0;
+            assert!(
+                why.unwrap_err()
+                    .to_string()
+                    .contains("sudo swh enrol-local")
+            );
+            std::fs::write(&paths.policy, first.to_bytes().unwrap()).unwrap();
+        }
+        let config = || Config::parse(&std::fs::read(&paths.layout.config).unwrap()).unwrap();
+        let rules = || Policy::parse(&std::fs::read(&paths.policy).unwrap()).unwrap();
+        let registered = || {
+            let people = People::open(&paths.layout.app_db()).unwrap();
+            let keys = people.keys().unwrap();
+            keys.into_iter()
+                .filter(|(_, line, _)| line == SOFT)
+                .map(|(person, _, _)| person)
+                .collect::<Vec<_>>()
+        };
+        let on = |person: &str, line: &str, typed: &str| {
+            machine.state.borrow_mut().typed = [typed.to_owned()].into();
+            printed(|out| trial::on(&paths, &machine, person, line, out))
+        };
+        let off = || printed(|out| trial::off(&paths, &machine, out));
+
+        // Refused, with nothing changed.
+        machine.state.borrow_mut().root = false;
+        assert_eq!(on("admin-ops", &pasted, "yes").0.unwrap_err().code(), 2);
+        assert_eq!(off().0.unwrap_err().code(), 2);
+        machine.state.borrow_mut().root = true;
+        for (person, line, typed, why) in [
+            ("nobody", pasted.as_str(), "yes", "no person called nobody"),
+            ("admin-gone", &pasted, "yes", "was revoked"),
+            ("Admin Ops", &pasted, "yes", "lowercase"),
+            ("admin-ops", SECURITY_KEY, "yes", "needs no switch"),
+            (
+                "admin-ops",
+                "ssh-rsa AAAAB3NzaC1yc2E=",
+                "yes",
+                "not an ssh-ed25519",
+            ),
+            ("admin-ops", "", "yes", "not an ssh-ed25519"),
+            ("admin-ops", &pasted, "y", "nothing was changed"),
+        ] {
+            let refused = on(person, line, typed).0.unwrap_err().to_string();
+            assert!(refused.contains(why), "{person} {line}: {refused}");
+        }
+        assert!(!config().software_keys);
+        assert!(registered().is_empty());
+        if single {
+            assert_eq!(rules(), first);
+        }
+
+        // On, and what it says before it asks.
+        machine.clear();
+        let (done, said) = on("admin-ops", &pasted, "yes");
+        done.unwrap();
+        for words in [
+            "SHA256:",
+            "Anything that can read that file",
+            "sudo swh software-keys off",
+        ] {
+            assert!(said.contains(words), "{words}: {said}");
+        }
+        assert!(config().software_keys);
+        assert_eq!(registered(), ["admin-ops"]);
+        let restarts = |ran: Vec<String>| {
+            ran.iter()
+                .filter(|r| r.contains("restart") && r.contains(web))
+                .count()
+        };
+        assert_eq!(restarts(machine.ran()), 1);
+        if single {
+            let now = rules();
+            assert_eq!((now.policy_version, now.power_software_keys), (2, true));
+            assert_eq!(now.signers.len(), 1);
+            assert_eq!(now.signers[0].keys.len(), 2);
+            assert_eq!(now.signers[0].keys[1].to_string(), SOFT);
+        } else {
+            assert!(!paths.policy.exists());
+            assert!(
+                said.contains("power_software_keys = yes") && said.contains(SOFT),
+                "{said}"
+            );
+        }
+        // Again: the same end, and no new version of the rules.
+        on("admin-ops", &pasted, "yes").0.unwrap();
+        assert_eq!(registered(), ["admin-ops"]);
+        if single {
+            assert_eq!(rules().policy_version, 2);
+        }
+        // The key is one person's.
+        let why = on("admin-lee", &pasted, "yes").0.unwrap_err().to_string();
+        assert!(why.contains("admin-ops's already"), "{why}");
+
+        // Off, twice. The key stays registered.
+        for _ in 0..2 {
+            off().0.unwrap();
+            assert!(!config().software_keys);
+            assert_eq!(registered(), ["admin-ops"]);
+            if single {
+                let now = rules();
+                assert_eq!((now.policy_version, now.power_software_keys), (3, false));
+                assert_eq!(now.signers, first.signers);
+            }
+        }
+        if !single {
+            continue;
+        }
+
+        // A person with no signer gets one, as setup writes it, and loses it again.
+        let other = Signer::from_seed(&[42; 32]).unwrap().public().to_string();
+        on("admin-lee", &other, "yes").0.unwrap();
+        let now = rules();
+        let people: Vec<&str> = now.signers.iter().map(|s| s.person.as_str()).collect();
+        assert_eq!(people, ["admin-lee", "admin-ops"]);
+        assert_eq!(now.signers[0].apps, first.signers[0].apps);
+        assert_eq!(now.signers[0].actions, first.signers[0].actions);
+        off().0.unwrap();
+        assert_eq!(rules().signers, first.signers);
+
+        // Rules that the helper does not take are put back, and the command says what is done and what is not.
+        let before = std::fs::read(&paths.policy).unwrap();
+        std::fs::write(paths.policy.with_extension("refused"), b"").unwrap();
+        let why = on("admin-ops", &pasted, "yes").0.unwrap_err().to_string();
+        for words in [
+            "old ones are back",
+            "line 5",
+            "this one is registered",
+            "Run the command again",
+        ] {
+            assert!(why.contains(words), "{words}: {why}");
+        }
+        assert_eq!(std::fs::read(&paths.policy).unwrap(), before);
+        assert!(config().software_keys);
+        // Off still turns Horizon's own switch, when the node's half does not work.
+        on("admin-ops", &pasted, "yes").0.unwrap();
+        std::fs::write(paths.policy.with_extension("refused"), b"").unwrap();
+        let why = off().0.unwrap_err().to_string();
+        assert!(why.contains("may still take software keys"), "{why}");
+        assert!(!config().software_keys);
+        off().0.unwrap();
+
+        // Rules that somebody broke by hand are not touched, and it says how to see why.
+        std::fs::write(&paths.policy, b"# mine\n").unwrap();
+        let why = on("admin-ops", &pasted, "yes").0.unwrap_err().to_string();
+        assert!(why.contains("starwalk-node-priv reload"), "{why}");
+        assert_eq!(std::fs::read(&paths.policy).unwrap(), b"# mine\n");
+    }
 }

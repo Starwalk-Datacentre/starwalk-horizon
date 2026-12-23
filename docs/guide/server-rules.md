@@ -70,15 +70,20 @@ actions = deploy,remove
 **On the server**:
 
 ```sh
-sudo /usr/lib/starwalk-node/starwalk-node-priv reload | grep digest
-sudo sha256sum /etc/starwalk-node/policy
+sudo /usr/lib/starwalk-node/starwalk-node-priv reload
 ```
 
-**You should see** the same long code twice. The new rules are in force.
+**You should see** "The new rules are in force", their version, and who may sign.
 
-If the two codes differ, the file has a mistake. The server keeps working with the rules from before. This release says "changed" even then, which is why you compare the codes. The server's page in Horizon also shows "Its policy file is not valid". Look for a space in a list, a wrong order or a comment behind a key. To start over, copy `/root/policy.before` back and reload.
+If the file has a mistake, it names the line and what is wrong with it:
 
-If the first command prints nothing, the file is the same as before.
+```text
+The rules in /etc/starwalk-node/policy cannot be used.
+  line 6: a list with a space in it. Only commas go between
+The rules from before stay in force.
+```
+
+Correct the line and run it again. The server works with the rules from before until then. To start over, copy `/root/policy.before` back.
 
 ## Recipes
 

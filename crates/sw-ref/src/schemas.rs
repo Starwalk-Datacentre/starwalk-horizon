@@ -234,6 +234,7 @@ const REPORT_TOP: &[Key] = &[
     req("policy_version", Ty::Uint),
     req("policy_digest", Ty::Digest),
     req("policy_source", Ty::Enum(&["bundle", "local", "none"])),
+    opt("max_validity", Ty::Range(60, 86_400)),
     req(
         "state",
         Ty::Enum(&["ok", "quarantine", "policy_invalid", "no_policy"]),
@@ -534,6 +535,7 @@ pub static HCALL: Schema = Schema {
         opt("node", Ty::Name),
         opt("replace", Ty::Bool),
         opt("owner", Ty::Bool),
+        opt("invalid", Ty::Text),
     ],
     tails: &[],
     sections: &[],

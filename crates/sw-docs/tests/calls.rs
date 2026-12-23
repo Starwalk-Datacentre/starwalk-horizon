@@ -15,7 +15,7 @@ use sw_text::Refusal;
 const HEADER_H: &str = "format = starwalk-hcall\nversion = 1\n";
 const HEADER_I: &str = "format = starwalk-icall\nversion = 1\n";
 
-const H_ORDER: [&str; 12] = [
+const H_ORDER: [&str; 13] = [
     "kind",
     "id",
     "app",
@@ -28,6 +28,7 @@ const H_ORDER: [&str; 12] = [
     "node",
     "replace",
     "owner",
+    "invalid",
 ];
 const I_ORDER: [&str; 11] = [
     "org",
@@ -56,6 +57,7 @@ fn h_sample(key: &str) -> &'static str {
         "cert_expires" => "1800195000",
         "node" => "app-1",
         "replace" | "owner" => "yes",
+        "invalid" => "line 5: a comment",
         other => panic!("no sample for {other}"),
     }
 }

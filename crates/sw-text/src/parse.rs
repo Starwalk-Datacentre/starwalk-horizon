@@ -170,11 +170,26 @@ fn read_fields<F: FnMut(&str, crate::types::Value)>(
 pub fn parse(bytes: &[u8], schema: &Schema<'_>) -> Result<Document, Refusal> {
     schema.check()?;
     let raw = split_lines(bytes, schema)?;
+    read(&mut Lines { raw: &raw, pos: 0 }, schema)
+}
+
+/// The number of the line, from 1, at which [`parse`] refuses a document, or `None` when it reads it or when no
+/// one line is at fault, such as a document over its size. It is one more than the last line when something is
+/// missing at the end. For a person who edits a file by hand: a refusal stays one fixed code.
+#[must_use]
+pub fn refused_at(bytes: &[u8], schema: &Schema<'_>) -> Option<usize> {
+    schema.check().ok()?;
+    let raw = split_lines(bytes, schema).ok()?;
     let mut lines = Lines { raw: &raw, pos: 0 };
-    read_header(&mut lines, schema)?;
+    read(&mut lines, schema).err()?;
+    Some(lines.pos.saturating_add(1))
+}
+
+fn read(lines: &mut Lines<'_, '_>, schema: &Schema<'_>) -> Result<Document, Refusal> {
+    read_header(lines, schema)?;
 
     let mut doc = Document::new();
-    read_fields(&mut lines, schema.fields, |key, value| {
+    read_fields(lines, schema.fields, |key, value| {
         doc.push_entry(key, value)
     })?;
 
@@ -190,7 +205,6 @@ pub fn parse(bytes: &[u8], schema: &Schema<'_>) -> Result<Document, Refusal> {
         let Some(Line::Header { kind, name }) = lines.peek(0)? else {
             return Err(Refusal::BadFormat);
         };
-        lines.advance();
         let (index, def) = schema
             .sections
             .iter()
@@ -211,8 +225,9 @@ pub fn parse(bytes: &[u8], schema: &Schema<'_>) -> Result<Document, Refusal> {
             return Err(Refusal::TooLarge);
         }
         previous = Some((index, name));
+        lines.advance();
         let mut section = Section::new(kind, name);
-        read_fields(&mut lines, def.fields, |key, value| {
+        read_fields(lines, def.fields, |key, value| {
             section.push_entry(key, value)
         })?;
         doc.push_section(section);

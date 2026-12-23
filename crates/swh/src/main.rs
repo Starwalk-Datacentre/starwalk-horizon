@@ -10,13 +10,17 @@ use swh::host::System;
 use swh::paths::Paths;
 use swh::report::Report;
 use swh::{
-    Fail, backup, doctor, enrol, finish, golive, install, recover, restore, uninstall, upgrade,
+    Fail, backup, doctor, enrol, finish, golive, install, recover, restore, trial, uninstall,
+    upgrade,
 };
 
 const USAGE: &str = "usage: swh <command>
   doctor                                 check this Horizon and say what to fix
   recover <person> [--reset-password]    a new access package for a person
   node revoke <name>                     cut a server off
+  software-keys on --person <name> --key <line>
+                                         let a person approve with a software key, for a trial
+  software-keys off                      take security keys only again
   backup --output <file>                 everything a restore needs, in one encrypted file
   restore --input <file> [--verify-only] put a backup back, or only check it
   upgrade [version]                      a newer release, checked as get.sh checks it
@@ -68,6 +72,11 @@ fn run(args: &[String]) -> Option<Result<(), Fail>> {
             recover::recover(&paths, &System, person, true, &here, &mut out)
         }
         ["node", "revoke", name] => recover::node_revoke(&paths, &System, name, &mut out),
+        ["software-keys", "on", "--person", person, "--key", line]
+        | ["software-keys", "on", "--key", line, "--person", person] => {
+            trial::on(&paths, &System, person, line, &mut out)
+        }
+        ["software-keys", "off"] => trial::off(&paths, &System, &mut out),
         ["backup", "--output", file] => {
             backup::backup(&paths, &System, Path::new(file), &stop_asked(), &mut out)
         }

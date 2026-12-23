@@ -1,6 +1,6 @@
 # C9 Release and install
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 20 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 20 with points A to C?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 20 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 20 with points A to C?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1), `node-policy.md` (C3), `policy-bundle.md` (C4), `access.md` (C7) and `proposal-api.md` (C8). The screens for this contract are in the design canvas: Install, Setup 1 to 6 and First run home. Core's install pages are the model: `docs/install.md` and `docs/verifying-releases.md` in starwalk-ca.
 
@@ -50,15 +50,25 @@ The tarball holds these programs: `starwalk-horizon-web`, `starwalk-horizon-agen
 
 The checksum alone catches a damaged download. The signature is what proves the files came from this project's release workflow.
 
+### 4.1 `sw` on a person's computer
+
+```
+curl -fsSL https://gethorizon.starwalk.tech | sh -s -- sw
+```
+
+`get.sh sw [version]` runs on Linux and macOS, on `x86_64` and `aarch64`, and does not need root. It checks `SHA256SUMS` and the `sw` archive of that system as above. It then puts one file in place, `/usr/local/bin/sw`, owner root, mode 0755. If it does not run as root it uses `sudo` for this step alone, and says so first. Root owns the file because `sw` shows a person what they approve, so no program they run may replace it. The script prints the version it installed and the next command. On a Mac without Homebrew's OpenSSH it also prints `brew install openssh`, because `sw` cannot sign without it. It changes no shell settings, starts nothing, and never takes `sw` from a Horizon.
+
 ## 5. The installer
 
 The user downloads it, reads it, and runs it:
 
 ```
-curl -fsSL https://install.example.com/get.sh -o get.sh
+curl -fsSL https://gethorizon.starwalk.tech -o get.sh
 less get.sh
 sudo bash get.sh
 ```
+
+`https://gethorizon.starwalk.tech` redirects to the `get.sh` of the newest release, and the redirect moves with each release. `get.sh` holds the version of the release it belongs to, and installs that one when no other is named. CI checks that it is the version in `Cargo.toml`. People pipe the script into a shell, so nothing in it runs until the whole of it has arrived.
 
 It installs software only. It never creates an instance, it is safe to run again, and it prints numbered steps in core's style (`docs/output.md` in starwalk-ca): a mark for each step, a spinner on a terminal, plain lines when piped, and the output of system tools shown only when one fails.
 
@@ -98,6 +108,8 @@ Setup is ready. Finish it now. If you have to leave, stop this machine.
        http://localhost:7443/setup?code=7K2F9QXM
 
   On this machine's own screen? Open the link there. No tunnel needed.
+
+  Stuck? https://starwalk.tech/horizon/docs/quick-start
 ```
 
 The address in the tunnel line is the one the installer can see (from the SSH session, or the host's first address). On a cloud server it may be a private address, so the wizard asks the user to check it (Setup 3).
@@ -178,7 +190,7 @@ Every unit has: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`
 | `agent_port` | `port` | yes | Default 9443 |
 | `mode` | `code` | yes | `single` or `separate` (design 14.5) |
 | `node` | `name` | no | The local node's name. Only with `single` |
-| `software_keys` | `bool` | yes | `yes` lets people sign in with a software key and register one (C8 4). `no` by default. Only root changes it |
+| `software_keys` | `bool` | yes | `yes` lets people sign in with a software key and register one (C8 4). `no` by default. Only root changes it, with `swh software-keys` (10.4) |
 | `created` | `time` | yes | When the file was first written |
 
 ```
@@ -293,6 +305,7 @@ An app runs as its own system user under rootless Podman, made by the helper. Th
 | `swh recover <person> [--reset-password]` | C7 11 |
 | `swh node revoke <name>` | Puts the node's current and previous certificates on the denylist (C7 12, `revoke`, by name) and ends its session, for when the web pages are not available. C8 has the call for Admins |
 | `swh setup` | Starts setup again if it is unfinished. Refuses if it is finished |
+| `swh software-keys on --person NAME --key LINE`, `swh software-keys off` | Lets a person approve with a software key, for a trial, and ends that again (10.4) |
 
 Three more commands are run by units and not by people: `swh golive`, `swh finish-setup` and `swh enrol-local` (section 8). There is no command to change the address in version 1.
 
@@ -356,6 +369,20 @@ It is readable without the passphrase. Every part authenticates it, so a change 
 
 **`swh uninstall`** keeps the users while it keeps their files, and never touches a node or its apps. When it keeps the data, it says that the installer puts Horizon back (5.5).
 
+### 10.4 A trial key
+
+`swh software-keys on --person admin-ops --key 'ssh-ed25519 AAAA...'` takes the whole line of a `.pub` file and drops the comment. It is for a trial (section 7, C3 6).
+
+1. It refuses a person Horizon does not know or has revoked, and a key that is not `ssh-ed25519`. A security key needs no switch, and it says so.
+2. It shows the person, the key's fingerprint and what this gives up: anything that can read the key's file can approve changes. It goes on only after a typed `yes`.
+3. It sets `software_keys = yes` in the config, registers the key for that person and restarts the web process.
+4. In `single` mode it sets `power_software_keys = yes` in the policy of this machine's node and adds the key: to that person's `[signer]` section if there is one, and otherwise as a new one with `apps = *` and `actions = deploy,remove`, as setup writes it. It raises `policy_version`, has the helper reload, and says whether the rules were taken. Rules that are not taken are put back.
+5. In `separate` mode there is no node on the machine. It says what root has to add on each server.
+
+`swh software-keys off` sets both switches to `no`, and takes every software key out of the policy of this machine's node. A signer left with no key goes too. Keys registered in Horizon stay, and no longer sign anyone in. Apps keep running.
+
+Both are safe to run again. If a step fails, the command says which steps are done. The meaning of the switches does not change: off by default, changed only by root, and every approval made with a software key is labelled.
+
 ## 11. Worked example
 
 What the installer prints for the steps, as drawn on the Install screen:
@@ -392,6 +419,9 @@ The config for a single machine is in section 7, the first person in section 8, 
 - `backup_parse`: arbitrary bytes into the header and body readers of a backup and a snapshot. Fuzz.
 - `installer_preflight`: each check in section 5.2, passing and failing, on a test image for each supported distribution.
 - `installer_verify`: a damaged file, a wrong signature, no `cosign`, no `cosign` with `SW_REQUIRE_SIGNATURE=1`.
+- `installer_sw`: `get.sh sw` with a good archive, a damaged one and a wrong signature, on Linux and macOS, as root and not.
+- `installer_whole`: the script cut off after every line runs nothing.
+- `software_keys`: on and off, in both modes, twice in a row, a person who is not there, a security key.
 - `installer_rerun`: before setup, during setup, after setup (exit 3), and after `uninstall` (Horizon is back and the issuer can issue).
 - `layout`: every path in section 6 has the owner and mode it lists. Every unit has the hardening it lists.
 - `setup_code`: a wrong code, the sixth wrong code, a reused token, a second session.
@@ -431,3 +461,7 @@ The config for a single machine is in section 7, the first person in section 8, 
 | An old backup restored onto a new host | People and servers removed since are back. The command says so and names the date |
 | A rollback after someone was removed | They stay removed |
 | A run of the installer on a host that is set up | Exit 3. Nothing is changed |
+| Someone takes over `gethorizon.starwalk.tech` | Root on every machine that is installed from it until it is noticed, and a false `sw` on people's computers. The guide shows how to read the script first. The long address of each release on GitHub stays valid, and its signature can be checked by hand |
+| A download of the script breaks off | Nothing: no part of it runs until the last line has arrived |
+| A program that runs as the person tries to replace `sw` | A refusal: root owns the file. It can still put a false `sw` earlier on the path, as with any command |
+| The file of a trial key is copied | With a way to send the change, any deploy or removal that person may sign on that server, until `swh software-keys off` |
