@@ -1,6 +1,8 @@
 # Contracts
 
-The written formats and protocols that phase 1 will build. Each one is a contract: if the code and the contract disagree, the code is wrong, and a change starts in the contract. The plan for this folder is `../phase0-plan.md`, approved by Rohan on 18 Dec 2026.
+The written formats and protocols of StarWalk Horizon. Each one is a contract: if the code and the contract disagree, the code is wrong, and a change starts in the contract. The plan for this folder is `../phase0-plan.md`, approved by Rohan on 18 Dec 2026.
+
+**A change has started here and is not built yet.** Release 0.1.0 does what these files said up to revision 22. Read them [as they were at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/tree/v0.1.0/docs/contracts) if you want to check that release. Revision 23 was approved on 24 Dec 2026 and is what gets built next. The files here say how that will work. No release has any of it.
 
 ## Status
 
@@ -19,9 +21,18 @@ The written formats and protocols that phase 1 will build. Each one is a contrac
 
 A contract is frozen when Rohan approves its batch. The status line of each contract quotes his words and the date. Batch C also added revision 2 to C1 (the type `host`). All nine contracts of phase 0 are frozen, and phase 0 is done. Revision 3 (19 Dec 2026) renamed the product StarWalk Horizon: names only, and one key in `starwalk-nodeconf`. Revision 4 (batch D, 19 Dec 2026) closes twelve gaps in C1 to C9 and adds C10. Rohan approved it on 19 Dec 2026, and C10 is frozen with it. Both are listed in `conventions.md` section 11. Revision 5 (20 Dec 2026) writes down what building step 1.1 settled. Among other things, an app gets no swap (C9), an owner key is touched to sign (C4), and the node state, the serial record (C10) and the receipt (C6) each accept a little more. Rohan approved it on 20 Dec 2026, and it is listed there too. Revision 6 (20 Dec 2026) writes down what building step 1.2 settled. Among other things, an item refused for its signatures can be decided again (C5, C10), and the agent sends a receipt before the report that names it (C5). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 7 (20 Dec 2026) writes down what building step 1.3 found. Among other things, an app's bound covers two containers while a new version is checked (C9), and recovery counts no refusal (C10). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 8 (20 Dec 2026) writes down what testing step 1.4a on Linux found: when Horizon's address is an IP address, the certificate of the people listener carries a second name (C7). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 9 (20 Dec 2026) writes down what running step 1.4b under systemd found. The registry and the outbox get groups that the programs that use them are in (C9, C10), and no TLS session is resumed (C5, C7). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 10 (20 Dec 2026) adds what building step 1.4c found: the first person's certificate is handed to the web process with its SHA-256 (C9). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 11 (21 Dec 2026) says that the setup program keeps the wizard's answers in memory (C9). Rohan approved it on 21 Dec 2026, and it is listed there. Revision 12 (22 Dec 2026) writes down what building step 1.5a found: where `sw` keeps your certificate, what its commands are, which refusal is which, and that a node's report does not say how many signers it asks for (C8, C2). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 13 (22 Dec 2026) lets the setup unit call `seccomp`, which Ubuntu's Podman needs (C9), and matches a node's receipt by the intent's digest too (C10). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 14 (22 Dec 2026) says how `sw` adds, pins and revokes a server, and where it keeps a node's pinned key (C8). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 15 (22 Dec 2026) lets the agent delete a receipt that a replaced report key signed (C5, C10), and has `sw` keep the policy a server already has (C8). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 16 (22 Dec 2026) adds `sw receipts`, `sw logs` and `sw bundle submit` to C8. Revision 18 (22 Dec 2026) has Horizon take a bundle out of its outbox once the server would only answer it as a duplicate (C10). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 17 was withdrawn before it was applied. Revision 19 (23 Dec 2026) fixes the backup file and what restore and rollback do (C9). Rohan approved it on 23 Dec 2026, and it is listed there. Revision 20 (23 Dec 2026) has the installer put Horizon back on the data that `swh uninstall` keeps (C9). Rohan approved it on 23 Dec 2026, and it is listed there. Revision 21 (23 Dec 2026) makes the first hour shorter: `sw` in one line, a trial key in one command, a `reload` that says what is wrong, and a report that says how long an approval may live (C6, C8, C9 and C10). Rohan approved it on 23 Dec 2026, and it is listed there. Revision 22 (23 Dec 2026) has the installer's last line lead to the guide in this repository (C9). Rohan approved it on 23 Dec 2026, and it is listed there.
 
+**Revision 23** (24 Dec 2026) makes daily work easy. What may run on a node is still decided by people with their keys. It touches all ten contracts, and it is built in small parts.
+
+- **Allow an app once.** A person signs what an app is and what it may do, with a touch. From then on starting, stopping, updating and going back one step is a click. A click carries a verb and a name, and nothing it says can add a power.
+- **An app is named by its name.** A person writes `nextcloud`. The server finds the exact image, waits some days, updates on a click or at night, and brings the old version and its data back when the new one fails.
+- **An app is what people already have:** a compose file with several containers, folders, settings and ports, read on the person's own computer.
+- **It gets along with the Docker that is there.** Its containers are shown, take the daily clicks and move over one by one, with a way back.
+
+Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 11.
+
 ## How a contract is laid out
 
-Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets phase 1 must write (names only), and last, **what an attacker gets** as a table.
+Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets that must exist (names only), and last, **what an attacker gets** as a table.
 
 ## Working names
 
@@ -37,7 +48,10 @@ Used in the contracts until the founder confirms them. A change is a mechanical 
 | System users for those five | `swh-web`, `swh-agent`, `swh-parse`, `swh-issuer`, `swh-setup` |
 | The node agent, unprivileged | `starwalk-node` ("the agent") |
 | The node's root helper | `starwalk-node-priv` ("the helper") |
-| The admin CLI | `sw` |
+| Root's command on a server | `swn` |
+| What asks registries on a node | `starwalk-node-lookup` ("the lookup"), as the user `swn-lookup` |
+| What answers apps that may look at containers | `starwalk-node-view` ("the view"), as the user `swn-view` |
+| The admin CLI, and the window on a person's computer | `sw` |
 | The root tool on the Horizon host | `swh` |
 | System user of the node agent | `swn-agent` |
 | System user of an app on a node | `swa-<hash>`, from the app's name (C9 9) |
@@ -46,23 +60,32 @@ Used in the contracts until the founder confirms them. A change is a mechanical 
 
 | Term | Meaning | Defined in |
 |---|---|---|
-| node | A server that runs apps and has a node agent. Named by a `name` | C2 |
-| app | A named thing a node runs. Its first intent creates it | C2 |
+| node, server | A server that runs apps and has a node agent. Named by a `name`. The two words mean the same | C2 |
+| app | One or more containers that belong together, with their folders, settings and ports. Its first approval creates it | C2 |
+| approval | What people sign: what one app is and may do on one node. Its format is `starwalk-intent` | C2 1 |
+| click | A verb and a name from Horizon, without a signature. It works only inside an approval | C2 9 |
+| list | Several approvals signed with one touch | C2 4.2 |
+| line | The versions of an image that an update may take, such as all of `16` | C2 3.3 |
+| ready | A version that has waited long enough and wants nothing new | C2 3.8 |
+| access | Something of the server that an app may use, such as the graphics card | C2 3.7 |
+| lent folder | A folder of the server that an app may use, while its files stay their owner's | C2 3.4, C9 9.6 |
+| copy | What an app's data was at one moment, kept on the server | C2 3.11 |
 | environment | A named group of apps with a signer count, such as `production` | C3 |
 | person | A name in a policy's `[signer]` section. Owns one to four keys | C3 |
-| signer | A person whose signature counts for an intent | C2 4.1 |
+| signer | A person whose signature counts for an approval | C2 4.1 |
 | owner | The holder of an owner key, which signs policy bundles | C4 |
-| intent | A signed request to change one app on one node | C2 |
+| intent | The older word for an approval. The format and version 1 use it | C2 |
 | policy | The file only root edits that says what a node allows | C3 |
 | bundle | A policy and the owner's signature | C4 |
 | generation | The per app number that only goes up | C2 |
-| request digest | SHA-256 of an intent's bytes, shown as the first 6 and last 4 hex characters | C2 7 |
-| short reference | The first 8 characters of an intent's id | C2 3 |
+| request digest | SHA-256 of an approval's bytes, shown as the first 6 and last 4 hex characters | C2 7 |
+| short reference | The first 8 characters of an approval's id | C2 3 |
 | namespace | The SSHSIG label for one use of a signature | C1 6.1 |
 | frame | One message on the agent connection: a type, parts and their lengths | C5 4 |
-| work | An intent or a bundle that Horizon hands to a node | C5 7 |
+| work | An approval or a bundle that Horizon hands to a node | C5 7 |
 | report | The node's signed state, sent every 30 seconds | C6 6 |
-| receipt | The node's signed decision on one intent or bundle, chained to the one before | C6 5 |
+| receipt | The node's signed word on what it decided or did, chained to the one before | C6 5 |
+| facts | The node's signed answer about an image, a container in Docker or what an app writes | C6 7.2 |
 | journal, epoch | The node's append only list of receipts, and its number, made from a time | C6 4 |
 | pin | A key an admin's `sw` has saved for a node, so it need not trust Horizon for it | C6 9 |
 | access CA, agent CA | Horizon's two certificate authorities. The first signs people's certificates, the second signs nodes' | C7 3 |
@@ -100,7 +123,37 @@ Used in the contracts until the founder confirms them. A change is a mechanical 
 
 Not checked: Windows, Firefox, Chrome and Linux certificate handling, and the whole installer and setup flow, which is only written down.
 
-None of this replaces an outside review. It is a design checked on paper and against OpenSSH, and nothing is built.
+None of this replaces an outside review. These passes were made on paper and against OpenSSH, before anything was built. Release 0.1.0 is built from batches A to D and revisions 5 to 22. Its tests are named in each contract.
+
+## What was tried so far, and what was not
+
+This is about revision 23. No part of it is in the product yet.
+
+**The formats,** with a throwaway model outside this repository:
+
+- 496 compose files that other projects publish were written as approvals and read back the same. The largest approval is 65,334 bytes, and the one with the most parts has 53 containers. Thirteen of the files need something that is left open below: ten build their image from source, and three want to reach the server itself.
+- 2.7 million random changes to such documents were either refused or read in exactly one way. None crashed the model.
+- The examples in C2 8 come from it, and so do the measured sizes in C6 and C10.
+
+**On a test machine** with Debian 13 and Podman 5.4: that a wild app ends before a quiet database when no app has a limit of its own, the rule that keeps an app from its server, lending a folder and the guard on it, and moving three apps out of Docker with their data. One move was made to fail, and the app ran in Docker again after 4.6 seconds, with its data.
+
+**Not tried yet.** Each of these is tried before the part that needs it is built:
+
+- **Systems.** Ubuntu 24.04 with its older Podman: lending, names in a network, the rule in the packet filter. Debian 12, Ubuntu 22.04 and the Red Hat family. `firewalld` and `ufw` beside that rule. SELinux. ZFS for lending and for copies. Whether an app's user can read its own units when they are root's and closed to everybody else.
+- **Devices.** A real graphics card, a USB stick that is pulled and plugged in, a TV tuner, a real home network, Wi-Fi.
+- **Large apps.** A photo library with real pictures: moving it, going back, its health in time. An app with a hundred gigabytes.
+- **The window.** The link from Safari, Chrome and Firefox to `sw`. The fingerprint key on a Mac. Shutting in the file reader on a Mac.
+- **Many.** 500 apps on one server, and how long a report takes.
+
+**Left open on purpose.** Revision 23 names these and does not settle them. Each needs a revision of its own:
+
+- How an app opens to the outside: domains, the front door, apps that call each other by their public names.
+- Passwords that Horizon cannot read, and logins for registries. Until then Horizon can read the settings and files of an approval (C2 3.13).
+- Backups to another place, and how long they stay.
+- Logs as they come, and notices.
+- Building an app from its source. Horizon does not build yet.
+- `sw` on Windows.
+- One command that updates all servers, set hours for updates, and who asked for what.
 
 ## Checking the worked examples
 
@@ -141,4 +194,4 @@ The files hold public keys, public certificates and signatures only. The keys th
 |---|---|
 | Someone reads this folder | A description of the platform's formats, which are meant to be public. No key, token or customer data is here |
 | Someone takes a key from the examples | A public key and a signature that mean nothing: the keys are test values, and sign nothing in any real system |
-| A contract and the code disagree | The code is wrong. The test lists in each document are how that is found |
+| A contract and the code disagree | The code is wrong. The test lists in each document are how that is found. While revision 23 is being built the two differ on purpose, and the page says so at the top |

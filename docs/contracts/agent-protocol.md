@@ -1,23 +1,25 @@
 # C5 Agent protocol
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
 
-Uses the rules in `conventions.md` (C1), the intent in `intent.md` (C2), the policy in `node-policy.md` (C3) and the bundle in `policy-bundle.md` (C4). Reports, receipts and logs are in `reports-and-receipts.md` (C6).
+**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/agent-protocol.md).
+
+Uses the rules in `conventions.md` (C1), the approval and the click in `intent.md` (C2), the policy in `node-policy.md` (C3) and the bundle in `policy-bundle.md` (C4). Reports, receipts, facts and logs are in `reports-and-receipts.md` (C6).
 
 ## 1. Purpose
 
-How a node talks to Horizon. The node connects out. Horizon never connects to a node and holds no key that could. Over one long connection the node reports, Horizon hands it work, and the node sends back signed receipts.
+How a node talks to Horizon. The node connects out. Horizon never connects to a node and holds no key that could. Over one long connection the node reports, Horizon hands it work and says clicks, and the node sends back signed receipts.
 
-Nothing on this connection gives Horizon authority. Work is signed by people (C2, C4). Reports and receipts are signed by the node (C6). The connection only carries them.
+Work is signed by people (C2, C4). A click is not signed, and it can only use what people have allowed (C2 9). Reports, receipts, facts and logs are signed by the node (C6). The connection only carries them.
 
 ## 2. Who writes it and who reads it
 
 | Who | Does |
 |---|---|
-| The node agent, `starwalk-node` | Opens the connection and speaks this protocol. Carries work to the helper and signed items back. Decides nothing |
-| The node helper, `starwalk-node-priv` | Makes and signs reports and receipts (C6), and decides on work (C2, C4). It never touches the network |
+| The node agent, `starwalk-node` | Opens the connection and speaks this protocol. Carries work, clicks and questions to the helper and signed items back. Decides nothing |
+| The node helper, `starwalk-node-priv` | Makes and signs reports, receipts and facts (C6), and decides on work and clicks (C2, C4). It never touches the network |
 | Horizon's agent listener, `starwalk-horizon-agent` | Ends TLS, reads frames, checks signatures, stores verified bytes for the parse process, and serves work |
-| Horizon's parse process, `starwalk-horizon-parse` | Parses reports, receipts and logs (C1 5, step 3). It is not part of this protocol |
+| Horizon's parse process, `starwalk-horizon-parse` | Parses reports, receipts, facts and logs (C1 5, step 3). It is not part of this protocol |
 | Horizon's issuer, `starwalk-horizon-issuer` | Makes node certificates (C7). Reached only through the listener |
 
 ## 3. The connection
@@ -32,13 +34,15 @@ Nothing on this connection gives Horizon authority. Work is signed by people (C2
 - There is one session per node. A second session replaces the first, and the first gets `BYE` with `replaced`.
 - The node keeps its TLS key, its certificate and the root it saved in its own state directory, owned by `swn-agent` (C9 9). The helper's directory is root only and holds none of them.
 
+**Who speaks what.** This contract is version 2 of the protocol. ALPN stays `starwalk-agent/1`, and `protocols` in `HELLO` says `2`. Horizon speaks 1 and 2, so it goes first in an update. With a server that speaks 1 it takes reports, receipts and logs and renews certificates, and sends no `WORK`. The page says "update this server". A new server at an old Horizon ends with `BYE` and `bad_version`, and tries again as after any lost connection.
+
 ## 4. Frames
 
 Everything after the handshake is frames, one after another, nothing between them.
 
 ```
 byte    type
-byte    part count            (0 to 10)
+byte    part count            (0 to 12)
 uint32  part length, once for each part    (big endian, each at least 1)
 bytes   the parts, one after another
 ```
@@ -52,17 +56,19 @@ The reader reads the 2 byte start, then the lengths, and checks all of this befo
 | 0x03 | `BYE` | either | 1 | 1024 | `starwalk-bye` |
 | 0x04 | `PING` | either | 0 | 0 | |
 | 0x05 | `PONG` | either | 0 | 0 | |
-| 0x10 | `WORK` | Horizon | 3 to 10 | 262144 | `starwalk-work`, the item, then 1 to 8 signature files |
+| 0x10 | `WORK` | Horizon | 3 to 12 | 786432 | `starwalk-work`, the item, the files if any, the list if any, the signatures over the item, the signatures over the list |
 | 0x11 | `READ` | Horizon | 1 | 4096 | `starwalk-read` |
 | 0x12 | `WORKACK` | node | 1 | 1024 | `starwalk-workack` |
-| 0x20 | `REPORT` | node | 2 | 524288 | `starwalk-report` and its signature |
-| 0x21 | `RECEIPT` | node | 2 | 20480 | `starwalk-receipt` and its signature |
+| 0x13 | `CLICK` | Horizon | 1 | 512 | `starwalk-click` (C2 9.1) |
+| 0x20 | `REPORT` | node | 2 | 1114112 | `starwalk-report` and its signature |
+| 0x21 | `RECEIPT` | node | 2 | 73728 | `starwalk-receipt` and its signature |
 | 0x22 | `STORED` | Horizon | 1 | 1024 | `starwalk-stored` |
 | 0x23 | `LOGS` | node | 3 | 278528 | `starwalk-logs`, its signature, then the log body |
+| 0x24 | `FACTS` | node | 2 | 278528 | `starwalk-facts` (C6 7.2) and its signature |
 | 0x30 | `RENEW` | node | 2 | 8192 | `starwalk-csr` and its signature |
 | 0x31 | `CERT` | Horizon | 1 | 8192 | A certificate in PEM |
 
-The limit is for all parts of a frame together. A signature always follows the document it signs.
+The limit is for all parts of a frame together. A signature always follows the document it signs, except in `WORK`, whose header says how many follow. A server that speaks protocol 1 stays under these limits, because those of 0.1.0 are lower.
 
 ## 5. The documents
 
@@ -74,7 +80,7 @@ Each is StarWalk text (C1) and ends at the part boundary. Every one is at most 4
 |---|---|---|
 | `node` | `name` | Must equal the name in the certificate |
 | `agent_version` | `version` | |
-| `protocols` | `list(uint)` | Protocol versions the agent speaks. Version 1 has `1` |
+| `protocols` | `list(uint)` | Protocol versions the agent speaks: `2`. An agent of 0.1.0 has `1` |
 | `time` | `time` | The node's clock. For finding skew, not trusted |
 | `epoch` | `uint` | The node's journal epoch (C6) |
 | `rseq` | `uint` | The newest receipt the node has made in this epoch, 0 if none |
@@ -95,32 +101,53 @@ Each is StarWalk text (C1) and ends at the part boundary. Every one is at most 4
 |---|---|---|
 | `code` | `code` | One of `bad_format`, `bad_version`, `too_large`, `bad_signature`, `unknown_signer`, `busy`, `rate`, `denied`, `replaced`, `idle`, `timeout`, `shutdown`, `internal` |
 
-**`starwalk-work`**, the first part of `WORK`:
+**`starwalk-work`**, version 2, the first part of `WORK`:
 
 | Key | Type | Rule |
 |---|---|---|
 | `kind` | `code` | `intent` or `bundle` |
-| `id` | `id` | Horizon's name for this delivery. For an intent it is the intent's own id |
+| `id` | `id` | Horizon's name for this delivery. For an approval it is the approval's own id |
 | `digest` | `digest` | SHA-256 of the second part |
-| `signatures` | `uint` | 1 to 8. The parts must number 2 plus this |
+| `files` | `uint` | The bytes of the files part. Absent when there is none |
+| `list` | `digest` | SHA-256 of the list (C2 4.2). Absent when there is none |
+| `signatures` | `uint` | 0 to 8, over the item |
+| `list_signatures` | `uint` | 1 to 8, over the list. With a list only |
 
-**`starwalk-workack`**, node to Horizon:
+The signatures of both kinds together are 1 to 8. A bundle has neither files nor list. The parts must be exactly the ones that the header says.
+
+**`starwalk-click`**, the part of `CLICK`, is in C2 9.1.
+
+**`starwalk-workack`**, version 2, node to Horizon. It answers a `WORK` and a `CLICK`:
 
 | Key | Type | Rule |
 |---|---|---|
-| `id` | `id` | The `id` of the work |
+| `id` | `id` | The `id` of the work or of the click |
 | `status` | `code` | `received`, `duplicate` or `refused` |
-| `code` | `code` | With `refused`, and only then: `too_large`, `bad_format`, `busy` or `internal` |
+| `code` | `code` | With `refused`, and only then. For work: `too_large`, `bad_format`, `busy` or `internal`. For a click: any code of C2 9.3 |
 
-**`starwalk-read`**, Horizon to node:
+**`starwalk-read`**, version 2, Horizon to node, with these keys in this order:
 
 | Key | Type | Rule |
 |---|---|---|
 | `id` | `id` | A fresh id |
-| `kind` | `code` | `report` or `logs` |
-| `app` | `name` | With `logs`, and only then |
-| `lines` | `uint` | Only with `logs`. 1 to 1000 |
-| `since` | `time` | Only with `logs`. Not older than 7 days |
+| `kind` | `code` | One of the table below, which says which of the other keys go with it |
+| `app`, `container` | `name` | |
+| `docker` | `dockerid`, repeated, sorted | |
+| `source`, `tag` | `source`, `tag` | |
+| `lines` | `uint` | 1 to 1000 |
+| `since` | `time` | Not older than 7 days |
+| `failed` | `yes` | |
+
+| `kind` | Keys | The answer |
+|---|---|---|
+| `report` | | `REPORT` |
+| `logs` | `app`, `container` or one `docker`, `lines`, `since`, or `failed = yes` for the lines of the try that failed | `LOGS` |
+| `image` | `source`, `tag` | `FACTS`: what this name is today (C6 7.2) |
+| `docker` | `docker`, repeated, 1 to 24 | `FACTS`: what these containers are |
+| `writes` | `app` | `FACTS`: files that the app wrote outside its folders, so an update loses them |
+| `look` | | Looks for new versions now, then `REPORT`. Horizon asks for it when somebody opens an app's page |
+
+To a server that speaks protocol 1 Horizon sends version 1 of this document: `id` and `kind` (`report` or `logs`), and with `logs` only, `app`, `lines` and `since`.
 
 **`starwalk-stored`**, Horizon to node:
 
@@ -145,8 +172,8 @@ Each is StarWalk text (C1) and ends at the part boundary. Every one is at most 4
 3. Horizon answers `WELCOME`.
 4. The node sends a `REPORT` within 10 seconds, then one 30 seconds after the last. A report that a `READ` asks for is sent at once, but not within 2 seconds of the one before.
 5. A side that has heard nothing for `ping` seconds sends `PING`, and the other answers `PONG`. A side that has heard nothing for `idle` seconds sends `BYE` with `idle` and closes.
-6. Horizon sends `WORK` when it has work for the node, and `READ` when someone asked for a report or for logs.
-7. The node answers each `WORK` with `WORKACK` within 10 seconds. The decision comes later, as a `RECEIPT`. Horizon answers each `RECEIPT` with `STORED`.
+6. Horizon sends `WORK` when it has work for the node, `CLICK` when somebody clicked, and `READ` when someone asked for a report, for logs or for facts.
+7. The node answers each `WORK` with `WORKACK` within 10 seconds, and each `CLICK` within 2. The decision on work comes later, as a `RECEIPT`, and so does the receipt of a click that acts. Horizon answers each `RECEIPT` with `STORED`.
 8. When half of the certificate's life has passed, the node sends `RENEW`.
 9. Either side ends with `BYE`.
 
@@ -158,19 +185,27 @@ Delivery is at least once in both directions. Everything that can arrive twice i
 
 - **Horizon keeps work open** until it has stored a receipt for it. After a reconnect it sends open work again.
 - **The node keeps each receipt** until a `STORED` covers it. After a reconnect it sends again every receipt after `stored` (from Horizon's `STORED`, repeated in `HELLO`), in `rseq` order. A `STORED` that is lower than the node's own record is believed, and the node sends again from there (C10 9.3). A receipt that an earlier report key signed than the newest one it holds is the exception. The node was added again (C8 6) and Horizon holds only the new key, so the agent deletes the receipt and logs that. The journal on the node keeps it.
-- **A duplicate.** The agent computes the SHA-256 of the item itself, never the `digest` in Horizon's header, and asks the helper (`find`, C10 4.2) for a receipt with that digest, for an intent and for a bundle alike. If there is one, the agent replies `WORKACK` with `duplicate` and sends the stored receipt again if it is not yet confirmed. `find` gives no receipt for a local event, or for a refusal that could end differently for the same bytes (C10 4.2). Such an item goes to the helper, which decides it again. It does not pass a duplicate to the helper for a new decision. If the journal has no receipt for it, the helper decides as usual, and C2 refuses a replay.
-- **A busy helper.** The helper decides at most 10 items a minute. Beyond that the agent replies `WORKACK` with `refused` and `busy`, and Horizon tries again later. The same holds when the helper answers `busy` or `internal` for any other reason (C10 5).
+- **A duplicate.** The agent computes the SHA-256 of the item itself, never the `digest` in Horizon's header, and asks the helper (`find`, C10 4.2) for a receipt with that digest, for an approval and for a bundle alike. If there is one, the agent replies `WORKACK` with `duplicate` and sends the stored receipt again if it is not yet confirmed. `find` gives no receipt for a local event, or for a refusal that could end differently for the same bytes (C10 4.2). Such an item goes to the helper, which decides it again. It does not pass a duplicate to the helper for a new decision. If the journal has no receipt for it, the helper decides as usual, and C2 refuses a replay.
+- **A busy helper.** The helper decides at most 60 signed items a minute. Beyond that the agent replies `WORKACK` with `refused` and `busy`, and Horizon tries again later. The same holds when the helper answers `busy` or `internal` for any other reason (C10 5).
 - **A receipt goes before the report that names it.** Before it sends a report, the agent asks the helper for every receipt it does not hold and sends the ones Horizon has not stored. The helper writes some receipts on its own, such as for an edit of the policy. Without this rule `sw` would show a `gap` that is not there (C6 9).
-- **A refusal by the agent.** The agent refuses at its own level only on size and framing (`too_large`, `bad_format`). That is a transport refusal and is not in the journal. A decision on an intent or a bundle is always the helper's, and is always a signed receipt (C6).
+- **A refusal by the agent.** The agent refuses at its own level only on size and framing (`too_large`, `bad_format`). That is a transport refusal and is not in the journal. A decision on an approval or a bundle is always the helper's, and is always a signed receipt (C6).
 
-The agent hands the helper the item and the signature files exactly as they arrived. It does not parse the item.
+The agent hands the helper the item, its files, the list and the signature files exactly as they arrived. It does not parse them. A click goes to the helper in the same way.
+
+### 7.1 Clicks on the way
+
+Horizon sends a `CLICK` once. It is not kept, and not sent again after a lost connection. The server answers within 2 seconds, and its receipt follows when the action is done. A server without a session is said to be offline, on the page and at once.
 
 ## 8. Reads
 
 - `READ` with `report`: the node sends a `REPORT` within 5 seconds.
 - `READ` with `logs`: the node sends `LOGS` (C6) within 10 seconds. One logs request at a time, at least 2 seconds apart.
+- `READ` with `image`, `docker` or `writes`: the node sends `FACTS` (C6 7.2), within the times of C10 4.5.
+- `READ` with `look`: the node looks for new versions, then sends a `REPORT`.
 
-A read needs no signature. Horizon may see what a node reports and what a node's apps log. Secrets are never in a report (C6). An app that prints a secret into its own log shows it here.
+A read needs no signature. Horizon may see what a node reports and what a node's apps log. The value of a setting is never in a report or in facts (C6). An app that prints a secret into its own log shows it here.
+
+An `image` or a `look` makes the server ask a registry. It asks only those that its policy names, and Horizon chooses neither the address nor any word of the question but the name and the tag.
 
 ## 9. Certificates
 
@@ -202,22 +237,27 @@ When starwalk-ca is connected, certificates come from it and `RENEW` is not used
 | Quiet before `PING` | 30 seconds. Closed after 90 |
 | `REPORT` | One 30 seconds after the last. One that a `READ` asks for, at least 2 seconds after the last |
 | `LOGS` | One at a time, 2 seconds apart, at most 1000 lines |
-| Work decided by the helper | 10 items a minute |
-| Frames from one node | 100 a minute, or `BYE` with `rate` |
+| Signed work decided by the helper | 60 items a minute |
+| Clicks | C2 9.4 |
+| `READ` with `image` | 30 a minute |
+| `READ` with `docker` | 12 a minute |
+| `READ` with `writes` | One at a time |
+| `READ` with `look` | Once in 5 minutes |
+| Frames from one node | 400 a minute, or `BYE` with `rate`. 60 items of work and 30 clicks alone are 180 answers |
 | Sessions per node | 1 |
 | Frames that end a session (`bad_format`, `too_large`, `bad_signature`) | 3 in 10 minutes, and the node gets no new session for 15 minutes |
 | New sessions on Horizon | It may refuse with `BYE` and `busy` when it is over its capacity |
 
 ## 11. What Horizon does with the bytes
 
-- The agent listener runs as `swh-agent`. It parses the 4096 byte header documents of this contract and nothing else. For `REPORT`, `RECEIPT`, `LOGS` and `RENEW` it checks the signature against the key pinned for the node, and on success writes the verified bytes to a directory for the parse process. It never parses a report. For a `RECEIPT` it reads one thing more, by position: lines 1 to 3 must be the format, the version and a `node` line, and lines 4 and 5 exactly `epoch = <uint>` and `rseq = <uint>`, whose place C6 5 fixes. For a `REPORT` or `LOGS` it reads line 1 only, which must name that format. It answers `STORED` from the two numbers and the table of C10 9.3, and refuses the receipt as `bad_format` if the lines are in any other form. The parse process parses the whole receipt later. The listener finds each node's pinned key in the node registry and keeps each node's `stored` position in its own state (C10). It has no access to the database.
+- The agent listener runs as `swh-agent`. It parses the 4096 byte header documents of this contract and nothing else. For `REPORT`, `RECEIPT`, `LOGS`, `FACTS` and `RENEW` it checks the signature against the key pinned for the node, and on success writes the verified bytes to a directory for the parse process. It never parses a report. For a `RECEIPT` it reads one thing more, by position: lines 1 to 3 must be the format, the version (1 or 2) and a `node` line, and lines 4 and 5 exactly `epoch = <uint>` and `rseq = <uint>`, whose place C6 5 fixes. For a `REPORT`, `LOGS` or `FACTS` it reads line 1 only, which must name that format. It answers `STORED` from the two numbers and the table of C10 9.3, and refuses the receipt as `bad_format` if the lines are in any other form. The parse process parses the whole receipt later. The listener finds each node's pinned key in the node registry and keeps each node's `stored` position in its own state (C10). It has no access to the database.
 - The parse process runs as `swh-parse`. It has no network. It reads those files, parses them under C1, and writes what the web pages show.
 - The web process only reads what the parse process wrote. Every string from a node is shown as text, never as HTML.
 - The issuer runs as `swh-issuer`, apart from all of these. The listener reaches it over a local socket and gives it only a node name and a public key.
 
 ## 12. Worked example
 
-Files are in `examples/wire/`. The first frame a node sends, `frame-hello.bin`, 148 bytes. Its start:
+Files are in `examples/wire/`. They are frames of protocol 1, with which 0.1.0 works. Those of protocol 2 come with the code. The first frame a node sends, `frame-hello.bin`, 148 bytes. Its start:
 
 ```
 01 01 0000008e   then 142 bytes: the document below
@@ -237,7 +277,7 @@ rseq = 2
 stored = 1
 ```
 
-The frame that carries the intent of C2 to the node, `frame-work.bin`, 1357 bytes. Its start:
+The frame that carries `examples/intent`, an intent of version 1, to the node, `frame-work.bin`, 1357 bytes. Its start:
 
 ```
 10 04 000000b1 000001ac 0000016f 0000016f   then 177, 428, 367 and 367 bytes
@@ -282,8 +322,9 @@ It prints `Good "starwalk-csr" signature for app-1`.
 3. **One session per node.** A stolen node certificate in use shows as a node that keeps being replaced. The alternative, two sessions, would hide it.
 4. **Reports every 30 seconds, receipts at least once.** The numbers are starting values and can be tuned without changing the contract's shape, because `WELCOME` carries `ping` and `idle`.
 5. **Node certificates last 90 days and renew at half life** (C7 sets it). A node that is off for more than 45 days can come back with an expired certificate, and then needs `sw node add` again. A shorter life adds little, because the denylist is what cuts off a stolen certificate, and it would trouble people whose servers are not always on.
+6. **Large reports.** A report of a server with 500 apps can be close to 1 MiB, every 30 seconds (C6 6). That was calculated and not tried.
 
-## 14. Tests and fuzz targets for phase 1
+## 14. Tests and fuzz targets
 
 - `frame_parse`: arbitrary bytes into the frame reader, for each sender. Fuzz.
 - `frame_limits`: each type at its limit and one over, part counts at each end, a zero length part, a trailing byte, a short body.
@@ -297,6 +338,8 @@ It prints `Good "starwalk-csr" signature for app-1`.
 - `tls_profile`: TLS 1.2 refused, no client certificate refused, a certificate on the denylist refused, a wrong address refused.
 - `wire_examples`: the two frames in `examples/wire/` parse, and every refusal in the list above holds for them when altered.
 
+With revision 23. Each name is a test that must exist before the part it names is done: `old_server_gets_no_work`, `click_is_never_sent_twice`. Fuzz targets: `read_2`, `work_2`.
+
 ## 15. What an attacker gets
 
 | If this happens | They get |
@@ -308,7 +351,9 @@ It prints `Good "starwalk-csr" signature for app-1`.
 | A hostile frame: bad lengths, a huge length, a trailing byte, a short body, a zero length part | `BYE` and a closed session. Nothing past the header is read, and nothing larger than the limit is allocated |
 | A connection that sends a header and stalls | A closed connection after 30 seconds |
 | A flood of connections | A cost for them: only a valid client certificate gets past the handshake. Horizon can answer `busy` |
-| A taken Horizon sending work to a node | Nothing the node has not been signed for: the helper checks every intent and bundle itself (C2, C4) |
+| A taken Horizon sending work to a node | Nothing the node has not been signed for: the helper checks every approval and bundle itself (C2, C4) |
+| A taken Horizon sending clicks | The daily actions, for what people have allowed, within the limits of C2 9.4. No new power and no lost data (C2 12) |
+| A taken Horizon asking for facts | Names, states and folders of what runs there, which it can see in reports anyway. Never the value of a setting. It can make the server ask a registry that the policy names, and no other address |
 | A taken Horizon that holds work back, or sends it twice | A node that does nothing, or a duplicate that is answered and not run again |
 | A taken Horizon asking for logs in a loop | At most one request every 2 seconds, 1000 lines each. It sees what the app printed, which it could already see |
 | A taken Horizon sending a hostile `CERT` | Nothing unless it matches the node's key. The node's TLS library parses it |

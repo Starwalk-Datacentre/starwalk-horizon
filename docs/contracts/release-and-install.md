@@ -1,8 +1,10 @@
 # C9 Release and install
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 20 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 20 with points A to C?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 22 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Where should the installer's "Stuck?" link go for rc.3?", he answered "The guide on GitHub". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 20 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 20 with points A to C?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 22 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Where should the installer's "Stuck?" link go for rc.3?", he answered "The guide on GitHub". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
 
-Uses `conventions.md` (C1), `node-policy.md` (C3), `policy-bundle.md` (C4), `access.md` (C7) and `proposal-api.md` (C8). The screens for this contract are in the design canvas: Install, Setup 1 to 6 and First run home. Core's install pages are the model: `docs/install.md` and `docs/verifying-releases.md` in starwalk-ca.
+**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/release-and-install.md).
+
+Uses `conventions.md` (C1), `intent.md` (C2), `node-policy.md` (C3), `policy-bundle.md` (C4), `access.md` (C7), `proposal-api.md` (C8) and `internal-interfaces.md` (C10). The screens for this contract are in the design canvas: Install, Setup 1 to 6 and First run home. Core's install pages are the model: `docs/install.md` and `docs/verifying-releases.md` in starwalk-ca.
 
 ## 1. Purpose
 
@@ -19,6 +21,7 @@ Finishing setup right after installing is the user's job (Rohan). If they have t
 | `swh` | The root tool on the Horizon host: doctor, upgrade, uninstall, backup, recover, and the steps of setup that need root |
 | The setup program (`swh-setup`) | The first run wizard, on the loopback only |
 | `sw` | On the admin's machine. Verifies the release and puts the node software on a node (C8 6) |
+| `swn` | Root's tool on a node (C10 4.6) |
 
 ## 3. The release
 
@@ -38,7 +41,7 @@ For a version `<v>` and `<arch>` of `x86_64` or `aarch64`:
 
 Everything is signed in CI with Sigstore, keyless, as core does. The identity to check is `https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/tags/v<v>`, issued by `https://token.actions.githubusercontent.com`. The owner is `Starwalk-Datacentre` and the repository is `starwalk-horizon`, in place of `<owner>` and `<repo>`.
 
-The tarball holds these programs: `starwalk-horizon-web`, `starwalk-horizon-agent`, `starwalk-horizon-parse`, `starwalk-horizon-issuer`, `starwalk-horizon-setup`, `swh`, `starwalk-node`, `starwalk-node-priv` and `sw`.
+The tarball holds these programs: `starwalk-horizon-web`, `starwalk-horizon-agent`, `starwalk-horizon-parse`, `starwalk-horizon-issuer`, `starwalk-horizon-setup`, `swh`, `starwalk-node`, `starwalk-node-priv`, `starwalk-node-lookup`, `starwalk-node-view` and `sw`.
 
 ## 4. How a release is checked
 
@@ -57,6 +60,8 @@ curl -fsSL https://gethorizon.starwalk.tech | sh -s -- sw
 ```
 
 `get.sh sw [version]` runs on Linux and macOS, on `x86_64` and `aarch64`, and does not need root. It checks `SHA256SUMS` and the `sw` archive of that system as above. It then puts one file in place, `/usr/local/bin/sw`, owner root, mode 0755. If it does not run as root it uses `sudo` for this step alone, and says so first. Root owns the file because `sw` shows a person what they approve, so no program they run may replace it. The script prints the version it installed and the next command. On a Mac without Homebrew's OpenSSH it also prints `brew install openssh`, because `sw` cannot sign without it. It changes no shell settings, starts nothing, and never takes `sw` from a Horizon.
+
+The link that opens StarWalk's window (C8 4.1) needs the system to know `sw`. What that takes on a Mac and on Linux is tried before the window is built, and written here then.
 
 ## 5. The installer
 
@@ -95,7 +100,7 @@ It installs software only. It never creates an instance, it is safe to run again
 | Disk | 1 GiB free in `/opt` and in `/var` | Exit 2 |
 | Memory | 1 GiB | A warning |
 | Firewall | `ufw` or `firewalld` active | Prints the rules to add. Changes nothing |
-| Containers | Rootless Podman, `uidmap`, `dbus-user-session`, user namespaces, cgroup v2 with `cpu`, `memory` and `pids` delegated (section 9) | Information only. The wizard does not offer "This machine" and shows the install command instead, because the installer adds no system packages |
+| Containers | Rootless Podman, `uidmap`, `dbus-user-session`, `nftables`, `netavark` with `aardvark-dns`, user namespaces, cgroup v2 with `cpu`, `memory` and `pids` delegated (section 9) | Information only. The wizard does not offer "This machine" and shows the install command instead, because the installer adds no system packages |
 
 ### 5.3 What it prints at the end
 
@@ -152,14 +157,14 @@ One machine and two use the same layout. A node (section 9) adds its own.
 | `/var/lib/starwalk/public/` | `swh-issuer`, 0755, files 0644 | The two CA roots and the denylist |
 | `/var/lib/starwalk/issued/web/` | `swh-issuer`, group `swh-web`, 0750 | `identity.pem`: the people listener's key and certificate in one file, so that they always match (C10 8) |
 | `/var/lib/starwalk/issued/agent/` | `swh-issuer`, group `swh-agent`, 0750 | `identity.pem`: the agent listener's key and certificate in one file |
-| `/var/lib/starwalk/web/` | `swh-web`, 0700 | `app.db`: people, serials and certificate digests, sessions, proposals, signatures |
+| `/var/lib/starwalk/web/` | `swh-web`, 0700 | `app.db`: people, serials and certificate digests, sessions, proposals with their files, signatures, drafts |
 | `/var/lib/starwalk/agent/` | `swh-web`, group `swh-inbox`, 0750 | The node registry: one `starwalk-noderecord` for each node, with its pinned report key (C10 9.4) |
 | `/var/lib/starwalk/listener/` | `swh-agent`, 0700 | The position that Horizon holds for each node, for `STORED` (C10 9.3) |
 | `/var/lib/starwalk/inbox/` | `swh-agent`, group `swh-inbox`, 0770 with the setgid bit | Verified frames from nodes, waiting for the parse process, and `bad/` for the ones that failed a check (C10 9.1) |
 | `/var/lib/starwalk/outbox/` | `swh-web`, group `swh-outbox`, 0750 | Work and reads for nodes, in one folder for each node (C10 9.2) |
 | `/var/lib/starwalk/view/` | `swh-parse`, group `swh-view`, 0750 | `view.db`, what the pages show about nodes |
 | `/var/lib/starwalk/bootstrap/` | `swh-setup`, group `swh-web`, 0770, files 0660 | Setup's hand over files (section 8), until finish |
-| `/var/lib/starwalk/setup/` | `swh-setup`, 0700 | The setup code and the finish mark, until finish. The wizard keeps its answers in memory only, so a setup program that starts again starts over |
+| `/var/lib/starwalk/setup/` | `swh-setup`, 0700 | The setup code, what the wizard knows about Docker (section 8) and the finish mark, until finish. The wizard keeps its answers in memory only, so a setup program that starts again starts over |
 | `/var/lib/starwalk/setup.done` | root, 0644 | An empty file. It exists once setup has finished |
 | `/run/starwalk/` | root, 0755 | The sockets (C7 12) |
 
@@ -221,7 +226,7 @@ It is its own program. The always on web process has no setup route in it.
 | 1 Organisation | Keeps the name |
 | 2 Login | Keeps the first person's name and an argon2id hash of the password (C7 7.2). It checks the password rules of C7 |
 | 3 Address | Keeps the address and the ports. Checks that the ports are free, runs the clock, disk and container checks of 5.2 again and shows them, shows the firewall rules, and says the address cannot change after setup |
-| 4 Apps | Keeps the mode. For `single`, the local node's name and, if one was pasted, the signing key. Only a security key (`sk-ssh-ed25519@openssh.com`) is accepted here. A software key is refused with a note on why |
+| 4 Apps | Keeps the mode. For `single`, the local node's name and, if one was pasted, the signing key. Only a hardware key (C1 6.5) is accepted here. A software key is refused with a note on why. When Docker runs here, it asks: "Docker runs here with 14 containers. Show them in StarWalk?" |
 | 5 Access | Asks the issuer for both CAs, the listeners' certificates and the first person's package (C7 12). Writes the hand over files and goes live (below). The package is offered once. Its passphrase is shown once |
 | 6 Test and finish | Shows when the first person has signed in on the real address. Finish ends setup |
 
@@ -259,36 +264,110 @@ The hash in the example is random bytes. It is not the hash of any password.
 
 **The local node in `single` mode.** `swh enrol-local` does what C8 6 steps 3 to 6 do, as root, with no SSH and no session. It runs the helper's `enrol-begin`, checks the proof, asks the issuer for a node certificate over the root socket (C7 12), records the node the way the API does, and runs `enrol-finish` with the owner file (C4 3) and the first policy (C3 8) made from the first person's `key_1`. With no key pasted, the node gets a policy with no signer and no owner file, and it reports and does nothing else until root adds them. The node software comes from the release already on this machine, and nothing is downloaded.
 
+**Docker on this machine.** The setup program cannot see Docker. So the installer counts its containers, as root, and writes `setup/docker`: a `starwalk-dockercount`, version 1, at most 128 bytes, with one key, `containers`, a `uint`. Where Docker does not run, there is no such file and no question. After a yes the setup program makes the empty file `setup/docker-yes`. `swh finish-setup` looks for it before it removes the folder, and the first policy then has `docker = production`, else `none` (C3 8).
+
 ## 9. Nodes
 
-`node-install.sh` runs as root on a node. `sw node add` sends it and the node software over the admin's SSH after `sw` has checked them (C8 6). `node-install.sh` runs `starwalk-node-priv install` on the folder it came in, which makes the checks below and installs. `starwalk-node-priv check` makes the checks and changes nothing. It makes the user `swn-agent`, and creates:
+`node-install.sh` runs as root on a node. `sw node add` sends it and the node software over the admin's SSH after `sw` has checked them (C8 6). `node-install.sh` runs `starwalk-node-priv install` on the folder it came in, which makes the checks below and installs. `starwalk-node-priv check` makes the checks and changes nothing. Where Docker runs, both print how many containers it has, in a line of its own such as `docker 14`, and `sw` reads that line for its question (C8 6).
+
+### 9.1 What is there
+
+The installer makes three users: `swn-agent` for the agent, `swn-lookup`, which asks registries and has no files and no rights (C10 5.1), and `swn-view` for the view for reading (C10 5.3). It creates:
 
 | Path | Owner and mode | Holds |
 |---|---|---|
-| `/usr/lib/starwalk-node/starwalk-node-priv`, `.../starwalk-node`, `.../templates/` | root, 0755 | The helper, the agent, and the root owned templates |
+| `/usr/lib/starwalk-node/starwalk-node-priv`, `.../starwalk-node`, `.../starwalk-node-lookup`, `.../starwalk-node-view`, `.../templates/` | root, 0755 | The helper, the agent, the lookup, the view, and the root owned templates |
+| `/usr/bin/swn` | root | Root's command on a server (C10 4.6). A link to `starwalk-node-priv` |
 | `/etc/starwalk-node/policy`, `owner`, `node.conf` | root, 0644 | C3, C4 and C8 6 |
-| `/var/lib/starwalk-node/` | root, 0700 | The helper's state (C2 6, C10), the journal (C6 4), the report key, `policy.last-good` |
+| `/var/lib/starwalk-node/` | root, 0700 | What the helper writes down (C2 6, C10 6): its state and one file for each app, approvals, files, versions and kept values, the journal (C6 4), the report key, `policy.last-good` |
 | `/var/lib/starwalk-agent/` | `swn-agent`, 0700 | The agent's own state (C10): the TLS key, the certificate, the root saved at enrolment, and the receipts waiting for `STORED`. At enrolment the helper writes the first key and certificate here, owned by `swn-agent` |
-| `/var/lib/starwalk-apps/<user>/` | `<user>`, 0700, in a root owned folder, 0755 | One folder for each app user: its Podman storage, its settings and its log file. It is deleted with the app |
-| `/etc/systemd/user/starwalk-<app>.service` | root, 0644 | The app's unit, and `starwalk-<app>.canary.service` while a first check runs. Written by the helper from a template, enabled with `systemctl --global enable` |
-| `/usr/lib/starwalk-node/containers-policy.json`, `registries.conf`, `containers.conf` | root, 0644 | The container tools' settings, which an app user's own files cannot override. The helper writes `containers-policy.json` from the registries of the node's policy (one entry for each, and `reject` for everything else) |
-| `starwalk-node-priv.socket`, `starwalk-node-priv-root.socket` and `starwalk-node-priv.service` | root | Two Unix sockets (C10 4.1): `/run/starwalk-node/priv.sock`, owner root, group `swn-agent`, mode 0660, for the agent, and `/run/starwalk-node/root.sock`, owner root, mode 0600, for root tools. Both are `Accept=no`: systemd starts the helper once, on the first connection, and hands it both. The helper stays running and is the only writer of its state and the journal. Its key file is `report-key` |
+| `/var/lib/starwalk-apps/<user>/` | `<user>`, 0700, in a root owned folder, 0755 | One folder for each app user: its Podman storage, its settings and its log files, the app's own folders `data/<name>/`, their copies `copies/<time>/`, and its files `files/<name>`. It is deleted with the app. After a `remove` with `keep` the folders and their copies stay |
+| `/var/lib/starwalk-lent/<user>/` | root, group `<user>`, 0750, in a root owned folder, 0755 | `<name>/` is where a lent folder is mounted for the app (9.6). It is not in the app's own folder, because there the app's user could put a link in its place |
+| `/etc/systemd/user/starwalk-<app>.<container>.service` | root, group `<user>`, 0640 | One unit for each container, and `starwalk-<app>.<container>.check.service` while a first check runs. The helper writes it from a template and enables it with `systemctl --global enable`. Only root and the app's user can read it, because a command can hold a password |
+| `/etc/systemd/system/starwalk-apps.slice`, and `user@<uid>.service.d/starwalk.conf` beside it for each app user | root, 0644 | The bound for all apps, and the drop-in for the app's user manager (9.3) |
+| `/usr/lib/starwalk-node/containers-policy.json`, `registries.conf`, `containers.conf` | root, 0644 | The container tools' settings, which an app user's own files cannot override. The helper writes `containers-policy.json` from the registries of the node's policy (one entry for each, and `reject` for everything else), and `registries.conf` from its `mirror` lines |
+| `starwalk-node-priv.socket`, `starwalk-node-priv-root.socket`, `starwalk-node-priv-view.socket` and `starwalk-node-priv.service` | root | Three Unix sockets (C10 4.1): `/run/starwalk-node/priv.sock`, owner root, group `swn-agent`, mode 0660, for the agent, `/run/starwalk-node/root.sock`, owner root, mode 0600, for root tools, and `/run/starwalk-node/view.sock`, owner root, group `swn-view`, mode 0660, for the view. All are `Accept=no`: systemd starts the helper once, on the first connection, and hands it all three. The helper stays running and is the only writer of its state and the journal. Its key file is `report-key` |
+| `starwalk-node-lookup.socket` and `.service` | `swn-lookup` | The lookup, started for one question. Only root may open its socket |
+| `starwalk-node-view.service` | `swn-view` | The view. It has no network |
+| `starwalk-node-filter.service` | root | Loads the rule of 9.4 before any app's user manager starts |
 | `starwalk-node.service` | `swn-agent` | The agent, with the same hardening as section 6 |
+
+An app that 0.1.0 started keeps what it has until its next `deploy`: one unit, `starwalk-<app>.service`, root, 0644.
 
 An app runs as its own system user under rootless Podman, made by the helper. The user is `swa-` and the first 16 hex characters of the SHA-256 of the app's name, for example `swa-3f9a1c0be2d47a58`: 20 characters, inside the 32 that Linux allows, where an app name may be 40. The helper keeps the map from app to user in its state (C10), and refuses an app whose user name is already taken by another app. It makes the user with `useradd --system`, which gives no subuid and subgid ranges, so it adds them (rootless Podman needs them), and it turns on lingering for the user.
 
-**The helper has two doors, and each is a socket** (C10 4). `priv.sock` is for the agent. It accepts the verbs of C5 and C6 (`decide`, `find`, `receipts`, `report`, `logs`) and nothing else. `root.sock` is for root. It accepts `enrol-begin`, `enrol-finish`, `key`, and the hand installs of a policy and a bundle (C3 7, C4 7). The command line `starwalk-node-priv <command>` is a client of `root.sock`, so that the helper stays the only writer. A verb that arrives on the wrong door is refused as `wrong_door`. There is no sudo rule and no setuid file, so the agent's unit keeps `NoNewPrivileges=yes`.
+**The helper has three doors, and each is a socket** (C10 4). `priv.sock` is for the agent. It accepts the verbs of C5 and C6 (`decide`, `click`, `facts`, `look`, `find`, `receipts`, `report`, `logs`) and nothing else. `root.sock` is for root. It accepts `enrol-begin`, `enrol-finish`, `key`, the hand installs of a policy and a bundle (C3 7, C4 7), and what `swn` asks for (`apps`, `act`, `export`, `rules`). `view.sock` is for the view. It accepts `see` and nothing else. The command lines `swn` and `starwalk-node-priv <command>` are clients of `root.sock`, so that the helper stays the only writer. A verb that arrives on the wrong door is refused as `wrong_door`. There is no sudo rule and no setuid file, so the agent's unit keeps `NoNewPrivileges=yes`.
 
-**How an app runs** (spike S1, tried on Debian 13 with Podman 5.4.2 and on Ubuntu 24.04 with Podman 4.9.3):
+**What the node installer checks,** and does not install: systemd as PID 1 with a synchronised clock (C2 5); `/usr/bin/podman`; `uidmap`, for `newuidmap`; `dbus-user-session`, without which root cannot reach a user's manager; `passt` for Podman 5 or `slirp4netns` for Podman 4; `netavark` with `aardvark-dns`, for names in an app's network; `nftables`, for the rule of 9.4; user namespaces; and cgroup v2 with `cpu`, `memory` and `pids` delegated to user managers. For each missing item it names the package. A node that lacks one is not enrolled. It also says when lending a folder is not possible there (9.6).
 
-1. **The user.** `useradd --system --user-group --add-subids-for-system` where that option exists, and otherwise `usermod --add-subuids` and `--add-subgids` with a block of 65536 that starts at 100000 or higher and holds no uid or gid of any account (a block that starts at 0 contains the app's own uid). The helper checks the block itself. Then `loginctl enable-linger`. The home folder is owned by the user: Podman stops if its settings folder is owned by root.
-2. **The unit.** The helper writes it from a template under `templates/` into `/etc/systemd/user/`, pinned to the user with `ConditionUser=`. It runs `/usr/bin/podman run` with these fixed flags: `--pull never`, `--security-opt=no-new-privileges`, `--cap-drop all`, `--sysctl net.ipv4.ip_unprivileged_port_start=0`, `--pids-limit 256`, `--memory` and `--cpus` from the intent and the policy, `--memory-swap` equal to `--memory`, so that the app gets no swap, `--publish 127.0.0.1:<port>:<container port>`, `--log-driver k8s-file --log-opt max-size=64k`, the network option that keeps the host's loopback closed (`--network=pasta:--no-map-gw` with Podman 5, `--network=slirp4netns:allow_host_loopback=false` with Podman 4), and the image by digest. There is no `--privileged`, no host network, no volume, no device and no host path. `/usr/bin/podman` is named in full, because Ubuntu's AppArmor profile attaches to that path and a copy elsewhere fails. For systemd the command also has `--name`, `--cidfile`, `--replace`, `--rm`, `--cgroups=split`, `--sdnotify=conmon` and `-d` (spike S1). The unit of a first check has `Restart=no` and `RuntimeMaxSec=900`, so that a helper that stops in one leaves nothing on the port.
+### 9.2 How an app runs
+
+Spike S1 tried this on Debian 13 with Podman 5.4.2 and on Ubuntu 24.04 with Podman 4.9.3. What revision 23 adds was tried on Debian 13 only.
+
+1. **The user.** Each app has one Linux user of its own, also when it has several containers. They share one private network with names. Another app does not see it. The user is made with `useradd --system --user-group --add-subids-for-system` where that option exists, and otherwise `usermod --add-subuids` and `--add-subgids` with a block of 65536 that starts at 100000 or higher and holds no uid or gid of any account (a block that starts at 0 contains the app's own uid). The helper checks the block itself. Then `loginctl enable-linger`. The home folder is owned by the user: Podman stops if its settings folder is owned by root.
+2. **The unit.** The helper writes one for each container, from a template under `templates/` into `/etc/systemd/user/`, pinned to the user with `ConditionUser=`. It runs `/usr/bin/podman run` with these fixed flags: `--pull never`, `--security-opt=no-new-privileges`, `--cap-drop all`, then `--cap-add` for the `rights` of the approval, `--sysctl net.ipv4.ip_unprivileged_port_start=0`, `--pids-limit 2048`, `--log-driver k8s-file --log-opt max-size=64k`, `--oom-score-adj` (9.3), the app's own network, and the image by its digest, or by its id when no registry has it. Each `port` is published as `--publish 127.0.0.1:<port>:<container port>`. With a limit from the approval or the policy it has `--memory` and `--cpus`, and `--memory-swap` equal to `--memory`, so that this container gets no swap. The option that keeps the host's loopback closed stands in the root owned `containers.conf`, because the network belongs to the app and not to one container. The other keys of C2 3.3 and 3.4 become the flags that Podman has for them. Without an access there is no `--privileged`, no host network, no device and no path of the server's own, and 9.5 says what each access adds. `no-new-privileges` stays for every container. **What Podman offers and these contracts do not name is not used.** `/usr/bin/podman` is named in full, because Ubuntu's AppArmor profile attaches to that path and a copy elsewhere fails. For systemd the command also has `--name`, `--cidfile`, `--replace`, `--rm`, `--cgroups=split`, `--sdnotify=conmon` and `-d` (spike S1). The unit of a first check has `Restart=no`, and a run time limit of its `health_wait` plus 1800 seconds, so that a helper that stops in one leaves nothing on the port.
 3. **No Podman as the helper's child.** The helper's unit keeps `NoNewPrivileges=yes`, and `newuidmap` is setuid, so a Podman started by the helper fails. Every call goes through the user's manager: `systemctl --user --machine=<user>@.host` for start, stop and show, and `systemd-run --user --machine=<user>@.host --wait --pipe` for pull and logs, with the working directory `/` (Podman 4.9.3 stops if it cannot read it). One call is for no app: `podman --version`, for the report. It goes to the system's manager, as a transient unit that runs as a throwaway user with a temporary home (`systemd-run --wait --pipe --collect -p DynamicUser=yes -p PrivateTmp=yes -E HOME=/tmp`), for at most 10 seconds. The answer is kept for an hour, and a failed look is tried again after a minute.
-4. **Images.** A pull names the root owned `containers-policy.json`, `registries.conf` and `containers.conf`, because an app user's own files override the system ones: in the spike a plain pull from an unlisted registry succeeded. Before it writes anything, the helper checks the reference itself: a tag is `bad_format`, and a registry that is not in the policy is `policy_denied`.
-5. **Limits.** The app user owns its container and can raise its limits. So root also bounds the user's slice, with `systemctl set-property user-<uid>.slice MemoryMax= MemorySwapMax=0 TasksMax= CPUQuota=`: the container's memory plus 64 MiB, no swap, 320 tasks, and the container's CPU. The bound persists across a reboot. While the first check of a new version runs beside the old one (C2 3.1 step 2), the bound is for two containers: twice the container's memory plus 64 MiB, 640 tasks and twice its CPU. It is set back when the check ends.
-6. **Remove.** The steps of C2 3.1, then `loginctl disable-linger`, `loginctl terminate-user`, the removal of the slice bound with `systemctl revert` (which also clears a setting made for this boot only), `userdel` and the deletion of the home folder.
+4. **Settings.** They reach a container as Podman secrets. None stands in a unit, in a list of processes, or in `podman inspect`.
+5. **Images.** A pull names the root owned `containers-policy.json`, `registries.conf` and `containers.conf`, because an app user's own files override the system ones: in the spike a plain pull from an unlisted registry succeeded. Before it writes anything, the helper checks the source itself: a tag in it is `bad_format`, and a registry that is not in the policy is `policy_denied`. A new version is fetched by its name once, to compare what came with what the lookup said (C2 3.8). What starts is always the digest or the id.
+6. **Remove.** The steps of C2 3.1, then `loginctl disable-linger`, `loginctl terminate-user`, and the removal of the drop-in and of the app's place in the rule of 9.4. With `delete`, then `userdel` and the deletion of the home folder. For an app that 0.1.0 started, `systemctl revert` also removes the bound on its user's slice, and clears a setting made for this boot only.
 
-**What the node installer checks,** and does not install: systemd as PID 1 with a synchronised clock (C2 5); `/usr/bin/podman`; `uidmap`, for `newuidmap`; `dbus-user-session`, without which root cannot reach a user's manager; `passt` for Podman 5 or `slirp4netns` for Podman 4; user namespaces; and cgroup v2 with `cpu`, `memory` and `pids` delegated to user managers. For each missing item it names the package. A node that lacks one is not enrolled.
+### 9.3 No limit for one app, one for all
+
+All apps' users run in one slice, `starwalk-apps.slice`. It gets the server's memory minus a tenth, and at least 256 MB stay free, 512 MB on Horizon's own machine. An app has a limit of its own only when the approval or the policy says so.
+
+When the apps together reach that, Linux ends a process of an app, not one of the server. Containers that others need, such as databases, are ended last (`--oom-score-adj` 200 against 1000).
+
+A drop-in for each app's user manager puts it into the slice and allows `LimitNOFILE=1048576`, `LimitMEMLOCK=infinity` and `LimitNPROC=infinity`, because databases and search engines ask for them.
+
+The app's user owns its containers and can raise their limits. So root bounds the app's user manager as well, in the same drop-in: 16384 processes for an app (`TasksMax=`), and with a limit also `MemoryMax=`, `MemorySwapMax=0` and `CPUQuota=`. The memory is the policy's number for an app, or the sum of its containers when each of them has one, plus 64 MiB for each container. While a new version starts beside the old one (C2 3.1), the bound is twice that.
+
+An app that 0.1.0 started keeps its own bound on its user's slice, and joins `starwalk-apps.slice` with its next `deploy`.
+
+### 9.4 The door to the server itself
+
+An app must not reach services that listen on the server for somebody else: a database, an admin page, Horizon. The network option of 0.1.0 closes `127.0.0.1` only. This rule in the kernel's packet filter closes every address that the server has:
+
+```text
+table inet starwalk {
+  set apps { type uid; }
+  chain out {
+    type filter hook output priority 0;
+    meta skuid @apps ct state established,related accept
+    meta skuid @apps fib daddr type local meta l4proto { tcp, udp } th dport 53 accept
+    meta skuid @apps fib daddr type local counter reject
+  }
+}
+```
+
+`apps` holds the users of all apps, except one with `server-network`. An app that 0.1.0 started joins with its next `deploy`, so that an update of the server breaks nothing. Port 53 stays open, because names are asked there on many systems. Many apps call their own public name, or that of another app on the same server. The work on opening apps to the outside opens the front door for them here.
+
+After a start of the server the table is loaded before any app starts. If another program empties the packet filter, the helper puts it back within 10 seconds. `can` in the report (C6 6) says `lock` when it is in place. Without it no app of the new form is started: `no_filter`.
+
+### 9.5 How each access is built
+
+What each access gives an app is in C2 3.7.
+
+| Access | What the server does |
+|---|---|
+| `containers` | A socket of `swn-view` is put in the container as `/var/run/docker.sock` (C10 5.3). The view has no network |
+| `docker` | A container with `docker.io/library/docker` and every right inside its user's walls. Its socket is in a folder that `docker_of` containers share. It listens on no network port |
+| `vpn` | The rights `net_admin` and `net_raw`, `/dev/net/tun`, and forwarding inside. Root loads the kernel's parts for WireGuard and its filters once |
+| `home` | Root makes a second network card for the app on the home card, at each start. The server itself cannot reach that address, and the app cannot reach the server's |
+| `device` | An access rule on that one device for the app's user, set again when it is plugged in |
+| `all-rights` | Podman's `--privileged`, as an ordinary user |
+| `server-docker` | An access rule on Docker's socket for the app's user |
+| `server-network` | `--network=host` |
+
+### 9.6 Lending a folder
+
+1. **The guard,** when the app may write. The folder's own path is mounted over itself with `nosuid,nodev`.
+2. **The loan.** The folder is mounted for the app, with `nosuid,nodev`, and with `X-mount.idmap` so that the folder's owner on the disk is `user` inside. Read only, when no container may write.
+
+Both are systemd mount units, private, and in this order before the app's user manager starts.
+
+**Why the guard.** An app that may write can leave a program in the folder that carries the owner's rights. Inside the loan it does nothing. But an app that broke out of its container could start it over the folder's own path, and become the folder's owner, or root when the folder is root's. That was tried, and it worked. With the guard it does not, and the owner still works in the folder as before. The guard stays when the loan ends, because the program would still be there.
+
+It needs `mount` from util-linux 2.39 and a file system that can do it. NFS cannot. Else `cannot_lend`. A disk that is mounted inside the folder is not part of the loan. It is lent by itself.
 
 ## 10. Looking after an install
 
@@ -309,7 +388,7 @@ An app runs as its own system user under rootless Podman, made by the helper. Th
 
 Three more commands are run by units and not by people: `swh golive`, `swh finish-setup` and `swh enrol-local` (section 8). There is no command to change the address in version 1.
 
-A backup holds password hashes and the CA keys, all encrypted. It is as sensitive as the host.
+A backup holds password hashes, the CA keys, and the settings and files that approvals carry, all encrypted. It is as sensitive as the host.
 
 ### 10.1 What a backup holds
 
@@ -325,7 +404,7 @@ A closed list. Restore takes no path, owner or mode from the file: they come fro
 | `agent/<node>` | The servers Horizon knows, with their pinned keys | 1024 bytes (C10 9.4) |
 | `listener/<node>` | What Horizon holds from each server. A server sends again whatever is newer | 128 bytes (C10 9.3) |
 | `inbox/<file>` | Frames from servers that are not yet in `view.db` | The limit of its type (C5 4), 1 GiB together (C10 9.1) |
-| `web/app.db`, `view/view.db` | People, proposals, sign ins. Reports, receipts, logs | 4 GiB each |
+| `web/app.db`, `view/view.db` | People, proposals, drafts, sign ins. Reports, receipts, logs | 4 GiB each |
 
 A backup without `config`, the two keys, the two roots, the denylist, `issuer/state` or `web/app.db` is refused.
 
@@ -373,7 +452,7 @@ It is readable without the passphrase. Every part authenticates it, so a change 
 
 `swh software-keys on --person admin-ops --key 'ssh-ed25519 AAAA...'` takes the whole line of a `.pub` file and drops the comment. It is for a trial (section 7, C3 6).
 
-1. It refuses a person Horizon does not know or has revoked, and a key that is not `ssh-ed25519`. A security key needs no switch, and it says so.
+1. It refuses a person Horizon does not know or has revoked, and a key that is not `ssh-ed25519`. A hardware key needs no switch, and it says so.
 2. It shows the person, the key's fingerprint and what this gives up: anything that can read the key's file can approve changes. It goes on only after a typed `yes`.
 3. It sets `software_keys = yes` in the config, registers the key for that person and restarts the web process.
 4. In `single` mode it sets `power_software_keys = yes` in the policy of this machine's node and adds the key: to that person's `[signer]` section if there is one, and otherwise as a new one with `apps = *` and `actions = deploy,remove`, as setup writes it. It raises `policy_version`, has the helper reload, and says whether the rules were taken. Rules that are not taken are put back.
@@ -382,6 +461,12 @@ It is readable without the passphrase. Every part authenticates it, so a change 
 `swh software-keys off` sets both switches to `no`, and takes every software key out of the policy of this machine's node. A signer left with no key goes too. Keys registered in Horizon stay, and no longer sign anyone in. Apps keep running.
 
 Both are safe to run again. If a step fails, the command says which steps are done. The meaning of the switches does not change: off by default, changed only by root, and every approval made with a software key is labelled.
+
+### 10.5 The update from 0.1.0
+
+- The order of an update stays: `sudo swh upgrade` on Horizon, then `sw`, then each server. Apps keep running. The new helper reads the old state once and writes it in the new form. It changes no unit and no container of an app that 0.1.0 started.
+- The old state is kept beside the new one. A server can go back to 0.1.0 until it writes its first receipt of the new form. After that there is only the way forward.
+- A server that still has 0.1.0 gets no work until it is updated (C5 3).
 
 ## 11. Worked example
 
@@ -404,15 +489,15 @@ The config for a single machine is in section 7, the first person in section 8, 
 2. **Where there is no `systemd-creds`, the CA keys sit in a root only file.** That is weaker. Core does the same. That file is passed to the issuer with `LoadCredential=`, so the issuer reads its keys in one way in both cases, and a stolen disk or a copy of the folder gives the keys. Hosts with systemd 250 or later, such as Debian 12 and Ubuntu 24.04, seal them. Ubuntu 22.04 has systemd 249 and does not. Spike S5 tested this on systemd 257 only.
 3. **The release workflow's identity** names the owner and the repository (section 3). A rename or a move of the repository changes the identity, and older releases then have to be checked against the old one.
 4. **`sw` carries the node software over SSH** instead of the node downloading it. The trust stays on the admin's machine, and a node with no internet works. The cost is that `sw` holds the release.
-5. **A first policy needs a registry.** The sample app's registry goes in the first policy (C3 8), and the release names it. Phase 1 decides which.
+5. **A first policy needs a registry.** Settled by revision 23: it names twelve (C3 8).
 6. **In single machine mode the local node connects to Horizon's own public address,** because the certificates name that address and nothing else.
 7. **A second switch for software keys, on Horizon.** Rohan's decision (18 Dec) is a switch on the node, off by default. Horizon has its own, `software_keys` in the config, also off, so that a stolen software key file cannot log into the API unless root allowed it. A person who tries software keys turns on two switches. My view: keep both.
 8. **The wizard has no screen for a host without rootless Podman,** where "This machine" is not offered. It is not drawn.
 9. **Horizon runs before setup finishes.** The real sign in test needs it, so it is live from step 5, to certificates only. Design 13.3 already says the test is a real sign in and that no restart is needed. The setup pages say that setup closes for good when it is finished, which stays true.
 10. **The agent reaches the helper through a socket, not through sudo.** `docs/design.md` section 4 said one sudo rule. Sudo cannot gain privileges under `NoNewPrivileges=yes`, which every unit here has, and a setuid path would be a second way in. A socket that systemd activates has one door and no setuid file. My view: the socket.
-11. **The helper's own service cannot keep every setting of section 6.** It makes users and units, so it needs more write access and some capabilities. Spike S1 settled one setting: it may keep `NoNewPrivileges=yes`, because every Podman call goes through the user's manager. It writes `/etc/starwalk-node`, `/var/lib/starwalk-node`, `/var/lib/starwalk-agent`, `/etc/systemd/user`, `/etc/systemd/system.control` and `/var/lib/starwalk-apps`, and it runs `useradd`, `userdel`, `loginctl`, `systemctl`, `systemd-run` and `timedatectl`. Its exact capability set is measured when the helper is built, in step 1.3, and written here then. Until then the unit has `ProtectSystem=strict` with those write paths, and no capability that has not been shown to be needed. At step 1.2 it holds two capabilities: `CAP_CHOWN`, to give the agent its files, and `CAP_DAC_OVERRIDE`, to write in the agent's folder. At step 1.3 it also writes `/etc/systemd/user`, `/var/lib/starwalk-apps` and `/usr/lib/starwalk-node`, where its programs and templates are read only to it, with the same two capabilities. `useradd`, `usermod`, `userdel` and the removal of an app's home run as transient units of the system's manager. The health check is the helper's own program, run in a transient unit as a throwaway user.
+11. **The helper's own service cannot keep every setting of section 6.** It makes users and units, so it needs more write access and some capabilities. Spike S1 settled one setting: it may keep `NoNewPrivileges=yes`, because every Podman call goes through the user's manager. It writes `/etc/starwalk-node`, `/var/lib/starwalk-node`, `/var/lib/starwalk-agent`, `/etc/systemd/user`, `/etc/systemd/system.control` and `/var/lib/starwalk-apps`, and it runs `useradd`, `userdel`, `loginctl`, `systemctl`, `systemd-run` and `timedatectl`. Its exact capability set is measured when the helper is built, in step 1.3, and written here then. Until then the unit has `ProtectSystem=strict` with those write paths, and no capability that has not been shown to be needed. At step 1.2 it holds two capabilities: `CAP_CHOWN`, to give the agent its files, and `CAP_DAC_OVERRIDE`, to write in the agent's folder. At step 1.3 it also writes `/etc/systemd/user`, `/var/lib/starwalk-apps` and `/usr/lib/starwalk-node`, where its programs and templates are read only to it, with the same two capabilities. `useradd`, `usermod`, `userdel` and the removal of an app's home run as transient units of the system's manager. The health check is the helper's own program, run in a transient unit as a throwaway user. Revision 23 gives root more to do: the packet filter, mounts, a second network card and access rules on devices. Which of it runs as a unit of its own, and what the helper needs for the rest, is measured when it is built, and written here then.
 
-## 13. Tests and fuzz targets for phase 1
+## 13. Tests and fuzz targets
 
 - `config_parse`: arbitrary bytes into the config parser. Fuzz.
 - `person_parse`: arbitrary bytes into the first person parser. Fuzz.
@@ -433,11 +518,13 @@ The config for a single machine is in section 7, the first person in section 8, 
 - `backup`: restore on a clean host, a wrong passphrase, a damaged file.
 - `node_install`: the files, the socket and its mode, and that the helper refuses each verb on the wrong door.
 - `app_unit`: the unit written from the template has exactly the fixed flags of section 9 and no other, a tag is refused before any file is written, a registry that is not in the policy is refused, and a user's own containers settings do not change a pull.
-- `slice_limits`: the slice bound holds when the app user raises the limits of its own container, and it is still there after a restart of the node.
+- `slice_limits`: the bound of 9.3 holds when the app user raises the limits of its own container, and it is still there after a restart of the node.
 - `app_user`: the user name of an app is `swa-` and 16 hex characters, for a 1 and a 40 character app name, and two apps never share a user.
 - `issuer_keys`: seal, write the drop-in, restart, and the issuer reads its keys from the credentials directory. A missing or changed sealed file stops the issuer. The plain file fallback on a host without `systemd-creds`.
 - `node_revoke_root`: `swh node revoke` puts the serial on the denylist and ends the session.
 - `first_run_time`: a clean machine to the sample app, in CI. The target is about ten minutes.
+
+With revision 23. Each name is a test that must exist before the part it names is done: `app_does_not_reach_the_server`, `filter_comes_back`, `lent_folder_gives_no_rights`, `guard_comes_before_the_loan`, `wild_app_ends_before_the_database`, `settings_are_in_no_process_list`, `two_apps_do_not_see_each_other`, `apps_of_0_1_0_keep_running`.
 
 ## 14. What an attacker gets
 
@@ -448,7 +535,14 @@ The config for a single machine is in section 7, the first person in section 8, 
 | Another user on the host during setup | A refusal without the code. With it, the person who ran the installer lost the race |
 | A taken setup program | The wizard's answers and the first person's hash. During setup it can ask the issuer for certificates and so make a package for itself. After finish it does not exist |
 | A setup left running | A program on the loopback that needs the code, and a web process that answers only to certificates. Nothing on the network can reach the first, and the second shows no page without a valid certificate |
-| A taken node agent | The socket, which takes the verbs of C5 and C6 only. The helper decides on everything it is given (C2, C4) |
+| A taken node agent | The socket, which takes the verbs of C5 and C6 only. The helper decides on everything it is given (C2, C4). Clicks for this server, within the limits of C2 9.4 |
+| An app | What people allowed it. With `all-rights` or `docker`: every right inside its own walls. Not another app, not the server, not the server's other addresses |
+| An app that breaks out of its container | One ordinary user of the server: its own data, its kept passwords, folders lent to it, and what every user of the server can read. Not root, not another app's data, and with the guard (9.6) not the rights of a lent folder's owner |
+| An app with the server's Docker or network | **The server,** or all that the server reaches. Nothing is held back here. That is why root switches it on, and each update takes a touch |
+| An app with an address at home | Every device there, to talk to. With `vpn` too it can pose as one. Not the server's own services |
+| Another program that empties the packet filter | For at most 10 seconds, apps that reach what listens on the server. The report shows when the rule is missing |
+| Someone in the group `docker` on a server | The server, as today |
+| Root on a server | The server, as today. It shows in the receipts, unless root hides it. Not other servers |
 | A taken web process | `app.db`, and a read of `view/`. It cannot read a CA key or the agent's pinned keys. It can ask the issuer for certificates (C7) |
 | A taken agent listener | The inbox, the outbox and the pinned keys, all read or written only as that user. No database, no CA key |
 | A taken parse process | `view/`. It has no network, and no key |

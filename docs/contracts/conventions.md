@@ -1,6 +1,8 @@
 # C1 Conventions
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+
+**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/conventions.md).
 
 The rules that every other contract uses. A rule stated here is not repeated there.
 
@@ -18,13 +20,13 @@ Every program that writes or reads a StarWalk document: the `sw` CLI, Horizon's 
 
 A document is bytes. The allowed bytes are 0x20 to 0x7E and LF (0x0A). Nothing else: no CR, no tab, no NUL, no byte above 0x7E.
 
-This is ASCII only on purpose. A person must be able to read exactly what they sign, and a character that looks like another one is a way to lie to them. A later version can allow more, with its own rules for showing it.
+This is ASCII only on purpose. A person must be able to read exactly what they sign, and a character that looks like another one is a way to lie to them. Settings, commands and folders of real people hold letters beyond English, line breaks and quotes. They have one written form in these bytes, the type `string` (3.4.1).
 
 ### 3.2 Lines
 
 Every line ends with LF, the last one too. A line is one of three things:
 
-- A key line: `key = value`. The key is `[a-z][a-z0-9_]{0,31}`. The separator is exactly one space, an equals sign and one space. The value is 1 to 1024 characters, with no space at either end. Spaces inside a value are allowed. There is no escaping, and quotes mean nothing.
+- A key line: `key = value`. The key is `[a-z][a-z0-9_]{0,31}`. The separator is exactly one space, an equals sign and one space. The value is 1 to 1024 characters, or more where its contract says so (3.6), with no space at either end. Spaces inside a value are allowed. Quotes mean nothing. Only a `string` has escapes (3.4.1).
 - A section header: `[kind name]`. The kind has the same form as a key. The name is a `name` (section 3.4).
 - An empty line. It appears only directly before a section header. A document never starts or ends with one.
 
@@ -32,9 +34,11 @@ Every line ends with LF, the last one too. A line is one of three things:
 
 The first line is `format = <name>` and the second is `version = <number>`. Then come the format's own keys, in the order the format lists them. An optional key appears only when it is set. Then come the sections.
 
-Each format lists its section kinds in an order. Sections of one kind are sorted by name, ascending by byte value. Keys inside a section follow the order the format lists.
+Each format lists its section kinds in an order. Sections of one kind are sorted by name, ascending by byte value. A name that is a number is sorted the same way, so `10` stands before `2`. Keys inside a section follow the order the format lists.
 
-No key appears twice in one place. No section appears twice. No key or section that the format does not list is allowed.
+No key appears twice in one place, except one that repeats. No section appears twice. No key or section that the format does not list is allowed.
+
+**A key that repeats.** A contract may say that a key repeats. Its lines stand together, with nothing between them. The contract names their order. **Sorted** is by the bytes of the value, or of the part that the contract names, and no two are equal. **Given** means that the order has a meaning, as in the words of a command.
 
 ### 3.4 Types
 
@@ -54,10 +58,55 @@ No key appears twice in one place. No section appears twice. No key or section t
 | `code` | `[a-z][a-z_]{0,31}` | A fixed token from a list a contract names: a refusal code, a result, a state. Added in revision 1 |
 | `version` | three numbers of 1 to 4 digits joined by `.` | A program version such as `0.1.0`. Added in revision 1. No number has a leading zero |
 | `host` | a lowercase DNS name, or an IPv4 address with no leading zeros | At most 253 characters. The last label of a DNS name is not all digits. No IPv6 in version 1. Added in revision 2 |
-| `pubkey` | `ssh-ed25519 <base64>` or `sk-ssh-ed25519@openssh.com <base64>` | Exactly as OpenSSH writes it, with no comment. The base64 must decode to a key blob of that type and encode back to the same text. A hardware key's application is 1 to 64 printable ASCII characters |
+| `pubkey` | `ssh-ed25519 <base64>`, `sk-ssh-ed25519@openssh.com <base64>` or `sk-ecdsa-sha2-nistp256@openssh.com <base64>` | Exactly as OpenSSH writes it, with no comment. The base64 must decode to a key blob of that type and encode back to the same text. A hardware key's application is 1 to 64 printable ASCII characters. The third kind was added in revision 23 |
 | `health` | `tcp`, or `http:` and a path | The path is `/` and up to 127 characters from `A-Za-z0-9._~/-`. No query |
 | `list(T)` | items of type T joined by `,` | No spaces, sorted by byte value, no repeats, 1 to 64 items |
 | `star(T)` | `*`, or a `list(T)` | Only where a format says so |
+
+Added in revision 23:
+
+| Type | Written as | Notes |
+|---|---|---|
+| `string` | any text, in the form of 3.4.1 | At most 16384 characters as it is written |
+| `set(T)` | `none`, or a `list(T)` | A choice that can be empty. No item may be the word `none` |
+| `source` | `<registry>/<path>` | An `image` without a digest and without a tag. At most 183 characters |
+| `tag` | `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}` | The name of a version in a registry |
+| `line` | a `tag` with stars | Which versions an app may take (3.4.2) |
+| `dockerid` | 64 lowercase hex characters | A container in Docker |
+| `alias` | `[A-Za-z0-9][A-Za-z0-9_.-]{0,62}` | A name in an app's own network |
+| `setting` | `[A-Za-z_][A-Za-z0-9_.-]{0,127}` | The name of a setting |
+| `inside` | a `string` | A path in a container, at most 1024 characters. It starts with `/`, does not end with one, and has no empty part, no `.` or `..`, no `:` and no `,`. It is not in `/proc`, `/sys` or `/dev` |
+| `folder` | a `string` | A path on the server, with the same shape. It may hold `:` and `,` |
+| `who` | `<user>`, or `<user>:<group>` | Each a number, or a name of 1 to 32 characters from `A-Za-z0-9_.-` |
+| `link` | `https://<host>/<path>` | At most 200 characters. The path is from `A-Za-z0-9._~/-`. No port, no query, no user |
+
+#### 3.4.1 Any text: the type `string`
+
+What a person signs stays plain ASCII, and each text has one written form.
+
+| In the text | Written |
+|---|---|
+| A character from `!` to `~`, except the backslash, and a space that is not the first or the last character | itself |
+| A backslash | `\\` |
+| A line break, a tab | `\n`, `\t` |
+| A space as the first or the last character | `\s` |
+| Every other character | `\u{h}`, with its number in 1 to 6 lowercase hex digits and no zero in front |
+| No text at all | `\e` where the text is a value by itself. Nothing where it follows a name and an equals sign |
+
+A zero character and a half of a surrogate pair have no form. Anything else after a backslash is `bad_format`. A text is at most 16384 characters as it is written. A reader turns it back, writes it again and compares, as 3.5 says.
+
+Tried with a throwaway model: 496 real compose files, and more than 2.7 million random changes to them. No two different lines had the same meaning.
+
+#### 3.4.2 A version line: the type `line`
+
+Each star stands for one run of 1 to 18 digits. It has no digit and no other star beside it, and there are at most 8. A tag is in the line when it is the same text with a number in the place of each star. Of two tags in a line, the higher is the one with the larger number at the first star where they differ. With equal numbers the shorter tag is higher, and then the one that sorts first. A line without a star is one tag. It has no higher version, only new content behind the same name.
+
+| The person typed | It is today | The line | In words |
+|---|---|---|---|
+| `postgres:16-alpine` | `16.9-alpine` | `16.*-alpine` | version 16, the alpine kind |
+| `nginx` | `1.29.4` | `1.*.*` | version 1 |
+| `home-assistant:2026.11.1` | `2026.11.1` | `*.*.*` | every version, because the first number is a year |
+| a name that no number belongs to | | `nightly` | whatever is behind that name |
 
 ### 3.5 One form
 
@@ -75,7 +124,7 @@ A document is valid only if writing its parsed content back with the format's wr
 
 Passing any of these is `too_large`. A line is measured with its LF. A list's items are counted before they are read.
 
-Each contract sets lower limits for its own documents. A reader reads at most the limit plus one byte, and refuses at once if there is more.
+Each contract sets the limits of its own documents. A contract may set higher limits for a format, and names them there. No document is larger than 1 MiB. Every other limit in this table stays. A reader reads at most the limit plus one byte, and refuses at once if there is more.
 
 ### 3.7 A small example
 
@@ -106,7 +155,7 @@ All times are `time`: whole seconds, UTC. An expiry is always absolute, never "i
 - `created` more than 60 seconds ahead of the reader's clock: refused as `not_yet`.
 - `expires` at or before the reader's clock: refused as `expired`.
 
-A node also needs to know that its clock is right. A node whose clock is not synchronised refuses every intent as `clock` until it is. How a node decides is in C2.
+A node also needs to know that its clock is right. A node whose clock is not synchronised refuses every approval as `clock` until it is. How a node decides is in C2.
 
 ## 5. Order of checks
 
@@ -133,9 +182,9 @@ The namespace is part of what is signed. A signature made for one use does not v
 
 | Namespace | Signed by | Covers |
 |---|---|---|
-| `starwalk-intent` | An admin's key | An intent (C2) |
+| `starwalk-intent` | An admin's key | An intent, or a list of intents (C2) |
 | `starwalk-policy` | An owner key | A policy (C4) |
-| `starwalk-report` | A node's report key | A report or a receipt (C6) |
+| `starwalk-report` | A node's report key | A report, a receipt or facts (C6) |
 | `starwalk-request` | An admin's key | A request that `sw` makes to Horizon (C8) |
 | `starwalk-csr` | A node's new key | A request for a certificate, to prove the node holds the key (C5). Added in revision 1 |
 
@@ -177,15 +226,22 @@ The reader has the document bytes `M`, a signature file, the namespace `N` it ex
    - **`ssh-ed25519`.** The signature blob must be `string("ssh-ed25519") || string(sig)`, with `sig` 64 bytes and nothing after. Verify Ed25519 over `D` with the 32 byte public key.
    - **`sk-ssh-ed25519@openssh.com`.** The signature blob must be `string("sk-ssh-ed25519@openssh.com") || string(sig) || byte(flags) || uint32(counter)`, with `sig` 64 bytes and nothing after. Compute `X = SHA-256(application) || byte(flags) || uint32(counter) || SHA-256(D)`, where `application` is the string in the public key blob. Verify Ed25519 over `X` with the 32 byte public key.
    Both use Ed25519 verification as RFC 8032 section 5.1.7 describes it, including the check that the second half of the signature is below the group order.
-7. If the math fails, the result is `bad_signature`. If it holds, the reader has a key, the flags and the counter. What it does with them is decided by the document's contract (C2 for intents).
+   - **`sk-ecdsa-sha2-nistp256@openssh.com`.** The key is `string("sk-ecdsa-sha2-nistp256@openssh.com") || string("nistp256") || string(Q) || string(application)`. `Q` is 65 bytes and starts with `0x04`. The signature blob is `string("sk-ecdsa-sha2-nistp256@openssh.com") || string(mpint(r) || mpint(s)) || byte(flags) || uint32(counter)`, with nothing after it. `r` and `s` are positive, in their shortest form, at most 33 bytes each, and from 1 to the order of the curve minus 1. `X = SHA-256(application) || byte(flags) || uint32(counter) || SHA-256(D)`, as for the other hardware key. Verify ECDSA on P-256 with SHA-256 over `X`.
+7. If the math fails, the result is `bad_signature`. If it holds, the reader has a key, the flags and the counter. What it does with them is decided by the document's contract (C2 for approvals).
+
+For each ECDSA signature a second one exists that also verifies. So nothing may use the bytes of a signature to recognise something. Receipts and duplicates go by the digest of what was signed.
 
 The flags byte uses bit `0x01` for user presence (a touch) and bit `0x04` for user verification (a PIN or biometric). The counter is recorded and not enforced in version 1: an honest signature that arrives out of order would be refused by such a check.
 
 ### 6.5 Keys
 
-`sk-ssh-ed25519@openssh.com` is a hardware key. `ssh-ed25519` is a software key. Admins use hardware keys. A node's report key is a software key made on the node. A policy may allow admins to use software keys for trying the platform out (C3, `power_software_keys`), and it is off by default.
+`sk-ssh-ed25519@openssh.com` and `sk-ecdsa-sha2-nistp256@openssh.com` are hardware keys. `ssh-ed25519` is a software key. A Mac's fingerprint reader makes the second kind, and so do many older security keys.
 
-The programs implement this with aws-lc-rs for Ed25519 and SHA-2, and nothing else: no SSH library, because the project uses one crypto library (`CLAUDE.md`).
+A hardware key is a security key, or a key in the computer's own chip that asks for a fingerprint each time. A server cannot tell a real one from a program that imitates one. That is so in 0.1.0 too. Only root or the owner key can add a key.
+
+Admins use hardware keys. A node's report key is a software key made on the node. A policy may allow admins to use software keys for trying the platform out (C3, `power_software_keys`), and it is off by default.
+
+The programs implement this with aws-lc-rs for Ed25519, ECDSA on P-256 and SHA-2, and nothing else: no SSH library, because the project uses one crypto library (`CLAUDE.md`).
 
 ## 7. Refusals
 
@@ -204,17 +260,40 @@ A refusal is a fixed code. It never contains text from the sender.
 | `busy` | The reader cannot take the work now |
 | `internal` | A fault on the reader's side |
 
-Each contract adds the codes of its own. A log line for a refusal holds the code, the kind of document, the document's `id` if it parsed, and the fingerprint of the signing key if there was one. It never holds any other text from the document.
+Each contract adds the codes of its own. These came with revision 23, for the approval and the click (C2):
+
+| About | New codes |
+|---|---|
+| The approval | `not_in_list`, `base_changed`, `unknown_app` |
+| The click | `locked`, `click_denied` |
+| Nothing to act on | `nothing_ready`, `nothing_to_undo`, `nothing_to_do`, `copy_gone`, `copies_full` |
+| The server cannot | `no_space`, `no_port`, `no_value`, `device_missing`, `address_taken`, `cannot_lend`, `loan_failed`, `no_filter` |
+| Somebody else does not have it | `source_gone`, `source_changed`, `registry_limit` |
+
+A page and `sw` turn each into a sentence that says what to do. None is shown bare.
+
+A log line for a refusal holds the code, the kind of document, the document's `id` if it parsed, and the fingerprint of the signing key if there was one. It never holds any other text from the document.
 
 ## 8. Versions
 
 Every document has `format` and `version`. A reader supports a fixed set of versions of each format and refuses any other with `bad_version`. It never guesses.
 
-A version 2 arrives this way: the contract is changed first, the old version is still accepted for a stated time, and a node's policy says which versions it accepts.
+A new version arrives this way: the contract is changed first, and it says how long the old version is still read. For revision 23:
+
+| Format | New | The old version |
+|---|---|---|
+| `starwalk-intent` | 2 | A node that takes version 2 takes none. Old receipts that name one stay valid |
+| `starwalk-policy` | 2 | Read for good. What it does not say counts as `none` (C3 3.5) |
+| `starwalk-receipt`, `starwalk-report`, `starwalk-logs` | 2 | Horizon and `sw` read both, so that a server with 0.1.0 is seen, and an old journal stays valid |
+| `starwalk-work`, `starwalk-read`, `starwalk-workack` | 2 | Horizon speaks protocol 1 with a server that has 0.1.0, for reports, logs and certificates, and sends it no work |
+| `starwalk-nodestate` | 2 | Read once, when the server is updated |
+| `starwalk-session`, `starwalk-proposals`, `starwalk-hcall` | 2 | Not read. Horizon is updated before `sw`, and the agent and the helper come from one release |
+
+New, each in version 1: `starwalk-list`, `starwalk-click`, `starwalk-facts`, `starwalk-appstate`, `starwalk-versions`, `starwalk-copy`, `starwalk-allowed`, `starwalk-open`, `starwalk-sending`, `starwalk-ask`, `starwalk-answer` and `starwalk-dockercount`.
 
 ## 9. Open points
 
-1. **ASCII only.** Version 1 has no room for names or reasons in other scripts. That is a limit people will meet. It is the price of a form no one can disguise.
+1. **ASCII only.** Settled by revision 23: any text has one written form in ASCII, the type `string` (3.4.1). Names of nodes, apps and people, and reasons, stay plain ASCII.
 2. **Sections always have a name.** A format with a single group of settings puts them at the top level, with a prefix in the key (`power_software_keys`).
 3. **The sk counter is not enforced.** A cloned security key could in principle be noticed by a counter that goes backwards. Out of order delivery would make that check refuse honest signatures. Version 1 records the counter in the receipt.
 
@@ -229,6 +308,8 @@ Names only. No code yet.
 - `sshsig_armor`: arbitrary bytes into the signature file parser. Fuzz.
 - `sshsig_blob`: arbitrary blobs into the blob parser. Fuzz.
 - `sshsig_vectors`: the signatures in `examples/` and signatures made by OpenSSH, and these refusals: wrong namespace, one flipped bit in the message, one flipped bit in the signature, a signature whose second half is not below the group order, a truncated blob, trailing bytes, an unknown key, a software key where a hardware key is required.
+
+With revision 23. Each name is a test that must exist before the part it names is done: `string_has_one_form`, `string_refuses_what_has_no_form`, `line_compares_numbers_not_text`, `line_refuses_two_ways_to_read`, `set_none_is_not_a_name`, `ecdsa_key_known_answers`, `ecdsa_refuses_long_numbers_and_trailing_bytes`, `repeated_keys_keep_their_order`. Fuzz targets: `string`, `line`, `ecdsa_signature`. The second reader of the contracts, which is Rust like the first, gets all new formats too.
 
 ## 11. Revisions
 
@@ -255,6 +336,15 @@ A change to a frozen contract is a dated revision here, and only additive change
 - **Revision 20, 23 Dec 2026. Approved by Rohan on 23 Dec 2026**: asked "Do you approve revision 20 with points A to C?", he answered "Approve it". `swh uninstall` kept the data and nothing could use it again: on such a host the installer now puts Horizon back, and writes the issuer's drop-in, which uninstall removes. A release newer than the data is allowed. `doctor` checks that the issuer is given both CA keys. Changed: C9 5.5, 5.6, 10, 13.
 - **Revision 21, 23 Dec 2026. Approved by Rohan on 23 Dec 2026**: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". It makes the first hour shorter. `get.sh sw` puts `sw` on a person's computer, owned by root. `get.sh` installs the release it came with, and runs nothing until it is whole. `swh software-keys` switches a trial key on and off. `reload` says when a rules file cannot be used and why, and only a change of the rules in force gives a receipt. A report says how long an approval may live, in the optional key `max_validity`. A Horizon from before this revision refuses a report with that key, so Horizon is upgraded before `sw` and its servers. Changed: C6 5, 6; C8 4; C9 4, 5, 7, 10, 13, 14; C10 4.2, 4.3, 5, 12.
 - **Revision 22, 23 Dec 2026. Approved by Rohan on 23 Dec 2026**: asked "Where should the installer's "Stuck?" link go for rc.3?", he answered "The guide on GitHub". The installer's last line leads to the quick start in this repository, because the website does not have that page yet. Changed: C9 5.3.
+- **Revision 23, 24 Dec 2026. Approved by Rohan on 24 Dec 2026**: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". An app is allowed once, with a touch, and daily work inside that is a click. An app is several containers with folders, settings and ports, named by name and version line, and the server finds the exact image itself. Docker's containers are shown and move over. It is the first change after a release: section 8 says how long each old version is read. A server with 0.1.0 is updated first (C9 10.5). Nothing of it is built yet. Writing it into the contracts settled what the approved text did not say:
+  - C1 to C4: how names that are numbers sort. Who may act on a container in Docker. An app whose data was kept counts as there. At most 8 signatures for an approval and its list together. A policy of version 1 gets no clicks from a bundle.
+  - C5: 400 frames a minute from one node, because the new rates need them.
+  - C6: what `digest`, `time` and `can` say in the cases that had no words. What stands in the place of a digest that no registry has.
+  - C8: the forms of `about`. The keys of `starwalk-sending`, `starwalk-ask` and `starwalk-answer`. How `sw` checks that a server's facts answer its own question. Limits of `starwalk-allowed`.
+  - C9: the names of the new units and programs, where a lent folder is mounted, how long a first check may take, and `starwalk-dockercount`.
+  - C10: the keys of the helper's calls and files. How the helper knows after a crash whether an update by itself had ended (`open_rseq`). A server whose state was lost counts as locked. The time that an app takes to get healthy comes on top of the 1800 seconds.
+
+  Changed: C1 3, 4, 6, 7, 8, 9, 10, 12; C2 all, new 3.3 to 3.14, 4.2, 9 and 12; C3 all, new 3.4, 3.5 and 6.1; C4 1, 3 to 6, 11 to 14; C5 1 to 8, 10 to 15, new 7.1; C6 1 to 7, 9 to 13, new 5.1, 6.1, 7.1 and 7.2; C7 1, 8, 12, 14, 15; C8 all, new 4.1 and 5.4; C9 2 to 6, 8 to 10, 12 to 14, new 9.1 to 9.6 and 10.5; C10 1 to 6, 9 to 12, 14, new 4.6 and 5.1 to 5.3.
 
 ## 12. What an attacker gets
 
@@ -262,6 +352,10 @@ A change to a frozen contract is a dated revision here, and only additive change
 |---|---|
 | A document with an extra space, a tab, CRLF or keys in another order | A refusal. Nothing is repaired, so there is no second reading |
 | A look-alike character in a name or a reason | A refusal: every byte above 0x7E is refused |
+| A look-alike character in a setting, a command or a path | It stands in the signed text as its number. `sw` shows the letter and marks it (C2 7) |
+| A text written in a second way | A refusal: a `string` has one form |
+| A second signature made from a valid ECDSA one | Nothing. It is over the same bytes, and nothing is recognised by the bytes of a signature |
+| A program that imitates a hardware key | A server cannot tell. It still needs its key in the policy, which only root or the owner key can put there |
 | A signature made for one use, offered for another | A refusal: the namespace is part of what is signed |
 | A format or version the reader does not know | A refusal, never a guess |
 | A huge document or a very long line | A refusal at the limit, before any parsing |

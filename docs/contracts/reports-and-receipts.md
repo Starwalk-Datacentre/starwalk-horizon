@@ -1,6 +1,8 @@
 # C6 Reports and receipts
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+
+**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/reports-and-receipts.md).
 
 Uses `conventions.md` (C1), `intent.md` (C2), `node-policy.md` (C3), `policy-bundle.md` (C4) and `agent-protocol.md` (C5).
 
@@ -8,13 +10,15 @@ Uses `conventions.md` (C1), `intent.md` (C2), `node-policy.md` (C3), `policy-bun
 
 A node tells the platform what is true about itself, and the platform can tell that it was the node speaking. Without that, a taken Horizon could show any state it liked, hide a refused deploy, or replay a healthy status from last week.
 
-Three things are signed by the node: a **report** (the node's state, sent every 30 seconds), a **receipt** (what the node decided about one intent or bundle) and a **logs** answer. Receipts are chained, so a missing one shows. `sw` checks all of it again on the admin's machine, and that is the check that counts.
+Four things are signed by the node: a **report** (the node's state, sent every 30 seconds), a **receipt** (what the node did about one approval, bundle or click, or did by itself), a **logs** answer, and **facts** (what the node found out when it was asked). Receipts are chained, so a missing one shows. `sw` checks all of it again on the admin's machine, and that is the check that counts.
+
+**Never in a report, a receipt or facts:** a password, the value of a setting, what is in a file, a command line. No address either: Horizon knows it from the connection. The path of a folder is in the facts, because the person must see what is lent.
 
 ## 2. Who writes it and who reads it
 
 | Who | Does |
 |---|---|
-| The helper | Makes every report, receipt and logs answer, and signs it. The unprivileged agent cannot sign anything, so a taken agent can drop items and cannot forge one |
+| The helper | Makes every report, receipt, logs answer and facts, and signs it. The unprivileged agent cannot sign anything, so a taken agent can drop items and cannot forge one |
 | The agent | Carries them to Horizon (C5) |
 | Horizon's listener | Checks the signature against the key it has for the node, and stores the bytes. It does not parse them |
 | Horizon's parse process | Parses them and writes what the web pages show |
@@ -22,7 +26,7 @@ Three things are signed by the node: a **report** (the node's state, sent every 
 
 ## 3. The node's report key
 
-The helper makes an Ed25519 key when the node is enrolled and keeps it in a root only file. It is a software key (`ssh-ed25519`). It signs reports, receipts and logs answers, with namespace `starwalk-report`, as in C1 6.1. It signs nothing else.
+The helper makes an Ed25519 key when the node is enrolled and keeps it in a root only file. It is a software key (`ssh-ed25519`). It signs reports, receipts, logs answers and facts, with namespace `starwalk-report`, as in C1 6.1. It signs nothing else.
 
 Its public key is **pinned** in two places: Horizon's record of the node, and each admin's `sw`. Horizon's copy is for its own checks. An admin never relies on it. Section 9 says how a key is pinned.
 
@@ -37,10 +41,20 @@ The helper keeps its receipts in a journal, a root only file that it only append
 - If the journal is lost or unreadable, the helper starts a new epoch (the current time, or one more than the last epoch it knew when the clock is behind it) and its first receipt says so: kind `local`, result `changed`, code `journal_reset`. People then see a restart and are asked to confirm it. A journal cannot be silently replaced.
 - A new report key, made when the node is enrolled again, starts a new epoch too, because `sw` cannot chain receipts that two keys signed.
 - The journal is kept at least 90 days. Older parts may be archived, and the chain stays verifiable from the archive.
+- A journal can hold receipts of both versions. The first one of version 2 has the digest of the last one of version 1 in `prev`, like any other, so an update of the node breaks no chain.
 
 ## 5. The receipt
 
-Format name `starwalk-receipt`, version 1. At most 16384 bytes. The helper writes one for every item it decides on: every intent and every bundle, accepted or refused, and a hand edit of the policy that changes the rules in force (kind `local`). A policy file that cannot be used changes nothing, so it gives no receipt: the report says `policy_invalid`.
+Format name `starwalk-receipt`, version 2. At most 65536 bytes and 512 lines. The helper writes one for:
+
+- every approval and every bundle that it decides on, accepted or refused,
+- every click that it acts on,
+- everything that it does by itself at night (C2 9.5),
+- everything that root does through it on the server (C10 4.6), and a hand edit of the policy that changes the rules in force.
+
+A policy file that cannot be used changes nothing, so it gives no receipt: the report says `policy_invalid`. A refused click gives no receipt either: its answer carries the code (C2 9.3), and the report counts it.
+
+The keys, in this order:
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
@@ -48,17 +62,27 @@ Format name `starwalk-receipt`, version 1. At most 16384 bytes. The helper write
 | `epoch` | `uint` | yes | The journal epoch |
 | `rseq` | `uint` | yes | At least 1, and one more than the receipt before it in this epoch |
 | `prev` | `digest` | yes | `sha256:` of the previous receipt's bytes. 64 zeros for the first in an epoch |
-| `time` | `time` | yes | When the helper decided |
-| `kind` | `code` | yes | `intent`, `bundle` or `local` |
-| `digest` | `digest` | yes | SHA-256 of the intent bytes, the policy bytes, or (for `local`) the policy file now in force |
-| `ref` | `id` | no | The intent's id. Only for `intent` |
+| `time` | `time` | yes | When the helper decided. After an action, when that was done |
+| `kind` | `code` | yes | `intent`: people signed it. `click`: somebody clicked. `self`: the server did it at night. `bundle`: an owner signed it. `local`: root did it on the server, or the journal is new (section 4) |
+| `digest` | `digest` | yes | SHA-256 of the approval, the click, or the policy. For `self`, and for what root does to an app, of the approval in force. For any other `local`, and for an app without one, of the policy file now in force |
+| `ref` | `id` | no | The id of the approval or of the click. Only for `intent` and `click` |
+| `action` | `name` | no | An action (C2 3.1), or a verb (C2 9.2) |
+| `by` | `name` | no | For a click: whom Horizon named. It is Horizon's word |
 | `result` | `code` | yes | `applied`, `refused`, `rolled_back`, `failed`, `installed` or `changed` |
-| `code` | `code` | yes | `ok`, a refusal code (C1, C2, C4), or one of `health_failed`, `pull_failed`, `digest_mismatch`, `start_failed`, `journal_reset`, `policy_changed`, `interrupted` |
+| `code` | `code` | yes | `ok`, a refusal code (C1, C2, C4), or one of `health_failed`, `pull_failed`, `digest_mismatch`, `start_failed`, `journal_reset`, `policy_changed`, `interrupted`, `source_gone`, `loan_failed`, `no_space`, `registry_limit` |
 | `policy_version` | `uint` | yes | The policy in force after the decision |
-| `app` | `name` | no | Only for `intent` |
-| `generation` | `uint` | no | Only for `intent` |
+| `app` or `docker` | `name` or `dockerid` | no | What it was about. Never both |
+| `generation` | `uint` | no | For `intent` with an app |
+| `approval` | `digest` | no | The approval in force after it |
+| `container` | `name` | no | The one that did not start |
+| `missing_mb` | `uint` | no | With `no_space` |
+| `image` | `<container> <source> <tag or -> <digest> <time>`, repeated, sorted | no | What runs after it, and when the server first saw that content |
+| `copy` | `time` | no | The copy that was made |
+| `undo_until` | `time` | no | Until when `undo` can go back (C2 3.11) |
 
-Then one section for each signature the helper looked at, `[signature 1]` up to `[signature 8]`, in the order the signatures arrived:
+In `image`, and in the report, an image that no registry has (`image_id`, C2 3.3) has its id in the place of the digest.
+
+Then one section for each signature the helper looked at, `[signature 1]` up to `[signature 8]`, in the order the signatures arrived. Only `intent` and `bundle` have them:
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
@@ -66,19 +90,26 @@ Then one section for each signature the helper looked at, `[signature 1]` up to 
 | `person` | `name` | no | The person, when a key of the policy verified the signature |
 | `flags` | `uint` | no | The flags byte, for a hardware key |
 | `counter` | `uint` | no | The counter, for a hardware key. Recorded, not enforced (C1 6.4) |
+| `list` | `digest` | no | The list, when the signature was over one (C2 4.2) |
 | `result` | `code` | yes | `counted`, the code that says why it did not count (C2 4.1, C1), or `verified` when the item was refused before its signers were weighed |
 
 A claimed key proves nothing, so it never names a person.
 
-What the results mean: `applied`, the intent was carried out. `refused`, a check failed and `code` says which. `rolled_back`, it was carried out, it did not pass, and the old version was restored: with `health_failed`, `start_failed` when the new version did not start, or `internal`. `failed`, something went wrong that the helper could not undo, with `code`. `installed`, a bundle is in force. `changed`, a local event such as a hand edit or a journal reset.
+What the results mean: `applied`, it was carried out. `refused`, a check failed and `code` says which. `rolled_back`, it was carried out, it did not pass, and the old version was restored: with `health_failed`, `start_failed` when the new version did not start, `interrupted` when the server stopped in the middle, or `internal`. `failed`, something went wrong that the helper could not undo, or there was nothing before, with `code`. `installed`, a bundle is in force. `changed`, a local event such as a hand edit or a journal reset. `pull_failed`, `source_gone`, `loan_failed`, `no_space` and `registry_limit` go with `rolled_back` when the old version runs, and with `failed` when there is none.
 
 An item the helper refuses on size alone is still a receipt, with `digest` of the bytes read up to the limit.
 
-`epoch` and `rseq` are always lines 4 and 5 of a receipt, after `format`, `version` and `node`. The agent listener reads them by position to answer `STORED` without parsing the receipt (C5 11), so no key may ever be added before them. `interrupted` is the code for an intent that was open when the node stopped (C2 5). A receipt that the helper writes after a restart for an item whose signatures it did not keep (`interrupted`, or the `installed` of a bundle whose rename had finished) has no `[signature]` sections (C10 6.4).
+`epoch` and `rseq` are always lines 4 and 5 of a receipt, after `format`, `version` and `node`. The agent listener reads them by position to answer `STORED` without parsing the receipt (C5 11), so no key may ever be added before them. A receipt that the helper writes after a restart for an item whose signatures it did not keep (`interrupted`, or the `installed` of a bundle whose rename had finished) has no `[signature]` sections (C10 6.4).
+
+### 5.1 Version 1
+
+A server with 0.1.0 writes version 1, and a journal keeps what it wrote. Horizon and `sw` read both. A receipt of version 1 is at most 16384 bytes. It has these keys of the table, in this order: `node`, `epoch`, `rseq`, `prev`, `time`, `kind` (`intent`, `bundle` or `local`), `digest`, `ref`, `result`, `code`, `policy_version`, `app`, `generation`. Its `[signature n]` has no `list`. The last four codes of the table are not in it.
 
 ## 6. The report
 
-Format name `starwalk-report`, version 1. At most 524288 bytes. Signed. One every 30 seconds, or when asked (C5 8).
+Format name `starwalk-report`, version 2. At most 1048576 bytes and 32768 lines. Signed. One every 30 seconds, or when asked (C5 8). It holds up to 500 apps and 1,000 containers. At that size, with every name as long as it may be, it is 854,921 bytes (measured with a throwaway model). When something does not fit, the server leaves out copies first, the oldest first, then Docker's containers, and says `cut = yes`.
+
+The keys at the top, in this order:
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
@@ -92,7 +123,7 @@ Format name `starwalk-report`, version 1. At most 524288 bytes. Signed. One ever
 | `policy_version` | `uint` | yes | The policy in force. 0 if none |
 | `policy_digest` | `digest` | yes | SHA-256 of the policy file in force |
 | `policy_source` | `code` | yes | `bundle` if the file is the last installed bundle, `local` if it differs, `none` if there is no policy |
-| `max_validity` | `uint` | no | 60 to 86400. The longest life of an intent under the policy in force (C3 3.1). Absent when there is no policy, and in a report from before revision 21. Horizon offers a person no longer time than this. The node still decides |
+| `max_validity` | `uint` | no | 60 to 86400. The longest life of an approval under the policy in force (C3 3.1). Absent when there is no policy, and in a report from before revision 21. `sw` offers a person no longer time than this. The node still decides |
 | `state` | `code` | yes | `ok`, `quarantine` (lost state, C2 6), `policy_invalid` or `no_policy` |
 | `clock_synced` | `bool` | yes | The kernel reports a synchronised clock |
 | `cert_expires` | `time` | yes | When the node's TLS certificate ends, as the agent gives it (C10 7). The helper does not check it, so it is for display |
@@ -104,8 +135,66 @@ Format name `starwalk-report`, version 1. At most 524288 bytes. Signed. One ever
 | `cpu_percent` | `uint` | yes | 0 to 100 |
 | `memory_percent` | `uint` | yes | 0 to 100 |
 | `disk_percent` | `uint` | yes | 0 to 100 |
+| `memory_mb`, `disk_free_mb` | `uint` | yes | |
+| `can` | `set` of `home`, `lend`, `lock` | yes | What this system is able to do: an address at home and lending (C9 9.5, 9.6), and whether the lock around apps is in place (C9 9.4) |
+| `locked` | `time` | no | Since when no click works (C2 9.6). Absent when it is not locked |
+| `clicks_refused` | `uint` | yes | Since the server started |
+| `looked` | `time` | no | When it last looked for versions |
+| `registry` | `<registry> <code>`, repeated, sorted | no | One that gives trouble: `registry_limit`, `source_gone`, `timeout` |
+| `registries`, `devices`, `device` | as in the policy | no | What the policy in force says (C3 3.1) |
+| `docker` | `none`, `found` or `shown` | yes | `found`: it is there, and the policy does not show it |
+| `docker_environment` | `name` | no | The environment that the policy's `docker` names |
+| `docker_left_out` | `uint` | no | How many of Docker's containers did not fit |
+| `cut` | `yes` | no | Something did not fit |
 
-Then one `[app <name>]` section for each app, up to 200. An app takes 9 lines, so a full report stays inside the 2048 lines of C1:
+Then one `[environment <name>]` for each environment of the policy, with the keys of C3 3.2, so that the window can say before the touch what this server will refuse.
+
+Then one `[app <name>]` for each app:
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `environment` | `name` | yes | |
+| `generation` | `uint` | yes | The highest generation accepted for the app |
+| `form` | 1 or 2 | yes | 1: 0.1.0 started it |
+| `approval` | `digest` | no | The one in force. Absent with `form = 1` |
+| `fits` | `bool` | yes | Whether it fits today's rules. `yes` with `form = 1` |
+| `state` | `done`, `failed`, `running`, `starting`, `stopped` or `unhealthy` | yes | |
+| `since` | `time` | yes | Since when it has been in this state |
+| `action` | `name` | no | What is going on right now |
+| `updates`, `wait_days` | as in the approval | no | |
+| `undo_until`, `docker_until` | `time` | no | Until when one can go back: one step, or to Docker |
+| `memory_mb`, `data_mb` | `uint` | yes | |
+| `container` | `<name> <state> <since> <restarts> <source> <tag or -> <digest>`, repeated, sorted | no | With `form = 1` there is one, with the name of the app and `-` for the tag |
+| `port` | `<container> <port> <port on 127.0.0.1>`, repeated, sorted | no | The port inside may end with `/udp` (C2 3.3) |
+| `ready` | `<container> <tag> <digest> <first seen>`, repeated, sorted | no | A click takes it (C2 3.8) |
+| `waiting` | the same | no | It is too young |
+| `wants_more` | `<container> <tag>`, repeated, sorted | no | It wants a port or a folder that the approval does not have |
+| `next` | `<container> <line> <tag>`, repeated, sorted | no | The next line |
+| `not_again` | `<container> <tag> <digest>`, repeated, sorted | no | It failed here, or somebody went back from it |
+| `gone` | `<container> <tag>`, repeated, sorted | no | The registry no longer has what runs |
+| `copy` | `<time> <why> <MB> <approval>`, repeated, sorted | no | `<why>` is `backup`, `deploy`, `move`, `restore`, `undo` or `update` |
+
+Then one `[docker <n>]` for each container that Docker has, when the policy shows them. `<n>` counts from 1:
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `id` | `dockerid` | yes | |
+| `name` | `[A-Za-z0-9][A-Za-z0-9_.-]{0,127}` | yes | |
+| `image` | `text` | yes | As Docker names it. A byte outside printable ASCII is written as `?` |
+| `state` | as for an app | yes | Docker's own words, put into these six |
+| `since` | `time` | yes | |
+| `project` | `text` | no | The compose project it belongs to |
+| `moved_to` | `name` | no | The app that took over from it (C2 3.12) |
+| `memory_mb` | `uint` | yes | |
+| `port` | `<port> open` or `<port> local`, repeated, sorted | no | On the server. `open`: others can reach it. `local`: only the server itself |
+
+The report has no line `image` for an app, because `container` says it.
+
+The helper reads the numbers itself, from the kernel's own counters, so that a taken agent cannot put false ones in a signed report.
+
+### 6.1 Version 1
+
+A server with 0.1.0 sends version 1: at most 524288 bytes and 2048 lines. At the top it has the keys up to `disk_percent`. Then come up to 200 sections `[app <name>]`, and no others. An app takes 9 lines, so a full report stays inside the 2048 lines of C1:
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
@@ -117,28 +206,66 @@ Then one `[app <name>]` section for each app, up to 200. An app takes 9 lines, s
 | `restarts` | `uint` | yes | |
 | `port` | `port` | no | The host port on `127.0.0.1` that the app is published on (C2 3.1). Absent while it has none. Added in revision 4. The worked example in section 10 predates it, and stays valid because the key is optional |
 
-**Never in a report:** a secret, the value of an environment variable, a file's contents, a user name, a command line, an address. Horizon knows the address from the connection.
+## 7. Logs and facts
 
-The helper reads the numbers itself, from the kernel's own counters, so that a taken agent cannot put false ones in a signed report.
+### 7.1 Logs
 
-## 7. Logs
-
-Format name `starwalk-logs`, version 1, the header of a `LOGS` frame (C5). Signed. The body is a third part, not StarWalk text: log lines.
+Format name `starwalk-logs`, version 2, the header of a `LOGS` frame (C5). Signed. The body is a third part, not StarWalk text: log lines.
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
 | `node` | `name` | yes | |
 | `id` | `id` | yes | The id of the `READ` it answers |
-| `app` | `name` | yes | |
+| `app` | `name` | no | Absent for a container in Docker |
+| `container` or `docker` | `name` or `dockerid` | yes | Which one of the app's, or which one in Docker |
+| `failed` | `bool` | yes | `yes`: the lines of the try that failed (C2 3.9) |
 | `time` | `time` | yes | |
 | `lines` | `uint` | yes | Lines in the body |
 | `bytes` | `uint` | yes | Bytes in the body, at most 131072 |
 | `truncated` | `bool` | yes | `yes` if there was more than the limit |
 | `body` | `digest` | yes | SHA-256 of the body. The signature covers the header, so it binds the body through this |
 
-The body is bounded and cleaned by the helper before it is signed. Every byte outside 0x20 to 0x7E and LF becomes `?`. A line longer than 1000 bytes is cut at 1000. At most 1000 lines. A log with no lines is a body of one LF byte, with `lines = 0` and `bytes = 1`, because a frame part is never empty. The helper reads the log with `podman logs --tail 1000` as the app's user, from a log file of at most 64 KiB in the app's home folder, which is deleted with the app (C9 9). Horizon stores the body as it came and shows it as text, escaped, never as markup.
+The body is bounded and cleaned by the helper before it is signed. Every byte outside 0x20 to 0x7E and LF becomes `?`. A line longer than 1000 bytes is cut at 1000. At most 1000 lines. A log with no lines is a body of one LF byte, with `lines = 0` and `bytes = 1`, because a frame part is never empty. The helper reads the log with `podman logs --tail 1000` as the app's user, from a log file of at most 64 KiB in the app's home folder, which is deleted with the app (C9 9). For a container in Docker it asks Docker (C10 5.2). Horizon stores the body as it came and shows it as text, escaped, never as markup.
 
 Logs are what the app printed. If an app prints a secret into its log, anyone who may read the app's logs can read it. This contract does not stop that.
+
+**Version 1,** from a server with 0.1.0, has no `container`, no `docker` and no `failed`, and always `app`.
+
+### 7.2 Facts
+
+Format name `starwalk-facts`, version 1. What a server found out, on a question (C5 5). At most 262144 bytes and 8192 lines. Signed.
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `node` | `name` | yes | |
+| `id` | `id` | yes | The id of the `READ` it answers |
+| `time` | `time` | yes | |
+| `kind` | `image`, `docker` or `writes` | yes | |
+| `code` | `code` | yes | `ok`, or why there is no answer |
+
+Then, for each kind:
+
+| `kind` | It says |
+|---|---|
+| `image` | `source`, `asked` (the tag), `line`, `version`, `digest`, `made` (the publisher's date), `first_seen`, `size_mb`, `port`*, `data`* (folders that the image declares), `user`, `health` (whether it has a check), `link` (the source code), and `before`: the version before this one, for when this one is younger than the waiting time |
+| `docker` | One `[container <n>]` and one `[folder <n>]` for each, below |
+| `writes` | `app`, `wrote`* (`<container> <path>`, at most 200) |
+
+`before` is `<tag> <digest> <made>`. A key with a star repeats, sorted, except `dns`, which is given. `left_out` stands last and says how many did not fit. The window asks again for those.
+
+**`[container <n>]`**, 1 to 24, with these keys in this order: `id`, `name`, `state`, `restart`, `project`, `managed_by` (another tool, such as Coolify), `image`, `source`, `tag`, `digest`, `image_id`, `called`*, `hostname`, `start`, `user`, `workdir`, `rights`, `wants`*, `port`*, `health`, `memory_mb`, `cpu_millis`, `shm_mb`, `stop_signal`, `stop_wait`, `init`, `read_only`, `tty`, `stdin`, `ulimit`*, `sysctl`*, `dns`*, `kept`*, `kept_label`*, `network`*, `left_out`.
+
+- What has the same name in C2 3.3 has the same form.
+- `start` is `image`, or the name of the first program and the number of words after it. Never the words.
+- `kept` and `kept_label` are names. `health` of a container is `image`, `kept` or `none`.
+- `port` is `<port> <port on the server> open`, or the same with `local`.
+- `wants` says what has no plain counterpart: `all-rights`, `docker-socket`, `host-network`, `host-processes`, `vpn`, `right <name>`, `device <path>`.
+- `network` is `own <name>` or `shared <name>`. In a shared one other containers live too. Then the window says that a move has to wait for the work on opening apps to the outside.
+- What Docker reports as the image's own is left out: only differences count.
+
+**`[folder <n>]`**, counted from 1: `container` (its number), `kind` (`volume`, `folder` or `memory`), `from`, `inside`, `write`, `size_mb`, `user` (the numbers that own it), `lend` (whether the rules would allow it).
+
+A text that comes from Docker or from an image is a `string`, or it has a narrow form such as `tag` or `link`. A label of an image is never passed on, except `link`. **All of it is what an image or Docker claims.** The window shows it as that.
 
 ## 8. Signing
 
@@ -148,7 +275,7 @@ The helper signs the exact bytes of the document, with `ssh-keygen`'s format and
 
 **Checking one item** (the listener, `sw`): C1 6.4 with the node's pinned key as the only trusted key. Then parse, then check that `node` is the node the key belongs to.
 
-**Checking the chain** (`sw`): it keeps for each node the key, the last `epoch`, and the last `rseq` and digest it verified. For the receipts it fetches:
+**Checking the chain** (`sw`), which can hold receipts of both versions: it keeps for each node the key, the last `epoch`, and the last `rseq` and digest it verified. For the receipts it fetches:
 
 1. Each receipt verifies, and `node` matches.
 2. Within an epoch, `rseq` goes up by 1 and each `prev` is the digest of the receipt before. A missing receipt breaks the chain: `gap`.
@@ -170,9 +297,35 @@ The web page says "checked by Horizon" next to a state, with the key's fingerpri
 
 ## 10. Worked example
 
-Files are in `examples/wire/`, signed by a real OpenSSH key (not a security key, as a node's report key is a software key). The node's report key fingerprint is `SHA256:RqZo2X2CCBMvUGwvdWfxtiKcPBdaenw0XG6QuDDP5Wc`.
+**The receipt of the click** in C2 9.1, in version 2. It was made and read back with a throwaway model, and the digests of images are made up. The digest in `digest` is that of the click:
 
-The node `app-1` installed the bundle of C4 (receipt 1, about an hour before), then applied the intent of C2. Receipt 2, `receipt2`, with `rseq = 2`:
+```text
+format = starwalk-receipt
+version = 2
+node = app-1
+epoch = 1798100000
+rseq = 18
+prev = sha256:2ff37b534631f53c5ed01216b1527f2af8bb817e1d70ea919a2862b3504d097d
+time = 1799006442
+kind = click
+digest = sha256:28bc1df72845dcb28a9b110001424b2c983a30c15395e364cff6fa7be38a6ee4
+ref = 7a4c2e9g1j5m8p3r6t0v4x7z2b
+action = update
+by = admin-lead
+result = applied
+code = ok
+policy_version = 1
+app = photos
+approval = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d80
+image = database docker.io/library/postgres 16.9-alpine sha256:26575987c12f53b1a42af45aaf6b0989d725ac88ee780cd15e509a33600a78a0 1798106471
+image = server registry.example.com/photos/server 2.5.0 sha256:095f3557afc03987999c889c507e9385ef36dc4afd743fe0c4eec13455cdbbc5 1798706400
+copy = 1799006412
+undo_until = 1799611242
+```
+
+**The files in `examples/wire/`** are of version 1. They stay as they are, because that is what a server with 0.1.0 sends. A real OpenSSH key signed them (not a security key, as a node's report key is a software key). Files of version 2 come with the code. The node's report key fingerprint is `SHA256:RqZo2X2CCBMvUGwvdWfxtiKcPBdaenw0XG6QuDDP5Wc`.
+
+The node `app-1` installed the bundle of C4 (receipt 1, about an hour before), then applied `examples/intent`. Receipt 2, `receipt2`, with `rseq = 2`:
 
 ```
 format = starwalk-receipt
@@ -277,20 +430,22 @@ If Horizon hid receipt 2, `sw` would still hold receipt 1, and the report names 
 2. **Pinning for other admins is a comparison done by a person.** A signed fleet list would replace it later.
 3. **The epoch is a time.** A journal reset can be seen and cannot be prevented: root on the node can always do it.
 4. **Reports are every 30 seconds and Horizon decides how many to keep.** Receipts are kept for the life of the node. This contract does not say how long Horizon keeps old reports.
-5. **A flood of work makes a flood of receipts.** The helper decides at most 10 items a minute (C5 10), and the journal is kept 90 days, so a taken Horizon can grow it only slowly.
+5. **A flood of work makes a flood of receipts.** The helper decides at most 60 signed items a minute (C5 10), a click that is refused or changes nothing leaves none (C2 9.4), and the journal is kept 90 days, so a taken Horizon can grow it only slowly.
 
-## 12. Tests and fuzz targets for phase 1
+## 12. Tests and fuzz targets
 
 - `receipt_parse`, `report_parse`, `logs_parse`: arbitrary bytes into each parser, in the parse process. Fuzz.
 - `receipt_fields`, `report_fields`: every field at its boundary, every combination that must be refused.
 - `receipt_lines`: `epoch` and `rseq` are lines 4 and 5 of every receipt the helper writes.
-- `report_limits`: a report with 200 apps parses inside the line limit, and one with 201 is refused.
+- `report_limits`: a report of version 1 with 200 apps parses inside the line limit, and one with 201 is refused.
 - `journal`: numbering, `prev` linking, a crash between writing and sending, loss of the file and the new epoch, a clock behind the last epoch.
 - `chain_verify`: the example chain, a missing receipt, a swapped receipt, a repeated `rseq` with different bytes, a higher epoch, a lower epoch.
 - `report_freshness`: old `seq`, old `time`, `rseq` ahead of the receipts held.
 - `logs_clean`: bytes outside printable ASCII, long lines, more than 1000 lines, more than the byte limit, a body that does not match `body`.
 - `signing`: only the helper signs, and the agent has no access to the key.
 - `wire_examples`: the files in `examples/wire/` verify with OpenSSH and with our verifier.
+
+With revision 23. Each name is a test that must exist before the part it names is done: `largest_report_fits`, `cut_report_says_so`, `chain_across_two_versions`, `facts_never_hold_a_value`, `facts_hold_no_words_of_an_image`. Fuzz targets: `receipt_2`, `report_2`, `facts`.
 
 ## 13. What an attacker gets
 
@@ -307,4 +462,7 @@ If Horizon hid receipt 2, `sw` would still hold receipt 1, and the report names 
 | A journal wiped on the node | A higher `epoch`. `sw` shows `restart` and asks for confirmation |
 | A log line that tries to look like markup or a terminal command | Nothing: only printable ASCII is kept, lines are cut, and the page shows it as escaped text |
 | A log request for secrets | What the app printed. Logs are the app's own output. An app that prints a secret shows it to everyone who may read its logs |
-| A flood of work to make the journal grow | A slow growth: at most 10 items a minute are decided, and a refusal is small |
+| A flood of work to make the journal grow | A slow growth: at most 60 signed items a minute are decided, and a refusal is small. A refused click leaves no receipt |
+| A taken Horizon that names somebody else in a click | A receipt with that name in `by`, which says that it is Horizon's word. `kind = click` says that nobody signed it |
+| An image, or a container in Docker, that says something false about itself | Facts that repeat it, shown as a claim. The content of an image is checked against its digest when it is fetched (C2 3.8) |
+| A password in the settings or the command of a container in Docker | It is not in the facts: names only, and the number of words |

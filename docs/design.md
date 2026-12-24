@@ -2,6 +2,8 @@
 
 Rewritten by the dashboard agent on 18 Dec 2026, after Rohan set the goal. Everything here is a **proposal** for Rohan's approval, except lines marked **agreed**. The bar is starwalk-ca's own security model, summarised in `docs/reference/core-security-model.md`.
 
+**Changed on 24 Dec 2026, and not built yet.** Rohan approved contracts revision 23, and with it the wording of ten rules: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". They are in The one idea, in sections 3, 4, 7, 9 and 15, and in the few lines elsewhere that said the opposite. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/design.md).
+
 ## What it is
 
 **Agreed** (Rohan, 18 Dec 2026): a full management platform in Rust that does what Coolify does (servers, applications, databases, services, domains, TLS, deploys, logs, backups), with StarWalk CA built in, held to a stricter security model and workflow than any existing tool, with everything behind mTLS.
@@ -16,11 +18,12 @@ starwalk-ca solved this for certificates: the control plane can only call a few 
 
 So the platform holds **no authority**. It is a coordinator and a viewer:
 
-- **People hold authority**, in hardware keys (a FIDO2 key such as a YubiKey). Every change that can run code or touch data on a node is an **intent** signed by an admin's hardware key, with a touch.
-- **Each node holds the rules**, in a root owned policy file written by the node's owner: which admin keys may sign which actions for which apps, and how many signatures production needs.
-- **The node agent verifies** every intent against its own policy before doing anything, and runs only fixed verbs, the way `ca-agent` does.
+- **People hold authority**, in hardware keys: a security key, or a key in the computer's own chip that asks for a fingerprint each time. What an app is and may do on a node is an **approval** signed by an admin's hardware key, with a touch.
+- **Inside an approval a click is enough.** The node takes a click from Horizon for a fixed list of daily actions. A click carries a verb and a name and nothing else. It never adds a power and never loses data.
+- **Each node holds the rules**, in a root owned policy file written by the node's owner: which admin keys may sign for which apps, how many signatures production needs, and which clicks the node takes.
+- **The node verifies** every approval and every click against its own policy before doing anything, in the root half of its software, and runs only fixed verbs, the way `ca-agent` does.
 
-The promise, in core's words, carried over: **a taken platform cannot run commands of its own choosing on any node.** It can show false data, withhold or delay work, and read what nodes report to it. Section 9 says exactly what it gets.
+The promise: **a taken platform can run nothing on a node that its owners have not allowed. It can start, stop, restart, update and undo what they have allowed.** It can also show false data, withhold or delay work, and read what nodes report to it. Section 9 says exactly what it gets.
 
 ## 1. The machines
 
@@ -55,15 +58,17 @@ A client without a valid certificate fails the TLS handshake and sees nothing, n
 
 What mTLS does not do: it does not hide anything from someone who has taken the Horizon host. That is the job of section 3 and section 5. Public claims stay narrow.
 
-## 3. Intents: how anything changes
+## 3. Approvals and clicks: how anything changes
 
-An intent is a small signed document. The browser can **propose** one. Only a person with a hardware key can **approve** it.
+An **approval** is a signed document. It says what one app is and what it may do on one node: its containers and images, its settings, folders and ports, and what it may use of the server. A person makes it on their own computer. Only a person with a hardware key can sign it.
 
-The format is frozen in `docs/contracts/intent.md` (C2): a strict text document with an id, a node, an app, an environment, a generation, creation and expiry times, an action and its typed fields. Version 1 has two actions, `deploy` by digest and `remove`.
+The format is frozen in `docs/contracts/intent.md` (C2). It has the name `starwalk-intent`, from the older word for an approval: a strict text document with an id, a node, an app, an environment, a generation, creation and expiry times, an action and its typed fields.
 
-- **Signed with SSH signatures** (`ssh-keygen -Y sign`, namespace `starwalk-intent`) from a hardware backed key (`sk-ssh-ed25519`). Admins already know these keys, and OpenSSH can sign with no StarWalk code at all. The node requires the user presence flag (a touch), and can require a PIN.
-- **Approved in the `sw` CLI, not in the browser.** The CLI fetches the intent, prints exactly the bytes it is about to sign in plain words, and signs. In a browser, the page that shows you the intent is served by Horizon, so a taken Horizon could show one deploy and have you sign another. A local CLI closes that gap. This also keeps the web UI free of script.
-- **Replay is refused** three ways: the id is remembered by the node until expiry, the intent expires, and the per app generation only goes up. A taken Horizon cannot replay yesterday's deploy or roll back to an old signed one.
+- **Signed with SSH signatures** (`ssh-keygen -Y sign`, namespace `starwalk-intent`) from a hardware key. That is a security key, or a key in the computer's own chip that asks for a fingerprint each time. Admins already know these keys, and OpenSSH can sign with no StarWalk code at all. The node requires the user presence flag (a touch), and can require a PIN.
+- **Signed in StarWalk's own window or CLI on the admin's computer, never in a browser page Horizon serves.** The program says in plain words what is new, shows exactly the bytes it is about to sign, and signs. In a browser, the page that shows you the approval is served by Horizon, so a taken Horizon could show one app and have you sign another. A local program closes that gap. This also keeps the web UI free of script.
+- **A name, not a digest.** People approve a name and a version line, such as `postgres` and `16`. The node finds the digest itself and writes it in its receipt. It takes a new version only after it has known it for some days, and only if it wants nothing new.
+- **A click for daily work.** Start, stop, restart, update, undo and a copy of the data need no signature, because they add nothing. The node checks each click against the approval in force and its own policy, and counts them (C2 9). Putting old data back takes a signature, because what was written since is lost.
+- **Replay is refused** three ways: the id is remembered by the node until expiry, the approval expires, and the per app generation only goes up. A taken Horizon cannot replay yesterday's deploy or roll back to an old signed one. A click works once and lives two minutes.
 - **Two person rule** for production: the node's policy can ask for signatures from two different admins.
 
 ## 4. The node: agent, policy and verbs
@@ -72,20 +77,26 @@ Modelled on `ca-agent`, with the same split.
 
 | Part | Runs as | Does |
 |---|---|---|
-| `starwalk-node` | an unprivileged user | Connects out to Horizon over mTLS. Carries intents and bundles to the helper, and receipts and reports back. Decides nothing and never runs a command from the network |
-| `starwalk-node-priv` | root, reached through a systemd socket (C9 9), not sudo | Verifies every intent and bundle itself (C2, C4), and signs the node's reports and receipts. Fixed verbs only. Builds every unit file and container config from root owned templates on the node and the verified intent's typed fields |
-| `/etc/starwalk-node/policy` | root owned, 0644 | Admin public keys, their scope (which apps, which actions), the number of signatures per environment, allowed registries, the image signer identities trusted for auto deploy, resource ceilings |
+| `starwalk-node` | an unprivileged user | Connects out to Horizon over mTLS. Carries approvals, clicks and bundles to the helper, and receipts and reports back. Decides nothing and never runs a command from the network |
+| `starwalk-node-priv` | root, reached through a systemd socket (C9 9), not sudo | Verifies every approval, click and bundle itself (C2, C4), and signs the node's reports and receipts. Fixed verbs only. Builds every unit file and container config from root owned templates on the node and the verified approval's typed fields |
+| `/etc/starwalk-node/policy` | root owned, 0644 | Admin public keys, their scope (which apps, which actions), the number of signatures and the daily clicks per environment, allowed registries, what an app may use of the server and which folders it may be lent, the image signer identities trusted for builds, resource ceilings |
 
 Verbs fall in four classes, and the class decides who may ask:
 
 | Class | Examples | Who may ask |
 |---|---|---|
-| Read | status, inventory, logs (bounded), metrics | Horizon, over the agent's mTLS session |
-| Routine | restart an app, scale within limits already signed | Horizon, only if the node's policy allows it for that app |
-| Change | deploy a digest, roll back, set environment and secrets, ports, volumes, domains, create or delete a database, backups | A signed intent |
-| Owner | change the policy, add an admin key, widen limits | Only root on the node, by hand. Never over the network |
+| Read | status, inventory, logs (bounded), metrics, facts about an image | Horizon, over the agent's mTLS session |
+| Daily | start, stop, restart, update inside the approved version line, undo one step, make a copy | A click from Horizon, where the node's policy takes it for that environment |
+| Change | a new app, another image, version line, setting, folder, port or access, putting old data back, removing an app | An approval, signed by an admin's hardware key |
+| Owner | change the policy, add an admin key, widen limits, open the server's own Docker or network to an app | Only root on the node, by hand. Never over the network |
 
-Containers run under **rootless Podman with systemd units**, one user per app: no Docker socket, which is root on the host. No `--privileged`, no added capabilities, no host network, no host paths outside a per app directory, unless the node's policy names them. Images are pulled **by digest only**, from registries the policy allows, and for auto deploy must carry a signature from a trusted build identity. Fail closed: a deploy that does not pass its health check is rolled back on the node, and a group of nodes stops at the first failure.
+The installer, which root runs, writes the first rules of a new node: the daily clicks, the six small accesses, and lending from `/mnt`, `/media` and `/srv`. Root can switch each of them off. A signed policy bundle can narrow them and never widen them.
+
+Containers run under **rootless Podman with systemd units**, one user per app. No Docker socket, which is root on the host, no `--privileged`, no host network, no host paths outside a per app directory, unless the node's policy names them. The policy has names for six smaller things: a view of containers, a Docker of the app's own, rights over the app's own network, an address in the home network, one device, and all rights inside its own walls. The server's own Docker and network need root's switch, for each server. An app never runs as the server's root.
+
+No shell and no free form command reaches the node. What an app starts inside its own container is part of what people approve.
+
+A node runs images **by digest only**, from registries it allows. While an app moves over, its image may come from the node's own Docker. An image from a build host must carry a signature from a trusted build identity before it is deployed without a person (later phase). Fail closed: a new version that does not pass its health check is taken back on the node, together with its data, and a group of nodes stops at the first failure.
 
 ## 5. Secrets
 
@@ -108,12 +119,14 @@ Same rule as core: everything from a node is hostile.
 
 - Agent reports are bounded (size, time, line length), control characters removed, and parsed in a separate low privilege process, never in the process that serves web pages.
 - The CA's snapshot is checked against its signature before it is parsed, in that same separate process.
+- A compose file is read only on a person's computer, by a part of `sw` that has no keys and no network.
+- Horizon never connects to a registry. The node asks it, in a program of its own that has the network and no files or keys (C10 5.1). What the server's Docker answers is read by a process without rights, files or network (C10 5.2).
 - The web process only reads Horizon's own database. Every string from a node or a snapshot is shown as text, never as HTML.
 - Every parser of outside input is fuzzed.
 
 ## 8. The web UI
 
-Server rendered, **no JavaScript**, strict CSP (see `docs/ui-direction.md` and the mockup). The browser views and proposes. Approving happens in the CLI. Live views (log tail, deploy progress) stream as server sent HTML, not script. Plain HTML forms with CSRF tokens, every request re-checked against the client certificate and the session.
+Server rendered, **no JavaScript**, strict CSP (see `docs/ui-direction.md` and the mockup). The browser views and clicks. A new app or a change is made and signed on the person's own computer, in StarWalk's window or in the CLI. Live views (log tail, deploy progress) stream as server sent HTML, not script. Plain HTML forms with CSRF tokens, every request re-checked against the client certificate and the session.
 
 ## 9. What an attacker gets
 
@@ -122,24 +135,30 @@ Server rendered, **no JavaScript**, strict CSP (see `docs/ui-direction.md` and t
 | Someone on the network | Nothing readable: mTLS everywhere | |
 | A browser without a valid client certificate | A failed handshake | Any page |
 | Someone who knows a person's password | Nothing: the login cannot be reached without a certificate | The login page |
-| The Horizon host, root included | Inventory, status, what nodes report (logs included), the CA snapshot, ciphertext of secrets, the access CA key (it signs only certificates for Horizon's own front door). The power to delay, withhold or lie on screen, and to ask nodes for routine actions where their policy allows | Any deploy, change or command on a node. Any secret in plain text. Any CA action without an admin signature |
+| The Horizon host, root included | Inventory, status, what nodes report (logs included), the CA snapshot, ciphertext of secrets, the access CA key (it signs only certificates for Horizon's own front door). The settings and files of apps, until secrets are sealed to a node as section 5 says. The power to delay, withhold or lie on screen, and to lock a node. Clicks where a node takes them, up to its limits: start, stop, restart, update and undo what its owners have allowed | A new app, image, version line, setting, folder, access or port. Any command of its own on a node. Data deleted or put back to an old state. A sealed secret in plain text. Any CA action without an admin signature |
+| Horizon and the publisher of an image together | A bad version runs after the waiting time, with what that one app was allowed | More than that app was allowed. It can be seen for as long as it waits |
+| A registry, or the way to it | Can hold a version back, or offer a bad one, as a publisher can | An image that a digest names cannot be changed |
+| An app that breaks out of its container | One ordinary user of that node: its own data, its passwords, the folders lent to it, and what every user of the server can read | Root on the node, another app's data |
+| An app with the server's own Docker or network | The server. Nothing is held back here, which is why root switches it on for each server and each update of such an app takes a touch | |
 | A node, root included | That node's apps, secrets and certificates | Other nodes, Horizon (beyond sending it bounded junk), the CA |
-| An admin's laptop | Their client certificate, which still faces the login, and then only the right to view and propose | Approvals: those need the hardware key and a touch |
+| An admin's laptop | Their client certificate, which still faces the login, and then only the right to view and to click | Approvals: those need the hardware key and a touch |
 | An admin's hardware key, with PIN and touch | What that admin's scope allows on each node's policy | Production changes where two signatures are required |
 | The build host (later phase) | Auto deploy of its images to environments whose policy trusts it | Production, if production requires a human approval of the digest |
 | The CA host | What core's security model says | Deploys, secrets |
 
-What this design cannot protect against: an admin who signs a malicious intent, a node owner who writes a careless policy, and a taken CA host (core's own table applies).
+What this design cannot protect against: an admin who signs a malicious approval, a node owner who writes a careless policy, and a taken CA host (core's own table applies).
 
 ## 10. Deliberately not in the platform
 
-From Coolify, left out on purpose: the browser terminal, any free form shell or command field, arbitrary `docker run` options, the Docker socket, root SSH from Horizon to anything, building on production nodes, Horizon reading private keys. Each has a safer replacement above, or none.
+From Coolify, left out on purpose: the browser terminal, any free form shell or command field for a node, root SSH from Horizon to anything, building on production nodes, Horizon reading private keys. Each has a safer replacement above, or none.
+
+The Docker socket and the options of `docker run` were in this list until 24 Dec 2026. Now an approval names what an app gets instead (C2 3.7), and the server's own Docker needs root's switch.
 
 ## 11. Open questions for Rohan
 
-1. **The approval flow.** Approvals in the `sw` CLI with a hardware key, not in the browser. Answered 18 Dec by Rohan: "Terminal only (Recommended)".
-2. **Container runtime.** Rootless Podman with systemd units, no Docker. Agree, or must Docker be supported for customers who already run it?
-3. **Compose files and the service catalogue.** Coolify's one click services are compose files. My view: support a checked subset (no privileged, no host mounts, no socket), translated into our own units. Agree?
+1. **The approval flow.** Approvals in the `sw` CLI with a hardware key, not in the browser. Answered 18 Dec by Rohan: "Terminal only (Recommended)". Since revision 23, in StarWalk's own window too. Still never in the browser.
+2. **Container runtime.** Rootless Podman with systemd units, no Docker. Agree, or must Docker be supported for customers who already run it? Answered with revision 23: Podman runs the apps. Docker that is already there is shown, and its containers can move over.
+3. **Compose files and the service catalogue.** Coolify's one click services are compose files. My view: support a checked subset (no privileged, no host mounts, no socket), translated into our own units. Agree? Answered with revision 23 for compose files: they become an approval, and what needs a special access says so (C2 3.7, C8 5.4). The catalogue is still open.
 4. **Logs on Horizon.** Logs can hold customer data. Stream them to Horizon, or keep them on nodes and fetch only when an admin asks?
 5. **coolify-rs.** My view: reference only, as the evaluation says. Its architecture is the one this design exists to avoid.
 6. **Open source and enterprise.** The master plan's split was for a CA viewer. It needs redoing for a platform.
@@ -153,7 +172,7 @@ Rohan, on the measures below: "okay i like all the ideas." The discussion compar
 2. **An offline owner key signs policy bundles.** Policy, admin keys and limits no longer need root on every server by hand. A server accepts a new policy only when the owner key has signed it and its version is higher. Horizon can relay a bundle and cannot forge one. The owner key lives on a hardware key kept offline. Root on a server can still edit its own file, and the CLI says so.
 3. **Servers sign their reports and receipts**, with sequence numbers. A taken Horizon cannot forge one server's report, hide a refusal, or replay an old status without a gap showing.
 4. **Images carry build provenance** that the server verifies against the build identities its policy trusts, so a signer approves a digest whose origin has been checked.
-5. **Stated limits, not measures.** A taken admin laptop can make the CLI show something false. Two signers shrink that without removing it. Public claims stay narrow: a taken Horizon cannot deploy or run commands on your servers.
+5. **Stated limits, not measures.** A taken admin laptop can make the CLI show something false. Two signers shrink that without removing it. Public claims stay narrow: a taken Horizon cannot deploy or run commands on your servers. That is release 0.1.0. After revision 23 the claim is: it can run nothing that you have not allowed.
 
 ## 13. Access to Horizon: two layers
 
@@ -164,7 +183,7 @@ Rohan, 18 Dec 2026: "nothing is allowed until you have the cert then only you ca
 1. **A device certificate.** Without one the TLS handshake fails. There is no page, no login screen and no error text, so a scanner learns nothing. A phishing site cannot relay the handshake either, because the client signs the handshake for the server it is really talking to.
 2. **A login.** Username and password (argon2id, rate limited, checked against a list of common passwords), with one time codes as an option later. The session is bound to the certificate that opened it and is rechecked on every request.
 
-A session lets a person view and propose. Signing stays with hardware keys in the terminal, so neither layer is authority over a server, and a stolen certificate plus a stolen password still cannot deploy.
+A session lets a person view and click. Signing stays with hardware keys on the person's own computer, so neither layer can add anything to a server. A stolen certificate plus a stolen password can start, stop, restart, update and undo what is allowed there, and cannot deploy anything new.
 
 ### 13.2 The access CA
 
@@ -201,7 +220,7 @@ The admin chooses Add person and a role. Horizon makes a package (a certificate 
 
 ### 13.5 Roles
 
-Admin manages people, certificates and settings. Operator views everything and proposes. Viewer views. Auditor views the audit log and read only reports. Custom roles with project scopes come later (roadmap phase 6). A role limits Horizon. What a person may sign is the job of node policy.
+Admin manages people, certificates and settings. Operator views everything, proposes and clicks. Viewer views. Auditor views the audit log and read only reports. Custom roles with project scopes come later (roadmap phase 6). A role limits Horizon. What a person may sign is the job of node policy.
 
 ### 13.6 Recovery
 
@@ -217,7 +236,7 @@ Lost certificate: the admin revokes it and issues a new package. Lost the only a
 | An active man in the middle during setup | Nothing, unless they also beat the SSH host key check the user already does. Not deploys either way |
 | A stolen certificate file | A passphrase protected file. Opened, it still faces the login |
 | A stolen password | Nothing: the login cannot be reached without a certificate |
-| A certificate and the password | View and propose until the certificate is revoked. Not deploys: signing needs a hardware key |
+| A certificate and the password | View and click until the certificate is revoked. Nothing new on a node: signing needs a hardware key |
 | A phishing site | Nothing: it cannot relay the certificate handshake, and the login is behind it |
 | The Horizon host, root included | What section 9 says, plus the access CA key: it can mint certificates for Horizon's own front door and nothing else |
 | A lost only certificate | A locked web UI. Recovery needs root on the host |
@@ -292,7 +311,7 @@ Domains and public certificates for apps (phase 3), builds (phase 5), people and
 | Single machine mode, Horizon process taken | A chance to attack the node through the operating system of the same machine. In the two machine setup, nothing on the node |
 | Single machine mode, root on the machine | Everything on it, because Horizon and the node are the same machine. The claim for this setup says so |
 | A software key, on a node that allows it | A stolen or infected laptop can sign for that node. Horizon still cannot |
-| A taken Horizon host that minted node certificates (14.4) | Nothing against nodes: they act on signed intents only |
+| A taken Horizon host that minted node certificates (14.4) | Nothing more against nodes than a taken Horizon has (section 9): they act on approvals, and on clicks inside them |
 
 ## 15. What is not Rust
 
@@ -313,11 +332,12 @@ Everything we write is Rust: the product, the tests, the checks and the generato
 |---|---|
 | AWS-LC, the C library under `aws-lc-rs` | The one crypto library, as in core |
 | OpenSSH on the admin's machine | `sw` signs by running `ssh-keygen`, which supports hardware keys. Our own verifier is Rust, and it is checked against OpenSSH |
-| systemd and Podman on the node | The node drives them with fixed verbs and root owned templates. We do not rebuild them |
+| systemd, Podman, the kernel's packet filter (`nftables`) and `mount` on the node | The node drives them with fixed verbs and root owned templates. We do not rebuild them |
+| The server's own Docker, where it is installed | The node sends it a few fixed requests and no others (C10 5.2). We never install it |
 | Apps | They run in containers and can be written in any language |
 | `cargo-deny`, `cargo-audit`, `cosign` and the GitHub workflow files | Tools and configuration of the build, not code in the product |
 
-Not decided yet: the edge proxy of phase 3 (domains and certificates for apps). It gets its own plan, and it is added to 15.1 if it is not Rust.
+Not decided yet: the edge proxy of phase 3 (domains and certificates for apps). It gets its own plan, and it is added to 15.1 if it is not Rust. What draws StarWalk's window on a person's computer is not decided either. It is put to Rohan before it is built.
 
 ### 15.3 What an attacker gets
 

@@ -1,6 +1,8 @@
 # C7 Access
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+
+**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/access.md).
 
 Uses `conventions.md` (C1) and `agent-protocol.md` (C5). The screens for this contract are in the design canvas: Setup 2, 5 and 6, Sign in, People and access, Add person.
 
@@ -8,7 +10,7 @@ Uses `conventions.md` (C1) and `agent-protocol.md` (C5). The screens for this co
 
 Two layers, as Rohan asked: a certificate first, then a login. A browser without a certificate sees nothing. A person with the certificate still has to log in. This contract fixes the certificates, the package that carries one to a person, the activation code, the login, the sessions, how access is cut off, and how it is recovered.
 
-Access to Horizon is not authority over a server. Nothing here lets anyone deploy. That needs a signed intent (C2).
+Access to Horizon alone puts nothing new on a server. That needs an approval that people signed (C2). What it does give, to an Admin and an Operator, is the click: the daily actions, for what people have approved (C2 9).
 
 ## 2. Who writes it and who reads it
 
@@ -203,10 +205,13 @@ A role limits Horizon. What a person may sign is decided by each node's policy (
 |---|---|---|---|---|
 | See apps, servers and monitoring | yes | yes | yes | no |
 | Propose changes, and submit a signature (C8) | yes | yes | no | no |
+| Click (C2 9.2), for apps and for Docker | yes | yes | no | no |
 | Read the audit log and reports | yes | yes | yes | yes |
 | Read an app's logs (C8) | yes | yes | no | no |
 | Add and revoke people | yes | no | no | no |
 | Change Horizon settings | yes | no | no | no |
+
+The rows for logs and for signing hold for Docker's containers too.
 
 Custom roles with project scopes come in a later phase.
 
@@ -280,7 +285,7 @@ Three sockets under `/run/starwalk/`: `issuer.sock` (group `swh-issuer-clients`,
 
 When a person who is `pending` is given a new package, the earlier one is void at once (reason `replaced`). When a person is `active`, a new package is a renewal (section 9) or a replacement (section 6).
 
-A taken web process can ask the issuer for a person certificate for any name. Horizon accepts a certificate only if its serial and its SHA-256 are recorded for that person, so the process that asks is the process that records. That is authority over Horizon and no authority over any server.
+A taken web process can ask the issuer for a person certificate for any name. Horizon accepts a certificate only if its serial and its SHA-256 are recorded for that person, so the process that asks is the process that records. That is authority over Horizon. Over a server it is the clicks, within the limits of C2 9.4, and nothing more.
 
 ## 13. Open points
 
@@ -293,7 +298,7 @@ A taken web process can ask the issuer for a person certificate for any name. Ho
 7. **The People screen has no row actions.** New package, reset password and revoke are not drawn. They need a screen before phase 1 builds them.
 8. **The passphrase sample on the screens is shorter than 5 words.**
 
-## 14. Tests and fuzz targets for phase 1
+## 14. Tests and fuzz targets
 
 - `denylist_parse`: arbitrary bytes into the denylist parser. Fuzz.
 - `cert_read`: arbitrary bytes into the small reader that takes the serial and the name from a client certificate, in the web process and the agent listener. Fuzz.
@@ -312,6 +317,8 @@ A taken web process can ask the issuer for a person certificate for any name. Ho
 - `listener_renew`: a listener pair is replaced at 30 days left, and a listener uses it for new connections with no restart.
 - `denylist_full`: 300 entries, expired entries dropped first, then a refusal.
 
+With revision 23: the test `roles` of C8 covers the new row, every role, allowed and refused.
+
 ## 15. What an attacker gets
 
 | If this happens | They get |
@@ -320,13 +327,13 @@ A taken web process can ask the issuer for a person certificate for any name. Ho
 | A stolen package and its passphrase | A person's certificate and key. A login page, and no more: they still need the password |
 | A stolen package without the passphrase | An encrypted file. 64 bits of passphrase stand between them and the key |
 | A stolen password | Nothing: there is no certificate to reach the login with |
-| A certificate and the password | The person's view and proposals, until they are revoked. No deploy: signing needs a hardware key |
+| A certificate and the password | The person's view, proposals and clicks, until they are revoked. Nothing new on a server: signing needs a hardware key |
 | A guessed activation code | 5 tries out of 40 bits, and only on that person's certificate |
 | An old certificate after renewal | Nothing after the new one is first used: the old serial is on the denylist |
 | A leaked access CA key | A certificate for Horizon's own address only, in systems that enforce name constraints (3.1). Not for any other website. Horizon itself refuses a certificate it never issued: it compares the serial and the SHA-256 of the whole certificate with what it recorded |
 | A leaked access CA root file | Nothing. It is public |
 | A leaked agent CA key | A node certificate the agent listener would accept at the handshake. It is a node that no one enrolled, so its reports are not signed by any pinned key (C6) and it can act on nothing |
-| A taken web process | Horizon: sessions, the database, and the power to ask the issuer for person certificates. No server: it has no signing key, and no key to a node |
-| A taken host, root included | Both CA keys, so any person's or node's certificate, and the whole of Horizon. No intent or bundle can be signed, and no report forged (C2, C4, C6) |
+| A taken web process | Horizon: sessions, the database, and the power to ask the issuer for person certificates. On the servers, the clicks (C2 12). Nothing new there: it has no signing key, and no key to a node |
+| A taken host, root included | Both CA keys, so any person's or node's certificate, and the whole of Horizon, with the clicks (C2 12). No approval or bundle can be signed, and no report forged (C2, C4, C6) |
 | A person who leaves and is only revoked here | No Horizon access. Their hardware key still signs for any node whose policy lists it, until the owner removes it with a bundle |
 | A flood of login attempts | `rate` and a lock on the person, after a handshake only a valid certificate can finish |

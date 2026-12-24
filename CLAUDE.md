@@ -23,31 +23,38 @@ The StarWalk master plan, saved at `~/StarWalk master plan.md`. The relevant dec
 
 ## Security rules
 
-These bind every crate in this repo. They hold core's promise: a taken control plane cannot run commands of its own choosing on any node.
+These bind every crate in this repo. They hold one promise: a taken control plane can run nothing on a node that its owners have not allowed. It can start, stop, restart, update and undo what they have allowed.
+
+Rohan approved the wording of ten of these rules on 24 Dec 2026, with contracts revision 23: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". For release 0.1.0 the older and stricter sentence stays true: a taken control plane cannot run commands of its own choosing on any node.
 
 **Authority**
 - The Horizon host holds no authority. No starwalk-ca keys, no node keys, no SSH key that logs in anywhere, no CA passphrase, no secret in plain text. The only keys it holds that anything trusts are the access CA key and the agent CA key (`docs/design.md` sections 13 and 14.4): each signs only certificates for one of Horizon's own listeners, is sealed to the host, is used only by its own small process, and is trusted only for connecting to Horizon. If I find myself needing any other key there, stop and ask. In single machine mode the machine is also a node, and that node's own keys live under the node agent's user, which Horizon's processes cannot read.
-- Every change that can run code or touch data on a node is an intent signed by an admin's hardware key, with a touch, and checked on the node against the node's own root owned policy. Horizon can propose; only people approve. A node may allow software keys for trying it out (Rohan, 18 Dec 2026): off by default, switched on only by root on that node, and every approval made with one is labelled. Horizon has a second switch in its own config for signing in with a software key, also off by default and changed only by root (Rohan, 18 Dec 2026, with batch C).
-- Approvals are signed in the local CLI, never in a browser page Horizon serves.
-- Intents carry an id, an expiry and a per app generation. Nodes refuse replays, expired intents and lower generations.
-- What a node allows is decided on the node. Powers that widen it are off by default and changed only by root on the node, never over the network. An owner signed policy bundle can narrow a power and never widen one.
+- What an app is and may do on a node is an approval signed by an admin's hardware key, with a touch, and checked on the node against the node's own root owned policy. Only people approve. The format of an approval is `starwalk-intent`, and the older word for it is intent.
+- Inside an approval, the node takes a click from Horizon for a fixed list of daily actions. A click carries a verb and a name and nothing else. It never adds a power and never loses data.
+- A hardware key is a security key, or a key in the computer's own chip that asks for a fingerprint each time. A node may allow software keys for trying it out (Rohan, 18 Dec 2026): off by default, switched on only by root on that node, and every approval made with one is labelled. Horizon has a second switch in its own config for signing in with a software key, also off by default and changed only by root (Rohan, 18 Dec 2026, with batch C).
+- Approvals are signed in StarWalk's own window or CLI on the admin's computer, never in a browser page Horizon serves.
+- Approvals carry an id, an expiry and a per app generation. Nodes refuse replays, expired approvals and lower generations.
+- What a node allows is decided on the node. Powers that widen it are off by default and changed only by root on the node, never over the network. An owner signed policy bundle can narrow a power and never widen one. The installer, which root runs, writes the first rules of a new node: the daily clicks, the six small accesses, and lending from `/mnt`, `/media` and `/srv`. Root can switch each of them off, and a bundle can narrow them and never widen them.
 
 **Machines and connections**
 - The CA never listens. It starts every connection, including the ones to Horizon. Nothing here ever connects into a CA host.
 - The CA host only does CA work. The platform runs on its own hosts with its own keys. Shared code with core is fine, a shared machine never is.
 - A first install may put Horizon and one node on the same machine, in single machine mode (Rohan, 18 Dec 2026: "Yes, one machine"). The two run as different system users under systemd sandboxing, the node's policy is root owned, and the agent connects to Horizon like any node. It is for trying it out and small setups, and the claims for that machine are narrower, said plainly on screen, in the wizard and in the README. A CA host is never shared.
 - Horizon never connects to nodes. Node agents connect out to it.
+- Horizon never connects to a registry.
 - Everything is mTLS. People reach Horizon with a client certificate from the access CA first, then a login: a password is never the only factor. Node agents use certificates on a separate listener: from Horizon's own agent CA until a CA is connected (Rohan, 18 Dec 2026), then from starwalk-ca. A client without a valid certificate sees nothing.
 - Build hosts and run hosts are different machines. Production nodes never build.
 
 **Nodes**
-- No shell, no free form command, no browser terminal, no Docker socket, no privileged containers, no host network, no host paths outside the app's own, unless the node's policy names them.
-- The node agent runs unprivileged and decides nothing. Its root half verifies every intent and policy bundle itself (Rohan, 18 Dec 2026), signs the node's reports and receipts, has fixed verbs, and builds everything it runs from root owned templates on the node and the verified intent's typed fields.
-- Images by digest only, from registries the node allows.
+- No shell, no free form command and no browser terminal on a node. What an app starts inside its own container is part of what people approve.
+- No Docker socket, no privileged containers, no host network, no host paths outside the app's own, unless the node's policy names them. The policy has names for six smaller things (C3). The server's own Docker and network need root's switch, for each server. An app never runs as the server's root.
+- The node agent runs unprivileged and decides nothing. Its root half verifies every approval, click and policy bundle itself (Rohan, 18 Dec 2026), signs the node's reports and receipts, has fixed verbs, and builds everything it runs from root owned templates on the node and the verified approval's typed fields.
+- A node runs images by digest only, from registries it allows. People approve a name and a version line. The node finds the digest itself and writes it in its receipt. While an app moves over, its image may come from the node's own Docker.
 - Fail closed: a change that fails its checks is rolled back on the node. A group of nodes stops at the first failure.
 
 **Data**
 - Anything from a node or the CA is hostile. Verify signatures first, bound size, time and line length, strip control characters, then parse in a separate low privilege process, never in the process that serves web requests. Every such parser is fuzzed.
+- A compose file is read only on a person's computer, by a part that has no keys and no network.
 - Secrets are encrypted to the target node's key on the admin's machine. Horizon stores ciphertext only. Credentials live on the machine that uses them.
 - Private keys are made where they are used and never travel. Horizon never reads one. Node certificate requests are a key and a proof of holding it, never ASN.1: the issuer builds the certificate (Rohan, 18 Dec 2026).
 - Snapshots are signed with the CA's separate export key, never the CA key. Horizon only verifies.

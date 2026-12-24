@@ -1,12 +1,14 @@
 # C10 Internal interfaces
 
-Status: **frozen.** Written by the platform agent, 19 Dec 2026. Batch D approved by Rohan, 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". A change starts here, as a dated revision. Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 18 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Fix the leftover bundle file with the next contract revision?", he answered "Yes, fix it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 19 Dec 2026. Batch D approved by Rohan, 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". A change starts here, as a dated revision. Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 18 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Fix the leftover bundle file with the next contract revision?", he answered "Yes, fix it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+
+**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/internal-interfaces.md).
 
 Uses `conventions.md` (C1), and for what the helper decides `intent.md` (C2), `node-policy.md` (C3) and `policy-bundle.md` (C4), for what travels `agent-protocol.md` (C5) and `reports-and-receipts.md` (C6), for the issuer `access.md` (C7), and for enrolment and layout `proposal-api.md` (C8) and `release-and-install.md` (C9). The gaps it closes are G3, G4, G5, G6 and G12 of `docs/phase1-plan.md` section 6. The sealing of the CA keys is the result of spike S5 (`docs/spikes/S5-sealing-ca-keys.md`).
 
 ## 1. Purpose
 
-C1 to C9 fix what crosses a network and what reaches a person. They do not fix the sockets and files between the programs of one machine. Two of those programs run as root and read bytes that a weaker program wrote. This contract fixes them: the helper's two doors and how it works, the files of the helper and of the agent, the issuer's three sockets, and the files Horizon's programs pass to each other. Each has a version, limits, an order of checks, a fixed refusal for each failure and a fuzz target, like every other format.
+C1 to C9 fix what crosses a network and what reaches a person. They do not fix the sockets and files between the programs of one machine. Two of those programs run as root and read bytes that a weaker program wrote. This contract fixes them: the helper's three doors and how it works, the three programs beside it that read what comes from outside, the files of the helper and of the agent, the issuer's three sockets, and the files Horizon's programs pass to each other. Each has a version, limits, an order of checks, a fixed refusal for each failure and a fuzz target, like every other format.
 
 It adds no power. Every verb below is one that C2 to C6, C8 or C9 already names. Container details (how an app is run, inspected and stopped) are in C9 9, from spike S1.
 
@@ -14,9 +16,11 @@ It adds no power. Every verb below is one that C2 to C6, C8 or C9 already names.
 
 | Who | Does |
 |---|---|
-| The helper, `starwalk-node-priv`, root | Serves the two doors. Owns the state, the journal and the report key (sections 4 to 6) |
+| The helper, `starwalk-node-priv`, root | Serves the three doors. Owns the state, the journal and the report key (sections 4 to 6) |
 | The agent, `starwalk-node`, user `swn-agent` | The only client of the agent door. Owns its own directory (section 7) |
-| Root tools, `starwalk-node-priv <command>`, run by `sw` over SSH or by hand | Clients of the root door |
+| Root tools, `swn` (4.6) and `starwalk-node-priv <command>`, run by `sw` over SSH or by hand | Clients of the root door |
+| The lookup, `starwalk-node-lookup`, user `swn-lookup` | Asks registries for the helper (5.1) |
+| The view, `starwalk-node-view`, user `swn-view` | The only client of the view door. Answers the apps that may look (5.3) |
 | The issuer, `swh-issuer` | Serves three sockets, writes `public/` and `issued/` (section 8) |
 | The web process, the listener, the parse process, the setup program, `swh` | Clients of the issuer, and writers and readers of the files in section 9 |
 
@@ -31,7 +35,7 @@ Every local socket speaks the frame of C5 4: a type byte, a count byte (1 to 32 
 ### 3.2 Order of checks for a frame
 
 1. **The peer.** The server reads the caller's user ID from the socket (`SO_PEERCRED`) and compares it with the users listed for that socket. Any other user is closed without an answer, and the log line says `denied`.
-2. **The header,** before any body: the type is known on this socket (a real type of the other helper door is `wrong_door`), the count is in the verb's range, every length is at least 1, and the total is at most the verb's limit. A failure is `ERROR` with `bad_format` or `too_large`, then close. Nothing past the header is read or allocated.
+2. **The header,** before any body: the type is known on this socket (a real type of another helper door is `wrong_door`), the count is in the verb's range, every length is at least 1, and the total is at most the verb's limit. A failure is `ERROR` with `bad_format` or `too_large`, then close. Nothing past the header is read or allocated.
 3. **The body,** within 10 seconds of the header.
 4. **Part 1** under C1 3 and 3.5: `bad_format`, `bad_version`.
 5. **The verb's keys:** exactly the required ones and the optional ones its row lists (4.2, 8). Another key, or a missing one, is `bad_format`.
@@ -39,56 +43,71 @@ Every local socket speaks the frame of C5 4: a type byte, a count byte (1 to 32 
 
 ### 3.3 Files
 
-A file below is opened without following links, from a directory with the owner and mode its table gives, and read at most its limit plus one byte. A file is opened without waiting, and anything but a regular file is refused, so that a FIFO put in its place stops nothing. A text file must be canonical under C1 3 and have a `version`. Every format here is version 1, and a reader that meets another refuses it. A file is replaced by writing a temporary file in the same directory, flushing it, renaming it over the old one and flushing the directory, so a reader sees the old file or the new one. A reader never repairs a damaged file and never uses part of one. Each table says what happens instead.
+A file below is opened without following links, from a directory with the owner and mode its table gives, and read at most its limit plus one byte. A file is opened without waiting, and anything but a regular file is refused, so that a FIFO put in its place stops nothing. A text file must be canonical under C1 3 and have a `version`. Every format here is version 1, except `starwalk-hcall` and `starwalk-nodestate`, which are version 2. A reader that meets another version refuses it. The one exception is in 6.1. A file is replaced by writing a temporary file in the same directory, flushing it, renaming it over the old one and flushing the directory, so a reader sees the old file or the new one. A reader never repairs a damaged file and never uses part of one. Each table says what happens instead.
 
 ## 4. The helper's doors
 
 ### 4.1 The sockets
 
-Two socket units with `Accept=no` start one service, `starwalk-node-priv.service`, on the first connection. The service keeps running and takes both sockets from systemd. There is no sudo rule and no setuid file. The command line `starwalk-node-priv <command>` is a client of the root socket: it opens no state file itself, so there is one writer (section 5). `/run/starwalk-node/` is root, 0755.
+Three socket units with `Accept=no` start one service, `starwalk-node-priv.service`, on the first connection. The service keeps running and takes all three sockets from systemd. There is no sudo rule and no setuid file. The command lines `swn` and `starwalk-node-priv <command>` are clients of the root socket: they open no state file themselves, so there is one writer (section 5). `/run/starwalk-node/` is root, 0755.
 
 | Socket | Owner and mode | Who may connect | Verbs |
 |---|---|---|---|
 | `/run/starwalk-node/priv.sock` | root:`swn-agent`, 0660 | The agent. The peer user must be `swn-agent` | The agent verbs |
 | `/run/starwalk-node/root.sock` | root:root, 0600 | Root. The peer user must be root | The root verbs |
+| `/run/starwalk-node/view.sock` | root:`swn-view`, 0660 | The view. The peer user must be `swn-view` | The view verb |
 
 ### 4.2 The verbs
 
-The count of parts includes the call document. A decision on an item is always an `OK` with a receipt (C2 5, C4 5): `ERROR` is only for a frame that never reached a decision.
+The count of parts includes the call document. A decision on an item is always an `OK` with a receipt (C2 5, C4 5). `ERROR` is for a frame that never reached a decision, and for a click or a command of root that is refused, which gets no receipt.
 
 | Type | Verb | Request parts | `OK` answer parts |
 |---|---|---|---|
-| 0x01 | `decide` | call (`kind`), the item, 1 to 8 signature files. The parts of a C5 `WORK` frame, with the call in place of the header | The call alone: accepted, the action runs, the receipt comes later. Or call, receipt, signature: decided now |
+| 0x01 | `decide` | call (`kind`, `signatures`, and `files`, `list`, `list_signatures` if set), then the parts of a C5 `WORK` frame after its header | The call alone: accepted, the action runs, the receipt comes later. Or call, receipt, signature: decided now |
 | 0x02 | `find` | call (`digest`) | call, receipt, signature. `not_found` if the journal has none |
 | 0x03 | `receipts` | call (`epoch`, `rseq`) | call (the helper's own `epoch` and `rseq`), then 0 to 15 pairs of receipt and signature after that position in the same epoch, or from `rseq` 1 of the current epoch if the epochs differ |
 | 0x04 | `report` | call (`cert_expires`) | call, report, signature |
-| 0x05 | `logs` | call (`id`, `app`, and `lines`, `since` if set) | call, header, signature, body. `not_found` for an app the helper does not know |
+| 0x05 | `logs` | call (`id`, then `app` and `container`, or `docker`, and `lines`, `since` or `failed` if set) | call, header, signature, body. `not_found` for an app, a container or a container in Docker that the helper does not know |
+| 0x06 | `click` | call, the click | The call alone: accepted, the action runs, the receipt comes later. Or call, receipt, signature: done now. Or `ERROR` with a code of C2 9.3 |
+| 0x07 | `facts` | call, the `starwalk-read` (C5 5) | call, facts, signature (C6 7.2) |
+| 0x08 | `look` | call | The call alone. The next report says what was found |
 | 0x11 | `enrol-begin` | call (`node`, and `replace` if set) | call, `starwalk-enrol`, its signature (C8 6) |
 | 0x12 | `enrol-finish` | call (`owner`), `starwalk-nodeconf`, the certificate (PEM), the root (PEM), the owner file if `owner = yes`, the policy | The call alone |
 | 0x13 | `install-bundle` | call, the policy, 1 to 3 signature files | call, receipt, signature |
 | 0x14 | `reload` | call | The call alone if the rules in force are unchanged, with `invalid` when the policy file cannot be used. Or call, receipt, signature |
 | 0x15 | `key` | call | call, the report public key as one line |
+| 0x16 | `apps` | call | call, a list for people, which no program reads |
+| 0x17 | `act` | call (`verb`, and `app` or `docker`, or neither with `lock` and `unlock`) | call, receipt, signature, when the action has ended. Or `ERROR` with a code of C2 9.3 |
+| 0x18 | `export` | call (`app`) | call, a compose file |
+| 0x19 | `rules` | call (`rule`) | call, receipt, signature |
+| 0x21 | `see` | call with the question (5.3) | call, the answer |
 
-0x01 to 0x05 are the agent door and 0x11 to 0x15 the root door. A verb of one on the other is `wrong_door`. `find` takes the SHA-256 of the item that the agent computes itself, never the `digest` in Horizon's header, and finds a receipt by its `digest`, for an intent and for a bundle alike (open point 13). The agent answers `WORKACK` with `duplicate` when it does, as C5 7 says. A bundle that is a duplicate (C4 5) is answered by `decide` and `install-bundle` with the receipt already written, and no new one is made. `receipts` also gives the agent the `epoch` and `rseq` that `HELLO` needs, and refills its queue (section 7). `key` is what the node "prints for root" in C6 9. `install-bundle` and `reload` are the hand installs of C4 7 and C3 7.
+0x01 to 0x08 are the agent door, 0x11 to 0x19 the root door and 0x21 the view door. A verb of one on another is `wrong_door`. `find` takes the SHA-256 of the item that the agent computes itself, never the `digest` in Horizon's header, and finds a receipt by its `digest`, for an approval and for a bundle alike (open point 13). The agent answers `WORKACK` with `duplicate` when it does, as C5 7 says. A bundle that is a duplicate (C4 5) is answered by `decide` and `install-bundle` with the receipt already written, and no new one is made. `receipts` also gives the agent the `epoch` and `rseq` that `HELLO` needs, and refills its queue (section 7). `key` is what the node "prints for root" in C6 9. `install-bundle` and `reload` are the hand installs of C4 7 and C3 7.
 
-`find` never answers with a `local` receipt, whose digest is the policy file's. Nor does it answer with a refusal that could end differently for the same bytes: `bad_signature`, `unknown_signer`, `key_type_denied`, `touch_required`, `verify_required`, `scope_denied` or `not_enough_signers`, which are about the signatures, and `clock`, `not_yet` or `internal`, which are about the node at that moment.
+`find` never answers with a `local` receipt, whose digest is the policy file's. Nor does it answer with a refusal that could end differently for the same bytes: `bad_signature`, `unknown_signer`, `key_type_denied`, `touch_required`, `verify_required`, `scope_denied` or `not_enough_signers`, which are about the signatures, `clock`, `not_yet` or `internal`, which are about the node at that moment, or a code of C2 5 step 10, which is about what the server can do at that moment.
 
 `enrol-begin` writes the new report key as `report-key.new` and the new TLS key, alone, as `pending.pem` in the agent's directory (section 7), and answers with the proof. If the node is enrolled, it refuses with `already_enrolled` unless `replace = yes`. `enrol-finish` checks every file under C3 and C4 first, and writes nothing if one fails. It then writes the policy, the owner file and `node.conf` (C9 9) (with `owner = no`, an owner file that is there stays), writes `pending.pem` again as its key followed by the certificate, and writes `root.pem` (it checks only that each is PEM armor for a certificate of at most 8192 bytes, and parses no X.509). It saves the state with its new epoch, writes the new key to `report-key`, writes the first receipt (kind `local`, result `changed`, code `policy_changed`), and only then removes `report-key.new`, so that running it again after a crash finds the key. Last, it starts `starwalk-node.service`, or restarts it if it runs, so that the agent takes its new identity. `node.conf` must name the node that `enrol-begin` named, while the helper still knows it, or it is `bad_format`. A policy that does not apply to that node is `wrong_node`. A re-enrolment keeps the app records and starts a new epoch (6.4). A crash in the middle is mended by running `enrol-finish` again.
 
 ### 4.3 The call document
 
-The call document `starwalk-hcall` has these keys. Every key is optional in the format, and a verb takes exactly the keys its row names. Keys appear in this order. At most 2048 bytes and 16 lines.
+The call document `starwalk-hcall`, version 2, has these keys. Every key is optional in the format, and a verb takes exactly the keys its row names. Keys appear in this order. At most 4096 bytes and 32 lines. The agent and the helper come from one release, so nobody reads version 1.
 
 | Key | Type | Used by |
 |---|---|---|
 | `kind` | `code` | `decide`: `intent` or `bundle` |
-| `id`, `app` | `id`, `name` | `logs`: the `READ` it answers (C5 5), and the app |
+| `files`, `list`, `signatures`, `list_signatures` | as in `starwalk-work` (C5 5) | `decide` |
+| `id` | `id` | `logs`: the `READ` it answers (C5 5) |
+| `verb` | `name` | `act`: `start`, `stop`, `restart`, `lock` or `unlock` |
+| `app`, `container` | `name` | `logs`, `act`, `export` |
+| `docker` | `dockerid` | `logs`, `act` |
 | `lines`, `since` | `uint` 1 to 1000, `time` | `logs`. Absent means 1000 lines and 7 days. A `since` older than 7 days is `bad_format` |
+| `failed` | `yes` | `logs`: the lines of the try that failed, in the place of `lines` and `since` |
 | `digest` | `digest` | `find` |
 | `epoch`, `rseq` | `uint` | `receipts`: the last receipt the agent has, 0 and 0 if none. In the answer, the helper's own position |
 | `cert_expires` | `time` | `report`: when the agent's TLS certificate ends (7) |
 | `node`, `replace` | `name`, `bool` | `enrol-begin` |
 | `owner` | `bool` | `enrol-finish` |
+| `rule` | `string` | `rules`: the words after `swn rules` (4.6) |
 | `invalid` | `text` | In the answer to `reload`: why the policy file cannot be used, with the line where there is one. At most 200 characters, in words of the helper's own and never text from the file |
 
 ### 4.4 Errors
@@ -97,23 +116,42 @@ The codes of C1 7 (`bad_format`, `bad_version`, `too_large`, `busy`, `internal`)
 
 | Code | Meaning |
 |---|---|
-| `wrong_door` | The verb belongs to the other door |
-| `not_found` | `find` has no receipt for that digest, or `logs` names an app the helper does not know |
+| `wrong_door` | The verb belongs to another door |
+| `not_found` | `find` has no receipt for that digest, or `logs` names something the helper does not know |
 | `not_enrolled` | There is no report key yet, or `enrol-finish` came with no `enrol-begin` |
 | `already_enrolled` | `enrol-begin` on an enrolled node without `replace = yes` |
 
-`enrol-finish` answers a file that breaks C3 or C4 with the code of that check. A caller of the wrong user gets no code (3.2).
+`click` and `act` also answer with the codes of C2 9.3, and `export` with `unknown_app`. Why there is no fact stands in the facts themselves (C6 7.2). `rules` answers `bad_format` for words that 4.6 does not have, and `enrol-finish` and `rules` answer a file that breaks C3 or C4 with the code of that check. A caller of the wrong user gets no code (3.2).
 
 ### 4.5 Limits
 
 | What | Limit |
 |---|---|
-| Request, total of the parts | `decide` 262144 (as C5 `WORK`), `enrol-finish` 98304, `install-bundle` 81920, the rest 2048 |
-| Answer, total of the parts | `report` 528384, `receipts` 327680, `logs` 282624, `decide`, `find`, `reload`, `install-bundle` 24576, the rest 8192 |
+| Request, total of the parts | `decide` 786432 (as C5 `WORK`), `enrol-finish` 163840, `install-bundle` 147456, `facts` 8192, the rest 4096 |
+| Answer, total of the parts | `report` 1118208, `receipts` 1048576 with as many pairs as fit, `export`, `apps` and `see` 1048576, `logs` and `facts` 282624, every answer with one receipt 77824, the rest 8192 |
 | Answer, `ERROR`, on every socket of this contract | 1024 |
-| Time | A body within 10 seconds of its header. A quiet connection is closed after 30 seconds. The answer to `report` within 3 seconds, to `logs` within 6, to the rest within 10. After that, `busy` |
-| Connections | 8 on the agent door, 2 on the root door. Another is closed |
-| Rates | `decide` 10 a minute (C5 10), whether it ends in a receipt or not. `report` 12 a minute. `logs` one at a time, 2 seconds apart (C5 8). `find` and `receipts` 60 a minute. The root door 30 a minute. More is `busy` |
+| Time | A body within 10 seconds of its header. A quiet connection is closed after 30 seconds. The answer to `report` within 3 seconds, to `click` within 2, to `logs` within 6, to `facts` within 30 for an image, 20 for Docker and 60 for `writes`, to `act` when the action ends, to the rest within 10. After that, `busy` |
+| Time of an action | 1800 seconds, plus 3600 for downloads and 12 hours for copies. The time that it waits for containers to get healthy comes on top (`health_wait`, C2 3.3) |
+| Connections | 8 on the agent door, 2 on the root door, 8 on the view door. Another is closed |
+| Rates | `decide` 60 a minute (C5 10), whether it ends in a receipt or not. Clicks as in C2 9.4. `report` 12 a minute. `logs`, `facts` and `look` as in C5 10. `find` and `receipts` 60 a minute. The root door 30 a minute. More is `busy`, and for a click `rate` |
+
+### 4.6 `swn`, root's command on a server
+
+| Command | Does |
+|---|---|
+| `swn apps` | What runs here, and in Docker |
+| `swn start`, `stop`, `restart <app>` | Without Horizon, also on a locked server |
+| `swn lock`, `swn unlock` | |
+| `swn export <app>` | A plain compose file |
+| `swn rules show` | The rules in words |
+| `swn rules set <environment> normal`, `careful` or `strict` | One of the sets (C3 3.4) |
+| `swn rules allow` or `deny <environment> <word>` | One click or one access |
+| `swn rules lend <environment> <folder>` | |
+| `swn rules registry <name>` | One more registry |
+| `swn rules docker <environment>` or `none` | Show Docker, or not |
+| `swn rules server-docker on`, `swn rules server-network on` | Root's switch, after a question that says what it gives away |
+
+Each change of the rules is a receipt of the kind `local`, as an edit by hand is. The helper writes the policy file anew, with `policy_version` one higher. A switch goes `off` in the same way as it goes `on`. The program is `starwalk-node-priv` under a shorter name.
 
 ## 5. How the helper works
 
@@ -121,18 +159,46 @@ One service, activated once, written with threads and blocking calls. It needs n
 
 | Part | How many | Does |
 |---|---|---|
-| The writer | 1 | The only thread that changes `state`, the journal, the policy files and the keys, and the only one that holds the report key. It signs every receipt, report and logs header. It takes one command at a time from a queue of 16. A command never waits for a container, a network or a person |
-| The readers | One for each connection, at most 10 | Read a frame, run 3.2, answer the verbs that only read (`find`, `receipts`, the slow part of `logs`), and pass every other verb to the writer, waiting at most 10 seconds for its answer |
+| The writer | 1 | The only thread that changes the files of section 6 and the policy, and the only one that holds the report key. It signs every receipt, report, logs header and facts. It takes one command at a time from a queue of 16. A command never waits for a container, a network or a person |
+| The readers | One for each connection, at most 18 | Read a frame, run 3.2, answer the verbs that only read (`find`, `receipts`, `apps`, `export`, `see`, the slow part of `logs` and of `facts`), and pass every other verb to the writer, waiting at most 10 seconds for its answer, and with `act` until the action has ended |
 | The workers | At most 4 | One for each running action. A thread that runs the fixed steps of C2 3.1 from the root owned templates, with the typed fields the writer gave it and a time limit on every command it starts. Every Podman call goes through the app user's manager, never as the helper's own child (C9 9). It holds no key and writes no state. At the end it sends the writer one `done` message with a result and a code |
-| The monitor | 1 | Every 10 seconds it asks the runtime how each app is doing (`systemctl --user --machine=<user>@.host show` for the app's unit, C9 9) and asks systemd whether the clock is synchronised (C2 5). It keeps the answers in a table that reports read |
+| The monitor | 1 | Every 10 seconds it asks the runtime how each app is doing (`systemctl --user --machine=<user>@.host show` for the app's units, C9 9) and asks systemd whether the clock is synchronised (C2 5). It keeps the answers in a table that reports read. It runs the health checks of C2 3.10, and puts the rule of C9 9.4 back when it is gone |
 
 1. **One writer.** A reader or a worker that wants a change sends the writer a command.
-2. **The slow part is never in the writer.** For `logs`, the reader fetches and cleans the body (C6 7) and the writer signs the header. For `report`, the writer builds the document from the monitor's table, the kernel's counters and its own state. A report is ready in milliseconds while a deploy runs for 600 seconds (C5 8 asks for 5).
-3. **One action for an app at a time, and 4 at once.** An intent for an app that has an open record, or one that would be a fifth action, a 201st app record or a 251st remembered id, is answered `busy`. This comes after the checks of C2 5 steps 1 to 9 and before step 10. Nothing is recorded, so its id is not used, and Horizon sends it again later. A refused item still gets its receipt.
-4. **An accepted intent.** The writer records it in the state (6.1), starts a worker and answers `decide` at once. The worker's `done` reaches the writer, which makes the receipt, appends it to the journal, flushes it, and only then clears the open record. An action that has not ended in 1800 seconds is stopped: its commands are killed and its result is `failed` with `internal`.
+2. **The slow part is never in the writer.** For `logs`, the reader fetches and cleans the body (C6 7) and the writer signs the header. For `facts` it is the same. For `report`, the writer builds the document from the monitor's table, the kernel's counters and its own state. A report is ready in milliseconds while a deploy runs for 600 seconds (C5 8 asks for 5).
+3. **One action for an app at a time, and 4 at once.** An approval for an app that has an open record, or one that would be a fifth action, a 1001st app file or a 251st remembered id of its app, is answered `busy`. This comes after the checks of C2 5 steps 1 to 10 and before step 11. Nothing is recorded, so its id is not used, and Horizon sends it again later. A refused item still gets its receipt. A click that is `busy` is over.
+4. **An accepted approval or click.** The writer records it in the app's file (6.1), starts a worker and answers at once. The worker's `done` reaches the writer, which makes the receipt, appends it to the journal, flushes it, and only then clears the open record. An action that has not ended in its time (4.5) is stopped: its commands are killed, the old version comes back as in 6.4, and the code is `internal`. Before each step the worker has the writer save the step's name.
 5. **A bundle and a hand edit of the policy** are decided inside the writer, in one command, and wait for no action (C4 5). Before every decision and every report, and on `reload`, the writer compares the policy file with the policy in force. If it changed, the writer loads it (C3 4 and 5). If the rules in force changed by that, it writes a receipt of kind `local`. A file that cannot be used leaves the rules as they were and gives no receipt: the report says `policy_invalid`, and `reload` says why. `starwalk-node-priv reload` prints the version in force and who may sign, or the reason and `The rules from before stay in force.`, and then exits 1.
 6. **Start.** Take the lock `state.lock`. Load the policy. Read the state and the journal, and reconcile (6.4). Only then take the sockets from systemd and serve. Earlier connections wait in the socket's queue.
 7. **Stop** (SIGTERM). Stop accepting, let the writer finish its command, leave open records open, and exit. The next start reconciles them. The containers are units of the app users' managers, so they keep running when the helper stops. The helper's capabilities and its write paths are settled when it is built (C9 12 point 11).
+8. **By itself at night** (C2 9.5) the helper starts an update as a click does, one app after the other.
+
+### 5.1 The lookup
+
+`starwalk-node-lookup`, as `swn-lookup`. The helper starts it for one question, through a socket that only root may open. It has the network, no other files, and no other socket.
+
+- It asks only a registry that the helper names from the policy. An address inside a private network is refused, except when the policy's registry itself has one. The same holds for the host that gives the token.
+- It asks for one tag, for the list of tags, and for what an image says about itself. At most 4 MiB for one answer, 20 pages of tags, 30 seconds.
+- It reads the JSON and answers in StarWalk text. The helper reads that with the strict reader, and believes it for one thing: which version to look at next. The content is checked again when Podman fetches it (C2 3.8).
+- It runs every 6 hours, at a time that differs from server to server, and on `look`. When Docker Hub says that there were too many questions, it waits, and the report says `registry_limit`.
+
+### 5.2 Talking to the server's Docker
+
+Only root's part does it, and only when the policy's `docker` names an environment. It sends these and nothing else, with an id that it read from Docker itself:
+
+- Read: the list of containers, one container, one image, logs, load, and Docker's version.
+- `start`, `stop`, `restart` of one container. The restart setting of one container, in a move and on the way back.
+- The hand over of one image, in a move.
+
+**It has no words for making a container, running a command in one, or changing one.** It does not read the JSON. It gives the bytes to a process of its own without rights, network or files, which answers in StarWalk text.
+
+### 5.3 The view
+
+`swn-view` runs one small server for each app with the access `containers`. It speaks as much of Docker's language as is needed for looking: `GET` and `HEAD` for `_ping`, `version`, `info`, `events`, the lists of containers, images, networks and volumes, and for one container its details, logs, load and processes. Everything else is refused with 403.
+
+- What it may see is fixed by the app's own socket, never by what the app asks. Root's part gives it no value of a setting to begin with, so it has none to lose. systemd makes that socket, `/run/starwalk-view/<app>.sock`, for `swn-view` and the app's user.
+- Values of settings are `hidden`. Of a command only the program's name is shown. The list of volumes is empty. Labels are left out, except those that dashboards need: `com.docker.compose.project`, `com.docker.compose.service`, and names that start with `homepage.`, `traefik.`, `dev.dozzle.` or `diun.`
+- A log line can hold a password that an app wrote. No filter finds all of them, and the window says so.
 
 ## 6. The helper's files
 
@@ -140,17 +206,24 @@ One service, activated once, written with threads and blocking calls. It needs n
 
 | File | Written by | Holds | Limit | If damaged |
 |---|---|---|---|---|
-| `state` | The writer | `starwalk-nodestate` (6.1) | 65536 bytes, 2048 lines | The state is lost (6.4) |
+| `state` | The writer | `starwalk-nodestate` (6.1): what belongs to the server and not to one app | 131072 bytes, 2048 lines | The state is lost (6.4) |
+| `apps/<app>` | The writer | `starwalk-appstate` (6.1) | 131072 bytes, 1024 lines | The state of this app alone is lost (6.4) |
+| `copies/<app>/<time>` | The writer | `starwalk-copy` (6.1): the versions of the moment when a copy was made. `restore` needs them | 65536 bytes, 128 lines | This copy cannot be put back: `copy_gone` |
+| `approvals/<digest>`, `files/<digest>` | The writer | Texts and files that an app or a copy still needs. The digest is checked each time one is read | As in C2 | As `apps/<app>`, or as the copy that needs it |
+| `versions/<hash of the source>` | The writer | `starwalk-versions` (6.1): each tag and digest with the time when this server first saw it. `<hash>` is the SHA-256 of the source, in hex | 131072 bytes, 512 lines | Taken as absent: the server looks again, and the waiting time starts anew |
+| `kept/<app>/<container>` | The writer | Values that only the server knows (C2 3.14). Only root reads them | 1048576 bytes | `no_value` |
 | `journal` | The writer, appending | Records of 6.2 | None. Not rotated in version 1 (open point 9) | A torn last record is cut off. Any other damage: the journal is lost (6.4) |
 | `journal.damaged` | The writer | A journal that could not be read, put aside and never read again. A later one replaces it | | |
 | `report-key`, `report-key.new` | `enrol-finish`, `enrol-begin` | `starwalk-nodekey` (6.3), 0600 | 512 bytes | Nothing can be signed. The helper answers `internal` and the node shows as silent. Root enrols the node again |
 | `state.lock` | The helper | Nothing. An exclusive lock, so a second helper cannot start | | |
-| `policy.last-good`, `policy.prev` | The writer | A policy (C3 5, C4 5) | 65536 bytes | As C3 5 says |
+| `policy.last-good`, `policy.prev` | The writer | A policy (C3 5, C4 5) | 131072 bytes | As C3 5 says |
 | `tmp/` | The writer | The temporary files of 3.3 | | Emptied at start |
 
 ### 6.1 The state
 
-Format name `starwalk-nodestate`, version 1. At most 65536 bytes and 2048 lines. The largest one the caps below allow is 1971 lines and 35817 bytes. Top keys:
+One file for the server and one for each app, so that a server with 500 apps does not write all of it for every click. A file is written anew, flushed and renamed for every change. An app and its open record are one file, so they never disagree, and what C2 5 step 11 writes down is written together or not at all.
+
+**`starwalk-nodestate`,** version 2:
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
@@ -158,10 +231,47 @@ Format name `starwalk-nodestate`, version 1. At most 65536 bytes and 2048 lines.
 | `epoch` | `uint` | yes | The journal's epoch (C6 4) |
 | `seq` | `uint` | yes | A ceiling, higher than every report `seq` used so far. After a start the first report takes this value, and the writer first saves this value plus 100. A number never repeats after a crash, and may jump (C6 6) |
 | `bundle_version`, `bundle_digest` | `uint`, `digest` | both or neither | The highest bundle accepted and its digest, saved before the files change (C4 5 steps 5 and 7) |
-| `quarantine_until` | `time` | no | Set when the state was lost. Every intent is `state_lost` until then (C2 6) |
+| `quarantine_until` | `time` | no | Set when the state was lost. Every approval is `state_lost` until then (C2 6) |
 | `created` | `time` | yes | |
+| `locked` | `time` | no | Since when this server takes no click (C2 9.6) |
+| `clicks` | `<day> <number>` | no | How many clicks that count (C2 9.4) it took on that day. A day is its number since 1 January 1970, by the server's own clock |
+| `used` | `<id> <until>`, repeated, sorted | no | At most 1000: the ids of clicks, and of approvals that are about no app of StarWalk (`unlock`, and those for a container in Docker). `until` is a click's `created` plus 120 seconds, or an approval's `expires`. Dropped when 60 seconds past it. When there is no room, the click or the approval is `busy`, except `lock` and `self-off`, which change nothing when they come twice |
 
-Then up to 200 `[app <name>]` sections, then up to 250 `[seen <id>]` sections:
+**`starwalk-appstate`,** version 1, one for each app, at most 1000 files:
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `app` | `name` | yes | Equal to the file name |
+| `environment` | `name` | yes | The environment of the app's first accepted approval (C2 6) |
+| `generation` | `uint` | yes | The highest accepted |
+| `user` | `name` | yes | `swa-` and the first 16 hex characters of the SHA-256 of the app name (G11). Unique: a collision is refused as `internal` |
+| `form` | `1` or `2` | yes | `1`: 0.1.0 started it |
+| `approval` | `digest` | no | The one in force (C2 3.1) |
+| `removed` | `time` | no | When it was removed. The file stays 86460 seconds longer (the longest an approval lives plus the skew), so that an old approval that has not expired cannot bring the app back, and in any case for as long as the app's data is kept |
+| `data_kept` | `bool` | no | `yes` when it was removed and its data stayed |
+| `stopped` | `bool` | yes | `yes` when somebody stopped it. Then it stays off after a start of the server |
+| `self_off` | `bool` | no | `yes` after the click `self-off`, until the next `deploy` |
+| `undo_until`, `docker_until` | `time` | no | Until when one can go back: one step, or to Docker |
+| `open_id` | `id` | no | The write ahead record (C2 5): the approval or the click in flight. Absent for an update by itself and for root's own command |
+| `open_digest`, `open_action`, `open_step` | `digest`, `name`, `code` | all or none | The SHA-256 of its bytes, or of the approval in force where there is no `open_id`. What it does. The step: `fetch`, `copy`, `start`, `check` or `back` |
+| `open_rseq` | `uint` | with `open_action` | The number of the newest receipt when it began |
+| `open_copy` | `time` | no | The copy that it made |
+| `port` | `<container> <port> <host port>`, repeated, sorted | no | As in the report (C6 6). A host port is the app's own from the first `deploy` that names it (C2 3.1), the lowest free one of the policy's range, and no other app has it |
+| `runs`, `before` | `<container> <source> <tag or -> <digest> <time>`, repeated, sorted | no | As `image` in a receipt (C6 5): what runs, and what ran before the last update |
+| `not_again` | `<container> <tag> <digest>`, repeated, sorted | no | At most 64: versions that failed here or that somebody went back from (C2 3.8). Dropped when a higher one runs |
+| `copy` | `<time> <why> <MB> <approval>`, repeated, sorted | no | At most 20 |
+| `clicked` | `time`, repeated, sorted | no | The times of the last clicks, at most 60 |
+| `used` | `<id> <until>`, repeated, sorted | no | At most 250: the ids of accepted approvals. Dropped when 60 seconds past `until`, which is the approval's `expires` (C2 6) |
+
+The largest is 93,049 bytes without `open_rseq` (measured with a throwaway model). A file that breaks a rule is damaged, and so is one with a host port under 1024, or one of a removed app with a port or an open record. A port outside the policy's range is not damage. The app keeps it until it is removed. A new app takes a port from the range.
+
+An action on a container in Docker has no open record. After a crash in one there is no receipt for it, and the next report shows the container as it is.
+
+**`starwalk-copy`,** version 1: `app`, `time`, `why` (`backup`, `deploy`, `move`, `restore`, `undo` or `update`), `approval`, and `runs`, repeated and sorted, as above.
+
+**`starwalk-versions`,** version 1: `source`, `looked` (`time`), `code` (`ok`, or why the last look failed), and `seen`, repeated and sorted, `<tag> <digest> <time>`, at most 256 lines. The oldest that no app needs go first.
+
+**Version 1 of `starwalk-nodestate`** is read once, when a server of 0.1.0 is updated (C9 10.5), and never written again. At most 65536 bytes and 2048 lines. It has the first keys of version 2, up to `created`. Then it has up to 200 `[app <name>]` sections, then up to 250 `[seen <id>]` sections:
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
@@ -173,7 +283,7 @@ Then up to 200 `[app <name>]` sections, then up to 250 `[seen <id>]` sections:
 | `open_id`, `open_digest`, `open_action` | `id`, `digest`, `name` | all or none | In `app`: the write ahead record (C2 5). The intent in flight, the SHA-256 of its bytes, and `deploy` or `remove` |
 | `expires` | `time` | yes | In `seen`: the intent's `expires`. Dropped when 60 seconds past it (C2 6) |
 
-A state that breaks a rule, or one of these, is damaged: more sections than the caps, a port under 1024, a removed app with a port or an open record. A port outside the policy's range is not damage. The app keeps it until it is removed. A new app takes a port from the range. The writer replaces the whole file for every change, in one rename. So the new `seen` entry, the raised `generation` and the open record of C2 5 step 10 are written together or not at all.
+Each `[app]` becomes a file with `form = 1`. What this version does not say, the helper takes from the app's unit: the port inside, and what runs. The ids in `[seen]` are not needed any more, because no approval of version 1 is taken.
 
 ### 6.2 The journal
 
@@ -190,11 +300,19 @@ The helper trusts nothing in a file that it cannot read, and it never guesses.
 | Journal | State | The helper does |
 |---|---|---|
 | Good | Good | Reconciles (below) |
-| Good | Lost | Makes a new state with the journal's `epoch`, and sets `quarantine_until` to now plus `max_validity` plus 60 (C2 6). The report says `quarantine` |
+| Good | Lost | Makes a new state with the journal's `epoch`, and sets `quarantine_until` to now plus `max_validity` plus 60 (C2 6). The report says `quarantine`. It also sets `locked` to now, because nobody can know whether the server was locked |
 | Lost | Good | Starts a new epoch, the larger of the clock and the old epoch plus 1. Its first receipt is kind `local`, result `changed`, code `journal_reset` (C6 4). The state keeps its records and takes the new epoch |
 | Lost | Lost | Both of the above |
 
-**Reconcile,** in this order. First, for each app with an open record, if the journal has a receipt, other than a refusal, whose `ref` is `open_id`, the crash came after the receipt, and the helper only clears the record. Second, if it has none, the action was interrupted. The helper looks at what is really running for the app (`systemctl --user --machine=<user>@.host is-active` for its unit and its canary, C9 9), writes a receipt with `result = failed` and `code = interrupted` (with `digest`, `ref`, `app` and `generation`, and no signature sections, because it did not keep them), and then clears the record. It starts and stops nothing. The next report shows the app as it is. Third, if `bundle_digest` has no receipt other than a refusal: when the policy file has that digest, the crash came after the rename and the helper writes the `installed` receipt for it, and otherwise it writes `failed` with `interrupted`. Last, it drops what has expired.
+**One app's file.** If it is damaged, approvals for that app alone are `state_lost`, for as long as C2 6 says. The app runs on, and the others are not touched. A click on it is `policy_denied`, because no approval in force is known, except `stop`. After that time a `deploy` without `base` makes a new file. The app's ports, and what runs, are read from its units.
+
+**Reconcile,** in this order.
+
+1. For each app with an open record, the helper looks for a receipt after `open_rseq`, other than a refusal, with this `app` and this `action`. If there is one, the crash came after it. The helper takes over from it what the file does not have yet, and clears the record.
+2. If there is none, the action was interrupted. An open record names its step. Before the app was stopped (`fetch`), the helper only cleans up. After it, the old version and its data come back, from the copy when the new version had started. The receipt says `rolled_back` and `interrupted`, with `digest`, `ref`, `app` and `generation`, and no signature sections, because the helper did not keep them. Then it clears the record. If the way back fails too, the result is `failed`, and the copy stays until a person decides.
+3. Where there was nothing before, or the action was a `remove`, there is nothing to go back to. The result is `failed` with `interrupted`, and a new approval finishes it. What a first `deploy` had made is deleted, as after one that failed (C2 3.9).
+4. If `bundle_digest` has no receipt other than a refusal: when the policy file has that digest, the crash came after the rename and the helper writes the `installed` receipt for it, and otherwise it writes `failed` with `interrupted`.
+5. It drops what has expired.
 
 ## 7. The agent's directory
 
@@ -239,27 +357,29 @@ Errors are `bad_format`, `bad_version`, `too_large` and `busy` (C1 7), `internal
 
 ## 9. Horizon's internal files
 
+No part of Horizon connects to a registry, to Docker or to a server. There is no code for it.
+
 Names use `[a-z0-9-]` and a dot only where shown. A name that starts with a dot is temporary, and readers skip it. A file gets its final name by a hard link from its temporary name, which fails if the name is taken, so a name is never used twice. Files are 0640, set with an explicit `fchmod`, because the units' `UMask=0077` would clear the group bits.
 
 | Path | Directory owner and mode | Written by | Read by | Holds |
 |---|---|---|---|---|
 | `inbox/<arrival>-<n>-<kind>-<node>` | `swh-agent`:`swh-inbox`, 0770 setgid | The listener makes it, the parse process removes it | The parse process | The C5 frame as verified (9.1) |
 | `inbox/bad/` | the same | The parse process | The listener, which deletes after 7 days | Files that failed a check |
-| `outbox/<node>/<queued>-<id>.work` or `.read` | `swh-web`:`swh-outbox`, 0750 | The web process | The listener | The C5 frame to send (9.2) |
+| `outbox/<node>/<queued>-<id>.work`, `.read` or `.click` | `swh-web`:`swh-outbox`, 0750 | The web process | The listener | The C5 frame to send (9.2) |
 | `agent/<node>` | `swh-web`:`swh-inbox`, 0750 | The web process | The listener, the parse process | The node registry (9.4) |
 | `listener/<node>` | `swh-agent`, 0700 | The listener | The listener | The position Horizon holds for the node (9.3) |
 
 ### 9.1 The inbox
 
-`<arrival>` is the arrival time in 11 digits, `<n>` 6 digits, `<kind>` is `report`, `receipt` or `logs`, so names sort in arrival order. A file is at most the C5 4 limit of its type. The inbox holds at most 20000 files and 1 GiB. Past that the listener stores nothing, sends no `STORED`, and ends the session with `BYE` and `busy`. The nodes keep their receipts and send them again. The parse process reads a file as a C5 frame from a node, checks the signature again with the key in `agent/<node>`, because the file passed through a directory that two programs write, parses the documents (C1 5 step 3), writes `view.db` and removes the file. A file that fails a check is renamed into `bad/` and the code is logged. It accepts a receipt it already holds, byte for byte, because a crash can store one twice.
+`<arrival>` is the arrival time in 11 digits, `<n>` 6 digits, `<kind>` is `report`, `receipt`, `logs`, `facts` or `answer`, so names sort in arrival order. A file is at most the C5 4 limit of its type. The inbox holds at most 20000 files and 1 GiB. Past that the listener stores nothing, sends no `STORED`, and ends the session with `BYE` and `busy`. The nodes keep their receipts and send them again. The parse process reads a file as a C5 frame from a node, checks the signature again with the key in `agent/<node>`, because the file passed through a directory that two programs write, parses the documents (C1 5 step 3), writes `view.db` and removes the file. An `answer` is the `WORKACK` to a click. It has no signature, because the connection authenticates it, and the parse process writes down its id, status and code and nothing else. A file that fails a check is renamed into `bad/` and the code is logged. It accepts a receipt it already holds, byte for byte, because a crash can store one twice.
 
 ### 9.2 The outbox
 
-`<queued>` is 11 digits, `<id>` is the intent's id (or Horizon's own for a bundle). The listener looks at the directory of each connected node every 2 seconds and sends the files not yet sent in this session, in name order, and all of them again after a reconnect (C5 7). It checks each as a C5 frame from Horizon (type, parts, limit) and skips one that fails, with a log line. The web process removes a `.work` file when `view.db` holds a receipt for it (its `ref`, or its `digest`: a bundle has no `ref`, and neither has the receipt of an intent that was refused before it was read, such as one signed by a key the node does not know, C2 5 step 2) that Horizon received after the file was queued, or when its intent expired more than 60 seconds ago, and a `.read` file when its answer is in or after 60 seconds. It also removes a bundle's file when the node would answer it as a duplicate: `view.db` holds a receipt for its bytes that `find` would give (4.2), received at or after the `changed` of the node's registry record (9.4). A duplicate writes no new receipt and a bundle does not expire, so nothing else would take the file away. A signature that arrives after a refusal queues a new file. At most 1000 files for a node: the web process queues no more and the proposal waits. A damaged file costs one item, which the web process queues again.
+`<queued>` is 11 digits, `<id>` is the id of the approval or the click (or Horizon's own for a bundle). The listener looks at the directory of each connected node 4 times a second and sends the files not yet sent in this session, in name order, and the work and the reads again after a reconnect (C5 7). A click goes out once (C5 7.1), and one that is older than 120 seconds is not sent. The web process deletes it when its answer is in, or when it is that old. It checks each as a C5 frame from Horizon (type, parts, limit) and skips one that fails, with a log line. The web process removes a `.work` file when `view.db` holds a receipt for it (its `ref`, or its `digest`: a bundle has no `ref`, and neither has the receipt of an approval that was refused before it was read, such as one signed by a key the node does not know, C2 5 step 2) that Horizon received after the file was queued, or when its approval expired more than 60 seconds ago, and a `.read` file when its answer is in or after 60 seconds. It also removes a bundle's file when the node would answer it as a duplicate: `view.db` holds a receipt for its bytes that `find` would give (4.2), received at or after the `changed` of the node's registry record (9.4). A duplicate writes no new receipt and a bundle does not expire, so nothing else would take the file away. A signature that arrives after a refusal queues a new file. At most 1000 files for a node: the web process queues no more and the proposal waits. A damaged file costs one item, which the web process queues again.
 
 ### 9.3 How the listener answers STORED
 
-For a `RECEIPT` frame the listener checks the frame (C5 4) and the signature against the node's pinned key (C1 6.4, namespace `starwalk-report`). Then it reads the receipt by position, and nothing else of it. Line 1 is exactly `format = starwalk-receipt`, line 2 `version = 1`, line 3 begins `node = `, line 4 is `epoch = ` and a `uint`, line 5 is `rseq = ` and a `uint`, all in the first 512 bytes (C6 5 fixes these lines). The receipt is at most 16384 bytes and ends with LF (C6 5). Any difference is `bad_format`. For `REPORT` and `LOGS` it reads line 1 only, which must name the format of that frame type (C6 8). Let (E, N) be the position in `listener/<node>`, or 0 and 0 if it is missing or damaged, and (e, r) the receipt's.
+For a `RECEIPT` frame the listener checks the frame (C5 4) and the signature against the node's pinned key (C1 6.4, namespace `starwalk-report`). Then it reads the receipt by position, and nothing else of it. Line 1 is exactly `format = starwalk-receipt`, line 2 `version = 2`, or `version = 1` from a server with 0.1.0, line 3 begins `node = `, line 4 is `epoch = ` and a `uint`, line 5 is `rseq = ` and a `uint`, all in the first 512 bytes (C6 5 fixes these lines). The receipt is at most 65536 bytes, 16384 in version 1, and ends with LF (C6 5). Any difference is `bad_format`. For `REPORT`, `LOGS` and `FACTS` it reads line 1 only, which must name the format of that frame type (C6 8). Let (E, N) be the position in `listener/<node>`, or 0 and 0 if it is missing or damaged, and (e, r) the receipt's.
 
 | Case | The listener | Answers |
 |---|---|---|
@@ -286,7 +406,7 @@ The web process writes it when a node is enrolled, enrolled again (`replace`) or
 
 ## 10. Worked example
 
-The files are in `examples/internal/`, made from fixed test seeds. `cargo run -p sw-ref -- examples --check` makes them again byte for byte. Every key in them is a test value. The `report` call to the helper is `frame-report.bin`, 68 bytes:
+The files are in `examples/internal/`, made from fixed test seeds. `cargo run -p sw-ref -- examples --check` makes them again byte for byte. Every key in them is a test value. The calls to the helper and its state are of version 1, as 0.1.0 writes them. Those of version 2 come with the code. The `report` call to the helper is `frame-report.bin`, 68 bytes:
 
 ```
 04 01 0000003e   then 62 bytes: the call document
@@ -354,21 +474,22 @@ expires = 1797607010
 ## 11. Open points
 
 1. **One frame layout for every socket and file.** The sockets, the journal, the queue and the inbox all use the frame of C5 4, and every call starts with a versioned document. My view: one reader to fuzz and to trust. The alternative is HTTP over a Unix socket, which puts a much larger parser in a root program.
-2. **Two sockets, and a command line that is only a client.** This changes C9 9, which has one socket and calls the command line a door of its own. My view: a root socket that the agent cannot even open is one more barrier, and the command line has to reach the one writer. One socket with the door chosen by the caller's user is the other way: one unit fewer, and the user check is the only barrier. A command line that opens the state itself would allow two writers.
-3. **One state document, with caps.** 200 app records and 250 remembered intent ids keep it under C1's 2048 lines, and one rename writes the replay id, the generation and the open record together. My view: keep it. The alternative is a folder of small files, which has no line limit and needs two files kept in step. All the numbers here (4 actions, 8 connections, 10 a minute) are starting values, like those of C5.
-4. **A removed app keeps its generation for 86460 seconds** and counts toward the 200 for that time. Without it, an old intent that Horizon held back could bring a removed app back before it expires. My view: keep it. The alternative forgets at once, and is simpler and weaker.
-5. **The writer signs, and actions are threads.** Only the writer holds the report key, and every report goes through it. My view: one holder of the key, and the monitor keeps reports fast. The alternative is a process for each action, which survives a runtime that hangs and needs a job format and a result format. Spike S1 showed that this alternative works: a transient unit `starwalk-act-<app>` starts in 21 ms with a run time limit, and its name is itself a lock that survives a restart of the helper. The cost is a job format and a result format. With threads, a crash in the middle of a switch leaves the app down until a new intent. My view: threads in version 1, and the transient unit if step 1.3 shows that the gap matters.
+2. **A socket for each caller, and a command line that is only a client.** My view: a root socket that the agent cannot even open is one more barrier, and the command line has to reach the one writer. One socket with the door chosen by the caller's user is the other way: one unit fewer, and the user check is the only barrier. A command line that opens the state itself would allow two writers.
+3. **One state document, with caps.** Changed by revision 23: the server has one file and each app has its own (6.1). One document for all would be written again in full for every click. What has to change together is still one file. All the numbers here (4 actions, 8 connections, 60 a minute) are starting values, like those of C5.
+4. **A removed app keeps its generation for 86460 seconds** and counts toward the 1000 files for that time. Without it, an old intent that Horizon held back could bring a removed app back before it expires. My view: keep it. The alternative forgets at once, and is simpler and weaker.
+5. **The writer signs, and actions are threads.** Only the writer holds the report key, and every report goes through it. My view: one holder of the key, and the monitor keeps reports fast. The alternative is a process for each action, which survives a runtime that hangs and needs a job format and a result format. Spike S1 showed that this alternative works: a transient unit `starwalk-act-<app>` starts in 21 ms with a run time limit, and its name is itself a lock that survives a restart of the helper. The cost is a job format and a result format. With threads, a crash in the middle of a switch leaves the app down until the helper starts again and brings the old version back (6.4). My view: threads.
 6. **The agent's certificate date is a file date plus 90 days.** The node programs have no X.509 reader (plan section 4). My view: this, because a false date in a report is display only. The alternative is a date reader in the agent, one more dependency in a node program.
 7. **Root can pull both CA keys.** `export-keys` gives them to root over a root only socket, once for sealing and when asked for a backup. S5 shows the issuer cannot seal them itself. My view: needed. The alternative is no seal and no key backup, so a restore means new CAs and a new enrolment of every node.
 8. **`revoke` trusts the caller's `kind` and `who`, and entries drop by age.** The issuer keeps no list of the person certificates it issued (it keeps only the node serials of open point 14), so an entry goes 366 days (person) or 91 days (node) after it was added, which is after the certificate ended. My view: keep it. The alternative is a ledger of person certificates in the issuer too.
-9. **The journal is not rotated in version 1.** C6 4 allows archiving. Growth is bounded by 10 items a minute, about 6 MB a day for a sustained flood of small refusals. My view: leave it, and let `swh doctor` show the size. The alternative is rotation at 90 days now.
+9. **The journal is not rotated in version 1.** C6 4 allows archiving. Growth is bounded by 60 items a minute, about 36 MB a day for a sustained flood of small refusals. My view: leave it, and let `swh doctor` show the size. The alternative is rotation at 90 days now.
 10. **The inbox is group writable** (0770 with the setgid bit) so that the parse process can remove what it has handled. My view: keep, with `bad/`. The alternative is that the listener removes files, which needs a way for parse to tell it that does not exist.
 11. **`STORED` is strict.** The listener stores only the next receipt, and a lost position starts again from 0. My view: simple, and the helper's journal is the source for sending again. The alternative accepts gaps and breaks "none missing before it" (C5 5).
 12. **The agent's queue holds copies,** as the batch D revision of C9 9 says, although the helper's journal holds the same receipts. My view: treat it as a cache that can be rebuilt (section 7).
 13. **A duplicate is found by the item's digest, for intents too.** C5 7 matches an intent by its `id`. The agent computes the digest itself, so a false `id` in Horizon's header cannot make it skip an intent, and a refusal that would be the same again is found too. My view: the digest. The alternative is the `id`, as C5 7 says.
 14. **Revoking a node uses the issuer's own record of the serials it issued** (C8 6, C9 10). The web process knows the serial it got at enrolment, and not the ones the listener got at each `RENEW`. So the issuer keeps, for each node name, the serial of the newest certificate and of the one before (section 8), and `revoke` for a node takes the name. My view, approved with batch D on 19 Dec 2026. The alternative was that the listener passes each new serial to the web process, which gives two programs one more file to keep in step. The registry record (9.4) cuts a node off from Horizon at once, and the denylist cuts it off at the handshake.
+15. **Three documents are not fixed here yet:** the question to the lookup and its answer (5.1), what the reader of Docker's JSON answers (5.2) and how `kept/` is written, and the question and the answer of `see` (5.3). Each is StarWalk text with a version and limits, goes only between programs of one release on one server, and is written down here before its code.
 
-## 12. Tests and fuzz targets for phase 1
+## 12. Tests and fuzz targets
 
 Names only, in `tests/rust/names.tsv`. The parsers are built in step 1.1, the helper and the agent in 1.2, the issuer, listener, inbox and registry in 1.4 (`docs/phase1-plan.md` section 14).
 
@@ -381,7 +502,7 @@ Names only, in `tests/rust/names.tsv`. The parsers are built in step 1.1, the he
 - `inbox_read`: arbitrary bytes as an inbox file and as an outbox file, in the parse process and in the listener. Fuzz.
 - `call_rules`: every verb with each key missing, each extra key, and each `reason` that is not allowed.
 - `nodestate_rules`: every rule and cap of 6.1 at the limit and one over.
-- `lock_rule`: the `busy` decisions of section 5 rule 3: an open app, a fifth action, a 201st record, a 251st id. Nothing is recorded.
+- `lock_rule`: the `busy` decisions of section 5 rule 3: an open app, a fifth action, one app file too many, a 251st id. Nothing is recorded.
 - `loss_table`: the four rows of 6.4 and each step of reconcile, as pure decisions.
 - `stored_answer`: every row of the table in 9.3.
 - `internal_examples`: the files in `examples/internal/` parse and write back to the same bytes, the frames pack again to the same bytes, and the bad variants are refused with the code the tool lists.
@@ -400,6 +521,8 @@ Names only, in `tests/rust/names.tsv`. The parsers are built in step 1.1, the he
 - `inbox_flow`: names never reused, the cap, a damaged file moved to `bad/`, a receipt stored twice.
 - `outbox_flow`: the order, the removal rules, sending again after a reconnect, a damaged file skipped.
 
+With revision 23. Each name is a test that must exist before the part it names is done: `lookup_refuses_private_addresses`, `docker_gets_only_fixed_questions`, `view_refuses_everything_but_looking`, `crash_in_each_step_brings_the_app_back`, `one_damaged_app_leaves_the_others`. Fuzz targets: `hcall_2`, `appstate`, `versions`, `registry_json`, `docker_json`, `view_request`.
+
 ## 13. Checks
 
 Run on 19 Dec 2026 on this Mac, with Python 3.9.6 and the standard library only. Nothing was run on Linux. The tools named below are the ones that ran that day. They have since been replaced by Rust: `cargo run -p sw-ref -- checks` and `cargo xtask ci`.
@@ -415,16 +538,19 @@ Not checked: that any of it runs. No helper, issuer or listener exists. The proc
 
 | If this happens | They get |
 |---|---|
-| A taken agent on the node (user `swn-agent`) | The agent door and its five verbs, at their rates. It can drop or delay items. It cannot sign, reach the root door, or write the state or the journal, and the helper checks every item itself (C2, C4). It can put a false date in `cert_expires`, which is shown and decides nothing |
+| A taken agent on the node (user `swn-agent`) | The agent door and its eight verbs, at their rates: what a taken Horizon gets for this server (C2 12). It can drop or delay items. It cannot sign, reach the root door, or write the state or the journal, and the helper checks every item itself (C2, C4). It can put a false date in `cert_expires`, which is shown and decides nothing |
 | Another user on the node | A closed connection: the socket modes and the peer check refuse it |
 | A call with an unknown version, an extra or missing key, or a verb on the wrong door | `bad_version`, `bad_format` or `wrong_door`. Nothing is changed |
-| A flood of calls | `busy` at the rates of 4.5. At most 10 decisions a minute, so the journal grows slowly |
-| A kill or a power cut at any step of an action | An intent that is used and never runs twice. Reconcile writes a receipt with `interrupted`, and the report shows what is running |
-| A state or a journal that is lost or damaged | A quarantine until `max_validity` plus 60 seconds, shown in the report (C2 6). For a journal, a new epoch that `sw` shows as `restart` |
+| A flood of calls | `busy` at the rates of 4.5. At most 60 decisions a minute, so the journal grows slowly |
+| A kill or a power cut at any step of an action | An approval that is used and never runs twice. The old version comes back, and a receipt says `interrupted` (6.4) |
+| A state or a journal that is lost or damaged | A quarantine until `max_validity` plus 60 seconds, shown in the report (C2 6), and a locked server. For a journal, a new epoch that `sw` shows as `restart`. For the file of one app, a quarantine for this app alone |
+| A taken lookup on a server | It can say that there is a new version too early, which takes the waiting time away from somebody who also has the publisher. It can say nothing at all. No content that the registry does not give, and no file, key or container |
+| A taken view | Names, states and logs of all containers that any app with this access may see. No value of a setting, and nothing it can start, stop or change |
+| A registry or Docker that answers with hostile JSON | A process without rights and files, and an answer that the strict reader refuses |
 | A link or another file planted where a file is expected | A refusal: files are opened without following links, with owner and mode checked |
-| An old intent held back, then used after its app was removed | A refusal: a removed app keeps its generation for 86460 seconds |
-| A taken web process | The outbox and the registry. It can queue work (every item is checked on the node), enrol or revoke nodes in Horizon's records, swap a node's pinned key (`sw` has its own pin), and ask the issuer for person certificates, node certificates and denylist entries at 10, 60 and 60 an hour. It can fill the denylist (300 entries), so that a later revocation is refused as `denylist_full`. It cannot read the inbox, the CA keys or the root socket |
-| A taken listener | The inbox it writes, the outbox and the registry it reads, its positions, and `issue-node`. It cannot issue a person certificate, revoke or export a key. It can confirm a receipt it never stored: the node keeps its own copy for 90 days, and a report's `rdigest` shows the gap |
+| An old approval held back, then used after its app was removed | A refusal: a removed app keeps its generation for 86460 seconds |
+| A taken web process | The outbox and the registry. It can queue work (every item is checked on the node), make clicks (C2 12), enrol or revoke nodes in Horizon's records, swap a node's pinned key (`sw` has its own pin), and ask the issuer for person certificates, node certificates and denylist entries at 10, 60 and 60 an hour. It can fill the denylist (300 entries), so that a later revocation is refused as `denylist_full`. It cannot read the inbox, the CA keys or the root socket |
+| A taken listener | The inbox it writes, the outbox and the registry it reads, its positions, and `issue-node`. It can send clicks, as a taken web process can. It cannot issue a person certificate, revoke or export a key. It can confirm a receipt it never stored: the node keeps its own copy for 90 days, and a report's `rdigest` shows the gap |
 | A taken parse process | The inbox: it can read and remove files and move them to `bad/`, and it writes `view.db`. It has no network, no key and no issuer socket |
 | A taken setup program | `init` and `issue-person` on its own socket, until setup finishes |
 | A taken issuer | Both CA keys (C7 15). It has no network |

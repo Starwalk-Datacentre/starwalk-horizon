@@ -1,6 +1,8 @@
 # C4 Policy bundle
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+
+**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/policy-bundle.md).
 
 Uses `conventions.md` (C1), `intent.md` (C2) and `node-policy.md` (C3).
 
@@ -8,7 +10,7 @@ Uses `conventions.md` (C1), `intent.md` (C2) and `node-policy.md` (C3).
 
 Without bundles, every change to who may sign on a node needs root on that node, by hand, on every server. With bundles, the owner signs a new policy once, offline, with a hardware key kept apart from the daily keys. Horizon carries it. Each node checks the owner's signature and installs it.
 
-The owner key is therefore the most valuable key in the system. It never touches Horizon and never signs intents. This contract says what a node checks, and what a bundle can never do.
+The owner key is therefore the most valuable key in the system. It never touches Horizon and never signs approvals. This contract says what a node checks, and what a bundle can never do.
 
 ## 2. Who writes it and who reads it
 
@@ -32,13 +34,13 @@ Format name `starwalk-owner`, version 1. At most 2048 bytes.
 | `key_1` | `pubkey` | yes | An owner key |
 | `key_2`, `key_3` | `pubkey` | no | More owner keys, used in order. Each only if the one before it is there. `required` is not more than the number of keys |
 
-Owner keys are hardware keys (`sk-ssh-ed25519@openssh.com`). A software owner key is refused, with no power to allow it. The file is checked on disk like the policy (C3 section 4). The example is in C1 section 3.7. A key appears once in the file.
+Owner keys are hardware keys (C1 6.5). A software owner key is refused, with no power to allow it. The file is checked on disk like the policy (C3 section 4). The example is in C1 section 3.7. A key appears once in the file.
 
 A fleet that wants more than one person to hold the owner role uses `required = 2` and two or three keys. A single stolen owner key is then not enough.
 
 ## 4. The bundle
 
-A bundle is a policy file (C3) and one to three signature files. The signatures are made with namespace `starwalk-policy`, over the exact bytes of the policy file. The policy carries its own `policy_version` and `applies_to`, so there is no separate wrapper document: what is signed is what the node installs.
+A bundle is a policy file (C3), of version 1 or 2, and one to three signature files. The signatures are made with namespace `starwalk-policy`, over the exact bytes of the policy file. The policy carries its own `policy_version` and `applies_to`, so there is no separate wrapper document: what is signed is what the node installs.
 
 ## 5. What a node does
 
@@ -46,12 +48,12 @@ The helper checks in this order and stops at the first refusal. The result goes 
 
 | Step | Check | Refusal |
 |---|---|---|
-| 1 | The policy is at most 65536 bytes. At most 3 signature files, each at most 4096 bytes | `too_large` |
+| 1 | The policy is at most 131072 bytes. At most 3 signature files, each at most 4096 bytes | `too_large` |
 | 2 | Each signature is checked (C1 6.4, namespace `starwalk-policy`) against the owner keys. At least `required` different owner keys must pass | `bad_signature`, `unknown_signer`, `not_enough_signers` |
 | 3 | Parse the policy under C1 3 and check every rule in C3 3.3 | `bad_format`, `bad_version` |
 | 4 | `applies_to` is `*` or includes this node | `wrong_node` |
 | 5 | `policy_version` is higher than the highest bundle version this node has accepted, and higher than the policy in force | `old_version` |
-| 6 | No power is widened. Each `power_*` that is `yes` in the bundle is already `yes` in the policy in force | `power_widened` |
+| 6 | Nothing is widened against the policy in force (section 6) | `power_widened` |
 | 7 | Install. Record the version and the digest in the node's state (C10 6.1). Write a temporary file next to `policy` with the checks of C3 section 4. Flush it. Keep the old file as `policy.prev`. Rename the new one into place. Update `policy.last-good` | |
 | 8 | Reload, and write a receipt with the result `installed` and the code `ok` (C6 5): the policy's version and digest, and a section for each signature | |
 
@@ -66,12 +68,17 @@ Step 5 uses two floors on purpose. If the node's state is lost, the recorded ver
 ## 6. What a bundle cannot do
 
 - Change the owner file. It is not part of a policy.
-- Widen a power (C3 section 6). Only root turns a power on, by hand. A bundle can turn one off.
+- Widen what the node allows. Only root does that, by hand. A bundle can take something away. Against the policy in force:
+  - No `power_*` goes from `no` to `yes`. No new kind in `devices`, no new `device`, no other `home_card`, no new or other `mirror`. `docker` stays, or becomes `none`.
+  - For each environment by its name: no new word in `clicks` or `accesses`, no folder in `lend` that is not one of today's or inside one, and `rights` not from `none` to `usual`.
+  - An environment that is new gets at most what one environment of today has.
 - Set `max_validity` above 86400, or break any other rule of C3.
 - Reach another node. `applies_to` is checked on the node.
 - Change the node's report key, its templates or the helper itself. They are not in a policy.
 
-Signers, environments, apps, registries and limits can all change by bundle. That is the point.
+Signers, environments, apps, registries, limits and the waiting time can all change by bundle. That is the point.
+
+What a policy of version 1 does not say counts as `none` (C3 3.5). So a bundle cannot bring the daily clicks to a server that still has the old form. Root does that once.
 
 ## 7. Relay
 
@@ -113,15 +120,15 @@ ssh-keygen -Y verify -f allowed_signers_owner -I owner -n starwalk-policy -s pol
 
 It prints `Good "starwalk-policy" signature for owner`. The same command with `-n starwalk-intent` fails.
 
-On a node `app-1` whose policy in force is version 6, the helper accepts it: one owner key passes (`required = 1`), the file parses, `applies_to = app-1`, 7 is higher than 6, and all three powers are `no`, so none is widened.
+On a node `app-1` whose policy in force is version 6, the helper accepts it: one owner key passes (`required = 1`), the file parses, `applies_to = app-1`, 7 is higher than 6, and all three powers of this version 1 policy are `no`, so nothing is widened.
 
 ## 12. Open points
 
-1. **A bundle cannot widen a power.** `docs/design.md` section 12 lets the owner key change policy, keys and limits. `CLAUDE.md` says powers widen only by root on the node. This contract keeps both: a bundle can narrow a power and cannot widen one. Rohan's call.
+1. **A bundle cannot widen anything.** The daily clicks and the small accesses reach an older server only through root, once for each server. A fleet feels that. One command for all servers is left for the work on several servers.
 2. **No expiry or valid from time.** The plan listed a valid from time. Nothing needs it, and a bundle that expires could lock a fleet out of its own changes.
 3. **Owner keys are hardware keys only,** with no switch to allow software.
 
-## 13. Tests and fuzz targets for phase 1
+## 13. Tests and fuzz targets
 
 - `owner_parse`: arbitrary bytes into the owner file parser. Fuzz.
 - `bundle_order`: one case for each refusal in section 5, in order.
@@ -132,6 +139,8 @@ On a node `app-1` whose policy in force is version 6, the helper accepts it: one
 - `bundle_duplicate`: the same bundle twice gives one receipt and no refusal, and the same version with other bytes is `old_version`.
 - `bundle_example`: the files in `examples/` pass, with OpenSSH and with our verifier.
 
+With revision 23. Each name is a test that must exist before the part it names is done: `bundle_cannot_widen_anything`, `new_environment_gets_no_more_than_one_of_today`.
+
 ## 14. What an attacker gets
 
 | If this happens | They get |
@@ -140,7 +149,7 @@ On a node `app-1` whose policy in force is version 6, the helper accepts it: one
 | Horizon replays an old bundle | A refusal as `old_version`, even after the node's state was lost |
 | Horizon holds a bundle back | A node that keeps its old policy. If the bundle removed a signer, that signer still works on that node until it is updated. Reports show which nodes are behind |
 | A bundle for another node | A refusal as `wrong_node` |
-| A bundle that turns on a power | A refusal as `power_widened` |
+| A bundle that turns on a power, or adds a click, an access, a folder, a device or a mirror | A refusal as `power_widened` |
 | An admin's key signing a bundle | A refusal as `unknown_signer`: the owner file lists owner keys only, and the namespace is different |
 | One stolen owner key where `required = 1` | The power to add any signer on every node it reaches. This is the worst single loss in the system. Keep the key offline, and use `required = 2` for a fleet |
 | One stolen owner key where `required = 2` | Nothing alone |
