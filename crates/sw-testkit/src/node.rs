@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, HandshakeKind, RootCertStore, StreamOwned};
-use sw_frame::{Decoder, Frame, Kind, from_horizon};
+use sw_frame::{Decoder, Frame, Kind, v2};
 
 use crate::Fault;
 use crate::horizon::{Came, TLS13_ONLY};
@@ -109,7 +109,7 @@ impl Node {
             .map_err(fault("socket"))?;
         Ok(Node {
             stream: StreamOwned::new(connection, socket),
-            decoder: Decoder::new(from_horizon()),
+            decoder: Decoder::new(v2::from_horizon()),
         })
     }
 

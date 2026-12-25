@@ -16,7 +16,7 @@ pub const MOST_FILES: usize = 20_000;
 /// The most bytes the inbox holds.
 pub const MOST_BYTES: u64 = 1024 * 1024 * 1024;
 /// The longest file: the largest frame from a node, which is a report's, and its header.
-pub const MOST_FILE: u64 = 524_288 + 64;
+pub const MOST_FILE: u64 = 1_114_112 + 64;
 /// How long a file that failed a check is kept.
 pub const BAD_KEPT: Duration = Duration::from_secs(7 * 86_400);
 
@@ -29,7 +29,19 @@ pub enum Carries {
     Receipt,
     /// A `LOGS`.
     Logs,
+    /// A `FACTS`, from a server that speaks version 2.
+    Facts,
+    /// The `WORKACK` to a click. It has no signature: the connection it came on authenticates it.
+    Answer,
 }
+
+const ALL: [Carries; 5] = [
+    Carries::Report,
+    Carries::Receipt,
+    Carries::Logs,
+    Carries::Facts,
+    Carries::Answer,
+];
 
 impl Carries {
     /// The word in the file name.
@@ -39,6 +51,8 @@ impl Carries {
             Carries::Report => "report",
             Carries::Receipt => "receipt",
             Carries::Logs => "logs",
+            Carries::Facts => "facts",
+            Carries::Answer => "answer",
         }
     }
 
@@ -49,19 +63,17 @@ impl Carries {
             Carries::Report => Kind::Report,
             Carries::Receipt => Kind::Receipt,
             Carries::Logs => Kind::Logs,
+            Carries::Facts => Kind::Facts,
+            Carries::Answer => Kind::WorkAck,
         }
     }
 
     fn of_word(word: &str) -> Option<Carries> {
-        [Carries::Report, Carries::Receipt, Carries::Logs]
-            .into_iter()
-            .find(|c| c.as_str() == word)
+        ALL.into_iter().find(|c| c.as_str() == word)
     }
 
     fn of_byte(byte: u8) -> Option<Carries> {
-        [Carries::Report, Carries::Receipt, Carries::Logs]
-            .into_iter()
-            .find(|c| c.kind().byte() == byte)
+        ALL.into_iter().find(|c| c.kind().byte() == byte)
     }
 }
 
@@ -116,9 +128,10 @@ impl Name {
 /// Reads an inbox file: the C5 frame from a node as it was verified.
 ///
 /// # Errors
-/// [`Reject`] for anything that is not one `REPORT`, `RECEIPT` or `LOGS` frame from a node within its limits.
+/// [`Reject`] for anything that is not one frame of a kind that [`Carries`] has, from a node, within its limits. The
+/// limits are those of version 2, and what a server of version 1 sends is inside them.
 pub fn read_file(bytes: &[u8]) -> Result<(Carries, Frame), Reject> {
-    let frame = sw_frame::parse(bytes, &sw_frame::from_node())?;
+    let frame = sw_frame::parse(bytes, &sw_frame::v2::from_node())?;
     let carries = Carries::of_byte(frame.ftype).ok_or(Reject::BadFormat)?;
     Ok((carries, frame))
 }

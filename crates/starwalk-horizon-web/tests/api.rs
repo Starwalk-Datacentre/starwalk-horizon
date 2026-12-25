@@ -21,7 +21,7 @@ use sw_api::reply::{self, Response};
 use sw_api::{Fail, PARTS, TEXT};
 use sw_docs::{
     Action, Challenge, Deploy, Intent, Keys, Logs, NodeRecord, Policy, Proposals, Read,
-    RecordState, Report, ReportApp, SessionDoc, Star, Work, WorkKind,
+    RecordState, Report, ReportApp, SessionDoc, Star, WorkKind,
 };
 use sw_horizon::outbox::{self, Asks};
 use sw_horizon::registry;
@@ -643,7 +643,7 @@ fn signature_submit() {
     assert_eq!(list.items[0].digest, sha256(&intent));
     let names = outbox::list(&horizon.world.layout, "app-1").unwrap();
     assert_eq!(names.len(), 1);
-    assert_eq!((names[0].asks(), names[0].id.as_str()), (Asks::Work, ID));
+    assert_eq!((names[0].asks, names[0].id.as_str()), (Asks::Work, ID));
     let frame = outbox::read(&horizon.world.layout, "app-1", &names[0])
         .unwrap()
         .unwrap();
@@ -1090,7 +1090,7 @@ fn asked_logs(horizon: &Horizon) -> Read {
     wait_for("a read in the outbox", || {
         found = files(horizon)
             .iter()
-            .find(|name| name.asks() == Asks::Read)
+            .find(|name| name.asks == Asks::Read)
             .and_then(|name| {
                 let frame = outbox::read(&horizon.world.layout, "app-1", name).ok()??;
                 Read::parse(&frame.parts[0]).ok()
@@ -1300,9 +1300,9 @@ fn bundle_submit() {
     let frame = outbox::read(&horizon.world.layout, "app-1", &names[0])
         .unwrap()
         .unwrap();
-    let work = Work::parse(&frame.parts[0]).unwrap();
+    let work = sw_docs::v2::wire::Work::parse(&frame.parts[0]).unwrap();
     assert_eq!(
-        (work.kind, work.signatures, work.digest),
+        (work.kind, work.parts.signatures, work.digest),
         (WorkKind::Bundle, 1, sha256(&policy))
     );
     assert_eq!(frame.parts[1..], [policy.clone(), signature.clone()]);
@@ -1328,4 +1328,52 @@ fn bundle_submit() {
     assert_eq!(send(&[&policy, &signature]).status, 200);
     assert_eq!(waiting(&horizon, "edge-1").len(), 1);
     assert!(waiting(&horizon, "web-1").is_empty());
+}
+
+/// A server is asked in the version that it speaks, which its last report tells: one of 0.1.0 would end the session
+/// at a question of version 2, and an updated one at the old one.
+#[test]
+fn a_question_has_the_version_of_the_server() {
+    const LOGS: &str = "/api/v1/nodes/app-1/apps/shop/logs?lines=50";
+    let horizon = Horizon::start("versions", false);
+    let admin = signed_in(&horizon, "admin-ops", Role::Admin, 41);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    let asked = || {
+        let layout = &horizon.world.layout;
+        let mut header = None;
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| admin.call("GET", LOGS, None).unwrap());
+            wait_for("a question", || {
+                header = files(&horizon)
+                    .first()
+                    .and_then(|name| outbox::read(layout, "app-1", name).ok()?)
+                    .map(|frame| frame.parts[0].clone());
+                header.is_some()
+            });
+            expect(&call.join().unwrap(), 504, Fail::Timeout);
+        });
+        header.unwrap()
+    };
+    report(&horizon, 1, &["shop"]);
+    let old = Read::parse(&asked()).unwrap();
+    assert_eq!(
+        (old.logs, old.app.as_deref(), old.lines),
+        (true, Some("shop"), Some(50))
+    );
+
+    let new = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/vectors/report-2/valid-report.in");
+    let new = std::fs::read(new).unwrap();
+    let at = horizon.now.load(Ordering::SeqCst);
+    sw_store::View::open(&horizon.world.layout.view_db())
+        .unwrap()
+        .put_report("app-1", 2, 1, at, &new, b"signature")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(2100));
+    let new = sw_docs::v2::wire::Read::parse(&asked()).unwrap();
+    assert_eq!(new.kind, sw_docs::v2::wire::ReadKind::Logs);
+    assert_eq!(
+        (new.app.as_deref(), new.lines.lines),
+        (Some("shop"), Some(50))
+    );
 }

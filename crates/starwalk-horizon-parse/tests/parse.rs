@@ -218,6 +218,81 @@ fn inbox_flow() {
     assert_eq!(world.names("").len(), 1);
 }
 
+fn vector(name: &str) -> Vec<u8> {
+    let vectors = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors");
+    std::fs::read(vectors.join(name)).unwrap()
+}
+
+/// Servers of both versions side by side: the same tables hold what they say. An answer to a click has no signature,
+/// and is one part.
+#[test]
+fn both_versions_and_answers() {
+    let world = World::new("both");
+    let (web, app) = (TestKey::new(1).unwrap(), TestKey::new(2).unwrap());
+    world.enrol("web-1", &web, RecordState::Active);
+    world.enrol("app-1", &app, RecordState::Active);
+    world.put(Carries::Report, "web-1", &web, &report("web-1", 5), None);
+    world.put(Carries::Receipt, "web-1", &web, &receipt("web-1", 1), None);
+    let new = vector("report-2/valid-report.in");
+    world.put(Carries::Report, "app-1", &app, &new, None);
+    // The journal of an updated server begins with receipts of version 1.
+    world.put(Carries::Receipt, "app-1", &app, &receipt("app-1", 1), None);
+    for name in ["click", "docker", "signed"] {
+        let document = vector(&format!("receipt-2/valid-{name}.in"));
+        world.put(Carries::Receipt, "app-1", &app, &document, None);
+    }
+    let answer = |id: &str, status: &str, more: &str| {
+        let text =
+            format!("format = starwalk-workack\nversion = 2\nid = {id}\nstatus = {status}\n{more}");
+        let frame = Frame::new(Kind::WorkAck.byte(), vec![text.into_bytes()]);
+        let frame = frame.to_bytes().unwrap();
+        world
+            .inbox
+            .store(Carries::Answer, "app-1", &frame, 1_797_600_000)
+            .unwrap();
+    };
+    let (one, two) = ("6k2f9qxm4a8b6c3d5e1g0h2j4n", "7k2f9qxm4a8b6c3d5e1g0h2j4n");
+    answer(one, "refused", "code = busy\n");
+    answer(two, "received", "");
+    let done = starwalk_horizon_parse::run(&world.layout, quiet).unwrap();
+    assert_eq!(
+        (done.stored, done.set_aside),
+        (9, 0),
+        "{:?}",
+        world.names("bad")
+    );
+    let view = View::open_read_only(&world.layout.view_db()).unwrap();
+    assert_eq!(view.report("app-1").unwrap().unwrap().1, new);
+    assert_eq!(view.report("web-1").unwrap().unwrap().1, report("web-1", 5));
+    assert_eq!(view.receipts("app-1").unwrap(), 4);
+    let said = view.answer("app-1", one).unwrap().unwrap();
+    assert_eq!(
+        (said.status.as_str(), said.code.as_deref()),
+        ("refused", Some("busy"))
+    );
+    let said = view.answer("app-1", two).unwrap().unwrap();
+    assert_eq!((said.status.as_str(), said.code), ("received", None));
+    assert_eq!(view.answer("web-1", one).unwrap(), None);
+    drop(view);
+
+    // The first answer stands. One that does not read is set aside, and so are a version that nobody knows, and
+    // facts and logs of version 2, which nothing asks for yet.
+    answer(one, "received", "");
+    answer("8k2f9qxm4a8b6c3d5e1g0h2j4n", "maybe", "");
+    let unknown = String::from_utf8(new).unwrap();
+    let unknown = unknown.replacen("version = 2", "version = 3", 1);
+    world.put(Carries::Report, "app-1", &app, unknown.as_bytes(), None);
+    let facts = b"format = starwalk-facts\nversion = 1\n";
+    world.put(Carries::Facts, "app-1", &app, facts, None);
+    let logs = b"format = starwalk-logs\nversion = 2\n";
+    world.put(Carries::Logs, "app-1", &app, logs, Some(b"line\n"));
+    let done = starwalk_horizon_parse::run(&world.layout, quiet).unwrap();
+    assert_eq!((done.stored, done.set_aside, done.left), (1, 4, 0));
+    let view = View::open_read_only(&world.layout.view_db()).unwrap();
+    let said = view.answer("app-1", one).unwrap().unwrap();
+    assert_eq!(said.code.as_deref(), Some("busy"));
+}
+
 #[test]
 fn the_inbox_read_entry_holds_on_frames_and_junk() {
     let world = World::new("fuzz");

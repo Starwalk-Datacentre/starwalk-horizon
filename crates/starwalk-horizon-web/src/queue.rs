@@ -1,11 +1,17 @@
 //! When the web process takes a queued file out of the outbox (contract C10 9.2): a work file when `view.db`
 //! holds a receipt for it that came after it was queued, or when its intent ended more than 60 seconds ago; a
-//! bundle also when the node would answer it as a duplicate; a read when its answer is in or after 60 seconds.
+//! bundle also when the node would answer it as a duplicate; a read when its answer is in or after 60 seconds; a
+//! click when its answer is in or after 120 seconds.
 //! A damaged file is removed, and the item is queued again by whoever asked for it.
+//!
+//! What Horizon 0.1.0 queued has a header of version 1. It gets one of version 2, because a server that takes work
+//! at all takes that one (C5 3).
 
 use std::io;
 
-use sw_docs::{Intent, Read, Work, WorkKind};
+use sw_docs::v2::wire::{Parts, Read, ReadKind, Work};
+use sw_docs::{Intent, WorkKind, wire};
+use sw_frame::Frame;
 use sw_horizon::outbox::{self, Asks, Name};
 use sw_horizon::{Layout, registry};
 use sw_journal::position;
@@ -69,18 +75,74 @@ fn folders(outbox: &std::path::Path) -> io::Result<Vec<String>> {
     Ok(nodes)
 }
 
+/// What a read waits for.
+enum Awaited {
+    /// The logs with its id.
+    Logs(String),
+    /// The next report.
+    Report,
+    /// An answer that no table holds yet. The file goes after its time.
+    Nothing,
+}
+
+/// Which answer a `READ` waits for. A server with 0.1.0 gets one of version 1 (C5 5).
+fn awaited(header: &[u8]) -> Option<Awaited> {
+    if let Ok(read) = Read::parse(header) {
+        return Some(match read.kind {
+            ReadKind::Logs => Awaited::Logs(read.id),
+            ReadKind::Report | ReadKind::Look => Awaited::Report,
+            ReadKind::Docker | ReadKind::Image | ReadKind::Writes => Awaited::Nothing,
+        });
+    }
+    let read = wire::Read::parse(header).ok()?;
+    Some(if read.logs {
+        Awaited::Logs(read.id)
+    } else {
+        Awaited::Report
+    })
+}
+
+/// The frame with a header of version 2, when this one has a header of version 1. The item and its signatures stay as
+/// they are.
+fn brought_up(frame: &Frame) -> Option<Frame> {
+    let (header, rest) = frame.parts.split_first()?;
+    let old = wire::Work::parse(header).ok()?;
+    let header = Work {
+        kind: old.kind,
+        id: old.id,
+        digest: old.digest,
+        parts: Parts {
+            files: None,
+            list: None,
+            signatures: old.signatures,
+        },
+    };
+    let mut parts = vec![header.to_bytes().ok()?];
+    parts.extend_from_slice(rest);
+    Some(Frame::new(frame.ftype, parts))
+}
+
 fn over(layout: &Layout, view: &View, node: &str, name: &Name, now: u64) -> io::Result<bool> {
-    let frame = match outbox::read(layout, node, name) {
+    let mut frame = match outbox::read(layout, node, name) {
         Ok(Some(frame)) => frame,
         Ok(None) => return Ok(false),
         // Damaged: it costs one item.
         Err(_) => return Ok(true),
     };
+    if name.asks == Asks::Work
+        && let Some(new) = brought_up(&frame)
+    {
+        let bytes = new
+            .to_bytes()
+            .map_err(|why| io::Error::other(why.as_str()))?;
+        outbox::rewrite(layout, node, name, &bytes)?;
+        frame = new;
+    }
     let database = |e: sw_store::Error| io::Error::other(e.to_string());
     let Some(header) = frame.parts.first() else {
         return Ok(true);
     };
-    match name.asks() {
+    match name.asks {
         Asks::Work => {
             let (Ok(work), Some(item)) = (Work::parse(header), frame.parts.get(1)) else {
                 return Ok(true);
@@ -101,14 +163,19 @@ fn over(layout: &Layout, view: &View, node: &str, name: &Name, now: u64) -> io::
             }
         }
         Asks::Read => {
-            let Ok(read) = Read::parse(header) else {
-                return Ok(true);
+            let answered = match awaited(header) {
+                None => true,
+                Some(Awaited::Nothing) => false,
+                Some(Awaited::Logs(id)) => view
+                    .read_answered(node, Some(&id), name.queued)
+                    .map_err(database)?,
+                Some(Awaited::Report) => view
+                    .read_answered(node, None, name.queued)
+                    .map_err(database)?,
             };
-            let logs = read.logs.then_some(read.id.as_str());
-            Ok(view
-                .read_answered(node, logs, name.queued)
-                .map_err(database)?
-                || now > name.queued.saturating_add(GRACE))
+            Ok(answered || now > name.queued.saturating_add(GRACE))
         }
+        Asks::Click => Ok(now > name.queued.saturating_add(outbox::CLICK_LIFE)
+            || view.answer(node, &name.id).map_err(database)?.is_some()),
     }
 }

@@ -25,7 +25,7 @@ pub fn inbox_read(data: &[u8]) -> Result<(), Fault> {
             return Err(Fault("an inbox frame of another kind"));
         }
     }
-    for asks in [Asks::Work, Asks::Read] {
+    for asks in [Asks::Work, Asks::Read, Asks::Click] {
         if let Ok(frame) = outbox::check_frame(asks, data) {
             let again = frame
                 .to_bytes()

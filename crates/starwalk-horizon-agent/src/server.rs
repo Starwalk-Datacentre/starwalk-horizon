@@ -1,6 +1,6 @@
 //! The listener's socket, its list of sessions, and its start and stop (contract C5 3 and 10).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use sw_docs::Bye;
 use sw_frame::{Frame, Kind};
 use sw_horizon::inbox::{self, Writer};
+use sw_horizon::outbox::Name;
 use sw_horizon::{Identity, Layout, Watched};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -55,7 +56,7 @@ pub struct Timing {
     pub minute: Duration,
     /// The most frames from one node in that window.
     pub frames_a_minute: usize,
-    /// The most work sent to one node in that window: the node's helper decides 10 a minute, and each
+    /// The most work sent to one node in that window: the node's helper decides 60 a minute, and each
     /// answer is a frame that counts against the node.
     pub work_a_minute: usize,
     /// The window in which three bad frames bar a node.
@@ -76,14 +77,15 @@ impl Default for Timing {
             ping: seconds(30),
             idle: seconds(90),
             tick: Duration::from_millis(250),
-            outbox: seconds(2),
+            // Four times a second (C10 9.2). A little less than the tick, so that no tick is missed.
+            outbox: Duration::from_millis(200),
             registry: seconds(10),
             denylist: seconds(60),
             reload: seconds(5),
             identity: seconds(60),
             minute: seconds(60),
-            frames_a_minute: 100,
-            work_a_minute: 10,
+            frames_a_minute: 400,
+            work_a_minute: 60,
             bad_window: seconds(600),
             ban: seconds(900),
             retry: seconds(30),
@@ -143,6 +145,11 @@ pub(crate) struct Shared {
     sessions: Mutex<Sessions>,
     bans: Mutex<Bans>,
     counts: Mutex<Counts>,
+    /// The clicks that went out, by node and file name, while their files are there. Over all sessions, because a
+    /// click is never sent twice (C5 7.1).
+    clicks: Mutex<HashMap<String, HashSet<String>>>,
+    /// When this process started, in seconds. What went out before then is not known, so no click from before goes.
+    pub started: u64,
     numbers: AtomicU64,
     connections: AtomicUsize,
 }
@@ -191,6 +198,29 @@ impl Shared {
             }
             allowed
         })
+    }
+
+    /// Whether this click has not gone out yet. It counts as gone from now on, also when the connection is lost before
+    /// it has left.
+    pub(crate) fn click_once(&self, node: &str, file: &str) -> bool {
+        self.clicks.lock().is_ok_and(|mut clicks| {
+            clicks
+                .entry(node.to_owned())
+                .or_default()
+                .insert(file.to_owned())
+        })
+    }
+
+    /// Forgets the clicks of a node whose files are gone.
+    pub(crate) fn clicks_there(&self, node: &str, names: &[Name]) {
+        if let Ok(mut clicks) = self.clicks.lock()
+            && let Some(gone_out) = clicks.get_mut(node)
+        {
+            gone_out.retain(|file| names.iter().any(|name| name.file_name() == *file));
+            if gone_out.is_empty() {
+                clicks.remove(node);
+            }
+        }
     }
 
     /// Counts a frame of a node that ended a session.
@@ -281,6 +311,8 @@ pub fn start(options: Options) -> Result<Handle, String> {
         sessions: Mutex::new(HashMap::new()),
         bans: Mutex::new(Bans::default()),
         counts: Mutex::new(Counts::default()),
+        clicks: Mutex::new(HashMap::new()),
+        started: session::unix_now(),
         numbers: AtomicU64::new(1),
         connections: AtomicUsize::new(0),
     });

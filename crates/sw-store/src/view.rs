@@ -8,8 +8,12 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{Error, open_to_read, open_to_write, signed, unsigned};
 
 /// The version of `view.db`.
-pub const VIEW_VERSION: i64 = 1;
-const VERSION: i64 = VIEW_VERSION;
+pub const VIEW_VERSION: i64 = 2;
+/// The oldest version that is still read. Until the parse process has run once after an update, the file has the
+/// version of the release before.
+pub const VIEW_OLDEST: i64 = 1;
+/// How long an answer to a click is kept, in seconds. Whoever clicked waits two seconds for it.
+const ANSWER_KEPT: u64 = 86_400;
 const SCHEMA: &str = "
 CREATE TABLE report (
     node TEXT PRIMARY KEY NOT NULL, epoch INTEGER NOT NULL, seq INTEGER NOT NULL,
@@ -28,7 +32,30 @@ CREATE TABLE log (
     document BLOB NOT NULL, signature BLOB NOT NULL, body BLOB NOT NULL,
     PRIMARY KEY (node, app)
 ) STRICT;
+CREATE TABLE answer (
+    node TEXT NOT NULL, id TEXT NOT NULL, received INTEGER NOT NULL, status TEXT NOT NULL, code TEXT,
+    PRIMARY KEY (node, id)
+) STRICT;
 ";
+/// From version 1: the answers to clicks.
+const UPGRADES: [(i64, &str); 1] = [(
+    1,
+    "
+CREATE TABLE answer (
+    node TEXT NOT NULL, id TEXT NOT NULL, received INTEGER NOT NULL, status TEXT NOT NULL, code TEXT,
+    PRIMARY KEY (node, id)
+) STRICT;
+",
+)];
+
+/// What a server said to a click, at once (C5 7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    /// `received`, `duplicate` or `refused`.
+    pub status: String,
+    /// Why it was refused.
+    pub code: Option<String>,
+}
 
 /// A node's newest report, as the parse process checked it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +139,7 @@ pub enum Put {
 #[derive(Debug)]
 pub struct View {
     connection: Connection,
+    version: i64,
 }
 
 impl View {
@@ -121,7 +149,8 @@ impl View {
     /// [`Error`].
     pub fn open(path: &Path) -> Result<View, Error> {
         Ok(View {
-            connection: open_to_write(path, 0o640, VERSION, SCHEMA, &[])?,
+            connection: open_to_write(path, 0o640, VIEW_VERSION, SCHEMA, &UPGRADES)?,
+            version: VIEW_VERSION,
         })
     }
 
@@ -130,8 +159,10 @@ impl View {
     /// # Errors
     /// [`Error`], also when there is none yet.
     pub fn open_read_only(path: &Path) -> Result<View, Error> {
+        let (connection, version) = open_to_read(path, VIEW_OLDEST..=VIEW_VERSION)?;
         Ok(View {
-            connection: open_to_read(path, VERSION)?,
+            connection,
+            version,
         })
     }
 
@@ -220,6 +251,54 @@ impl View {
             params![node, app, id, signed(received)?, document, signature, body],
         )?;
         Ok(())
+    }
+
+    /// Writes down what a server said to a click, and forgets the answers of more than a day ago. The first answer
+    /// to an id stands.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn put_answer(
+        &mut self,
+        node: &str,
+        id: &str,
+        received: u64,
+        answer: &Answered,
+    ) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM answer WHERE received < ?1",
+            [signed(received.saturating_sub(ANSWER_KEPT))?],
+        )?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO answer (node, id, received, status, code) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![node, id, signed(received)?, answer.status, answer.code],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// What a server said to a click, once it is in.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn answer(&self, node: &str, id: &str) -> Result<Option<Answered>, Error> {
+        if self.version < 2 {
+            return Ok(None);
+        }
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT status, code FROM answer WHERE node = ?1 AND id = ?2",
+                params![node, id],
+                |r| {
+                    Ok(Answered {
+                        status: r.get(0)?,
+                        code: r.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 
     /// The held report of a node: when it came, and its bytes.
@@ -464,7 +543,7 @@ impl View {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{Put, ReceiptRow, View};
+    use super::{Answered, Put, ReceiptRow, View};
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("swh-view-{}-{name}", std::process::id()));
@@ -533,6 +612,46 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The database of 0.1.0 is read as it is, and the parse process brings it up without losing anything.
+    #[test]
+    fn a_database_of_version_1_is_read_and_brought_up() {
+        let dir = scratch("old");
+        let path = dir.join("view.db");
+        let mut view = View::open(&path).unwrap();
+        let item = [9u8; 32];
+        view.put_receipt(&row(b"one", &item)).unwrap();
+        drop(view);
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TABLE answer; PRAGMA user_version = 1;")
+            .unwrap();
+        let id = "7a4c2e9g1j5m8p3r6t0v4x7z2b";
+        let old = View::open_read_only(&path).unwrap();
+        assert_eq!(old.receipts("web-1").unwrap(), 1);
+        assert_eq!(old.answer("web-1", id).unwrap(), None);
+        drop(old);
+
+        let said = |status: &str, code: Option<&str>| Answered {
+            status: status.to_owned(),
+            code: code.map(str::to_owned),
+        };
+        let mut view = View::open(&path).unwrap();
+        assert_eq!(view.receipts("web-1").unwrap(), 1);
+        let locked = said("refused", Some("locked"));
+        view.put_answer("web-1", id, 1000, &locked).unwrap();
+        view.put_answer("web-1", id, 1001, &said("received", None))
+            .unwrap();
+        let new = View::open_read_only(&path).unwrap();
+        assert_eq!(new.answer("web-1", id).unwrap(), Some(locked));
+        assert_eq!(new.answer("edge-1", id).unwrap(), None);
+        // An answer is for whoever clicked, and goes after a day.
+        let other = "7b4c2e9g1j5m8p3r6t0v4x7z2b";
+        view.put_answer("web-1", other, 1002 + 86_400, &said("received", None))
+            .unwrap();
+        assert_eq!(new.answer("web-1", id).unwrap(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn an_unknown_version_is_refused_and_a_link_is_not_followed() {
         let dir = scratch("version");
@@ -540,12 +659,12 @@ mod tests {
         drop(View::open(&path).unwrap());
         rusqlite::Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 2;")
+            .execute_batch("PRAGMA user_version = 3;")
             .unwrap();
-        assert!(matches!(View::open(&path), Err(crate::Error::Version(2))));
+        assert!(matches!(View::open(&path), Err(crate::Error::Version(3))));
         assert!(matches!(
             View::open_read_only(&path),
-            Err(crate::Error::Version(2))
+            Err(crate::Error::Version(3))
         ));
         let link = dir.join("link.db");
         std::os::unix::fs::symlink(&path, &link).unwrap();

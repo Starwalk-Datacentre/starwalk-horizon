@@ -1426,3 +1426,56 @@ fn app_and_audit_pages() {
     assert_eq!(held.status, 200);
     assert!(!held.text().contains("href=\"/servers"), "{}", held.text());
 }
+
+/// While the servers are updated one after another, the pages show those of 0.1.0 and the updated ones side by side,
+/// and say which still has to be updated (C5 3).
+#[test]
+fn servers_of_both_versions() {
+    let (world, _web, mut admin, _, _) = horizon("versions");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let old = read("docs/contracts/examples/wire/report").replace("node = app-1", "node = web-1");
+    let new = read("tests/vectors/report-2/valid-report.in");
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    for (n, node, report) in [(1u8, "web-1", &old), (2, "app-1", &new)] {
+        let key = sw_testkit::TestKey::new(n).unwrap().software().unwrap();
+        starwalk_horizon_web::nodes::enrol(&world.layout, node, key, "admin-ops", now()).unwrap();
+        view.put_report(node, 1, 1, now(), report.as_bytes(), b"signature")
+            .unwrap();
+    }
+    let click = read("tests/vectors/receipt-2/valid-click.in");
+    view.put_receipt(&sw_store::ReceiptRow {
+        node: "app-1",
+        epoch: 1,
+        rseq: 18,
+        received: now(),
+        kind: "click",
+        reference: None,
+        app: Some("photos"),
+        item: &[0; 32],
+        document: click.as_bytes(),
+        signature: b"signature",
+    })
+    .unwrap();
+    drop(view);
+
+    let update = "Update this server";
+    let page = admin.get("/servers/web-1").text();
+    assert!(page.contains(update), "{page}");
+    let page = admin.get("/servers/app-1").text();
+    assert!(!page.contains(update), "{page}");
+    for words in ["photos", "docker.io/library/postgres", "0.2.0", "stopped"] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    let apps = admin.get("/apps").text();
+    for words in ["/apps/web-1/shop", "/apps/app-1/shop", "/apps/app-1/photos"] {
+        assert!(apps.contains(words), "{words}: {apps}");
+    }
+    for path in ["/apps/app-1/photos", "/audit"] {
+        let page = admin.get(path).text();
+        assert!(
+            page.contains("update, clicked by admin-lead"),
+            "{path}: {page}"
+        );
+    }
+}

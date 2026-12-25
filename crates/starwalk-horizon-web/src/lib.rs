@@ -21,6 +21,7 @@ mod members;
 pub mod nodes;
 mod proposals;
 pub mod queue;
+mod seen;
 mod server;
 mod servers;
 mod session;

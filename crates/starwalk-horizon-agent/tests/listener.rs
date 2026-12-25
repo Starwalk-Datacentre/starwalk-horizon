@@ -11,12 +11,16 @@ use common::{
     Identity, SOON, World, bye, hello, hello_text, nothing_yet, now, quick, receipt_text, refused,
 };
 use starwalk_horizon_agent::Timing;
-use sw_docs::{Csr, Icall, Op, RecordState, Stored, WorkAck, WorkStatus};
+use sw_docs::v2::Action;
+use sw_docs::v2::click::{Click, Target};
+use sw_docs::v2::wire::{Lines, Read, ReadKind, WorkAck};
+use sw_docs::{Csr, Icall, Op, RecordState, Stored, Welcome, WorkStatus};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks};
 use sw_horizon::{inbox, registry};
 use sw_sig::{Namespace, Signer};
 use sw_testkit::TestKey;
+use sw_testkit::horizon::Came;
 use sw_testkit::node::{Connect, Node, client_config};
 
 #[test]
@@ -113,9 +117,17 @@ fn session_flow() {
     assert_eq!(bye(&mut node), "denied", "another node's name");
 
     let mut node = web.connect(&world, &listener);
-    node.send(Kind::Hello, vec![hello_text("web-1", "2")])
+    node.send(Kind::Hello, vec![hello_text("web-1", "3")])
         .unwrap();
     assert_eq!(bye(&mut node), "bad_version");
+
+    // Of the versions that both speak, the newest.
+    let mut node = web.connect(&world, &listener);
+    node.send(Kind::Hello, vec![hello_text("web-1", "1,2")])
+        .unwrap();
+    let welcome = node.expect(Kind::Welcome, SOON).unwrap();
+    assert_eq!(Welcome::parse(&welcome.parts[0]).unwrap().protocol, 2);
+    drop(node);
 
     let mut node = web.connect(&world, &listener);
     assert_eq!(bye(&mut node), "timeout", "no HELLO");
@@ -148,7 +160,7 @@ fn frame_limits() {
     for (bytes, code) in [
         // A report of one byte over its limit, a type that only Horizon sends, and an empty part.
         (
-            vec![0x20, 2, 0x00, 0x08, 0x00, 0x01, 0, 0, 0, 1],
+            vec![0x20, 2, 0x00, 0x11, 0x00, 0x01, 0, 0, 0, 1],
             "too_large",
         ),
         (
@@ -287,8 +299,9 @@ fn rate_limits() {
         (seconds(10), seconds(10), seconds(30))
     );
     assert_eq!((timing.ping, timing.idle), (seconds(30), seconds(90)));
-    assert_eq!((timing.frames_a_minute, timing.minute), (100, seconds(60)));
-    assert_eq!(timing.work_a_minute, 10);
+    assert_eq!((timing.frames_a_minute, timing.minute), (400, seconds(60)));
+    assert_eq!(timing.work_a_minute, 60);
+    assert!(timing.outbox <= Duration::from_millis(250));
     assert_eq!(
         (timing.bad_window, timing.ban),
         (seconds(600), seconds(900))
@@ -302,10 +315,10 @@ fn rate_limits() {
     let listener = world.listener(quickly);
     let mut node = web.session(&world, &listener);
     // HELLO was the first frame of the minute.
-    for _ in 0..99 {
+    for _ in 0..399 {
         node.send(Kind::Ping, Vec::new()).unwrap();
     }
-    for _ in 0..99 {
+    for _ in 0..399 {
         node.expect(Kind::Pong, SOON).unwrap();
     }
     node.send(Kind::Ping, Vec::new()).unwrap();
@@ -328,7 +341,7 @@ fn rate_limits() {
     // The frames count against the node, not the session: the next one is turned away at once.
     let listener = world.listener(quickly);
     let mut node = web.session(&world, &listener);
-    for _ in 0..100 {
+    for _ in 0..400 {
         node.send(Kind::Ping, Vec::new()).unwrap();
     }
     assert_eq!(bye(&mut node), "rate");
@@ -445,8 +458,12 @@ fn renew() {
 
 /// A `WORK` frame for the outbox: a bundle, which the listener does not read.
 fn work(id: &str) -> Vec<u8> {
+    work_of(id, 2)
+}
+
+fn work_of(id: &str, version: u32) -> Vec<u8> {
     let header = format!(
-        "format = starwalk-work\nversion = 1\nkind = bundle\nid = {id}\ndigest = sha256:{}\nsignatures = 1\n",
+        "format = starwalk-work\nversion = {version}\nkind = bundle\nid = {id}\ndigest = sha256:{}\nsignatures = 1\n",
         "0".repeat(64)
     );
     Frame::new(
@@ -458,7 +475,7 @@ fn work(id: &str) -> Vec<u8> {
 }
 
 fn work_id(frame: &Frame) -> String {
-    sw_docs::Work::parse(&frame.parts[0]).unwrap().id
+    sw_docs::v2::wire::Work::parse(&frame.parts[0]).unwrap().id
 }
 
 const FIRST: &str = "1k2f9qxm4a8b6c3d5e1g0h2j4n";
@@ -534,6 +551,210 @@ fn outbox_flow() {
         "sent at once"
     );
     nothing_yet(&mut node, Duration::from_millis(800));
+    listener.stop();
+}
+
+fn click(node: &str, id: &str) -> Vec<u8> {
+    let click = Click {
+        id: id.to_owned(),
+        node: node.to_owned(),
+        created: now(),
+        verb: Action::Stop,
+        target: Target::App("shop".to_owned()),
+        by: "admin-ops".to_owned(),
+    };
+    one_part(Kind::Click, click.to_bytes().unwrap())
+}
+
+fn one_part(kind: Kind, part: Vec<u8>) -> Vec<u8> {
+    Frame::new(kind.byte(), vec![part]).to_bytes().unwrap()
+}
+
+/// A question for the logs of an app, in the words of this version.
+fn read_of(id: &str, version: u32) -> Vec<u8> {
+    let part = if version == 1 {
+        sw_docs::Read {
+            id: id.to_owned(),
+            logs: true,
+            app: Some("shop".to_owned()),
+            lines: Some(100),
+            since: None,
+        }
+        .to_bytes()
+    } else {
+        Read {
+            id: id.to_owned(),
+            kind: ReadKind::Logs,
+            app: Some("shop".to_owned()),
+            container: None,
+            docker: Vec::new(),
+            image: None,
+            lines: Lines::default(),
+        }
+        .to_bytes()
+    };
+    one_part(Kind::Read, part.unwrap())
+}
+
+fn put(world: &World, node: &str, id: &str, asks: Asks, frame: &[u8], queued: u64) {
+    outbox::queue(&world.layout, node, id, asks, frame, queued)
+        .unwrap()
+        .unwrap();
+}
+
+/// Waits until a second later than now, so that what is queued next is clearly after what happened.
+fn next_second() {
+    let second = now();
+    while now() == second {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Everything that comes in this time, but for `PING`.
+fn all_within(node: &mut Node, wait: Duration) -> Vec<Frame> {
+    let until = Instant::now() + wait;
+    let mut frames = Vec::new();
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match node.next(left).unwrap() {
+            Came::Frame(frame) if frame.ftype != Kind::Ping.byte() => frames.push(frame),
+            Came::Frame(_) | Came::Nothing => {}
+            Came::Closed => panic!("the session ended after {frames:?}"),
+        }
+    }
+    frames
+}
+
+/// C5 `old_server_gets_no_work`: a server with 0.1.0 is seen and asked for logs, and gets no work and no click,
+/// in its own version or in the new one. After its update the work goes out, and the click from before does not.
+#[test]
+fn old_server_gets_no_work() {
+    let world = World::new("old");
+    let web = world.enrol("web-1", 1);
+    let mut timing = quick();
+    timing.idle = Duration::from_secs(30);
+    let listener = world.listener(timing);
+    next_second();
+    let mut node = web.session_of(&world, &listener, 1);
+    let id = |n: u32| format!("{n}k2f9qxm4a8b6c3d5e1g0h2j4n");
+    for (n, asks, frame) in [
+        (1, Asks::Work, work_of(&id(1), 1)),
+        (2, Asks::Work, work_of(&id(2), 2)),
+        (3, Asks::Click, click("web-1", &id(3))),
+        (4, Asks::Read, read_of(&id(4), 1)),
+        (5, Asks::Read, read_of(&id(5), 2)),
+    ] {
+        put(&world, "web-1", &id(n), asks, &frame, now());
+    }
+    let came = all_within(&mut node, Duration::from_millis(1500));
+    assert_eq!(came.len(), 1, "{came:?}");
+    assert_eq!(came[0].ftype, Kind::Read.byte());
+    assert_eq!(sw_docs::Read::parse(&came[0].parts[0]).unwrap().id, id(4));
+
+    // What it reports is taken as before.
+    web.receipt(&mut node, 1, 1);
+    assert_eq!(stored(&mut node), (1, 1));
+    let report = b"format = starwalk-report\nversion = 1\n".to_vec();
+    let signature = web.signed(Namespace::Report, &report);
+    node.send(Kind::Report, vec![report, signature]).unwrap();
+    node.send(Kind::Ping, Vec::new()).unwrap();
+    node.expect(Kind::Pong, SOON).unwrap();
+    let names = sw_horizon::files::names(&world.layout.inbox(), 10).unwrap();
+    assert_eq!(names.iter().filter(|n| n.contains("-report-")).count(), 1);
+
+    // It has nothing to answer, and no facts to send.
+    ack(&mut node, &id(1), WorkStatus::Received, None);
+    assert_eq!(bye(&mut node), "bad_format");
+    let facts = b"format = starwalk-facts\nversion = 1\n".to_vec();
+    let signature = web.signed(Namespace::Report, &facts);
+    let facts = vec![facts, signature];
+    let mut node = web.session_of(&world, &listener, 1);
+    node.send(Kind::Facts, facts.clone()).unwrap();
+    assert_eq!(bye(&mut node), "bad_format");
+
+    // Updated: what is written for its version goes out, but for the click.
+    next_second();
+    let mut node = web.session(&world, &listener);
+    let came = all_within(&mut node, Duration::from_millis(1500));
+    let kinds: Vec<u8> = came.iter().map(|frame| frame.ftype).collect();
+    assert_eq!(kinds, [Kind::Work.byte(), Kind::Read.byte()]);
+    assert_eq!(work_id(&came[0]), id(2));
+    assert_eq!(Read::parse(&came[1].parts[0]).unwrap().id, id(5));
+    node.send(Kind::Facts, facts).unwrap();
+    node.send(Kind::Ping, Vec::new()).unwrap();
+    node.expect(Kind::Pong, SOON).unwrap();
+    let names = sw_horizon::files::names(&world.layout.inbox(), 10).unwrap();
+    assert!(names.iter().any(|n| n.contains("-facts-")), "{names:?}");
+    listener.stop();
+}
+
+/// C5 `click_is_never_sent_twice`: not in the same session, not in the next one, and not after the listener starts
+/// again. A click from before the session, or one that is too old, does not go at all.
+#[test]
+fn click_is_never_sent_twice() {
+    let world = World::new("click");
+    let web = world.enrol("web-1", 1);
+    let mut timing = quick();
+    timing.idle = Duration::from_secs(30);
+    let id = |n: u32| format!("{n}k2f9qxm4a8b6c3d5e1g0h2j4n");
+    let press = |n: u32, queued: u64| {
+        let frame = click("web-1", &id(n));
+        put(&world, "web-1", &id(n), Asks::Click, &frame, queued);
+    };
+    let sent = |node: &mut Node| -> Vec<String> {
+        all_within(node, Duration::from_millis(1000))
+            .iter()
+            .filter(|frame| frame.ftype == Kind::Click.byte())
+            .map(|frame| Click::parse(&frame.parts[0]).unwrap().id)
+            .collect()
+    };
+    let none: [String; 0] = [];
+
+    let listener = world.listener(timing);
+    // Nobody was there when these were clicked.
+    press(1, now());
+    press(2, now() - outbox::CLICK_LIFE - 1);
+    next_second();
+    let mut node = web.session(&world, &listener);
+    assert_eq!(sent(&mut node), none);
+    // Clicked now. A bar on work is none on clicks, and one that says it is from another time does not go.
+    press(3, now());
+    press(4, now() + outbox::CLICK_LIFE + 60);
+    assert_eq!(sent(&mut node), [id(3)]);
+    assert_eq!(sent(&mut node), none);
+
+    // Its answer goes to the parse process once. A busy server is not asked again.
+    ack(&mut node, &id(3), WorkStatus::Refused, Some("busy"));
+    ack(&mut node, &id(3), WorkStatus::Received, None);
+    assert_eq!(sent(&mut node), none);
+    let answers = |world: &World| {
+        let names = sw_horizon::files::names(&world.layout.inbox(), 10).unwrap();
+        names.iter().filter(|n| n.contains("-answer-")).count()
+    };
+    assert_eq!(answers(&world), 1);
+
+    // The connection is lost before the answer.
+    press(5, now());
+    assert_eq!(sent(&mut node), [id(5)]);
+    drop(node);
+    let mut node = web.session(&world, &listener);
+    assert_eq!(sent(&mut node), none);
+    // An answer to a click that this session did not send is not stored.
+    ack(&mut node, &id(5), WorkStatus::Received, None);
+    assert_eq!(sent(&mut node), none);
+    assert_eq!(answers(&world), 1);
+
+    // The listener starts again in the same second, with every file still there.
+    next_second();
+    press(6, now());
+    node.expect(Kind::Click, SOON).unwrap();
+    drop(node);
+    listener.stop();
+    let listener = world.listener(timing);
+    let mut node = web.session(&world, &listener);
+    assert_eq!(sent(&mut node), none);
+    next_second();
+    press(7, now());
+    assert_eq!(sent(&mut node), [id(7)]);
     listener.stop();
 }
 

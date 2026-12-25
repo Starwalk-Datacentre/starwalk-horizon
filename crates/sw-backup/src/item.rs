@@ -110,9 +110,10 @@ impl Item {
             Item::IssuerState | Item::Node(_) => 1024,
             Item::Serials(_) => 512,
             Item::Position(_) => 128,
-            // The limit of the type of the frame (C5 4), with its framing.
+            // The limit of the type of the frame (C5 4), with its framing. That of version 2: a server of
+            // version 1 stays under it.
             Item::Inbox(file) => inbox::Name::parse(file)
-                .and_then(|name| u64::try_from(name.carries.kind().spec().max_total).ok())
+                .and_then(|name| u64::try_from(name.carries.kind().spec_2().max_total).ok())
                 .map_or(0, |total| total + FRAMING),
             Item::AppDb | Item::ViewDb => DATABASE,
         }
@@ -165,8 +166,10 @@ mod tests {
     fn a_queued_frame_is_held_to_its_own_limit() {
         let limit = |kind: &str| Item::Inbox(format!("01797603000-000001-{kind}-web-1")).limit();
         assert_eq!(limit("report"), sw_horizon::inbox::MOST_FILE);
-        assert_eq!(limit("receipt"), 20_480 + 64);
+        assert_eq!(limit("receipt"), 73_728 + 64);
         assert_eq!(limit("logs"), 278_528 + 64);
+        assert_eq!(limit("facts"), 278_528 + 64);
+        assert_eq!(limit("answer"), 1024 + 64);
         assert_eq!(limit("work"), 0);
     }
 }

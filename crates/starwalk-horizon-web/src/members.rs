@@ -4,9 +4,10 @@
 
 use std::sync::Arc;
 
+use crate::seen::About;
 use hyper::StatusCode;
 use sw_docs::config::Mode;
-use sw_docs::{Icall, Op, ReceiptKind};
+use sw_docs::{Icall, Op};
 use sw_horizon::issuer;
 use sw_password::{code_digest, new_code};
 use sw_store::{How, Person, Role, State};
@@ -131,7 +132,7 @@ pub(crate) fn home(ctx: &Ctx<'_>) -> Reply {
         Some(Ok(held)) => held
             .iter()
             .filter_map(Decided::of)
-            .any(|d| d.kind == ReceiptKind::Intent && d.result == "applied"),
+            .any(|d| d.about == About::Approval && d.result == "applied"),
         Some(Err(why)) => return ctx.failed(&format!("the view: {why}")),
         None => false,
     };

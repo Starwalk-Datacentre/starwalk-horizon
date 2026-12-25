@@ -381,7 +381,7 @@ pub(crate) fn answer_read(
         let found = outbox::list(layout, node)
             .unwrap()
             .into_iter()
-            .find(|name| name.asks() == outbox::Asks::Read)
+            .find(|name| name.asks == outbox::Asks::Read)
             .and_then(|name| {
                 let frame = outbox::read(layout, node, &name).ok()??;
                 Read::parse(&frame.parts[0]).ok().map(|read| (name, read))

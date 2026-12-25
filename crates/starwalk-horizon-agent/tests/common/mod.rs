@@ -247,12 +247,19 @@ impl Identity {
         Node::connect(listener.address(), self.config(world)).unwrap()
     }
 
-    /// Connects and says hello, and gives the session once `WELCOME` came.
+    /// Connects and says hello, and gives the session once `WELCOME` came. The server has version 2.
     pub fn session(&self, world: &World, listener: &Handle) -> Node {
+        self.session_of(world, listener, 2)
+    }
+
+    /// The same, for a server that speaks only this version of the protocol.
+    pub fn session_of(&self, world: &World, listener: &Handle, protocol: u32) -> Node {
         let mut node = self.connect(world, listener);
-        hello(&mut node, &self.name);
+        let hello = hello_text(&self.name, &protocol.to_string());
+        node.send(Kind::Hello, vec![hello]).unwrap();
         let welcome = node.expect(Kind::Welcome, SOON).unwrap();
-        Welcome::parse(&welcome.parts[0]).unwrap();
+        let welcome = Welcome::parse(&welcome.parts[0]).unwrap();
+        assert_eq!(welcome.protocol, protocol);
         node
     }
 
@@ -278,7 +285,7 @@ pub fn receipt_text(node: &str, epoch: u32, rseq: u32) -> Vec<u8> {
 }
 
 pub fn hello(node: &mut Node, name: &str) {
-    node.send(Kind::Hello, vec![hello_text(name, "1")]).unwrap();
+    node.send(Kind::Hello, vec![hello_text(name, "2")]).unwrap();
 }
 
 pub fn hello_text(name: &str, protocols: &str) -> Vec<u8> {

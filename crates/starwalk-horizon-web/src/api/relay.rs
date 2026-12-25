@@ -6,13 +6,15 @@
 //! is queued again when a signature has come that the node's last decision did not look at, and not otherwise.
 //! One file for a proposal at a time keeps a receipt for the old one from taking away the new.
 
-use sw_docs::{Receipt, Work, WorkKind};
+use sw_docs::WorkKind;
+use sw_docs::v2::wire::{Parts, Work};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks};
 use sw_sig::{fingerprint, sha256};
 use sw_store::{Proposal, StoredSignature, View};
 use sw_text::PublicKey;
 
+use crate::seen;
 use crate::state::App;
 
 /// The most signatures that go with an item (C5 4).
@@ -82,7 +84,7 @@ fn decision(app: &App, proposal: &Proposal) -> Option<Decision> {
         .map_err(|why| (app.log)(&format!("the view: {why}")))
         .ok()?;
     held.iter().rev().find_map(|(_, document)| {
-        let receipt = Receipt::parse(document).ok()?;
+        let receipt = seen::receipt(document)?;
         Some(Decision {
             result: receipt.result,
             code: receipt.code,
@@ -103,7 +105,7 @@ fn outstanding(app: &App, proposal: &Proposal) -> bool {
         .map(|names| {
             names
                 .iter()
-                .any(|name| name.id == proposal.id && name.asks() == Asks::Work)
+                .any(|name| name.id == proposal.id && name.asks == Asks::Work)
         })
         .unwrap_or(false)
 }
@@ -137,6 +139,16 @@ fn needs_send(held: &[StoredSignature], progress: &Progress) -> bool {
     }
 }
 
+/// What goes with an item that has neither files nor a list: this many signatures. The header has version 2, because
+/// a server with 0.1.0 gets no work (C5 3).
+const fn only_signatures(signatures: u32) -> Parts {
+    Parts {
+        files: None,
+        list: None,
+        signatures,
+    }
+}
+
 /// Queues the file of a proposal with every signature held, in place of any that waits. Says whether it
 /// queued one: not when there is no signature, or the node's outbox is full and the proposal waits.
 ///
@@ -155,7 +167,7 @@ pub(crate) fn queue(
         kind: WorkKind::Intent,
         id: proposal.id.clone(),
         digest: sha256(&proposal.intent).map_err(|r| r.code().to_owned())?,
-        signatures: count,
+        parts: only_signatures(count),
     }
     .to_bytes()
     .map_err(|r| r.code().to_owned())?;
@@ -166,7 +178,7 @@ pub(crate) fn queue(
         .map_err(|r| r.as_str().to_owned())?;
     // One file of a proposal at a time, so that the answer to the old does not take the new away.
     for name in outbox::list(&app.layout, &proposal.node).map_err(|e| e.to_string())? {
-        if name.id == proposal.id && name.asks() == Asks::Work {
+        if name.id == proposal.id && name.asks == Asks::Work {
             outbox::remove(&app.layout, &proposal.node, &name).map_err(|e| e.to_string())?;
         }
     }
@@ -204,7 +216,7 @@ pub(crate) fn queue_bundle(
         kind: WorkKind::Bundle,
         id: id.to_owned(),
         digest: sha256(policy).map_err(|r| r.code().to_owned())?,
-        signatures: u32::try_from(signatures.len()).map_err(|e| e.to_string())?,
+        parts: only_signatures(u32::try_from(signatures.len()).map_err(|e| e.to_string())?),
     }
     .to_bytes()
     .map_err(|r| r.code().to_owned())?;
@@ -214,7 +226,7 @@ pub(crate) fn queue_bundle(
         .to_bytes()
         .map_err(|r| r.as_str().to_owned())?;
     for name in outbox::list(&app.layout, node).map_err(|e| e.to_string())? {
-        if name.id == id && name.asks() == Asks::Work {
+        if name.id == id && name.asks == Asks::Work {
             outbox::remove(&app.layout, node, &name).map_err(|e| e.to_string())?;
         }
     }

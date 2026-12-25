@@ -5,14 +5,18 @@
 //! write. Then it parses the documents, writes `view.db` and removes the file. A file that fails a check is
 //! moved to `bad/` and the reason is logged. When the database or the disk fails it stops and leaves the file,
 //! so that nothing that was confirmed to a node is lost.
+//!
+//! It reads reports and receipts of both versions, because a server with 0.1.0 is seen until it is updated. An
+//! answer to a click has no signature: the connection that it came on authenticates it (C10 9.1).
 
 use std::collections::HashSet;
 
+use sw_docs::v2;
 use sw_docs::{Logs, Receipt, Report};
 use sw_horizon::inbox::{self, Carries, Name};
 use sw_horizon::{Layout, files, registry};
 use sw_sig::{Namespace, Require, verify};
-use sw_store::{Put, ReceiptRow, View};
+use sw_store::{Answered, Put, ReceiptRow, View};
 use sw_text::Refusal;
 
 /// What one run did.
@@ -79,6 +83,73 @@ pub fn run(layout: &Layout, log: fn(&str)) -> Result<Done, String> {
     }
 }
 
+/// Whether the second line says that a document has version 2. The parser then checks the whole of it.
+fn is_version_2(document: &[u8]) -> bool {
+    document.split(|b| *b == b'\n').nth(1) == Some(b"version = 2")
+}
+
+/// What the view keeps of a report beside its bytes: the node that it names, its epoch and its number.
+fn report(document: &[u8]) -> Result<(String, u32, u32), Refusal> {
+    if is_version_2(document) {
+        v2::report::Report::parse(document).map(|r| (r.node, r.epoch, r.seq))
+    } else {
+        Report::parse(document).map(|r| (r.node, r.epoch, r.seq))
+    }
+}
+
+/// What the view keeps of a receipt beside its bytes.
+struct Read {
+    node: String,
+    epoch: u32,
+    rseq: u32,
+    kind: &'static str,
+    reference: Option<String>,
+    app: Option<String>,
+    item: [u8; 32],
+}
+
+fn receipt(document: &[u8]) -> Result<Read, Refusal> {
+    if is_version_2(document) {
+        v2::receipt::Receipt::parse(document).map(|r| Read {
+            node: r.node,
+            epoch: r.epoch,
+            rseq: r.rseq,
+            kind: r.kind.as_str(),
+            reference: r.reference,
+            app: match r.target {
+                v2::click::Target::App(app) => Some(app),
+                v2::click::Target::Docker(_) | v2::click::Target::Server => None,
+            },
+            item: r.digest,
+        })
+    } else {
+        Receipt::parse(document).map(|r| Read {
+            node: r.node,
+            epoch: r.epoch,
+            rseq: r.rseq,
+            kind: r.kind.as_str(),
+            reference: r.reference,
+            app: r.app,
+            item: r.digest,
+        })
+    }
+}
+
+/// The answer to a click: its id, its status and its code, and nothing else.
+fn answer(view: &mut View, name: &Name, document: &[u8]) -> Result<Outcome, String> {
+    let ack = match v2::wire::WorkAck::parse(document) {
+        Ok(ack) => ack,
+        Err(refusal) => return Ok(Outcome::Bad(refusal.code().to_owned())),
+    };
+    let said = Answered {
+        status: ack.status.as_str().to_owned(),
+        code: ack.code,
+    };
+    view.put_answer(&name.node, &ack.id, name.arrival, &said)
+        .map_err(|why| why.to_string())?;
+    Ok(Outcome::Stored)
+}
+
 fn one(view: &mut View, layout: &Layout, file: &str) -> Result<Outcome, String> {
     let Some(name) = Name::parse(file) else {
         return Ok(Outcome::Bad("not the name of an inbox file".to_owned()));
@@ -105,6 +176,9 @@ fn one(view: &mut View, layout: &Layout, file: &str) -> Result<Outcome, String> 
             )));
         }
     };
+    if let (Carries::Answer, Some(document)) = (carries, frame.parts.first()) {
+        return answer(view, &name, document);
+    }
     let (Some(document), Some(signature)) = (frame.parts.first(), frame.parts.get(1)) else {
         return Ok(Outcome::Bad("too few parts".to_owned()));
     };
@@ -122,23 +196,16 @@ fn one(view: &mut View, layout: &Layout, file: &str) -> Result<Outcome, String> 
     let refused = |refusal: Refusal| Outcome::Bad(refusal.code().to_owned());
     let database = |why: sw_store::Error| why.to_string();
     Ok(match carries {
-        Carries::Report => match Report::parse(document) {
-            Ok(report) if report.node != node => other(),
-            Ok(report) => {
-                view.put_report(
-                    node,
-                    report.epoch,
-                    report.seq,
-                    name.arrival,
-                    document,
-                    signature,
-                )
-                .map_err(database)?;
+        Carries::Report => match report(document) {
+            Ok((named, _, _)) if named != node => other(),
+            Ok((_, epoch, seq)) => {
+                view.put_report(node, epoch, seq, name.arrival, document, signature)
+                    .map_err(database)?;
                 Outcome::Stored
             }
             Err(refusal) => refused(refusal),
         },
-        Carries::Receipt => match Receipt::parse(document) {
+        Carries::Receipt => match receipt(document) {
             Ok(receipt) if receipt.node != node => other(),
             Ok(receipt) => {
                 let row = ReceiptRow {
@@ -146,10 +213,10 @@ fn one(view: &mut View, layout: &Layout, file: &str) -> Result<Outcome, String> 
                     epoch: receipt.epoch,
                     rseq: receipt.rseq,
                     received: name.arrival,
-                    kind: receipt.kind.as_str(),
+                    kind: receipt.kind,
                     reference: receipt.reference.as_deref(),
                     app: receipt.app.as_deref(),
-                    item: &receipt.digest,
+                    item: &receipt.item,
                     document,
                     signature,
                 };
@@ -162,6 +229,12 @@ fn one(view: &mut View, layout: &Layout, file: &str) -> Result<Outcome, String> 
             }
             Err(refusal) => refused(refusal),
         },
+        // Both come with the parts that ask for them. Until then nothing asks, and nothing is to be stored.
+        Carries::Facts => Outcome::Bad("facts are not read by this release".to_owned()),
+        Carries::Answer => Outcome::Bad("too many parts".to_owned()),
+        Carries::Logs if is_version_2(document) => {
+            Outcome::Bad("logs of version 2 are not read by this release".to_owned())
+        }
         Carries::Logs => match Logs::parse(document) {
             Ok(header) if header.node != node => other(),
             Ok(header) => {

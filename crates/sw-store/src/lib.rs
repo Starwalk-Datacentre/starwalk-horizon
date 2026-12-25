@@ -14,6 +14,7 @@ mod view;
 use std::fmt;
 use std::fs;
 use std::io;
+use std::ops::RangeInclusive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -25,7 +26,9 @@ pub use people::{
     ApiSession, Bundle, Certificate, First, How, NewProposal, PEOPLE_VERSION, People, Person,
     Proposal, Role, Session, SignIn, State, StoredSignature, revoked_people, settle_restored,
 };
-pub use view::{HeldLogs, HeldReceipt, Put, ReceiptRow, SignedReport, VIEW_VERSION, View};
+pub use view::{
+    Answered, HeldLogs, HeldReceipt, Put, ReceiptRow, SignedReport, VIEW_OLDEST, VIEW_VERSION, View,
+};
 
 /// Why the storage did not do what was asked.
 #[derive(Debug)]
@@ -149,16 +152,16 @@ fn open_to_write(
     Ok(connection)
 }
 
-/// Opens a database that another program writes, to read only.
-fn open_to_read(path: &Path, version: i64) -> Result<Connection, Error> {
+/// Opens a database that another program writes, to read only, and gives its version, which must be one of these.
+fn open_to_read(path: &Path, versions: RangeInclusive<i64>) -> Result<(Connection, i64), Error> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         | OpenFlags::SQLITE_OPEN_NOFOLLOW
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(resolved(path)?, flags)?;
     harden(&connection)?;
     let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if found != version {
+    if !versions.contains(&found) {
         return Err(Error::Version(found));
     }
-    Ok(connection)
+    Ok((connection, found))
 }

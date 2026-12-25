@@ -1,13 +1,18 @@
-//! One session with a node (contract C5 6 to 10, C10 9.3). The task reads frames and answers them, sends the
-//! queued work, and keeps the timers. Anything out of order or out of bounds ends the session with `BYE`.
+//! One session with a node (contract C5 6 to 10, C10 9.3). The task reads frames and answers them, sends what is
+//! queued, and keeps the timers. Anything out of order or out of bounds ends the session with `BYE`.
+//!
+//! A server speaks version 1 of the protocol, as 0.1.0 does, or version 2. From one of version 1 Horizon takes
+//! reports, receipts and logs, and renews its certificate. It sends it no work and no click (C5 3).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use sw_docs::{Bye, Csr, Hello, Icall, NodeRecord, Op, Stored, Welcome, WorkAck, WorkStatus};
+use sw_docs::v2::wire::WorkAck;
+use sw_docs::{Bye, Csr, Hello, Icall, NodeRecord, Op, Stored, Welcome, WorkStatus};
 use sw_frame::{Decoder, Frame, Kind, Reject};
 use sw_horizon::inbox::{Carries, Refused};
+use sw_horizon::outbox::{Asks, Name};
 use sw_horizon::{issuer, outbox, registry};
 use sw_sig::{Namespace, Require, verify};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -39,7 +44,7 @@ fn counts_against(code: &str) -> bool {
     matches!(code, "bad_format" | "too_large" | "bad_signature")
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -72,6 +77,14 @@ fn third_line(document: &[u8]) -> &[u8] {
     document.split(|b| *b == b'\n').nth(2).unwrap_or_default()
 }
 
+/// Whether the second line of a document is this version.
+fn has_version(document: &[u8], version: u32) -> bool {
+    document
+        .split(|b| *b == b'\n')
+        .nth(1)
+        .is_some_and(|line| line == format!("version = {version}").as_bytes())
+}
+
 struct Session {
     stream: TlsStream<TcpStream>,
     node: String,
@@ -79,6 +92,10 @@ struct Session {
     shared: Arc<Shared>,
     /// `None` until `HELLO` has passed, then the registry's record of the node.
     record: Option<Box<NodeRecord>>,
+    /// The version of the protocol that was chosen, 1 or 2. It has a meaning from `HELLO` on.
+    speaks: u32,
+    /// When `HELLO` had passed, in seconds. A click from before is not for this session.
+    since: u64,
     /// The number of this session in the listener's list of sessions.
     number: u64,
     control: mpsc::Sender<Control>,
@@ -89,6 +106,8 @@ struct Session {
     body_since: Option<Instant>,
     /// The queued files sent in this session.
     sent: HashSet<String>,
+    /// The clicks sent in this session that the node has not answered, by their ids.
+    clicks: HashSet<String>,
     /// Work that the node was busy for, and when to send it again.
     retry: HashMap<String, Instant>,
     looked_outbox: Option<Instant>,
@@ -113,13 +132,17 @@ pub(crate) async fn run(
         number: shared.next_number(),
         shared,
         record: None,
+        speaks: 1,
+        since: 0,
         control: sender,
-        decoder: Decoder::new(sw_frame::from_node()),
+        // The limits of version 2. A server of version 1 stays under them (C5 4).
+        decoder: Decoder::new(sw_frame::v2::from_node()),
         opened: now,
         last_heard: now,
         pinged: false,
         body_since: None,
         sent: HashSet::new(),
+        clicks: HashSet::new(),
         retry: HashMap::new(),
         looked_outbox: None,
         looked_registry: now,
@@ -208,10 +231,20 @@ impl Session {
             Kind::Ping => self.send(Kind::Pong, Vec::new()).await,
             Kind::Pong => Ok(()),
             Kind::Bye => Err(End::Closed),
-            Kind::WorkAck => self.work_ack(&frame),
-            Kind::Report => self.report(&frame).await,
+            Kind::WorkAck => self.work_ack(&frame).await,
+            Kind::Report => {
+                self.document(&frame, Carries::Report, b"format = starwalk-report")
+                    .await
+            }
             Kind::Receipt => self.receipt(&frame).await,
-            Kind::Logs => self.logs(&frame).await,
+            Kind::Logs => {
+                self.document(&frame, Carries::Logs, b"format = starwalk-logs")
+                    .await
+            }
+            Kind::Facts if self.speaks >= 2 => {
+                self.document(&frame, Carries::Facts, b"format = starwalk-facts")
+                    .await
+            }
             Kind::Renew => self.renew(&frame).await,
             _ => Err(End::Bye("bad_format")),
         }
@@ -231,10 +264,15 @@ impl Session {
         if hello.node != self.node {
             return Err(End::Bye("denied"));
         }
-        if !hello.protocols.contains(&1) {
-            return Err(End::Bye("bad_version"));
-        }
+        self.speaks = [2, 1]
+            .into_iter()
+            .find(|version| hello.protocols.contains(version))
+            .ok_or(End::Bye("bad_version"))?;
         self.record = Some(self.enrolled()?);
+        self.since = unix_now();
+        if self.speaks < 2 {
+            self.log("it has the agent of 0.1.0 and gets no work until it is updated");
+        }
         self.looked_registry = Instant::now();
         self.shared
             .open(&self.node, self.number, self.control.clone());
@@ -243,8 +281,8 @@ impl Session {
             u32::try_from(d.as_secs().clamp(low, high)).unwrap_or(u32::MAX)
         };
         let welcome = Welcome {
-            protocol: 1,
-            time: unix_now(),
+            protocol: self.speaks,
+            time: self.since,
             ping: seconds(timing.ping, 5, 300),
             idle: seconds(timing.idle, 15, 900),
         };
@@ -264,9 +302,18 @@ impl Session {
         }
     }
 
-    fn work_ack(&mut self, frame: &Frame) -> Result<(), End> {
+    /// The answer to a `WORK` or to a `CLICK`. That to a click goes to the parse process, once, and only for a click
+    /// that was sent in this session.
+    async fn work_ack(&mut self, frame: &Frame) -> Result<(), End> {
+        if self.speaks < 2 {
+            // It was sent no work.
+            return Err(End::Bye("bad_format"));
+        }
         let ack = WorkAck::parse(Self::part(frame, 0)?)
             .map_err(|r| End::Bye(bye_of_refusal(r.code())))?;
+        if self.clicks.remove(&ack.id) {
+            return self.store(Carries::Answer, frame).await;
+        }
         if ack.status == WorkStatus::Refused {
             match ack.code.as_deref() {
                 Some("busy" | "internal") => {
@@ -321,20 +368,18 @@ impl Session {
         }
     }
 
-    async fn report(&mut self, frame: &Frame) -> Result<(), End> {
+    /// A signed document that is passed on as it came. Only its first line is read, which names its format.
+    async fn document(
+        &mut self,
+        frame: &Frame,
+        carries: Carries,
+        format: &[u8],
+    ) -> Result<(), End> {
         self.signed(frame)?;
-        if first_line(Self::part(frame, 0)?) != b"format = starwalk-report" {
+        if first_line(Self::part(frame, 0)?) != format {
             return Err(End::Bye("bad_format"));
         }
-        self.store(Carries::Report, frame).await
-    }
-
-    async fn logs(&mut self, frame: &Frame) -> Result<(), End> {
-        self.signed(frame)?;
-        if first_line(Self::part(frame, 0)?) != b"format = starwalk-logs" {
-            return Err(End::Bye("bad_format"));
-        }
-        self.store(Carries::Logs, frame).await
+        self.store(carries, frame).await
     }
 
     /// The table of C10 9.3: the receipt is stored when it is the next one, and `STORED` says what is held.
@@ -424,6 +469,16 @@ impl Session {
         }
     }
 
+    /// Whether a queued click goes out now, which it does once and never again (C5 7.1). One from before this session
+    /// was for a server that did not answer, and whoever clicked was told so: it must not act later.
+    fn click_goes(&self, name: &Name, file: &str) -> bool {
+        self.speaks >= 2
+            && name.queued >= self.since
+            && name.queued > self.shared.started
+            && unix_now().abs_diff(name.queued) <= outbox::CLICK_LIFE
+            && self.shared.click_once(&self.node, file)
+    }
+
     /// Sends what is queued for the node and not yet sent in this session, in name order.
     async fn outbox(&mut self) -> Result<(), End> {
         let layout = self.shared.layout.clone();
@@ -434,6 +489,7 @@ impl Session {
                 return Ok(());
             }
         };
+        self.shared.clicks_there(&self.node, &names);
         let now = Instant::now();
         let due: Vec<String> = self
             .retry
@@ -444,19 +500,47 @@ impl Session {
         for id in due {
             self.retry.remove(&id);
             self.sent
-                .retain(|file| outbox::Name::parse(file).is_none_or(|n| n.id != id));
+                .retain(|file| Name::parse(file).is_none_or(|n| n.id != id));
         }
         for name in names {
             let file = name.file_name();
-            if self.sent.contains(&file) || self.retry.contains_key(&name.id) {
+            if self.sent.contains(&file) {
                 continue;
             }
-            // Work waits its turn in name order; reads are not held up by it.
-            if name.asks() == outbox::Asks::Work && !self.shared.work_allowed(&self.node) {
-                continue;
+            match name.asks {
+                // Work waits its turn in name order. Clicks and reads are not held up by it.
+                Asks::Work => {
+                    if self.speaks < 2
+                        || self.retry.contains_key(&name.id)
+                        || !self.shared.work_allowed(&self.node)
+                    {
+                        continue;
+                    }
+                }
+                Asks::Click => {
+                    if !self.click_goes(&name, &file) {
+                        self.sent.insert(file);
+                        continue;
+                    }
+                }
+                Asks::Read => {}
             }
             match outbox::read(&layout, &self.node, &name) {
                 Ok(Some(queued)) => {
+                    // A click has one version. The others have one for each version of the protocol, and a server
+                    // ends the session at one that it does not know.
+                    let header = queued.parts.first().map_or(&[][..], Vec::as_slice);
+                    if name.asks != Asks::Click && !has_version(header, self.speaks) {
+                        self.log(&format!(
+                            "skipped {file}: it is not in version {}",
+                            self.speaks
+                        ));
+                        self.sent.insert(file);
+                        continue;
+                    }
+                    if name.asks == Asks::Click {
+                        self.clicks.insert(name.id.clone());
+                    }
                     let bytes = queued.to_bytes().map_err(|_| End::Bye("internal"))?;
                     self.write(&bytes).await?;
                     self.sent.insert(file);

@@ -222,7 +222,7 @@ fn registry_flow() {
 fn work_frame(id: &str, kind: &str, item: &[u8]) -> Vec<u8> {
     let digest: String = sha256(item).iter().map(|b| format!("{b:02x}")).collect();
     let header = format!(
-        "format = starwalk-work\nversion = 1\nkind = {kind}\nid = {id}\ndigest = sha256:{digest}\nsignatures = 1\n"
+        "format = starwalk-work\nversion = 2\nkind = {kind}\nid = {id}\ndigest = sha256:{digest}\nsignatures = 1\n"
     );
     Frame::new(
         Kind::Work.byte(),
@@ -424,4 +424,67 @@ fn outbox_flow() {
     send(installed, "installed", at + 301);
     assert_eq!(queue::clean(layout, &view, at + 302).unwrap(), 0);
     assert_eq!(queued(layout), [waiting, answered, short, installed]);
+}
+
+/// What Horizon 0.1.0 had queued when it was updated: a header of version 1. An approval would be queued again. A
+/// policy bundle would not, and must not get lost.
+#[test]
+fn what_0_1_0_queued_goes_on() {
+    let world = World::new("before");
+    let layout = &world.layout;
+    let at = 1_797_600_000;
+    let id = "4k2f9qxm4a8b6c3d5e1g0h2j4n";
+    let header = sw_docs::Work {
+        kind: sw_docs::WorkKind::Bundle,
+        id: id.to_owned(),
+        digest: sha256(b"bundle"),
+        signatures: 2,
+    };
+    let rest = [b"bundle".to_vec(), b"one".to_vec(), b"two".to_vec()];
+    let mut parts = vec![header.to_bytes().unwrap()];
+    parts.extend(rest.clone());
+    let frame = Frame::new(Kind::Work.byte(), parts).to_bytes().unwrap();
+    let name = outbox::queue(layout, "web-1", id, Asks::Work, &frame, at)
+        .unwrap()
+        .unwrap();
+    let view = View::open(&layout.view_db()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(queue::clean(layout, &view, at + 30).unwrap(), 0);
+        assert_eq!(
+            outbox::list(layout, "web-1").unwrap(),
+            std::slice::from_ref(&name)
+        );
+        let frame = outbox::read(layout, "web-1", &name).unwrap().unwrap();
+        let new = sw_docs::v2::wire::Work::parse(&frame.parts[0]).unwrap();
+        assert_eq!((new.kind, new.id.as_str()), (header.kind, id));
+        assert_eq!((new.digest, new.parts.signatures), (header.digest, 2));
+        assert_eq!(frame.parts[1..], rest);
+    }
+}
+
+/// A click goes when its answer is in, or after 120 seconds, answered or not.
+#[test]
+fn a_click_does_not_stay() {
+    let world = World::new("clicks");
+    let layout = &world.layout;
+    let at = 1_797_600_000;
+    let (one, two) = ("1k2f9qxm4a8b6c3d5e1g0h2j4n", "2k2f9qxm4a8b6c3d5e1g0h2j4n");
+    let click = Frame::new(Kind::Click.byte(), vec![b"a click".to_vec()]);
+    let click = click.to_bytes().unwrap();
+    for id in [one, two] {
+        outbox::queue(layout, "web-1", id, Asks::Click, &click, at).unwrap();
+    }
+    let mut view = View::open(&layout.view_db()).unwrap();
+    assert_eq!(queue::clean(layout, &view, at + 1).unwrap(), 0);
+    let said = sw_store::Answered {
+        status: "refused".to_owned(),
+        code: Some("busy".to_owned()),
+    };
+    view.put_answer("web-1", one, at + 1, &said).unwrap();
+    // Another server's answer with the same id says nothing about this one.
+    view.put_answer("web-2", two, at + 1, &said).unwrap();
+    assert_eq!(queue::clean(layout, &view, at + 1).unwrap(), 1);
+    assert_eq!(outbox::list(layout, "web-1").unwrap()[0].id, two);
+    assert_eq!(queue::clean(layout, &view, at + 120).unwrap(), 0);
+    assert_eq!(queue::clean(layout, &view, at + 121).unwrap(), 1);
 }

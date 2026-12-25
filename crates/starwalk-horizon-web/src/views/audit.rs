@@ -2,12 +2,13 @@
 //! decided, who signed in, what each server says its policy is, and what was handed to it. Horizon checked the
 //! servers' signatures, which is not the same as you checking them, so the pages say who checked (C6 9).
 
-use sw_docs::{Receipt, ReceiptKind};
 use sw_store::{HeldReceipt, How, SignIn};
 use sw_ui::{Html, Icon, Tone, card, card_flush, dot_pill, html, icon, page_head, table};
 
 use super::proposals::why;
+use crate::seen::{self, About};
 use crate::time;
+use sw_docs::v2::Action;
 
 /// The start of a key's fingerprint, as OpenSSH writes it.
 fn short_key(digest: &[u8; 32]) -> String {
@@ -20,7 +21,9 @@ fn short_key(digest: &[u8; 32]) -> String {
 pub(crate) struct Decided {
     pub node: String,
     pub time: u64,
-    pub kind: ReceiptKind,
+    pub about: About,
+    /// What a click did, and the person that Horizon named for it.
+    pub clicked: Option<(Action, Option<String>)>,
     pub app: Option<String>,
     pub generation: Option<u32>,
     pub reference: Option<String>,
@@ -36,7 +39,7 @@ impl Decided {
     /// From a receipt as it is stored. One that does not read is not shown: the parse process checked it, so
     /// that is a fault, and the caller logs it.
     pub(crate) fn of(held: &HeldReceipt) -> Option<Decided> {
-        let receipt = Receipt::parse(&held.document).ok()?;
+        let receipt = seen::receipt(&held.document)?;
         let signers = receipt
             .signatures
             .into_iter()
@@ -46,7 +49,11 @@ impl Decided {
         Some(Decided {
             node: held.node.clone(),
             time: receipt.time,
-            kind: receipt.kind,
+            about: receipt.about,
+            clicked: receipt
+                .action
+                .filter(|_| receipt.about == About::Click)
+                .map(|action| (action, receipt.by)),
             app: receipt.app,
             generation: receipt.generation,
             reference: receipt.reference,
@@ -74,7 +81,7 @@ pub(crate) fn result(decided: &Decided) -> Html {
             div class="small" {
                 span class="mono" { (decided.code) }
                 @let words = why(&decided.code);
-                @if !words.is_empty() && decided.kind == ReceiptKind::Intent { " · " (words) }
+                @if !words.is_empty() && decided.about == About::Approval { " · " (words) }
             }
         }
     }
@@ -82,8 +89,8 @@ pub(crate) fn result(decided: &Decided) -> Html {
 
 /// What the item was, with a link to the proposal when the reader may open one.
 pub(crate) fn what(decided: &Decided, links: bool) -> Html {
-    match decided.kind {
-        ReceiptKind::Intent => {
+    match decided.about {
+        About::Approval => {
             let name = decided.app.as_deref().unwrap_or("An intent");
             html! {
                 b { (name) }
@@ -96,10 +103,21 @@ pub(crate) fn what(decided: &Decided, links: bool) -> Html {
                 }
             }
         }
-        ReceiptKind::Bundle => {
+        About::Click | About::Itself => {
+            let name = decided.app.as_deref().unwrap_or("The server");
+            html! {
+                b { (name) }
+                @match &decided.clicked {
+                    Some((action, Some(by))) => div class="small mono" { (action.as_str()) ", clicked by " (by) },
+                    Some((action, None)) => div class="small mono" { (action.as_str()) ", clicked" },
+                    None => div class="small mono" { "the server by itself" },
+                }
+            }
+        }
+        About::Bundle => {
             html! { b { "Policy bundle" } div class="small mono" { "policy now v" (decided.policy_version) } }
         }
-        ReceiptKind::Local => {
+        About::Local => {
             html! { b { "On the server" } div class="small mono" { "policy now v" (decided.policy_version) } }
         }
     }

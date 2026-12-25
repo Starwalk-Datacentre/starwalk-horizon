@@ -2,7 +2,6 @@
 //! how to add one, and cutting one off. What they show of a server is its own signed report, which Horizon
 //! checked. That is not the same as you checking it, so the pages say who checked (C6 9).
 
-use sw_docs::{Report, ReportApp};
 use sw_ui::{
     Button, Field, Html, Icon, Tone, banner, card, card_flush, cmd, dot_pill, field, html, icon,
     kv, link, page_head, pill, rail, submit, table,
@@ -10,8 +9,10 @@ use sw_ui::{
 
 use super::Node;
 use super::home::chart;
+use super::image;
 use super::people::csrf_field;
 use super::proposals::short_digest;
+use crate::seen::{App, Report};
 use crate::session::hex;
 
 /// The release this Horizon is of, where its `sw` is.
@@ -169,23 +170,21 @@ fn state_words(state: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn apps_table(node: &str, apps: &[ReportApp], now: u64) -> Html {
+fn apps_table(node: &str, apps: &[App], now: u64) -> Html {
     let rows: Vec<Vec<Html>> = apps
         .iter()
         .map(|app| {
             let tone = match app.state.as_str() {
                 "running" => Tone::Ok,
                 "starting" => Tone::Info,
+                "unhealthy" => Tone::Warn,
                 "failed" => Tone::Bad,
                 _ => Tone::Mute,
             };
             vec![
                 html! { a href=(format!("/apps/{node}/{}", app.name)) { b { (app.name) } } div class="small mono dim" { (app.environment) } },
                 pill(&app.state, tone),
-                html! {
-                    span class="mono" { (app.image.registry) "/" (app.image.path) }
-                    div class="small mono dim" { (short_digest(&hex(&app.image.digest))) }
-                },
+                image(app),
                 html! { span class="mono" { (app.generation) } },
                 html! { span class="mono" { (app.restarts) } },
                 html! { span class="mono mut" { (crate::time::when(app.since, now)) } },
@@ -266,6 +265,8 @@ pub(crate) fn one(s: &Shown<'_>) -> Html {
             (banner(Tone::Warn, "This server is cut off", "Its apps keep running. What it reported before is shown below."))
         } @else if let Some((title, text)) = report.and_then(|r| state_words(&r.state)) {
             (banner(Tone::Warn, title, text))
+        } @else if report.is_some_and(|r| r.outdated) {
+            (banner(Tone::Warn, "Update this server", "It still has release 0.1.0. Its apps keep running and it goes on reporting, but Horizon sends it nothing to do until it is updated."))
         }
         div class="row row-stretch" {
             div class="grow-3 stack" {

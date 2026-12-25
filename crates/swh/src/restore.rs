@@ -16,7 +16,7 @@ use sw_docs::config::Mode;
 use sw_docs::{Config, Denylist, Icall, IssuerState, NodeRecord, NodeSerials, Op, Stored};
 use sw_horizon::{issuer, registry};
 use sw_pki::{Kind as CaKind, check_key, inspect, pem_decode, pem_decode_secret};
-use sw_store::{PEOPLE_VERSION, VIEW_VERSION};
+use sw_store::{PEOPLE_VERSION, VIEW_OLDEST, VIEW_VERSION};
 use zeroize::Zeroizing;
 
 use crate::backup::size;
@@ -68,7 +68,7 @@ fn check(item: &Item, bytes: &[u8]) -> Result<(), String> {
             inspect(&der).map(drop).map_err(|e| e.to_string())
         }
         Item::AppDb => database(bytes, 2..=PEOPLE_VERSION),
-        Item::ViewDb => database(bytes, VIEW_VERSION..=VIEW_VERSION),
+        Item::ViewDb => database(bytes, VIEW_OLDEST..=VIEW_VERSION),
         _ => Ok(()),
     }
 }

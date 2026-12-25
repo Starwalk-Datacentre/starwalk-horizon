@@ -2,15 +2,17 @@
 //! what was proposed for it and what the server decided, and its newest log lines. What they show of a server is
 //! its own signed report, which Horizon checked (C6 9).
 
-use sw_docs::{Logs, ReportApp};
+use sw_docs::Logs;
 use sw_ui::{
     Button, Field, Html, Icon, Tone, banner, button, card, card_flush, cmd, dot_pill, field, html,
     icon, kv, link, page_head, pill, table,
 };
 
 use super::audit::{Decided, result, signers, what};
+use super::image;
 use super::people::csrf_field;
-use super::proposals::{Row, short_digest};
+use super::proposals::Row;
+use crate::seen::App;
 use crate::session::hex;
 use crate::time;
 
@@ -21,6 +23,7 @@ fn state_pill(state: &str, live: bool) -> Html {
     let tone = match state {
         "running" => Tone::Ok,
         "starting" => Tone::Info,
+        "unhealthy" => Tone::Warn,
         "failed" => Tone::Bad,
         _ => Tone::Mute,
     };
@@ -35,7 +38,7 @@ fn address(node: &str, app: &str) -> String {
 #[derive(Debug)]
 pub(crate) struct Listed<'a> {
     pub node: &'a str,
-    pub app: &'a ReportApp,
+    pub app: &'a App,
     /// Whether the server is reporting now.
     pub live: bool,
 }
@@ -69,10 +72,7 @@ pub(crate) fn list(apps: &[Listed<'_>], can_propose: bool, now: u64) -> Html {
                 html! { a href=(address(listed.node, &app.name)) { b { (app.name) } } },
                 html! { span class="mono mut" { (listed.node) " · " (app.environment) } },
                 state_pill(&app.state, listed.live),
-                html! {
-                    span class="mono" { (app.image.registry) "/" (app.image.path) }
-                    div class="small mono dim" { (short_digest(&hex(&app.image.digest))) }
-                },
+                image(app),
                 html! { span class="mono" { (app.generation) } },
                 html! { span class="mono mut" { (time::when(app.since, now)) } },
             ]
@@ -94,7 +94,7 @@ pub(crate) struct Shown<'a> {
     pub node: &'a str,
     pub name: &'a str,
     /// What the server reports of it, and whether the server is reporting now.
-    pub running: Option<(&'a ReportApp, bool)>,
+    pub running: Option<(&'a App, bool)>,
     /// An Admin or an Operator proposes and reads logs.
     pub writer: bool,
     /// The server's address, when it is this machine. Horizon does not know where the others are.
@@ -154,8 +154,8 @@ pub(crate) fn one(s: &Shown<'_>) -> Html {
             div class="grow-3 stack" {
                 @if let Some((app, _)) = s.running {
                     (card("What the server reports", "From its own signed report", Some(Icon::Play), html! {}, "", kv(&[
-                        ("Image", html! { span class="mono" { (app.image.registry) "/" (app.image.path) } }),
-                        ("Digest", html! { span class="mono" { "sha256:" (hex(&app.image.digest)) } }),
+                        ("Image", html! { @match &app.image { Some(image) => { span class="mono" { (image.registry) "/" (image.path) } } None => { span class="dim" { "none" } } } }),
+                        ("Digest", html! { @match &app.image { Some(image) => { span class="mono" { "sha256:" (hex(&image.digest)) } } None => { span class="dim" { "none" } } } }),
                         ("Version", html! { span class="mono" { (app.generation) } }),
                         ("Port on the server", html! { @match app.port { Some(port) => { span class="mono" { (port) } } None => { span class="dim" { "none" } } } }),
                         ("Restarts", html! { span class="mono" { (app.restarts) } }),

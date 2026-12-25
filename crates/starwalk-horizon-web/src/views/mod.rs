@@ -11,13 +11,13 @@ pub(crate) mod people;
 pub(crate) mod proposals;
 pub(crate) mod servers;
 
-use sw_docs::Report;
 use sw_docs::config::Mode;
 use sw_horizon::registry::Lookup;
 use sw_store::{Role, View};
 use sw_ui::{AppShell, Html, Icon, NavGroup, NavItem, Status, StatusItem, Tone, Who, banner, html};
 
 use crate::door::Client;
+use crate::seen::{self, Report};
 use crate::session::Signed;
 use crate::state::App;
 
@@ -117,11 +117,21 @@ pub(crate) fn view(app: &App) -> Option<View> {
         })
 }
 
+/// The image of an app, or a dash. The digest stands under it.
+pub(crate) fn image(app: &seen::App) -> Html {
+    html! {
+        @if let Some(image) = &app.image {
+            span class="mono" { (image.registry) "/" (image.path) }
+            div class="small mono dim" { (proposals::short_digest(&crate::session::hex(&image.digest))) }
+        } @else { span class="dim" { "none" } }
+    }
+}
+
 /// One server with its last report.
 pub(crate) fn node(view: Option<&View>, name: String, cut: bool) -> Node {
     let found = view.and_then(|view| view.report(&name).ok().flatten());
     let last = found.as_ref().map(|(at, _)| *at);
-    let report = found.and_then(|(_, document)| Report::parse(&document).ok());
+    let report = found.and_then(|(_, document)| seen::report(&document));
     Node {
         name,
         last,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sw_api::Fail;
-use sw_docs::Read;
+use sw_docs::{Read, v2};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks, Name};
 use sw_horizon::registry::{self, Lookup};
@@ -122,7 +122,7 @@ pub(crate) async fn fetch(
     let _turn = Turn { app, node };
 
     let id = new_id().map_err(from_refusal)?;
-    let file = ask(app, node, name, &id, lines, since)?;
+    let file = ask(app, node, name, &id, lines, since, report.outdated)?;
     let deadline = Instant::now() + app.logs_wait;
     loop {
         tokio::time::sleep(LOOK).await;
@@ -143,7 +143,7 @@ pub(crate) async fn fetch(
     Err(Fail::Timeout)
 }
 
-/// Queues the `READ` for the logs.
+/// Queues the `READ` for the logs, in the version that the server speaks.
 fn ask(
     app: &App,
     node: &str,
@@ -151,15 +151,33 @@ fn ask(
     id: &str,
     lines: u32,
     since: Option<u64>,
+    outdated: bool,
 ) -> Result<Name, Fail> {
-    let read = Read {
-        id: id.to_owned(),
-        logs: true,
-        app: Some(name.to_owned()),
-        lines: Some(lines),
-        since,
+    let read = if outdated {
+        Read {
+            id: id.to_owned(),
+            logs: true,
+            app: Some(name.to_owned()),
+            lines: Some(lines),
+            since,
+        }
+        .to_bytes()
+    } else {
+        v2::wire::Read {
+            id: id.to_owned(),
+            kind: v2::wire::ReadKind::Logs,
+            app: Some(name.to_owned()),
+            container: None,
+            docker: Vec::new(),
+            image: None,
+            lines: v2::wire::Lines {
+                lines: Some(lines),
+                since,
+                ..v2::wire::Lines::default()
+            },
+        }
+        .to_bytes()
     }
-    .to_bytes()
     .map_err(from_refusal)?;
     let frame = Frame::new(Kind::Read.byte(), vec![read])
         .to_bytes()
