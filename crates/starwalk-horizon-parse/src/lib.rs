@@ -10,6 +10,7 @@
 //! answer to a click has no signature: the connection that it came on authenticates it (C10 9.1).
 
 use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use sw_docs::v2;
 use sw_docs::{Logs, Receipt, Report};
@@ -47,6 +48,11 @@ enum Outcome {
 /// The database or the disk failed. The file that was being read is left in place.
 pub fn run(layout: &Layout, log: fn(&str)) -> Result<Done, String> {
     let mut view = View::open(&layout.view_db()).map_err(|e| e.to_string())?;
+    // This runs whenever something arrives, and each server sends a report every 30 seconds.
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "the clock is before 1970".to_owned())?;
+    view.forget_logs(now.as_secs()).map_err(|e| e.to_string())?;
     let folder = layout.inbox();
     let mut done = Done::default();
     let mut left = HashSet::new();
@@ -132,6 +138,29 @@ fn receipt(document: &[u8]) -> Result<Read, Refusal> {
             app: r.app,
             item: r.digest,
         })
+    }
+}
+
+/// What the view keeps of logs beside their bytes: the node, what they are of, and the id of the question. The body
+/// has been checked against the header, line by line.
+fn logs(document: &[u8], body: &[u8]) -> Result<(String, String, String), Refusal> {
+    if is_version_2(document) {
+        let header = v2::logs::Logs::parse(document)?;
+        sw_journal::lines::check(&header, body)?;
+        let of = match header.target {
+            v2::click::Target::App(app) => app,
+            // No app has a name with a colon in it.
+            v2::click::Target::Docker(id) => {
+                let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+                format!("docker:{hex}")
+            }
+            v2::click::Target::Server => return Err(Refusal::BadFormat),
+        };
+        Ok((header.node, of, header.id))
+    } else {
+        let header = Logs::parse(document)?;
+        sw_journal::logs::check(&header, body)?;
+        Ok((header.node, header.app, header.id))
     }
 }
 
@@ -232,31 +261,17 @@ fn one(view: &mut View, layout: &Layout, file: &str) -> Result<Outcome, String> 
         // Both come with the parts that ask for them. Until then nothing asks, and nothing is to be stored.
         Carries::Facts => Outcome::Bad("facts are not read by this release".to_owned()),
         Carries::Answer => Outcome::Bad("too many parts".to_owned()),
-        Carries::Logs if is_version_2(document) => {
-            Outcome::Bad("logs of version 2 are not read by this release".to_owned())
-        }
-        Carries::Logs => match Logs::parse(document) {
-            Ok(header) if header.node != node => other(),
-            Ok(header) => {
-                let body = frame.parts.get(2).map(Vec::as_slice).unwrap_or_default();
-                match sw_journal::logs::check(&header, body) {
-                    Ok(()) => {
-                        view.put_logs(
-                            node,
-                            &header.app,
-                            &header.id,
-                            name.arrival,
-                            document,
-                            signature,
-                            body,
-                        )
+        Carries::Logs => {
+            let body = frame.parts.get(2).map(Vec::as_slice).unwrap_or_default();
+            match logs(document, body) {
+                Ok((named, _, _)) if named != node => other(),
+                Ok((_, app, id)) => {
+                    view.put_logs(node, &app, &id, name.arrival, document, signature, body)
                         .map_err(database)?;
-                        Outcome::Stored
-                    }
-                    Err(refusal) => refused(refusal),
+                    Outcome::Stored
                 }
+                Err(refusal) => refused(refusal),
             }
-            Err(refusal) => refused(refusal),
-        },
+        }
     })
 }

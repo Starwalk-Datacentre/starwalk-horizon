@@ -120,6 +120,28 @@ fn days(year: u64, month: u64, day: u64) -> Option<u64> {
     Some(years + BEFORE.get(index)? + if month > 2 { extra } else { 0 } + day - 1)
 }
 
+/// A moment as a person reads it: `2026-12-26T03:01:14.123Z`, in UTC.
+#[must_use]
+pub fn utc((seconds, thousandths): Moment) -> String {
+    let past = seconds / 86_400;
+    // Every year has at most 366 days, so this is never too late.
+    let mut year = 1970 + past / 366;
+    while days(year + 1, 1, 1).is_some_and(|first| first <= past) {
+        year += 1;
+    }
+    let mut month = 12;
+    while month > 1 && days(year, month, 1).is_some_and(|first| first > past) {
+        month -= 1;
+    }
+    let day = past - days(year, month, 1).unwrap_or(past) + 1;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{thousandths:03}Z",
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
 /// Reads `2026-12-26T03:01:14.123456789+05:30`.
 fn moment_of(stamp: &[u8]) -> Option<Moment> {
     let part = |from: usize, to: usize| digits(stamp.get(from..to)?);
@@ -691,6 +713,23 @@ pub(crate) fn check_form(body: &[u8]) -> Result<Vec<Shown<'_>>, Refusal> {
     let text = text.strip_suffix('\n').ok_or(Refusal::BadFormat)?;
     let lines: Option<Vec<Shown<'_>>> = text.split('\n').map(shown).collect();
     lines.ok_or(Refusal::BadFormat)
+}
+
+/// The lines of a body as a person reads them, each with its time in UTC and its container. One in Docker has no name.
+#[must_use]
+pub fn readable(shown: &[Shown<'_>]) -> String {
+    let mut text = String::new();
+    for line in shown {
+        text.push_str(&utc(line.moment));
+        for part in [line.container.unwrap_or_default(), line.text] {
+            if !part.is_empty() {
+                text.push(' ');
+                text.push_str(part);
+            }
+        }
+        text.push('\n');
+    }
+    text
 }
 
 /// Checks a body against its header, and gives its lines: the size, the digest and the number of lines, the form and

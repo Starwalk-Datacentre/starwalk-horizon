@@ -4,7 +4,10 @@
 
 use hyper::StatusCode;
 use sw_api::{DEFAULT_LINES, Fail, MOST_LINES};
-use sw_docs::Logs;
+use sw_docs::v2::{
+    self,
+    wire::{Read, ReadKind},
+};
 use sw_horizon::form::Form;
 use sw_horizon::registry::{self, Lookup};
 use sw_text::Scalar;
@@ -13,7 +16,8 @@ use crate::api::journal;
 use crate::http::Reply;
 use crate::members::Ctx;
 use crate::proposals;
-use crate::views::apps::{self as view, Lines, Listed, LogsPage, SINCE, Shown};
+use crate::seen::{self, Lines};
+use crate::views::apps::{self as view, Listed, LogsPage, SINCE, Shown};
 use crate::views::audit::Decided;
 use crate::views::{self, Section};
 
@@ -197,19 +201,28 @@ pub(crate) async fn logs(ctx: &Ctx<'_>, node: &str, name: &str, form: &Form) -> 
         return logs_view(ctx, StatusCode::UNPROCESSABLE_ENTITY, &asked);
     };
     let since = (seconds > 0).then(|| ctx.app.now().saturating_sub(seconds));
-    let problem = match journal::fetch(ctx.app, node, name, lines, since).await {
+    let question = Read {
+        id: String::new(),
+        kind: ReadKind::Logs,
+        app: Some(name.to_owned()),
+        container: None,
+        docker: Vec::new(),
+        image: None,
+        lines: v2::wire::Lines {
+            lines: Some(lines),
+            since,
+            ..v2::wire::Lines::default()
+        },
+    };
+    let problem = match journal::fetch(ctx.app, node, &question).await {
         Ok(held) => {
-            let Ok(header) = Logs::parse(&held.document) else {
+            let Some(answer) = seen::logs(&held.document, &held.body) else {
                 return ctx.failed("stored logs do not read");
             };
             (ctx.app.log)(&format!(
                 "the logs of {name} on {node} were read by {}",
                 ctx.client.person
             ));
-            let answer = Lines {
-                header,
-                text: String::from_utf8_lossy(&held.body).into_owned(),
-            };
             asked.answer = Some(&answer);
             return logs_view(ctx, StatusCode::OK, &asked);
         }

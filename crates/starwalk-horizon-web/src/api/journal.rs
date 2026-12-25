@@ -4,8 +4,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sw_api::Fail;
-use sw_docs::{Read, v2};
+use sw_api::{Fail, MOST_LINES};
+use sw_docs::v2::wire::{Lines, Read, ReadKind};
+use sw_docs::wire;
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks, Name};
 use sw_horizon::registry::{self, Lookup};
@@ -21,7 +22,7 @@ use crate::views;
 const MOST_RECEIPTS: u32 = 15;
 /// How often the view is looked at while the logs are awaited.
 const LOOK: Duration = Duration::from_millis(200);
-/// A node gives the lines of the last 7 days and no older (C5 8).
+/// A node with 0.1.0 gives the lines of the last 7 days and no older.
 const OLDEST: u64 = 7 * 86_400;
 /// A node's clock and Horizon's agree to within this (C8 6).
 const SKEW: u64 = 300;
@@ -60,19 +61,14 @@ pub(super) fn receipts(app: &App, node: &str, epoch: u32, after: u32) -> Answer 
     parts(&list)
 }
 
-/// `GET /api/v1/nodes/<name>/apps/<app>/logs?lines=N&since=T`: the three parts of the node's `LOGS`, as they
-/// came.
-pub(super) async fn logs(
-    app: &Arc<App>,
-    client: &Client,
-    node: &str,
-    name: &str,
-    lines: u32,
-    since: Option<u64>,
-) -> Answer {
-    let held = fetch(app, node, name, lines, since).await?;
+/// `POST /api/v1/nodes/<name>/logs`: the three parts of the node's `LOGS`, as they came.
+pub(super) async fn logs(app: &Arc<App>, client: &Client, node: &str, asked: &[u8]) -> Answer {
+    let asked = Read::parse(asked).map_err(from_refusal)?;
+    let held = fetch(app, node, &asked).await?;
+    // Not what was looked for: it may be a secret too.
     (app.log)(&format!(
-        "the logs of {name} on {node} were read by {}",
+        "the logs of {} on {node} were read by {}",
+        asked.app.as_deref().unwrap_or("a container"),
         client.person
     ));
     parts(&[&held.document, &held.signature, &held.body])
@@ -90,39 +86,41 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// Asks a node for the newest lines of one app, and waits for its answer. The pages ask this way too.
-pub(crate) async fn fetch(
-    app: &App,
-    node: &str,
-    name: &str,
-    lines: u32,
-    since: Option<u64>,
-) -> Result<HeldLogs, Fail> {
+/// Asks a node for lines of one app, and waits for its answer. The pages ask this way too. The id in the question is
+/// not used: Horizon makes a fresh one.
+pub(crate) async fn fetch(app: &App, node: &str, asked: &Read) -> Result<HeldLogs, Fail> {
+    if asked.kind != ReadKind::Logs {
+        return Err(Fail::BadFormat);
+    }
     if !matches!(registry::look(&app.layout, node), Lookup::Active(_)) {
         return Err(Fail::NotFound);
     }
     let now = app.now();
-    if since.is_some_and(|t| t.saturating_add(OLDEST + SKEW) < now) {
-        return Err(Fail::BadFormat);
-    }
-    // One that is at the very edge is moved in, so that the node's clock does not put it out.
-    let since = since.map(|t| t.max(now.saturating_sub(OLDEST - SKEW)));
     let seen = views::node(view(app)?.as_ref(), node.to_owned(), false);
     let report = seen
         .report
         .as_ref()
         .filter(|_| seen.reporting(now))
         .ok_or(Fail::NodeOffline)?;
-    if !report.apps.iter().any(|a| a.name == name) {
+    // The containers in Docker come with their list.
+    let name = asked.app.as_deref().ok_or(Fail::NotFound)?;
+    let known = report.apps.iter().find(|a| a.name == name);
+    let containers = &known.ok_or(Fail::NotFound)?.containers;
+    if asked
+        .container
+        .as_ref()
+        .is_some_and(|c| !containers.contains(c))
+    {
         return Err(Fail::NotFound);
     }
+    let id = new_id().map_err(from_refusal)?;
+    let read = question(asked, &id, now, report.outdated)?;
     lock(&app.limits)
         .logs(node)
         .map_err(|wait| Fail::Rate(u32::try_from(wait).unwrap_or(2)))?;
     let _turn = Turn { app, node };
 
-    let id = new_id().map_err(from_refusal)?;
-    let file = ask(app, node, name, &id, lines, since, report.outdated)?;
+    let file = queue(app, node, &id, read)?;
     let deadline = Instant::now() + app.logs_wait;
     loop {
         tokio::time::sleep(LOOK).await;
@@ -143,42 +141,40 @@ pub(crate) async fn fetch(
     Err(Fail::Timeout)
 }
 
-/// Queues the `READ` for the logs, in the version that the server speaks.
-fn ask(
-    app: &App,
-    node: &str,
-    name: &str,
-    id: &str,
-    lines: u32,
-    since: Option<u64>,
-    outdated: bool,
-) -> Result<Name, Fail> {
-    let read = if outdated {
-        Read {
+/// The `READ` for the logs, in the version that the server speaks. One with 0.1.0 knows the lines and the time where
+/// they begin, and nothing else. It is not asked for more, because its answer would be to another question.
+fn question(asked: &Read, id: &str, now: u64, outdated: bool) -> Result<Vec<u8>, Fail> {
+    if !outdated {
+        return Read {
             id: id.to_owned(),
-            logs: true,
-            app: Some(name.to_owned()),
-            lines: Some(lines),
-            since,
+            ..asked.clone()
         }
         .to_bytes()
-    } else {
-        v2::wire::Read {
-            id: id.to_owned(),
-            kind: v2::wire::ReadKind::Logs,
-            app: Some(name.to_owned()),
-            container: None,
-            docker: Vec::new(),
-            image: None,
-            lines: v2::wire::Lines {
-                lines: Some(lines),
-                since,
-                ..v2::wire::Lines::default()
-            },
-        }
-        .to_bytes()
+        .map_err(from_refusal);
     }
-    .map_err(from_refusal)?;
+    let Lines { lines, since, .. } = asked.lines;
+    let simple = Lines {
+        lines,
+        since,
+        ..Lines::default()
+    };
+    if asked.lines != simple {
+        return Err(Fail::BadVersion);
+    }
+    wire::Read {
+        id: id.to_owned(),
+        logs: true,
+        app: asked.app.clone(),
+        lines: Some(lines.unwrap_or(MOST_LINES)),
+        // One from before that is moved in, and so is one at the very edge, so that the node's clock does not put
+        // it out.
+        since: since.map(|t| t.max(now.saturating_sub(OLDEST - SKEW))),
+    }
+    .to_bytes()
+    .map_err(from_refusal)
+}
+
+fn queue(app: &App, node: &str, id: &str, read: Vec<u8>) -> Result<Name, Fail> {
     let frame = Frame::new(Kind::Read.byte(), vec![read])
         .to_bytes()
         .map_err(|why| internal(app, &why.as_str()))?;

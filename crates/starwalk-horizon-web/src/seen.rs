@@ -6,6 +6,7 @@
 
 use sw_docs::v2::click::Target;
 use sw_docs::{ReceiptKind, reports, v2};
+use sw_journal::lines;
 use sw_text::Image;
 
 /// An app in a report.
@@ -20,6 +21,8 @@ pub(crate) struct App {
     pub since: u64,
     /// Of all its containers together.
     pub restarts: u32,
+    /// The names of its containers. An app of 0.1.0 has one, with its own name (C6 6).
+    pub containers: Vec<String>,
     /// Its first port on the server.
     pub port: Option<u16>,
 }
@@ -78,6 +81,7 @@ macro_rules! common {
 
 fn app_1(app: reports::ReportApp) -> App {
     App {
+        containers: vec![app.name.clone()],
         name: app.name,
         environment: app.environment,
         generation: app.generation,
@@ -95,6 +99,7 @@ fn app_2(app: v2::report::App) -> App {
             .containers
             .iter()
             .fold(0, |sum, c| sum.saturating_add(c.restarts)),
+        containers: app.containers.iter().map(|c| c.name.clone()).collect(),
         image: app.containers.into_iter().next().map(|c| Image {
             registry: c.source.registry,
             path: c.source.path,
@@ -126,6 +131,39 @@ pub(crate) fn report(document: &[u8]) -> Option<Report> {
         let apps = report.apps.into_iter().map(app_2).collect();
         Some(common!(report, false, apps))
     }
+}
+
+/// Lines of a log, as the pages show them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Lines {
+    /// When the server signed them.
+    pub time: u64,
+    pub lines: u32,
+    /// There are older ones.
+    pub more: bool,
+    pub text: String,
+}
+
+/// Reads logs as the parse process stored them. `None` for some that do not read, which it checked. Those of version 1
+/// have no times.
+pub(crate) fn logs(document: &[u8], body: &[u8]) -> Option<Lines> {
+    if is_version_1(document) {
+        let header = reports::Logs::parse(document).ok()?;
+        return Some(Lines {
+            time: header.time,
+            lines: header.lines,
+            more: header.truncated,
+            text: String::from_utf8_lossy(body).into_owned(),
+        });
+    }
+    let header = v2::logs::Logs::parse(document).ok()?;
+    let shown = lines::check(&header, body).ok()?;
+    Some(Lines {
+        time: header.time,
+        lines: header.lines,
+        more: header.next.is_some(),
+        text: lines::readable(&shown),
+    })
 }
 
 /// What a receipt is about.
@@ -227,4 +265,44 @@ pub(crate) fn receipt(document: &[u8]) -> Option<Receipt> {
             })
             .collect(),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::{Lines, Target, logs, v2};
+
+    #[test]
+    fn lines_have_their_time_and_container() {
+        let body = b"1798235102.365 db ready\n1798235103.000 web <b>GET</b> /\n";
+        let mut header = v2::logs::Logs {
+            node: "app-1".to_owned(),
+            id: "3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned(),
+            target: Target::App("shop".to_owned()),
+            container: None,
+            failed: false,
+            time: 1_798_235_200,
+            lines: 2,
+            bytes: u32::try_from(body.len()).unwrap(),
+            next: Some(v2::LogPlace {
+                moment: (1_798_235_102, 365),
+                count: 1,
+            }),
+            oldest: Some((1_798_000_000, 0)),
+            counted: None,
+            slots: Vec::new(),
+            body: sw_sig::sha256(body).unwrap(),
+        };
+        let expected = Lines {
+            time: 1_798_235_200,
+            lines: 2,
+            more: true,
+            text: "2026-12-25T21:45:02.365Z db ready\n2026-12-25T21:45:03.000Z web <b>GET</b> /\n"
+                .to_owned(),
+        };
+        assert_eq!(logs(&header.to_bytes().unwrap(), body), Some(expected));
+        // Lines that the header is not about are not shown.
+        header.container = Some("web".to_owned());
+        assert_eq!(logs(&header.to_bytes().unwrap(), body), None);
+    }
 }

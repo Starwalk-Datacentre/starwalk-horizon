@@ -12,6 +12,8 @@ pub const VIEW_VERSION: i64 = 2;
 /// The oldest version that is still read. Until the parse process has run once after an update, the file has the
 /// version of the release before.
 pub const VIEW_OLDEST: i64 = 1;
+/// How long the lines of a log are kept, in seconds (C6 7.1).
+pub const LOGS_KEPT: u64 = 3600;
 /// How long an answer to a click is kept, in seconds. Whoever clicked waits two seconds for it.
 const ANSWER_KEPT: u64 = 86_400;
 const SCHEMA: &str = "
@@ -230,7 +232,7 @@ impl View {
         Ok(put)
     }
 
-    /// Keeps the latest logs of an app.
+    /// Keeps the latest logs of an app. For a container in Docker, `app` is `docker:` and its id.
     ///
     /// # Errors
     /// [`Error`].
@@ -251,6 +253,17 @@ impl View {
             params![node, app, id, signed(received)?, document, signature, body],
         )?;
         Ok(())
+    }
+
+    /// Deletes the lines of logs that came an hour ago or more, since an app may print a secret (C6 7.1).
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn forget_logs(&mut self, now: u64) -> Result<usize, Error> {
+        Ok(self.connection.execute(
+            "DELETE FROM log WHERE received <= ?1",
+            [signed(now.saturating_sub(LOGS_KEPT))?],
+        )?)
     }
 
     /// Writes down what a server said to a click, and forgets the answers of more than a day ago. The first answer
@@ -550,6 +563,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// C6 7.1: an hour after they came, the lines are gone, and not only from the table.
+    #[test]
+    fn lines_go_after_an_hour() {
+        let dir = scratch("lines");
+        let path = dir.join("view.db");
+        let mut view = View::open(&path).unwrap();
+        for (app, at) in [("shop", 10_000), ("blog", 10_001)] {
+            let body = format!("a secret of {app}");
+            view.put_logs("app-1", app, "id", at, b"h", b"s", body.as_bytes())
+                .unwrap();
+        }
+        assert_eq!(view.forget_logs(13_599).unwrap(), 0);
+        assert_eq!(view.forget_logs(13_600).unwrap(), 1);
+        assert_eq!(view.logs("app-1", "shop").unwrap(), None);
+        assert!(view.logs("app-1", "blog").unwrap().is_some());
+        drop(view);
+        let bytes = std::fs::read(&path).unwrap();
+        let holds = |what: &[u8]| bytes.windows(what.len()).any(|w| w == what);
+        assert!(holds(b"a secret of blog") && !holds(b"a secret of shop"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn row<'a>(document: &'a [u8], item: &'a [u8; 32]) -> ReceiptRow<'a> {

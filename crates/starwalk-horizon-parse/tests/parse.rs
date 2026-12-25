@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use sw_docs::v2::{self, click::Target};
 use sw_docs::{Logs, NodeRecord, Receipt, ReceiptKind, RecordState, Report};
 use sw_frame::{Frame, Kind};
 use sw_horizon::inbox::{Carries, Writer};
@@ -275,8 +276,8 @@ fn both_versions_and_answers() {
     assert_eq!(view.answer("web-1", one).unwrap(), None);
     drop(view);
 
-    // The first answer stands. One that does not read is set aside, and so are a version that nobody knows, and
-    // facts and logs of version 2, which nothing asks for yet.
+    // The first answer stands. One that does not read is set aside, and so are a version that nobody knows, facts,
+    // which nothing asks for yet, and logs with a broken header.
     answer(one, "received", "");
     answer("8k2f9qxm4a8b6c3d5e1g0h2j4n", "maybe", "");
     let unknown = String::from_utf8(new).unwrap();
@@ -291,6 +292,78 @@ fn both_versions_and_answers() {
     let view = View::open_read_only(&world.layout.view_db()).unwrap();
     let said = view.answer("app-1", one).unwrap().unwrap();
     assert_eq!(said.code.as_deref(), Some("busy"));
+}
+
+/// Logs of version 2: each line has its time and its container, and is checked before it is kept.
+#[test]
+fn logs_with_times() {
+    let world = World::new("logs-2");
+    let app = TestKey::new(2).unwrap();
+    world.enrol("app-1", &app, RecordState::Active);
+    let id = |n: u32| format!("{n}k2f9qxm4a8b6c3d5e1g0h2j4n");
+    let send = |n: u32, target: Target, container: Option<&str>, body: &[u8]| {
+        let logs = v2::logs::Logs {
+            node: "app-1".to_owned(),
+            id: id(n),
+            target,
+            container: container.map(str::to_owned),
+            failed: false,
+            time: 1_797_600_000,
+            lines: 2,
+            bytes: u32::try_from(body.len()).unwrap(),
+            next: None,
+            oldest: Some((1_797_500_000, 1)),
+            counted: None,
+            slots: Vec::new(),
+            body: sha256(body).unwrap(),
+        };
+        world.put(
+            Carries::Logs,
+            "app-1",
+            &app,
+            &logs.to_bytes().unwrap(),
+            Some(body),
+        );
+    };
+    let shop = || Target::App("shop".to_owned());
+    let good = b"1797500000.001 db ready\n1797500001.000 web GET /\n";
+    send(1, shop(), None, good);
+    let docker = b"1797500000.001 - ready\n1797500001.000 - done\n";
+    send(2, Target::Docker([0xab; 32]), None, docker);
+    let done = starwalk_horizon_parse::run(&world.layout, quiet).unwrap();
+    assert_eq!((done.stored, done.set_aside), (2, 0));
+    let view = View::open_read_only(&world.layout.view_db()).unwrap();
+    let held = view.logs("app-1", "shop").unwrap().unwrap();
+    assert_eq!((held.id, held.body), (id(1), good.to_vec()));
+    let name = format!("docker:{}", "ab".repeat(32));
+    assert_eq!(view.logs("app-1", &name).unwrap().unwrap().id, id(2));
+    drop(view);
+
+    // The server signed it, and it is still not what the header says: a line of another container, lines in the
+    // wrong order, a line without a time, and a byte that is no text.
+    send(3, shop(), Some("web"), good);
+    send(
+        4,
+        shop(),
+        None,
+        b"1797500001.000 web b\n1797500000.001 db a\n",
+    );
+    send(5, shop(), None, b"ready\ndone\n");
+    send(
+        6,
+        shop(),
+        None,
+        b"1797500000.001 db \x1b[2J\n1797500001.000 web b\n",
+    );
+    let done = starwalk_horizon_parse::run(&world.layout, quiet).unwrap();
+    assert_eq!((done.stored, done.set_aside), (0, 4));
+    // The lines came long before now, so the second run has deleted them (C6 7.1).
+    let view = View::open_read_only(&world.layout.view_db()).unwrap();
+    assert_eq!(view.logs("app-1", "shop").unwrap(), None);
+    assert_eq!(view.logs("app-1", &name).unwrap(), None);
+    let bytes = std::fs::read(world.layout.view_db()).unwrap();
+    let kept = bytes.windows(9).any(|w| w == b"web GET /");
+    assert!(!kept, "a deleted line is still in the file");
 }
 
 #[test]

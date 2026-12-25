@@ -20,8 +20,9 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Clock, Options, Timing, start};
 use sw_docs::config::Mode;
-use sw_docs::{Config, Icall, Logs, Op, Read};
+use sw_docs::{Config, Icall, Logs, Op, Read, v2};
 use sw_horizon::{Layout, outbox};
+use sw_journal::lines;
 use sw_sig::Namespace;
 use sw_store::{People, Role, State};
 use sw_testkit::TestKey;
@@ -364,6 +365,66 @@ pub(crate) fn kept_out(address: SocketAddr, config: Arc<ClientConfig>) -> bool {
     Browser::connect(address, config)
         .and_then(|mut b| b.get())
         .is_none()
+}
+
+/// What an updated server answers to a question about a log: the lines of this file that it asks for, read as the server
+/// reads them. `change` may change the question before, and the body after it was signed.
+pub(crate) fn answer_logs_2(
+    layout: &Layout,
+    node: &str,
+    key: &TestKey,
+    file: &str,
+    change: &dyn Fn(&mut v2::wire::Read, &mut Vec<u8>),
+) {
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    let (name, mut read) = loop {
+        let found = outbox::list(layout, node)
+            .unwrap()
+            .into_iter()
+            .find(|name| name.asks == outbox::Asks::Read)
+            .and_then(|name| {
+                let frame = outbox::read(layout, node, &name).ok()??;
+                let read = v2::wire::Read::parse(&frame.parts[0]).ok()?;
+                Some((name, read))
+            });
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(std::time::Instant::now() < until, "no read came");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    outbox::remove(layout, node, &name).unwrap();
+    change(&mut read, &mut Vec::new());
+    let app = read.app.clone().unwrap();
+    let files = vec![lines::Files {
+        container: read.container.clone().unwrap_or_else(|| app.clone()),
+        files: vec![std::io::Cursor::new(file.as_bytes())],
+    }];
+    let found = lines::read(files, &read.lines, (now(), 0), until, lines::LEAP_FROM).unwrap();
+    let header = v2::logs::Logs {
+        node: node.to_owned(),
+        id: read.id.clone(),
+        target: v2::click::Target::App(app.clone()),
+        container: read.container.clone(),
+        failed: read.lines.failed,
+        time: now(),
+        lines: found.lines,
+        bytes: u32::try_from(found.body.len()).unwrap(),
+        next: found.next,
+        oldest: found.oldest,
+        counted: found.counted,
+        slots: found.slots,
+        body: sha256(&found.body),
+    }
+    .to_bytes()
+    .unwrap();
+    let signature = key.sign_software(Namespace::Report, &header).unwrap();
+    let mut body = found.body;
+    change(&mut read, &mut body);
+    sw_store::View::open(&layout.view_db())
+        .unwrap()
+        .put_logs(node, &app, &read.id, now(), &header, &signature, &body)
+        .unwrap();
 }
 
 /// What a server answers to the read that waits for it: a header signed with `key`, which gives the length

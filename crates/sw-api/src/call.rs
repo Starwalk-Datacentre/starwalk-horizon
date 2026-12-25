@@ -35,17 +35,9 @@ pub enum Call<'a> {
         /// The receipts after this `rseq`.
         after: u32,
     },
-    /// `GET /api/v1/nodes/<name>/apps/<app>/logs?lines=N&since=T`
-    Logs {
-        /// The node.
-        node: &'a str,
-        /// The app.
-        app: &'a str,
-        /// 1 to 1000.
-        lines: u32,
-        /// Only lines from this time on.
-        since: Option<u64>,
-    },
+    /// `POST /api/v1/nodes/<name>/logs`. What is asked for stands in the body, so that a word that somebody looks for
+    /// is in no address.
+    Logs(&'a str),
     /// `POST /api/v1/nodes/<name>/revoke`
     Revoke(&'a str),
     /// `POST /api/v1/nodes`, with `?replace=1` to enrol a name again.
@@ -78,9 +70,8 @@ impl Call<'_> {
             | Call::Proposal(_)
             | Call::Report(_)
             | Call::Receipts { .. }
-            | Call::Logs { .. }
             | Call::Revoke(_) => Body::None,
-            Call::PutKeys => Body::Text,
+            Call::PutKeys | Call::Logs(_) => Body::Text,
             Call::LoginAnswer | Call::Signature(_) | Call::Enrol { .. } | Call::Bundle => {
                 Body::Parts
             }
@@ -91,11 +82,7 @@ impl Call<'_> {
     #[must_use]
     pub const fn method(&self) -> &'static str {
         match self {
-            Call::Proposals
-            | Call::Proposal(_)
-            | Call::Report(_)
-            | Call::Receipts { .. }
-            | Call::Logs { .. } => "GET",
+            Call::Proposals | Call::Proposal(_) | Call::Report(_) | Call::Receipts { .. } => "GET",
             Call::PutKeys => "PUT",
             _ => "POST",
         }
@@ -114,17 +101,6 @@ fn uint(text: &str) -> Option<u32> {
         return None;
     }
     if text.len() > 1 && text.starts_with('0') {
-        return None;
-    }
-    text.parse().ok()
-}
-
-/// A time the way C1 writes one: 1 to 11 digits and no leading zero.
-fn seconds(text: &str) -> Option<u64> {
-    if text.is_empty() || text.len() > 11 || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    if text.starts_with('0') {
         return None;
     }
     text.parse().ok()
@@ -190,25 +166,7 @@ pub fn route<'a>(method: &str, target: &'a str) -> Result<Call<'a>, Fail> {
                 after: both("after")?,
             });
         }
-        ("GET", ["nodes", node, "apps", app, "logs"]) => {
-            let pairs = query(search, &["lines", "since"])?;
-            let lines = match value(&pairs, "lines") {
-                None => DEFAULT_LINES,
-                Some(given) => uint(given)
-                    .filter(|n| (1..=MOST_LINES).contains(n))
-                    .ok_or(Fail::BadFormat)?,
-            };
-            let since = match value(&pairs, "since") {
-                None => None,
-                Some(given) => Some(seconds(given).ok_or(Fail::BadFormat)?),
-            };
-            return Ok(Call::Logs {
-                node: name(node)?,
-                app: name(app)?,
-                lines,
-                since,
-            });
-        }
+        ("POST", ["nodes", node, "logs"]) => Call::Logs(name(node)?),
         ("POST", ["nodes", node, "revoke"]) => Call::Revoke(name(node)?),
         ("POST", ["nodes"]) => {
             let pairs = query(search, &["replace"])?;
@@ -261,24 +219,7 @@ mod tests {
                 after: 15
             })
         );
-        assert_eq!(
-            get("/api/v1/nodes/app-1/apps/shop/logs"),
-            Ok(Call::Logs {
-                node: "app-1",
-                app: "shop",
-                lines: 200,
-                since: None
-            })
-        );
-        assert_eq!(
-            get("/api/v1/nodes/app-1/apps/shop/logs?since=1797603000&lines=1000"),
-            Ok(Call::Logs {
-                node: "app-1",
-                app: "shop",
-                lines: 1000,
-                since: Some(1_797_603_000)
-            })
-        );
+        assert_eq!(post("/api/v1/nodes/app-1/logs"), Ok(Call::Logs("app-1")));
         assert_eq!(
             post("/api/v1/nodes/app-1/revoke"),
             Ok(Call::Revoke("app-1"))
@@ -328,17 +269,15 @@ mod tests {
             route("GET", "/api/v1/nodes/n/receipts?epoch=4294967296&after=0"),
             Err(Fail::BadFormat)
         );
+        // What is asked of a log never stands in the address.
         assert_eq!(
-            route("GET", "/api/v1/nodes/n/apps/a/logs?lines=0"),
+            route("POST", "/api/v1/nodes/n/logs?find=x"),
             Err(Fail::BadFormat)
         );
+        assert_eq!(route("GET", "/api/v1/nodes/n/logs"), Err(Fail::NotFound));
         assert_eq!(
-            route("GET", "/api/v1/nodes/n/apps/a/logs?lines=1001"),
-            Err(Fail::BadFormat)
-        );
-        assert_eq!(
-            route("GET", "/api/v1/nodes/n/apps/a/logs?since=0"),
-            Err(Fail::BadFormat)
+            route("GET", "/api/v1/nodes/n/apps/a/logs"),
+            Err(Fail::NotFound)
         );
         assert_eq!(
             route("POST", "/api/v1/nodes?replace=2"),

@@ -27,7 +27,8 @@ pub use people::{
     Proposal, Role, Session, SignIn, State, StoredSignature, revoked_people, settle_restored,
 };
 pub use view::{
-    Answered, HeldLogs, HeldReceipt, Put, ReceiptRow, SignedReport, VIEW_OLDEST, VIEW_VERSION, View,
+    Answered, HeldLogs, HeldReceipt, LOGS_KEPT, Put, ReceiptRow, SignedReport, VIEW_OLDEST,
+    VIEW_VERSION, View,
 };
 
 /// Why the storage did not do what was asked.
@@ -94,11 +95,12 @@ fn resolved(path: &Path) -> Result<PathBuf, Error> {
     Ok(folder.canonicalize().map_err(Error::File)?.join(name))
 }
 
+/// What is deleted is overwritten too, so that a line of a log does not stay in the file.
 fn harden(connection: &Connection) -> Result<(), Error> {
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     connection.busy_timeout(Duration::from_secs(5))?;
-    connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+    connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
     Ok(())
 }
 

@@ -19,7 +19,9 @@ use rustls::ClientConfig;
 use starwalk_horizon_web::{Clock, Timing};
 use sw_api::reply::{self, Response};
 use sw_api::{Fail, PARTS, TEXT};
+use sw_docs::v2;
 use sw_docs::v2::policy::Policy;
+use sw_docs::v2::wire::Lines;
 use sw_docs::{
     Action, Challenge, Deploy, Intent, Keys, Logs, NodeRecord, Proposals, Read, RecordState,
     Report, ReportApp, SessionDoc, Star, WorkKind,
@@ -537,8 +539,7 @@ fn roles() {
         let receipts = "/api/v1/nodes/app-1/receipts?epoch=1&after=0";
         let receipts = api.call("GET", receipts, None).unwrap();
         assert_eq!(receipts.status, 404, "{name} reads receipts");
-        let logs = "/api/v1/nodes/app-1/apps/shop/logs";
-        let logs = api.call("GET", logs, None).unwrap();
+        let logs = ask_logs(&api, Lines::default());
         assert_eq!(
             logs.status,
             if writes { 404 } else { 403 },
@@ -1101,6 +1102,26 @@ fn asked_logs(horizon: &Horizon) -> Read {
     found.unwrap()
 }
 
+/// Asks for lines of the app `shop` on `app-1`.
+fn ask_logs(api: &Api, lines: Lines) -> Response {
+    ask_of(api, "app-1", "shop", None, lines)
+}
+
+fn ask_of(api: &Api, node: &str, app: &str, container: Option<&str>, lines: Lines) -> Response {
+    let read = v2::wire::Read {
+        id: "3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned(),
+        kind: v2::wire::ReadKind::Logs,
+        app: Some(app.to_owned()),
+        container: container.map(str::to_owned),
+        docker: Vec::new(),
+        image: None,
+        lines,
+    };
+    let bytes = read.to_bytes().unwrap();
+    let path = format!("/api/v1/nodes/{node}/logs");
+    api.call("POST", &path, Some((TEXT, &bytes))).unwrap()
+}
+
 /// The node's answer, put where the parse process puts it. Gives the header and its signature.
 fn answer_logs(horizon: &Horizon, read: &Read, body: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let header = Logs {
@@ -1134,51 +1155,68 @@ fn is_rate(response: &Response) -> bool {
 /// second call within 2 seconds. What `sw` checks of the answer, its digest and its key, is in `sw.rs`.
 #[test]
 fn logs_call() {
-    const LOGS: &str = "/api/v1/nodes/app-1/apps/shop/logs";
     let horizon = Horizon::start("logs", false);
     let admin = signed_in(&horizon, "admin-ops", Role::Admin, 41);
     let operator = signed_in(&horizon, "operator-one", Role::Operator, 42);
     let viewer = signed_in(&horizon, "viewer-one", Role::Viewer, 43);
     let auditor = signed_in(&horizon, "auditor-one", Role::Auditor, 44);
-    let get = |api: &Api, target: &str| api.call("GET", target, None).unwrap();
+    let get = |api: &Api| ask_logs(api, Lines::default());
 
-    expect(&get(&admin, LOGS), 404, Fail::NotFound);
+    expect(&get(&admin), 404, Fail::NotFound);
     enrolled(&horizon, "app-1", RecordState::Active);
     // Enrolled and never heard from, then not heard from for too long.
-    expect(&get(&admin, LOGS), 503, Fail::NodeOffline);
+    expect(&get(&admin), 503, Fail::NodeOffline);
     report(&horizon, 1, &["shop"]);
     horizon.later(101);
-    expect(&get(&admin, LOGS), 503, Fail::NodeOffline);
+    expect(&get(&admin), 503, Fail::NodeOffline);
     report(&horizon, 2, &["shop"]);
-    let other = "/api/v1/nodes/app-1/apps/web/logs";
-    expect(&get(&admin, other), 404, Fail::NotFound);
-    expect(&get(&viewer, LOGS), 403, Fail::Forbidden);
-    expect(&get(&auditor, LOGS), 403, Fail::Forbidden);
-    let ancient = format!("{LOGS}?since=1");
-    expect(&get(&admin, &ancient), 400, Fail::BadFormat);
+    for (app, container) in [("web", None), ("shop", Some("db"))] {
+        let other = ask_of(&admin, "app-1", app, container, Lines::default());
+        expect(&other, 404, Fail::NotFound);
+    }
+    expect(&get(&viewer), 403, Fail::Forbidden);
+    expect(&get(&auditor), 403, Fail::Forbidden);
+    let send = |body: &[u8]| {
+        let path = "/api/v1/nodes/app-1/logs";
+        admin.call("POST", path, Some((TEXT, body))).unwrap()
+    };
+    expect(&send(b"nothing"), 400, Fail::BadFormat);
+    let look =
+        "format = starwalk-read\nversion = 2\nid = 3q8d5n1w7r2t4y6b9c0e2f4g6h\nkind = look\n";
+    expect(&send(look.as_bytes()), 400, Fail::BadFormat);
+    // A server with 0.1.0 knows no search. It is not asked for something else in its place.
+    let search = Lines {
+        find: Some("a secret".to_owned()),
+        ..Lines::default()
+    };
+    expect(&ask_logs(&admin, search), 400, Fail::BadVersion);
     assert!(files(&horizon).is_empty(), "none of these reached the node");
 
     // A node that does not answer. The read does not wait for it in the outbox after that.
     let asked = Instant::now();
-    expect(&get(&admin, LOGS), 504, Fail::Timeout);
+    expect(&get(&admin), 504, Fail::Timeout);
     assert!(asked.elapsed() >= Duration::from_secs(3));
     assert!(files(&horizon).is_empty());
-    assert!(is_rate(&get(&operator, LOGS)), "too soon after the last");
+    assert!(is_rate(&get(&operator)), "too soon after the last");
     std::thread::sleep(Duration::from_millis(2100));
 
     // It answers, and what it said comes back as it came.
     let since = horizon.now.load(Ordering::SeqCst) - 3600;
-    let target = format!("{LOGS}?lines=50&since={since}");
+    let asked = |since| Lines {
+        lines: Some(50),
+        since: Some(since),
+        ..Lines::default()
+    };
     std::thread::scope(|scope| {
         let node = scope.spawn(|| {
             let read = asked_logs(&horizon);
             assert!(read.logs);
             assert_eq!(read.app.as_deref(), Some("shop"));
             assert_eq!((read.lines, read.since), (Some(50), Some(since)));
-            assert!(is_rate(&get(&operator, LOGS)), "one at a time");
+            assert!(is_rate(&get(&operator)), "one at a time");
             answer_logs(&horizon, &read, b"one line\n")
         });
-        let got = get(&admin, &target);
+        let got = ask_logs(&admin, asked(since));
         let (header, signature) = node.join().unwrap();
         assert_eq!(got.status, 200, "{:?}", refusal(&got));
         let parts = sw_api::parts::parse(&got.body).unwrap();
@@ -1191,7 +1229,7 @@ fn logs_call() {
     // A node that was cut off is not asked.
     enrolled(&horizon, "app-1", RecordState::Revoked);
     std::thread::sleep(Duration::from_millis(2100));
-    expect(&get(&admin, LOGS), 404, Fail::NotFound);
+    expect(&get(&admin), 404, Fail::NotFound);
 }
 
 fn put_receipt(horizon: &Horizon, rseq: u32) {
@@ -1301,7 +1339,7 @@ fn bundle_submit() {
     let frame = outbox::read(&horizon.world.layout, "app-1", &names[0])
         .unwrap()
         .unwrap();
-    let work = sw_docs::v2::wire::Work::parse(&frame.parts[0]).unwrap();
+    let work = v2::wire::Work::parse(&frame.parts[0]).unwrap();
     assert_eq!(
         (work.kind, work.parts.signatures, work.digest),
         (WorkKind::Bundle, 1, sha256(&policy))
@@ -1335,15 +1373,14 @@ fn bundle_submit() {
 /// at a question of version 2, and an updated one at the old one.
 #[test]
 fn a_question_has_the_version_of_the_server() {
-    const LOGS: &str = "/api/v1/nodes/app-1/apps/shop/logs?lines=50";
     let horizon = Horizon::start("versions", false);
     let admin = signed_in(&horizon, "admin-ops", Role::Admin, 41);
     enrolled(&horizon, "app-1", RecordState::Active);
-    let asked = || {
+    let asked = |lines: Lines| {
         let layout = &horizon.world.layout;
         let mut header = None;
         std::thread::scope(|scope| {
-            let call = scope.spawn(|| admin.call("GET", LOGS, None).unwrap());
+            let call = scope.spawn(|| ask_logs(&admin, lines));
             wait_for("a question", || {
                 header = files(&horizon)
                     .first()
@@ -1356,11 +1393,19 @@ fn a_question_has_the_version_of_the_server() {
         header.unwrap()
     };
     report(&horizon, 1, &["shop"]);
-    let old = Read::parse(&asked()).unwrap();
+    // From the oldest line on: a server with 0.1.0 goes back 7 days, and refuses to go further.
+    let all = Lines {
+        lines: Some(50),
+        since: Some(1),
+        ..Lines::default()
+    };
+    let old = Read::parse(&asked(all.clone())).unwrap();
     assert_eq!(
         (old.logs, old.app.as_deref(), old.lines),
         (true, Some("shop"), Some(50))
     );
+    let week = horizon.now.load(Ordering::SeqCst) - 7 * 86_400;
+    assert!((week..week + 600).contains(&old.since.unwrap()));
 
     let new = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/vectors/report-2/valid-report.in");
@@ -1371,10 +1416,19 @@ fn a_question_has_the_version_of_the_server() {
         .put_report("app-1", 2, 1, at, &new, b"signature")
         .unwrap();
     std::thread::sleep(Duration::from_millis(2100));
-    let new = sw_docs::v2::wire::Read::parse(&asked()).unwrap();
-    assert_eq!(new.kind, sw_docs::v2::wire::ReadKind::Logs);
-    assert_eq!(
-        (new.app.as_deref(), new.lines.lines),
-        (Some("shop"), Some(50))
-    );
+    let every = Lines {
+        find: Some("a word".to_owned()),
+        marks: vec!["error".to_owned()],
+        slots: Some(24),
+        before: Some(v2::LogPlace {
+            moment: (at, 5),
+            count: 3,
+        }),
+        ..all
+    };
+    let new = v2::wire::Read::parse(&asked(every.clone())).unwrap();
+    assert_eq!(new.kind, v2::wire::ReadKind::Logs);
+    assert_eq!((new.app.as_deref(), new.lines), (Some("shop"), every));
+    // Horizon made the id.
+    assert_ne!(new.id, "3q8d5n1w7r2t4y6b9c0e2f4g6h");
 }

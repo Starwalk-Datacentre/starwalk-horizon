@@ -18,11 +18,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use common::{World, answer_read, config, now, sha256};
+use common::{World, answer_logs_2, answer_read, config, now, sha256};
 use starwalk_horizon_web::{Clock, Timing};
 use sw_cli::Fail;
 use sw_cli::commands::{self, Cx, LoginArgs, system_now};
 use sw_cli::folder::Folder;
+use sw_cli::journal::LogsArgs;
 use sw_cli::node::{self, AddArgs, HostKey, Look, Root, Server, Wait};
 use sw_cli::release::Release;
 use sw_cli::tty::Tty;
@@ -31,6 +32,7 @@ use sw_docs::hcall::Direction;
 use sw_docs::policy::Star;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::Policy;
+use sw_docs::v2::wire::Read;
 use sw_docs::{
     Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Receipt, ReceiptKind,
     ReceiptSignature, Report, ReportApp, SwNode,
@@ -983,6 +985,118 @@ impl Signs<'_> {
     }
 }
 
+type Shown = (Result<(), Fail>, String, String);
+type Change<'a> = &'a (dyn Fn(&mut Read, &mut Vec<u8>) + Sync);
+
+/// `sw logs` of a server that has been updated: times, containers, a search and the way back.
+fn updated_logs(world: &World, signs: &Signs<'_>, logs: &mut dyn FnMut(&LogsArgs) -> Shown) {
+    let report =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors/report-2/valid-report.in");
+    signs.put(&signs.key, 90, 1, &std::fs::read(report).unwrap());
+    // One line a second, the last one a minute ago.
+    let last = now() - 60;
+    let file: String = (0..30)
+        .map(|n| {
+            let time = sw_journal::lines::utc((last - 29 + n, 5));
+            let what = if n % 3 == 0 { "an ERROR" } else { "fine" };
+            format!("{time} stdout F {what} {n} \u{1b}[0m\n")
+        })
+        .collect();
+    let mut ask = |args: &LogsArgs, change: Change<'_>| {
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        std::thread::scope(|scope| {
+            let node = scope.spawn(|| {
+                answer_logs_2(&world.layout, "web-1", &signs.key, &file, change);
+            });
+            let shown = logs(args);
+            node.join().unwrap();
+            shown
+        })
+    };
+    let args = LogsArgs {
+        container: Some("server".to_owned()),
+        lines: Some(4),
+        find: Some("error".to_owned()),
+        ..LogsArgs::default()
+    };
+    let honest = |_: &mut Read, _: &mut Vec<u8>| {};
+    let (result, said, shown) = ask(&args, &honest);
+    result.unwrap();
+    let line = |n: u64| {
+        let time = sw_journal::lines::utc((last - 29 + n, 5));
+        format!("{time} server an ERROR {n} ?[0m\n")
+    };
+    assert_eq!(shown, [line(18), line(21), line(24), line(27)].concat());
+    assert!(said.contains("web-1, photos: 4 lines"), "{said}");
+
+    // What it says to type next leads to the lines before.
+    let age = said.rsplit("--before ").next().unwrap();
+    let older = LogsArgs {
+        before: Some(journal::age(age).unwrap()),
+        lines: Some(100),
+        ..args.clone()
+    };
+    let (result, said, shown) = ask(&older, &honest);
+    result.unwrap();
+    let before = [0, 3, 6, 9, 12, 15, 18].map(line).concat();
+    assert!(shown.starts_with(&before), "{shown}");
+    assert!(!said.contains("--before"), "{said}");
+
+    // The lines of the try that failed go alone.
+    let failed = LogsArgs {
+        failed: true,
+        ..LogsArgs::default()
+    };
+    assert!(ask(&failed, &honest).0.is_ok());
+
+    // True lines of the server that are no answer to this question, and lines that it did not sign.
+    let other = |read: &mut Read, _: &mut Vec<u8>| read.lines.find = None;
+    let changed = |_: &mut Read, body: &mut Vec<u8>| {
+        if let Some(byte) = body.iter_mut().rev().nth(1) {
+            *byte = b'x';
+        }
+    };
+    let cases: [(Change<'_>, &str); 2] = [
+        (&other, "an answer to another question"),
+        (&changed, "is not what web-1 signed"),
+    ];
+    for (change, expected) in cases {
+        let (result, _, shown) = ask(&args, change);
+        assert!(
+            matches!(&result, Err(Fail::Failed(why)) if why.contains(expected)),
+            "{result:?}"
+        );
+        assert_eq!(shown, "");
+    }
+
+    // What Horizon or sw refuses by itself.
+    let none = LogsArgs {
+        container: Some("cache".to_owned()),
+        ..LogsArgs::default()
+    };
+    let both = LogsArgs {
+        failed: true,
+        find: Some("x".to_owned()),
+        ..LogsArgs::default()
+    };
+    let turned = LogsArgs {
+        since: Some(60),
+        before: Some(3600),
+        ..LogsArgs::default()
+    };
+    for (args, expected) in [
+        (none, "has a container cache"),
+        (both, "goes with --container only"),
+        (turned, "further back than --before"),
+    ] {
+        let result = logs(&args).0;
+        assert!(
+            matches!(&result, Err(Fail::Failed(why) | Fail::Usage(why)) if why.contains(expected)),
+            "{result:?}"
+        );
+    }
+}
+
 fn receipt_of(key: &TestKey, epoch: u32, rseq: u32, prev: [u8; 32]) -> (Vec<u8>, Vec<u8>) {
     let document = Receipt {
         node: "web-1".to_owned(),
@@ -1238,7 +1352,12 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
     // The logs: shown only when they are what the pinned key signed.
     let logs = |typist: &mut Typist| {
         run(typist, &mut |cx| {
-            journal::logs(cx, "web-1", "shop", Some(10), Some(900))
+            let args = LogsArgs {
+                lines: Some(10),
+                since: Some(900),
+                ..LogsArgs::default()
+            };
+            journal::logs(cx, "web-1", "shop", &args)
         })
     };
     signs.report(80, 2, 1, start, 0);
@@ -1281,11 +1400,24 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
         }
     }
     let unknown = run(&mut typist, &mut |cx| {
-        journal::logs(cx, "web-1", "nothing", None, None)
+        journal::logs(cx, "web-1", "nothing", &LogsArgs::default())
     });
     assert!(
         matches!(&unknown, Err(Fail::Failed(why)) if why.contains("no server web-1 with an app nothing")),
         "{unknown:?}"
+    );
+
+    // A server with 0.1.0 cannot search, and nothing is shown in its place.
+    let search = LogsArgs {
+        find: Some("GET".to_owned()),
+        ..LogsArgs::default()
+    };
+    let older = run(&mut typist, &mut |cx| {
+        journal::logs(cx, "web-1", "shop", &search)
+    });
+    assert!(
+        matches!(&older, Err(Fail::Failed(why)) if why.contains("web-1 has older software")),
+        "{older:?}"
     );
 
     // A report of newer software, which this sw cannot read. It is no forgery when the pinned key signed it.
@@ -1317,6 +1449,13 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
         (pin().epoch, pin().rseq, pin().seq),
         (Some(80), Some(1), Some(1))
     );
+
+    updated_logs(&world, &signs, &mut |typist_args| {
+        let result = run(&mut typist, &mut |cx| {
+            journal::logs(cx, "web-1", "photos", typist_args)
+        });
+        (result, typist.said.join("\n"), typist.shown.clone())
+    });
     drop(web);
     let _ = std::fs::remove_dir_all(work);
 }

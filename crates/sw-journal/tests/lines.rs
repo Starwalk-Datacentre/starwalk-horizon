@@ -9,7 +9,7 @@ use sw_docs::v2::click::Target;
 use sw_docs::v2::logs::Logs;
 use sw_docs::v2::wire::Lines;
 use sw_journal::fuzz;
-use sw_journal::lines::{Files, Found, LEAP_FROM, Moment, check, read};
+use sw_journal::lines::{Files, Found, LEAP_FROM, Moment, check, read, utc};
 use sw_sig::sha256;
 
 /// 2026-12-26 03:15:00 in a zone five and a half hours ahead.
@@ -128,6 +128,24 @@ fn a_log_without_lines() {
         let (found, lines) = ask(logs, &Lines::default(), LEAP_FROM);
         assert!(lines.is_empty() && found.body == b"\n");
         assert_eq!((found.next, found.oldest), (None, None));
+    }
+}
+
+/// The time that a person reads leads back to the same moment, over years and leap days.
+#[test]
+fn times_that_a_person_reads() {
+    assert_eq!(utc((START, 7)), "2026-12-25T21:45:00.007Z");
+    assert_eq!(utc((951_782_400, 0)), "2000-02-29T00:00:00.000Z");
+    assert_eq!(utc((99_999_999_999, 999)), "5138-11-16T09:46:39.999Z");
+    let mut at = 1;
+    while at < 9_000_000_000 {
+        let file = format!("{} stdout F x\n", utc((at, 250)));
+        let logs = files(&[("web", &[&file])]);
+        let until = Instant::now() + Duration::from_secs(5);
+        let found = read(logs, &Lines::default(), NOW, until, LEAP_FROM).unwrap();
+        assert_eq!(found.oldest, Some((at, 250)), "{file}");
+        // About 11 days on, at another time of the day.
+        at += 1_000_003;
     }
 }
 

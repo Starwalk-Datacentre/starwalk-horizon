@@ -27,6 +27,9 @@ const BESIDE: [&str; 5] = [
 /// Codes that a receipt or an answer has and that no person can meet as a reason for a refused change.
 const NOT_REASONS: [&str; 1] = ["ok"];
 
+/// Options of `sw` that no release has yet. The guide describes the newest release, and gets them with the next.
+const OPTIONS_NOT_OUT_YET: [&str; 4] = ["--before", "--container", "--failed", "--find"];
+
 /// The codes of a click (C2 9.3). No program gives them yet, and the guide is about the release that people have. This
 /// list goes when the buttons come, and the page explains them then.
 const NOT_IN_USE_YET: [&str; 9] = [
@@ -110,7 +113,10 @@ fn entries() -> Result<Vec<String>, String> {
             }
         }
     };
-    let sw = usage_of(&read("crates/sw-cli/src/main.rs")?);
+    let mut sw = usage_of(&read("crates/sw-cli/src/main.rs")?);
+    for option in OPTIONS_NOT_OUT_YET {
+        sw.remove(option);
+    }
     need("sw.md", &page("sw.md")?, "the command or option", &sw);
     let swh = usage_of(&read("crates/swh/src/main.rs")?);
     need("swh.md", &page("swh.md")?, "the command or option", &swh);

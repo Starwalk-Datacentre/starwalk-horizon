@@ -4,10 +4,14 @@
 use std::time::{Duration, Instant};
 
 use sw_api::reply::Response;
-use sw_api::{DEFAULT_LINES, Fail as Api, parts};
+use sw_api::{DEFAULT_LINES, Fail as Api, TEXT, parts};
+use sw_docs::v2::click::Target;
+use sw_docs::v2::wire::{Lines, Read, ReadKind};
+use sw_docs::v2::{self, LogPlace};
 use sw_docs::{Logs, Receipt, ReceiptKind, Report, SwNode};
 use sw_journal::chain::{Chain, FRESH_SECONDS, Word};
-use sw_sig::{Namespace, Require, sha256, verify};
+use sw_journal::lines::{self, Moment};
+use sw_sig::{Namespace, Require, new_id, sha256, verify};
 use sw_text::{PublicKey, Scalar};
 
 use crate::Fail;
@@ -15,8 +19,8 @@ use crate::commands::{Cx, Live, call, ensure};
 use crate::node::Wait;
 use crate::{net, node};
 
-/// The most a `--since` reaches back (C5 8).
-const OLDEST: u64 = 7 * 86_400;
+/// The most that an age can be: about a hundred years.
+const OLDEST: u64 = 36_500 * 86_400;
 /// How often a call is made again when Horizon says that there were too many.
 const WAITS: usize = 5;
 /// A server reports every 30 seconds, so a newer report than the one seen last is looked for this long.
@@ -25,7 +29,7 @@ pub const NEXT_REPORT: Wait = Wait {
     most: Duration::from_secs(40),
 };
 
-/// `15m`, `2h` or `3d`, at most 7 days, as seconds.
+/// `15m`, `2h` or `30d`, as seconds.
 #[must_use]
 pub fn age(text: &str) -> Option<u64> {
     let (digits, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
@@ -90,9 +94,19 @@ fn pinned(cx: &Cx<'_>, node: &str) -> Result<SwNode, Fail> {
     })
 }
 
-/// A call that waits when Horizon says that there were too many.
 fn get(cx: &mut Cx<'_>, live: &Live, path: &str) -> Result<Response, Fail> {
-    let mut response = call(cx, live, "GET", path, None)?;
+    patient(cx, live, "GET", path, None)
+}
+
+/// A call that waits when Horizon says that there were too many.
+fn patient(
+    cx: &mut Cx<'_>,
+    live: &Live,
+    method: &str,
+    path: &str,
+    body: Option<(&str, &[u8])>,
+) -> Result<Response, Fail> {
+    let mut response = call(cx, live, method, path, body)?;
     for _ in 0..WAITS {
         let Api::Rate(seconds) = response.refusal() else {
             break;
@@ -107,7 +121,7 @@ fn get(cx: &mut Cx<'_>, live: &Live, path: &str) -> Result<Response, Fail> {
             ));
         }
         std::thread::sleep(Duration::from_secs(seconds));
-        response = call(cx, live, "GET", path, None)?;
+        response = call(cx, live, method, path, body)?;
     }
     Ok(response)
 }
@@ -116,19 +130,105 @@ fn not_logs() -> Fail {
     Fail::Failed("Horizon's answer is not logs.".to_owned())
 }
 
-/// What the server signed, and nothing else: the header is by the pinned key and is for this server and app,
-/// and the body is the one that it gives the length and the digest of (C6 7 and 9).
+/// Which lines `sw logs` asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogsArgs {
+    /// One container of the app.
+    pub container: Option<String>,
+    /// 1 to 1000.
+    pub lines: Option<u32>,
+    /// Not older than this, in seconds.
+    pub since: Option<u64>,
+    /// Older than this, in seconds.
+    pub before: Option<u64>,
+    /// Only lines with this in them.
+    pub find: Option<String>,
+    /// The lines of the try that failed.
+    pub failed: bool,
+}
+
+/// Lines that a server signed, as they are shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signed {
+    /// When it signed them.
+    pub time: u64,
+    /// How many.
+    pub lines: u32,
+    /// There are older ones, and from which moment on when the server says it.
+    pub older: Option<Option<Moment>>,
+    /// The lines, with nothing in them but printable ASCII and line ends.
+    pub text: String,
+}
+
+/// The question of `sw logs`, with what does not fit together said in words.
+///
+/// # Errors
+/// [`Fail::Usage`].
+pub fn question(app: &str, args: &LogsArgs, now: u64) -> Result<Read, Fail> {
+    let others = LogsArgs {
+        container: args.container.clone(),
+        failed: true,
+        ..LogsArgs::default()
+    };
+    if args.failed && *args != others {
+        return Err(Fail::Usage(
+            "--failed shows the last lines of the try that failed. It goes with --container only."
+                .to_owned(),
+        ));
+    }
+    if let (Some(since), Some(before)) = (args.since, args.before)
+        && since <= before
+    {
+        return Err(Fail::Usage(
+            "--since has to reach further back than --before.".to_owned(),
+        ));
+    }
+    if args
+        .find
+        .as_ref()
+        .is_some_and(|t| Scalar::Text.parse(t).is_err())
+    {
+        return Err(Fail::Usage(
+            "--find takes 1 to 200 characters of plain ASCII text, with no space at either end."
+                .to_owned(),
+        ));
+    }
+    let ago = |age: u64| now.saturating_sub(age).max(1);
+    Ok(Read {
+        id: new_id().map_err(|_| Fail::Failed("sw could not make an id.".to_owned()))?,
+        kind: ReadKind::Logs,
+        app: Some(app.to_owned()),
+        container: args.container.clone(),
+        docker: Vec::new(),
+        image: None,
+        lines: Lines {
+            lines: (!args.failed).then(|| args.lines.unwrap_or(DEFAULT_LINES)),
+            since: args.since.map(ago),
+            before: args.before.map(|age| LogPlace {
+                moment: (ago(age), 0),
+                count: 0,
+            }),
+            find: args.find.clone(),
+            failed: args.failed,
+            ..Lines::default()
+        },
+    })
+}
+
+/// What the server signed, and nothing else: the header is by the pinned key, the body is the one that it gives the
+/// length and the digest of, and the lines are an answer to this question about this server (C6 7 and 9). Horizon
+/// makes the id of the question, so the id says nothing here.
 ///
 /// # Errors
 /// A [`Fail`] that says what does not hold.
 pub fn check_logs(
     key: &PublicKey,
     node: &str,
-    app: &str,
+    asked: &Read,
     header: &[u8],
     signature: &[u8],
     body: &[u8],
-) -> Result<Logs, Fail> {
+) -> Result<Signed, Fail> {
     verify(
         signature,
         header,
@@ -141,90 +241,141 @@ pub fn check_logs(
             "forged: these logs are not signed by the key that you pinned for {node}. If an Admin added it again, sw node pin {node} shows the new key to compare on the server itself."
         ))
     })?;
-    let said = Logs::parse(header).map_err(|_| not_logs())?;
-    let length = u32::try_from(body.len()).map_err(|_| not_logs())?;
-    let holds = said.node == node
-        && said.app == app
-        && said.bytes == length
-        && sha256(body).is_ok_and(|digest| digest == said.body);
-    if !holds {
-        return Err(Fail::Failed(format!(
+    let forged = || {
+        Fail::Failed(format!(
             "forged: what Horizon sent is not what {node} signed. Nothing is shown."
-        )));
+        ))
+    };
+    let other = || {
+        Fail::Failed(format!(
+            "forged: {node} signed this as an answer to another question. Nothing is shown."
+        ))
+    };
+    let app = asked.app.as_deref().unwrap_or_default();
+    // A server with 0.1.0 signs version 1, which says nothing of a container or a search.
+    if let Ok(said) = Logs::parse(header) {
+        let length = u32::try_from(body.len()).map_err(|_| not_logs())?;
+        if said.bytes != length || !sha256(body).is_ok_and(|digest| digest == said.body) {
+            return Err(forged());
+        }
+        let simple = Lines {
+            lines: asked.lines.lines,
+            since: asked.lines.since,
+            ..Lines::default()
+        };
+        let whole = asked.container.as_deref().is_none_or(|name| name == app);
+        if said.node != node || said.app != app || asked.lines != simple || !whole {
+            return Err(other());
+        }
+        return Ok(Signed {
+            time: said.time,
+            lines: said.lines,
+            older: said.truncated.then_some(None),
+            text: if said.lines == 0 {
+                String::new()
+            } else {
+                printable(body)
+            },
+        });
     }
-    Ok(said)
+    let said = v2::logs::Logs::parse(header).map_err(|_| not_logs())?;
+    let shown = lines::check(&said, body).map_err(|_| forged())?;
+    let same = said.node == node
+        && said.target == Target::App(app.to_owned())
+        && said.container == asked.container
+        && said.failed == asked.lines.failed;
+    if !same || !lines::answers(&said, &shown, &asked.lines) {
+        return Err(other());
+    }
+    Ok(Signed {
+        time: said.time,
+        lines: said.lines,
+        older: said.next.map(|next| Some(next.moment)),
+        text: lines::readable(&shown),
+    })
 }
 
-/// `sw logs <node> <app> [--lines N] [--since AGE]`: `since` is the age in seconds.
+/// Why there are no lines, in words.
+fn no_logs(node: &str, app: &str, args: &LogsArgs, response: &Response) -> Fail {
+    let why = match (response.status, response.refusal()) {
+        (404, _) => match &args.container {
+            Some(container) => format!(
+                "Horizon knows no server {node} with an app {app} on it that has a container {container}."
+            ),
+            None => format!("Horizon knows no server {node} with an app {app} on it."),
+        },
+        (_, Api::NodeOffline) => {
+            format!("{node} has not reported for a while, so its logs cannot be read now.")
+        }
+        (504, _) => format!("{node} did not answer in time. Try again."),
+        (_, Api::BadVersion) => format!(
+            "{node} has older software, which gives the newest lines and --since, and nothing else. Update that server."
+        ),
+        _ => net::explain(response),
+    };
+    Fail::Failed(why)
+}
+
+/// `sw logs <node> <app>` with its options.
 ///
 /// # Errors
 /// A [`Fail`] that says what to do.
-pub fn logs(
-    cx: &mut Cx<'_>,
-    node: &str,
-    app: &str,
-    lines: Option<u32>,
-    since: Option<u64>,
-) -> Result<(), Fail> {
+pub fn logs(cx: &mut Cx<'_>, node: &str, app: &str, args: &LogsArgs) -> Result<(), Fail> {
     node::name(node)?;
     if Scalar::Name.parse(app).is_err() {
         return Err(Fail::Refused(format!("{app} is not an app's name.")));
     }
+    if let Some(name) = args
+        .container
+        .as_ref()
+        .filter(|n| Scalar::Name.parse(n).is_err())
+    {
+        return Err(Fail::Refused(format!("{name} is not a container's name.")));
+    }
+    let asked = question(app, args, (cx.now)())?;
     let pin = pinned(cx, node)?;
     let live = ensure(cx, None)?;
-    let lines = lines.unwrap_or(DEFAULT_LINES);
-    let mut path = format!("/api/v1/nodes/{node}/apps/{app}/logs?lines={lines}");
-    if let Some(age) = since {
-        let from = (cx.now)().saturating_sub(age);
-        path.push_str(&format!("&since={from}"));
-    }
-    let response = get(cx, &live, &path)?;
-    match response.status {
-        200 => {}
-        404 => {
-            return Err(Fail::Failed(format!(
-                "Horizon knows no server {node} with an app {app} on it."
-            )));
-        }
-        503 => {
-            return Err(Fail::Failed(format!(
-                "{node} has not reported for a while, so its logs cannot be read now."
-            )));
-        }
-        504 => {
-            return Err(Fail::Failed(format!(
-                "{node} did not answer in time. Try again."
-            )));
-        }
-        _ => return Err(Fail::Failed(net::explain(&response))),
+    let bytes = asked
+        .to_bytes()
+        .map_err(|_| Fail::Failed("sw could not write its question.".to_owned()))?;
+    let path = format!("/api/v1/nodes/{node}/logs");
+    let response = patient(cx, &live, "POST", &path, Some((TEXT, &bytes)))?;
+    if response.status != 200 {
+        return Err(no_logs(node, app, args, &response));
     }
     let parts = parts::parse(&response.body).map_err(|_| not_logs())?;
     let [header, signature, body] = parts.as_slice() else {
         return Err(not_logs());
     };
-    let said = check_logs(&pin.report_key, node, app, header, signature, body)?;
-    if said.time.abs_diff((cx.now)()) > FRESH_SECONDS {
+    let said = check_logs(&pin.report_key, node, &asked, header, signature, body)?;
+    let now = (cx.now)();
+    if said.time.abs_diff(now) > FRESH_SECONDS {
         return Err(Fail::Failed(format!(
             "stale: {node} signed these logs at {}, more than 10 minutes from now. Check the clocks of this machine and the server.",
             utc(said.time)
         )));
     }
     let count = match said.lines {
-        0 => "no lines in that time".to_owned(),
+        0 => "no lines".to_owned(),
         1 => "1 line".to_owned(),
         n => format!("{n} lines"),
     };
-    let more = if said.truncated {
-        ". There is more than this: the newest is shown"
-    } else {
-        ""
+    let more = match said.older {
+        None => String::new(),
+        Some(None) => " There is more than this: the newest is shown.".to_owned(),
+        // Counted down to whole seconds, and it grows until it is typed: a line may come twice, and none is left out.
+        Some(Some(moment)) => format!(
+            " For what is older than {}: --before {}s",
+            lines::utc(moment),
+            now.saturating_sub(moment.0).saturating_sub(1).max(1)
+        ),
     };
     cx.tty.say(&format!(
-        "{node}, {app}: {count}, signed by the server {}{more}.",
+        "{node}, {app}: {count}, signed by the server {}.{more}",
         utc(said.time)
     ));
-    if said.lines > 0 {
-        cx.tty.show(&printable(body));
+    if !said.text.is_empty() {
+        cx.tty.show(&said.text);
     }
     Ok(())
 }
@@ -565,8 +716,8 @@ mod tests {
         assert_eq!(age("15m"), Some(900));
         assert_eq!(age("2h"), Some(7200));
         assert_eq!(age("3d"), Some(3 * 86_400));
-        assert_eq!(age("7d"), Some(7 * 86_400));
-        for bad in ["", "m", "0m", "8d", "15", "-1h", "1w", "1.5h", "é"] {
+        assert_eq!(age("30d"), Some(30 * 86_400));
+        for bad in ["", "m", "0m", "36501d", "15", "-1h", "1w", "1.5h", "é"] {
             assert_eq!(age(bad), None, "{bad}");
         }
         assert_eq!(utc(1_797_604_680), "18 Dec 2026 14:38 UTC");

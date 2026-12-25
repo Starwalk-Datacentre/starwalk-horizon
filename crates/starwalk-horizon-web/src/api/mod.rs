@@ -78,12 +78,7 @@ async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> A
         Call::Enrol { replace } => nodes::enrol(app, client, &bytes, replace).await,
         Call::Revoke(node) => nodes::revoke(app, client, node).await,
         Call::Receipts { node, epoch, after } => journal::receipts(app, node, epoch, after),
-        Call::Logs {
-            node,
-            app: name,
-            lines,
-            since,
-        } => journal::logs(app, client, node, name, lines, since).await,
+        Call::Logs(node) => journal::logs(app, client, node, &bytes).await,
         Call::Bundle => bundles::submit(app, client, &bytes).await,
     }
 }
@@ -131,7 +126,7 @@ fn role_may(call: &Call<'_>, role: Role) -> bool {
         // Any person with a registered key signs in and registers their own keys.
         Call::Login | Call::LoginAnswer | Call::PutKeys => true,
         Call::Proposals | Call::Proposal(_) => writer || role == Role::Viewer,
-        Call::Signature(_) | Call::Logs { .. } => writer,
+        Call::Signature(_) | Call::Logs(_) => writer,
         // A report and the receipts are the audit log's, which an Auditor reads (C7 8).
         Call::Report(_) | Call::Receipts { .. } => true,
         Call::Revoke(_) | Call::Enrol { .. } | Call::Bundle => role == Role::Admin,

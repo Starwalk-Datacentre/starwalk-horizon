@@ -8,6 +8,7 @@ use lexopt::prelude::*;
 use sw_cli::Fail;
 use sw_cli::commands::{self, Cx, LoginArgs, system_now};
 use sw_cli::folder::{self, Folder};
+use sw_cli::journal::LogsArgs;
 use sw_cli::node::{self, AddArgs};
 use sw_cli::tty::{Terminal, Tty as _};
 use sw_cli::{bundle, journal};
@@ -22,7 +23,8 @@ const USAGE: &str = "usage: sw <command>
   node pin NAME                                                 pin a server that another Admin added
   node revoke NAME                                              cut a server off
   receipts NAME [--all]                                         check what a server decided
-  logs NAME APP [--lines N] [--since AGE]                       the newest lines of an app's log
+  logs NAME APP [--container NAME] [--lines N] [--since AGE]    the newest lines of an app's log
+           [--before AGE] [--find TEXT] [--failed]
   bundle submit POLICY SIGNATURE...                             send an owner's policy to its servers
   version";
 
@@ -51,8 +53,7 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
     let mut login = LoginArgs::default();
     let mut reference: Option<String> = None;
     let mut app: Option<String> = None;
-    let mut lines: Option<u32> = None;
-    let mut since: Option<u64> = None;
+    let mut logs = LogsArgs::default();
     let mut files: Vec<PathBuf> = Vec::new();
     let mut all = false;
     while let Some(arg) = parser.next().map_err(wrong)? {
@@ -73,24 +74,37 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
             }
             ("receipts", Long("all")) => all = true,
             ("logs", Value(given)) if app.is_none() => app = Some(given.string().map_err(wrong)?),
+            ("logs", Long("container")) => {
+                logs.container = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?)
+            }
             ("logs", Long("lines")) => {
                 let text = parser.value().map_err(wrong)?.string().map_err(wrong)?;
                 let given = text
                     .parse()
                     .ok()
                     .filter(|n| (1..=sw_api::MOST_LINES).contains(n));
-                lines = Some(given.ok_or_else(|| {
+                logs.lines = Some(given.ok_or_else(|| {
                     Fail::Usage(format!("--lines is 1 to 1000, not {text}.\n{USAGE}"))
                 })?);
             }
-            ("logs", Long("since")) => {
+            ("logs", Long(which @ ("since" | "before"))) => {
+                let which = which.to_owned();
                 let text = parser.value().map_err(wrong)?.string().map_err(wrong)?;
-                since = Some(journal::age(&text).ok_or_else(|| {
+                let age = journal::age(&text).ok_or_else(|| {
                     Fail::Usage(format!(
-                        "--since is an age such as 15m, 2h or 3d, at most 7d, not {text}.\n{USAGE}"
+                        "--{which} is an age such as 15m, 2h or 30d, not {text}.\n{USAGE}"
                     ))
-                })?);
+                })?;
+                if which == "since" {
+                    logs.since = Some(age);
+                } else {
+                    logs.before = Some(age);
+                }
             }
+            ("logs", Long("find")) => {
+                logs.find = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?)
+            }
+            ("logs", Long("failed")) => logs.failed = true,
             ("bundle submit", Value(given)) => files.push(PathBuf::from(given)),
             ("node add", Value(given)) if add.destination.is_empty() => {
                 add.destination = given.string().map_err(wrong)?
@@ -129,8 +143,7 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
             Some(app) => Command::Logs {
                 node,
                 app,
-                lines,
-                since,
+                args: logs,
             },
             None => return Err(usage()),
         },
@@ -155,8 +168,7 @@ enum Command {
     Logs {
         node: String,
         app: String,
-        lines: Option<u32>,
-        since: Option<u64>,
+        args: LogsArgs,
     },
     /// The policy, then its signatures.
     Bundle(Vec<PathBuf>),
@@ -191,12 +203,7 @@ fn run() -> Result<(), Fail> {
         Command::Receipts { node, all } => {
             journal::receipts(&mut cx, &node, all, journal::NEXT_REPORT)
         }
-        Command::Logs {
-            node,
-            app,
-            lines,
-            since,
-        } => journal::logs(&mut cx, &node, &app, lines, since),
+        Command::Logs { node, app, args } => journal::logs(&mut cx, &node, &app, &args),
         Command::Bundle(files) => {
             let (policy, signatures) = files.split_first().ok_or_else(usage)?;
             bundle::submit(&mut cx, policy, signatures)

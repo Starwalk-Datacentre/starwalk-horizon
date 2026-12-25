@@ -2,7 +2,6 @@
 //! what was proposed for it and what the server decided, and its newest log lines. What they show of a server is
 //! its own signed report, which Horizon checked (C6 9).
 
-use sw_docs::Logs;
 use sw_ui::{
     Button, Field, Html, Icon, Tone, banner, button, card, card_flush, cmd, dot_pill, field, html,
     icon, kv, link, page_head, pill, table,
@@ -12,7 +11,7 @@ use super::audit::{Decided, result, signers, what};
 use super::image;
 use super::people::csrf_field;
 use super::proposals::Row;
-use crate::seen::App;
+use crate::seen::{App, Lines};
 use crate::session::hex;
 use crate::time;
 
@@ -197,14 +196,6 @@ pub(crate) const SINCE: [(&str, &str, u64); 4] = [
     ("Last day", "86400", 86_400),
 ];
 
-/// What the server answered to a request for logs.
-#[derive(Debug)]
-pub(crate) struct Lines {
-    pub header: Logs,
-    /// The lines, as the server cleaned them.
-    pub text: String,
-}
-
 /// What the logs page shows.
 #[derive(Debug)]
 pub(crate) struct LogsPage<'a> {
@@ -248,8 +239,8 @@ pub(crate) fn logs(p: &LogsPage<'_>) -> Html {
             }
         }))
         @if let Some(answer) = p.answer {
-            (card("From the server", &format!("Signed by {} {}, and checked by Horizon", p.node, time::when(answer.header.time, p.now)), Some(Icon::Log), html! { span class="mono dim" { (answer.header.lines) @if answer.header.lines == 1 { " line" } @else { " lines" } } }, "card-flush", html! {
-                @if answer.header.truncated {
+            (card("From the server", &format!("Signed by {} {}, and checked by Horizon", p.node, time::when(answer.time, p.now)), Some(Icon::Log), html! { span class="mono dim" { (answer.lines) @if answer.lines == 1 { " line" } @else { " lines" } } }, "card-flush", html! {
+                @if answer.more {
                     p class="small text-note" { "There is more than this. The newest is shown." }
                 }
                 @if answer.text.is_empty() {
