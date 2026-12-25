@@ -1,0 +1,16 @@
+format = starwalk-receipt
+version = 2
+node = app-1
+epoch = 1798100000
+rseq = 3
+prev = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+kind = click
+digest = sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ref = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+action = stop
+by = admin-lead
+result = applied
+code = ok
+policy_version = 1
+docker = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+

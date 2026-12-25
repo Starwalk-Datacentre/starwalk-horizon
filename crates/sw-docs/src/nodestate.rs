@@ -259,7 +259,7 @@ impl NodeState {
 }
 
 /// `swa-` and 16 lowercase hex characters.
-fn is_app_user(user: &str) -> bool {
+pub(crate) fn is_app_user(user: &str) -> bool {
     user.strip_prefix("swa-").is_some_and(|hex| {
         hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })

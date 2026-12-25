@@ -1,0 +1,9 @@
+format = starwalk-work
+version = 2
+kind = intent
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+files = 524288
+list = sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+signatures = 7
+list_signatures = 1
+

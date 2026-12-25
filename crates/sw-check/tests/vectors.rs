@@ -9,8 +9,9 @@ use sw_check::vectors::{self, LATER};
 /// The cases that the product's interface cannot express, and why: the product takes a namespace
 /// from the list of C1 6.1 only, and it has no call for a verb that does not exist. The frame
 /// reader refuses such a verb by its type byte (step 1.2). A new one must be added here by hand.
-const NOT_EXPRESSIBLE: [&str; 7] = [
+const NOT_EXPRESSIBLE: [&str; 8] = [
     "hcall/verb-nothing-called-this",
+    "hcall-2/verb-nothing-called-this",
     "icall/verb-nothing-called-this",
     "sshsig/valid-namespace-of-2772-bytes-in-a-file-of-4095-bytes",
     "sshsig/valid-namespace-of-2773-bytes-in-a-file-of-4099-bytes",
@@ -47,8 +48,8 @@ fn product_agrees_with_vectors() {
 
     // Every group that is read has cases, so that an emptied folder cannot pass.
     assert!(report.checked.values().all(|n| *n > 0));
-    assert_eq!(report.checked.len(), 43);
-    assert!(report.total() > 2400, "{} cases", report.total());
+    assert_eq!(report.checked.len(), 55);
+    assert!(report.total() > 3600, "{} cases", report.total());
     // And every group that waits for a later step is still on disk.
     assert_eq!(report.later.len(), LATER.len());
 }

@@ -302,3 +302,59 @@ path = "fuzz_targets/line.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "appstate"
+path = "fuzz_targets/appstate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "click"
+path = "fuzz_targets/click.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hcall_2"
+path = "fuzz_targets/hcall_2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_2"
+path = "fuzz_targets/policy_2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_2"
+path = "fuzz_targets/read_2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "receipt_2"
+path = "fuzz_targets/receipt_2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "report_2"
+path = "fuzz_targets/report_2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "work_2"
+path = "fuzz_targets/work_2.rs"
+test = false
+doc = false
+bench = false

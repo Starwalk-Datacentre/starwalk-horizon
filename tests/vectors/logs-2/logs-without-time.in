@@ -1,0 +1,19 @@
+format = starwalk-logs
+version = 2
+node = app-1
+id = 3q8d5n1w7r2t4y6b9c0e2f4g6h
+app = photos
+container = server
+failed = no
+lines = 1000
+bytes = 131072
+truncated = yes
+next = 1799006001.250 2
+oldest = 1798106590.001
+counted = 1799000000.000
+slot = 0 0
+slot = 340 12
+slot = 340 12
+slot = 9 9
+body = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+

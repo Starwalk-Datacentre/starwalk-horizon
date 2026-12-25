@@ -1,0 +1,8 @@
+format = starwalk-click
+version = 1
+id = 7a4c2e9g1j5m8p3r6t0v4x7z2b
+node = app-1
+created = 1799006400
+verb = backup
+app = photos
+by = admin-lead

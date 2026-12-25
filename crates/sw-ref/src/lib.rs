@@ -22,5 +22,6 @@ pub mod schemas;
 pub mod sshsig;
 pub mod text;
 pub mod types;
+pub mod v2;
 pub mod vectors;
 pub mod wire;

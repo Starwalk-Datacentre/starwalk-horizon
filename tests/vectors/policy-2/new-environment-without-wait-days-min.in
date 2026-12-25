@@ -1,0 +1,37 @@
+format = starwalk-policy
+version = 2
+policy_version = 1
+applies_to = app-1
+max_validity = 3600
+registries = codeberg.org,data.forgejo.org,docker.elastic.co,docker.io,gcr.io,ghcr.io,lscr.io,mcr.microsoft.com,public.ecr.aws,quay.io,registry.gitlab.com,registry.k8s.io
+docker = production
+devices = graphics,serial,tuner
+power_config = no
+power_self_update = no
+power_server_docker = no
+power_server_network = no
+power_software_keys = no
+
+[environment production]
+signers = 1
+verify_required = no
+clicks = backup,restart,start,stop,undo,update
+accesses = all-rights,containers,device,docker,home,vpn
+rights = usual
+lend = /media,/mnt,/srv
+memory_named = no
+
+[environment staging]
+signers = 1
+verify_required = no
+clicks = backup,restart,start,stop,undo,update
+accesses = all-rights,containers,device,docker,home,vpn
+rights = usual
+lend = /media,/mnt,/srv
+wait_days_min = 0
+memory_named = no
+
+[signer admin-lead]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJ6B12kiBwAVITkJ3mfNuvQsZUrt//qKtehhz8AmABQkAAAABHNzaDo=
+apps = *
+actions = deploy,remove

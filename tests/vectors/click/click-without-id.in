@@ -1,0 +1,8 @@
+format = starwalk-click
+version = 1
+node = app-1
+created = 1799006400
+verb = update
+app = photos
+by = admin-lead
+

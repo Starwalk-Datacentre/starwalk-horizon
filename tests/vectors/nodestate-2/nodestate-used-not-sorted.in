@@ -1,0 +1,13 @@
+format = starwalk-nodestate
+version = 2
+node = app-1
+epoch = 1798100000
+seq = 30200
+bundle_version = 3
+bundle_digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+quarantine_until = 1798186400
+created = 1798100000
+locked = 1799006000
+clicks = 20821 14
+used = 3q8d5n1w7r2t4y6b9c0e2f4g6h 1799006520
+used = 2a4c2e9g1j5m8p3r6t0v4x7z2b 1799006520

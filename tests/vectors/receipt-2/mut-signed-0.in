@@ -1,0 +1,32 @@
+format = starwalk-receipt
+version = 2
+node = app-1
+epoch = 1798100000
+rseq = 2
+prev = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+time = 1798106600
+kind = intent
+digest = sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ref = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+action = deploy
+result = rolled_back
+code = start_failed
+policy_version = 1
+app = photos
+generation = 4
+approval = sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+container = server
+image = database docker.io/library/postgres - sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc 1798106471
+image = server registry.example.com/photos/server 2.4.1 sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd 1798106471
+copy = 1798106500
+
+[signature 1]
+key = SHA256:d PLrVhK3zxfg9VzmwfAenAv8vV8B7YG+VmMUoyQ9bc
+person = admin-lead
+flags = 1
+counter = 12
+list = sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+result = counted
+
+[signature 2]
+result = bad_signature

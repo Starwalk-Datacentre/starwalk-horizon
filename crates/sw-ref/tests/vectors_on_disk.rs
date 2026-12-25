@@ -61,7 +61,7 @@ fn every_case_on_disk_gives_the_verdict_it_names() {
 }
 
 #[test]
-fn the_whole_set_is_under_2_mib() {
+fn the_whole_set_is_small_enough() {
     fn size(dir: &Path) -> u64 {
         std::fs::read_dir(dir)
             .unwrap()
@@ -76,5 +76,5 @@ fn the_whole_set_is_under_2_mib() {
             })
             .sum()
     }
-    assert!(size(&vectors()) < 2 * 1024 * 1024);
+    assert!(size(&vectors()) <= sw_ref::vectors::MAX_TOTAL_BYTES as u64);
 }

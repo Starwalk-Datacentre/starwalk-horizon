@@ -1,6 +1,6 @@
 # C5 Agent protocol
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/agent-protocol.md).
 
@@ -135,18 +135,18 @@ The signatures of both kinds together are 1 to 8. A bundle has neither files nor
 | `docker` | `dockerid`, repeated, sorted | |
 | `source`, `tag` | `source`, `tag` | |
 | `lines` | `uint` | 1 to 1000 |
-| `since` | `time` | Not older than 7 days |
+| `since` | `time` | Absent: from the oldest line that the server still has |
 | `before` | `<moment> <count>` | To go further back: only lines from before this moment, and of the lines of this very moment all but the newest `<count>`. It is what the answer before had as `next` (C6 7.1) |
 | `find` | `text` | Only lines with this in them. Capital and small letters are the same |
 | `mark` | `text`, repeated, sorted, at most 8 | Words to count, such as `error` |
 | `marked` | `yes` | Only lines with one of these words. Needs a `mark` |
-| `slots` | `uint`, 1 to 96 | Count the lines in so many equal parts of the time from `since` to `before`, or to now |
+| `slots` | `uint`, 1 to 96 | Count the lines in so many equal parts of the time from `since`, or from the oldest line, to `before`, or to now |
 | `failed` | `yes` | |
 
 | `kind` | Keys | The answer |
 |---|---|---|
 | `report` | | `REPORT` |
-| `logs` | `app`, with or without `container`, or one `docker`. Then `lines`, `since`, `before`, `find`, `mark`, `marked` and `slots`, or `failed = yes` for the lines of the try that failed. Without `container` it means all containers of the app. `docker` takes `before` and none of the four after it, because Docker would have to read its whole log for them | `LOGS` |
+| `logs` | `app`, with or without `container`, or one `docker`. Then `lines`, `since`, `before`, `find`, `mark`, `marked` and `slots`, or `failed = yes` for the lines of the try that failed. Without `container` it means all containers of the app. `docker` takes `before` and none of the four after it, because Docker would have to read its whole log for them, and it has no `failed` | `LOGS` |
 | `image` | `source`, `tag` | `FACTS`: what this name is today (C6 7.2) |
 | `docker` | `docker`, repeated, 1 to 24 | `FACTS`: what these containers are |
 | `writes` | `app` | `FACTS`: files that the app wrote outside its folders, so an update loses them |

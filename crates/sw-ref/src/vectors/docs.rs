@@ -12,6 +12,7 @@ use crate::internal;
 use crate::policy;
 use crate::schemas;
 use crate::text::{self, Code, Refuse, Schema};
+use crate::v2;
 use crate::wire::put_string;
 
 /// Reads a document of a group, and gives the canonical bytes. `verb` is the second input of the
@@ -23,6 +24,9 @@ use crate::wire::put_string;
 pub fn read(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Vec<u8>, Refuse> {
     if group == "types" {
         return text_cases::read(raw).map(|doc| text::write(&doc, &text_cases::TYPES));
+    }
+    if let Some(schema) = v2::schema_of(group) {
+        return v2::check(group, raw, verb).map(|doc| text::write(&doc, schema));
     }
     let name = group.strip_suffix("-answer").unwrap_or(group);
     let schema = schemas::by_name(name).ok_or(Refuse::new(Code::Internal, "no such group"))?;

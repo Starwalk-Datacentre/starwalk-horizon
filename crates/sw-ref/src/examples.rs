@@ -226,7 +226,7 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 57] = [
+pub const GENERATED: [&str; 60] = [
     "allowed_signers_intent",
     "allowed_signers_owner",
     "api/allowed_signers_request",
@@ -268,8 +268,10 @@ pub const GENERATED: [&str; 57] = [
     "internal/nodestate",
     "owner",
     "policy",
+    "policy-2",
     "policy.sig",
     "wire/bye",
+    "wire/click",
     "wire/csr",
     "wire/frame-hello.bin",
     "wire/frame-work.bin",
@@ -277,6 +279,7 @@ pub const GENERATED: [&str; 57] = [
     "wire/logs",
     "wire/logs.body",
     "wire/read",
+    "wire/receipt-click",
     "wire/receipt1",
     "wire/receipt2",
     "wire/report",
@@ -300,6 +303,9 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
     let name = path.rsplit('/').next()?;
     let schema = match name {
         "receipt1" | "receipt2" => "receipt",
+        "receipt-click" => return Some("receipt-2"),
+        "click" => return Some("click"),
+        "policy-2" => return Some("policy-2"),
         "first-person" => "person",
         n if n.starts_with("hcall-") => "hcall",
         n if n.starts_with("icall-") => "icall",
@@ -309,6 +315,54 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         .iter()
         .find(|n| n.name == schema)
         .map(|n| n.name)
+}
+
+/// The files of version 2: the policy of a new server (C3 9), a click (C2 9.1) and its receipt (C6 10).
+fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
+    let environment = |name: &str| {
+        format!(
+            "\n[environment {name}]\nsigners = 1\nverify_required = no\n\
+             clicks = backup,restart,start,stop,undo,update\n\
+             accesses = all-rights,containers,device,docker,home,vpn\nrights = usual\n\
+             lend = /media,/mnt,/srv\nwait_days_min = 0\nmemory_named = no\n"
+        )
+    };
+    let policy = format!(
+        "format = starwalk-policy\nversion = 2\npolicy_version = 1\napplies_to = app-1\nmax_validity = 3600\n\
+         registries = codeberg.org,data.forgejo.org,docker.elastic.co,docker.io,gcr.io,ghcr.io,lscr.io,\
+         mcr.microsoft.com,public.ecr.aws,quay.io,registry.gitlab.com,registry.k8s.io\n\
+         docker = production\ndevices = graphics,serial,tuner\npower_config = no\npower_self_update = no\n\
+         power_server_docker = no\npower_server_network = no\npower_software_keys = no\n{}{}\n\
+         [signer admin-lead]\nkey_1 = {}\napps = *\nactions = deploy,remove\n",
+        environment("production"),
+        environment("staging"),
+        k.lead.line
+    );
+    let click = "format = starwalk-click\nversion = 1\nid = 7a4c2e9g1j5m8p3r6t0v4x7z2b\nnode = app-1\n\
+                 created = 1799006400\nverb = update\napp = photos\nby = admin-lead\n";
+    let receipt = format!(
+        "format = starwalk-receipt\nversion = 2\nnode = app-1\nepoch = 1798100000\nrseq = 18\n\
+         prev = sha256:2ff37b534631f53c5ed01216b1527f2af8bb817e1d70ea919a2862b3504d097d\ntime = 1799006442\n\
+         kind = click\ndigest = {}\nref = 7a4c2e9g1j5m8p3r6t0v4x7z2b\naction = update\nby = admin-lead\n\
+         result = applied\ncode = ok\npolicy_version = 1\napp = photos\n\
+         approval = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d80\n\
+         image = database docker.io/library/postgres 16.9-alpine \
+         sha256:26575987c12f53b1a42af45aaf6b0989d725ac88ee780cd15e509a33600a78a0 1798106471\n\
+         image = server registry.example.com/photos/server 2.5.0 \
+         sha256:095f3557afc03987999c889c507e9385ef36dc4afd743fe0c4eec13455cdbbc5 1798706400\n\
+         copy = 1799006412\nundo_until = 1799611242\n",
+        digest_text(click.as_bytes())
+    );
+    for (path, text, group) in [
+        ("policy-2", policy.as_str(), "policy-2"),
+        ("wire/click", click, "click"),
+        ("wire/receipt-click", receipt.as_str(), "receipt-2"),
+    ] {
+        crate::v2::check(group, text.as_bytes(), None)
+            .map_err(|_| BuildError::NotCanonical(path))?;
+        out.put(path, text.as_bytes().to_vec());
+    }
+    Ok(())
 }
 
 /// Makes every file that can be made again.
@@ -1019,6 +1073,8 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
         .map_err(|_| BuildError::NotCanonical("wire/frame-hello.bin"))?;
     unpack_wire(out.need("wire/frame-work.bin")?, Sender::Horizon)
         .map_err(|_| BuildError::NotCanonical("wire/frame-work.bin"))?;
+
+    version_2(&mut out, &k)?;
 
     let mut paths: Vec<&str> = out.files.iter().map(|(p, _)| *p).collect();
     paths.sort_unstable();

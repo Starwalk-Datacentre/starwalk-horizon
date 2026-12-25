@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use sw_docs::Receipt;
+use sw_docs::{Receipt, v2};
 
 use crate::journal::{Unreadable, scan};
 use crate::position;
@@ -19,13 +19,12 @@ pub enum Fault {
 
 fn agree(data: &[u8]) -> Result<(), Fault> {
     let read = position::read(data);
-    if let Ok(receipt) = Receipt::parse(data) {
+    let parsed = Receipt::parse(data)
+        .map(|r| (r.epoch, r.rseq))
+        .or_else(|_| v2::receipt::Receipt::parse(data).map(|r| (r.epoch, r.rseq)));
+    if let Ok((epoch, rseq)) = parsed {
         // Every receipt the parser takes has its position where it is read.
-        let want = position::Position {
-            epoch: receipt.epoch,
-            rseq: receipt.rseq,
-        };
-        if read != Ok(want) {
+        if read != Ok(position::Position { epoch, rseq }) || position::item(data).is_err() {
             return Err(Fault::Position);
         }
     }
@@ -39,9 +38,12 @@ fn agree(data: &[u8]) -> Result<(), Fault> {
 /// A [`Fault`] if an invariant broke.
 pub fn receipt_position(data: &[u8]) -> Result<(), Fault> {
     agree(data)?;
-    let mut prefixed = b"format = starwalk-receipt\nversion = 1\n".to_vec();
-    prefixed.extend_from_slice(data);
-    agree(&prefixed)
+    for version in ["1", "2"] {
+        let mut prefixed = format!("format = starwalk-receipt\nversion = {version}\n").into_bytes();
+        prefixed.extend_from_slice(data);
+        agree(&prefixed)?;
+    }
+    Ok(())
 }
 
 /// The fuzz target `journal_read`: arbitrary bytes as a journal.

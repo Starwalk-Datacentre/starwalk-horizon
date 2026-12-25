@@ -313,6 +313,15 @@ impl WorkStatus {
             WorkStatus::Refused => "refused",
         }
     }
+
+    pub(crate) fn from_word(word: &str) -> Option<WorkStatus> {
+        match word {
+            "received" => Some(WorkStatus::Received),
+            "duplicate" => Some(WorkStatus::Duplicate),
+            "refused" => Some(WorkStatus::Refused),
+            _ => None,
+        }
+    }
 }
 
 /// The codes that a refused `WORKACK` may carry (C5 5).
@@ -345,12 +354,7 @@ impl WorkAck {
     /// `too_large`, `bad_version` and `bad_format`.
     pub fn parse(bytes: &[u8]) -> Result<WorkAck, Refusal> {
         let doc = sw_text::parse(bytes, &WORKACK_SCHEMA)?;
-        let status = match text(&doc, "status")?.as_str() {
-            "received" => WorkStatus::Received,
-            "duplicate" => WorkStatus::Duplicate,
-            "refused" => WorkStatus::Refused,
-            _ => return Err(Refusal::BadFormat),
-        };
+        let status = WorkStatus::from_word(&text(&doc, "status")?).ok_or(Refusal::BadFormat)?;
         let ack = WorkAck {
             id: text(&doc, "id")?,
             status,

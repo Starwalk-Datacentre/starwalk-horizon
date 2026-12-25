@@ -1,0 +1,21 @@
+format = starwalk-receipt
+version = 2
+node = app-1
+rseq = 18
+prev = sha256:2ff37b534631f53c5ed01216b1527f2af8bb817e1d70ea919a2862b3504d097d
+time = 1799006442
+kind = click
+digest = sha256:28bc1df72845dcb28a9b110001424b2c983a30c15395e364cff6fa7be38a6ee4
+ref = 7a4c2e9g1j5m8p3r6t0v4x7z2b
+action = update
+by = admin-lead
+result = applied
+code = ok
+policy_version = 1
+app = photos
+approval = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d80
+image = database docker.io/library/postgres 16.9-alpine sha256:26575987c12f53b1a42af45aaf6b0989d725ac88ee780cd15e509a33600a78a0 1798106471
+image = server registry.example.com/photos/server 2.5.0 sha256:095f3557afc03987999c889c507e9385ef36dc4afd743fe0c4eec13455cdbbc5 1798706400
+copy = 1799006412
+undo_until = 1799611242
+

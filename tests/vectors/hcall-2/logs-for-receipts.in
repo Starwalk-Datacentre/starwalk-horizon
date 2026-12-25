@@ -1,0 +1,13 @@
+format = starwalk-hcall
+version = 2
+id = 3q8d5n1w7r2t4y6b9c0e2f4g6h
+app = photos
+container = server
+lines = 1000
+since = 1798999400
+before = 1799006001.250 2
+find = Timeout after 5 s
+mark = error
+mark = panic
+marked = yes
+slots = 96

@@ -1,0 +1,5 @@
+format = starwalk-read
+version = 2
+kind = writes
+app = photos
+

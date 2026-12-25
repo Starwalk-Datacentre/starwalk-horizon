@@ -86,6 +86,8 @@ pub enum Ty {
     Hex64,
     /// One of these words. A `code` that a contract limits to a list.
     Enum(&'static [&'static str]),
+    /// One of these words. A `name` that a contract limits to a list, such as an action.
+    Named(&'static [&'static str]),
     /// A `uint` from the first number to the second, both included.
     Range(u64, u64),
     /// A list of items. `true` also allows the single character `*` (`star(T)`).
@@ -151,6 +153,7 @@ fn base(ty: Ty) -> Ty {
         Ty::Serial => Ty::Name,
         Ty::Hex64 => Ty::Text,
         Ty::Enum(_) => Ty::Code,
+        Ty::Named(_) => Ty::Name,
         Ty::Range(..) => Ty::Uint,
         Ty::Words(_) => Ty::Set(Item::Name),
         other => other,
@@ -235,7 +238,7 @@ fn check_type(ty: Ty, value: &str) -> bool {
         Ty::Health => is_health(value),
         Ty::Serial => is_hex(value, 32),
         Ty::Hex64 => is_hex(value, 64),
-        Ty::Enum(words) => words.contains(&value),
+        Ty::Enum(words) | Ty::Named(words) => words.contains(&value),
         Ty::Range(low, high) => uint_value(value).is_some_and(|n| (low..=high).contains(&n)),
         Ty::List(item, star) => (star && value == "*") || is_list(item, value),
         Ty::Set(item) => is_set(item, value),

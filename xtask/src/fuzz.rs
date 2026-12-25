@@ -15,7 +15,7 @@ use std::sync::mpsc;
 /// What seeds each target. A plain name is the `.in` files of that folder of `tests/vectors`,
 /// `folder.ext` its files with that extension, and a path with a slash one file (the seeds that are made by
 /// an example of the crate, see `tests/fuzz-seeds/README.md`).
-const SEEDS: [(&str, &[&str]); 38] = [
+const SEEDS: [(&str, &[&str]); 46] = [
     (
         "api_docs",
         &[
@@ -30,6 +30,7 @@ const SEEDS: [(&str, &[&str]); 38] = [
             "docs/contracts/examples/api/swnode",
         ],
     ),
+    ("appstate", &["appstate", "nodestate-2"]),
     (
         "backup_parse",
         &[
@@ -52,10 +53,12 @@ const SEEDS: [(&str, &[&str]); 38] = [
             "tests/fuzz-seeds/cert_read/person.der",
         ],
     ),
+    ("click", &["click"]),
     ("config_parse", &["config"]),
     ("csr_parse", &["csr"]),
     ("denylist_parse", &["denylist"]),
     ("frame_parse", &["frame"]),
+    ("hcall_2", &["hcall-2", "hcall-2-answer"]),
     ("hcall_parse", &["hcall", "hcall-answer"]),
     ("hello_parse", &["hello"]),
     (
@@ -113,10 +116,14 @@ const SEEDS: [(&str, &[&str]); 38] = [
         ],
     ),
     ("person_parse", &["person"]),
+    ("policy_2", &["policy-2"]),
     ("policy_parse", &["policy", "bundle"]),
+    ("read_2", &["read-2"]),
     ("read_parse", &["read"]),
+    ("receipt_2", &["receipt-2"]),
     ("receipt_parse", &["receipt"]),
     ("receipt_position", &["receipt-position"]),
+    ("report_2", &["report-2", "logs-2"]),
     ("report_parse", &["report"]),
     ("sshsig_armor", &["sshsig-file", "sshsig.sig"]),
     ("sshsig_blob", &["sshsig-blob"]),
@@ -134,6 +141,7 @@ const SEEDS: [(&str, &[&str]); 38] = [
         &["intent", "policy", "owner", "hello", "receipt", "report"],
     ),
     ("welcome_parse", &["welcome"]),
+    ("work_2", &["work-2", "workack-2"]),
     ("work_parse", &["work"]),
     ("workack_parse", &["workack"]),
 ];

@@ -31,8 +31,10 @@ const ENVIRONMENT: [Field<'static>; 2] = [
     Field::required("signers", Type::UINT),
     Field::optional("verify_required", Type::BOOL),
 ];
-const APP: [Field<'static>; 1] = [Field::required("environment", Type::NAME)];
-const SIGNER: [Field<'static>; 6] = [
+/// The key of an `[app <name>]` section, in both versions.
+pub(crate) const APP: [Field<'static>; 1] = [Field::required("environment", Type::NAME)];
+/// The keys of a `[signer <name>]` section, in both versions.
+pub(crate) const SIGNER: [Field<'static>; 6] = [
     Field::required("key_1", Type::PUBKEY),
     Field::optional("key_2", Type::PUBKEY),
     Field::optional("key_3", Type::PUBKEY),
@@ -80,7 +82,7 @@ impl Star {
         }
     }
 
-    fn from_value(value: Option<&Value>) -> Result<Star, Refusal> {
+    pub(crate) fn from_value(value: Option<&Value>) -> Result<Star, Refusal> {
         match value {
             Some(Value::All) => Ok(Star::All),
             Some(Value::List(items)) => Ok(Star::Only(
@@ -94,7 +96,7 @@ impl Star {
         }
     }
 
-    fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> Value {
         match self {
             Star::All => Value::All,
             Star::Only(names) => Value::List(names.iter().cloned().map(Value::Name).collect()),
@@ -230,14 +232,6 @@ impl Policy {
     /// # Errors
     /// `internal` for a document of another schema.
     pub fn from_document(doc: &Document) -> Result<Policy, Refusal> {
-        let registries = doc
-            .get("registries")
-            .and_then(Value::as_list)
-            .ok_or(Refusal::Internal)?
-            .iter()
-            .map(|v| v.as_str().map(str::to_owned))
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Refusal::Internal)?;
         let environments = doc
             .sections("environment")
             .map(|s| {
@@ -248,24 +242,11 @@ impl Policy {
                 })
             })
             .collect::<Result<Vec<_>, Refusal>>()?;
-        let apps = doc
-            .sections("app")
-            .map(|s| {
-                Ok(AppPin {
-                    app: s.name().to_owned(),
-                    environment: text(s, "environment")?,
-                })
-            })
-            .collect::<Result<Vec<_>, Refusal>>()?;
-        let signers = doc
-            .sections("signer")
-            .map(signer_of)
-            .collect::<Result<Vec<_>, Refusal>>()?;
         Ok(Policy {
             policy_version: uint(doc, "policy_version")?,
             applies_to: Star::from_value(doc.get("applies_to"))?,
             max_validity: uint(doc, "max_validity")?,
-            registries,
+            registries: registries_of(doc)?,
             memory_mb_per_app: uint(doc, "memory_mb_per_app")?,
             cpu_millis_per_app: doc.uint("cpu_millis_per_app"),
             apps_max: uint(doc, "apps_max")?,
@@ -275,8 +256,8 @@ impl Policy {
             power_self_update: boolean(doc, "power_self_update")?,
             power_software_keys: boolean(doc, "power_software_keys")?,
             environments,
-            apps,
-            signers,
+            apps: pins_of(doc)?,
+            signers: signers_of(doc)?,
         })
     }
 
@@ -357,46 +338,8 @@ impl Policy {
                 return Some("an environment is there twice");
             }
         }
-        for (i, pin) in self.apps.iter().enumerate() {
-            if self.environment(&pin.environment).is_none() {
-                return Some("an [app] names an environment that is not in the file");
-            }
-            if self.apps.iter().take(i).any(|p| p.app == pin.app) {
-                return Some("an [app] is there twice");
-            }
-        }
-        let mut seen: Vec<&PublicKey> = Vec::new();
-        for (i, signer) in self.signers.iter().enumerate() {
-            if self
-                .signers
-                .iter()
-                .take(i)
-                .any(|s| s.person == signer.person)
-            {
-                return Some("a [signer] is there twice");
-            }
-            if !(1..=4).contains(&signer.keys.len()) {
-                return Some("a [signer] has 1 to 4 keys");
-            }
-            for key in &signer.keys {
-                // A key appears once in the whole file: under two people, or twice under one.
-                if seen.contains(&key) {
-                    return Some("the same key is in the file twice");
-                }
-                seen.push(key);
-                if !self.power_software_keys && key.kind() != KeyKind::Hardware {
-                    return Some("a signer has a software key, and power_software_keys is no");
-                }
-            }
-            if let Star::Only(actions) = &signer.actions
-                && actions
-                    .iter()
-                    .any(|action| one_of(action, &ACTIONS).is_err())
-            {
-                return Some("actions are deploy and remove");
-            }
-        }
-        None
+        broken_pins(&self.apps, |name| self.environment(name).is_some())
+            .or_else(|| broken_signers(&self.signers, self.power_software_keys))
     }
 
     /// The document that holds this policy, in the form of [`SCHEMA`].
@@ -446,20 +389,7 @@ impl Policy {
             );
             doc.add_section(section);
         }
-        for pin in &self.apps {
-            let mut section = Section::new("app", &pin.app);
-            section.set("environment", Value::Name(pin.environment.clone()));
-            doc.add_section(section);
-        }
-        for signer in &self.signers {
-            let mut section = Section::new("signer", &signer.person);
-            for (name, key) in KEY_NAMES.iter().zip(&signer.keys) {
-                section.set(name, Value::Pubkey(key.clone()));
-            }
-            section.set("apps", signer.apps.to_value());
-            section.set("actions", signer.actions.to_value());
-            doc.add_section(section);
-        }
+        put_people(&mut doc, &self.apps, &self.signers);
         doc
     }
 
@@ -492,4 +422,97 @@ fn signer_of(section: &Section) -> Result<Signer, Refusal> {
         apps: Star::from_value(section.get("apps"))?,
         actions: Star::from_value(section.get("actions"))?,
     })
+}
+
+/// The registries of a policy, in both versions.
+pub(crate) fn registries_of(doc: &Document) -> Result<Vec<String>, Refusal> {
+    doc.get("registries")
+        .and_then(Value::as_list)
+        .ok_or(Refusal::Internal)?
+        .iter()
+        .map(|v| v.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(Refusal::Internal)
+}
+
+/// The `[app <name>]` sections, in both versions.
+pub(crate) fn pins_of(doc: &Document) -> Result<Vec<AppPin>, Refusal> {
+    doc.sections("app")
+        .map(|s| {
+            Ok(AppPin {
+                app: s.name().to_owned(),
+                environment: text(s, "environment")?,
+            })
+        })
+        .collect()
+}
+
+/// The `[signer <name>]` sections, in both versions.
+pub(crate) fn signers_of(doc: &Document) -> Result<Vec<Signer>, Refusal> {
+    doc.sections("signer").map(signer_of).collect()
+}
+
+/// The first rule that the pinned apps break: an environment that is not there, or an app twice.
+pub(crate) fn broken_pins(
+    pins: &[AppPin],
+    environment: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    for (i, pin) in pins.iter().enumerate() {
+        if !environment(&pin.environment) {
+            return Some("an [app] names an environment that is not in the file");
+        }
+        if pins.iter().take(i).any(|p| p.app == pin.app) {
+            return Some("an [app] is there twice");
+        }
+    }
+    None
+}
+
+/// The first rule that the signers break (C3 3.2 and 3.3).
+pub(crate) fn broken_signers(signers: &[Signer], software_keys: bool) -> Option<&'static str> {
+    let mut seen: Vec<&PublicKey> = Vec::new();
+    for (i, signer) in signers.iter().enumerate() {
+        if signers.iter().take(i).any(|s| s.person == signer.person) {
+            return Some("a [signer] is there twice");
+        }
+        if !(1..=4).contains(&signer.keys.len()) {
+            return Some("a [signer] has 1 to 4 keys");
+        }
+        for key in &signer.keys {
+            // A key appears once in the whole file: under two people, or twice under one.
+            if seen.contains(&key) {
+                return Some("the same key is in the file twice");
+            }
+            seen.push(key);
+            if !software_keys && key.kind() != KeyKind::Hardware {
+                return Some("a signer has a software key, and power_software_keys is no");
+            }
+        }
+        if let Star::Only(actions) = &signer.actions
+            && actions
+                .iter()
+                .any(|action| one_of(action, &ACTIONS).is_err())
+        {
+            return Some("actions are deploy and remove");
+        }
+    }
+    None
+}
+
+/// Adds the sections of the pinned apps and of the signers.
+pub(crate) fn put_people(doc: &mut Document, apps: &[AppPin], signers: &[Signer]) {
+    for pin in apps {
+        let mut section = Section::new("app", &pin.app);
+        section.set("environment", Value::Name(pin.environment.clone()));
+        doc.add_section(section);
+    }
+    for signer in signers {
+        let mut section = Section::new("signer", &signer.person);
+        for (name, key) in KEY_NAMES.iter().zip(&signer.keys) {
+            section.set(name, Value::Pubkey(key.clone()));
+        }
+        section.set("apps", signer.apps.to_value());
+        section.set("actions", signer.actions.to_value());
+        doc.add_section(section);
+    }
 }

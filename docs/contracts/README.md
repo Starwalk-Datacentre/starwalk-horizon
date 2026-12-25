@@ -127,7 +127,7 @@ None of this replaces an outside review. These passes were made on paper and aga
 
 ## What was tried so far, and what was not
 
-This is about revisions 23 and 24. No part of them is in the product yet.
+This is about revisions 23 to 25. No program uses them yet. The types of C1 and the formats of version 2 that part 1 of the plan needs are written, in the product and in the second reader. The two agree on the cases in `tests/vectors/` and on six million random ones.
 
 **The formats,** with a throwaway model outside this repository:
 

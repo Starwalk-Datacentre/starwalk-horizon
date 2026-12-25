@@ -165,7 +165,6 @@ pub fn check_policy(raw: &[u8]) -> Result<Doc, Refuse> {
 
     let environments: Vec<_> = doc.sections_of("environment").collect();
     let apps: Vec<_> = doc.sections_of("app").collect();
-    let signers: Vec<_> = doc.sections_of("signer").collect();
     for environment in &environments {
         let signers = environment.get("signers").and_then(uint_value);
         if signers.is_none_or(|n| !(1..=8).contains(&n)) {
@@ -179,9 +178,20 @@ pub fn check_policy(raw: &[u8]) -> Result<Doc, Refuse> {
     {
         return Err(bad("an app names an environment that does not exist"));
     }
+    signers_hold(&doc)?;
+    Ok(doc)
+}
+
+/// The rules of the signers, which are the same in both versions (C3 3.2, 3.3): the keys are used in order, each is in
+/// the file once, none is a software key unless the power says so, and the actions are the two that there are.
+///
+/// # Errors
+///
+/// `bad_format`.
+pub fn signers_hold(doc: &Doc) -> Result<(), Refuse> {
     let software_allowed = doc.get("power_software_keys") == Some("yes");
     let mut seen_keys = BTreeSet::new();
-    for signer in &signers {
+    for signer in doc.sections_of("signer") {
         let keys = keys_in_order(|k| signer.get(k), &["key_1", "key_2", "key_3", "key_4"])
             .ok_or(bad("a key is used before the one in front of it"))?;
         for key in keys {
@@ -197,7 +207,7 @@ pub fn check_policy(raw: &[u8]) -> Result<Doc, Refuse> {
             return Err(bad("an action that version 1 does not know"));
         }
     }
-    Ok(doc)
+    Ok(())
 }
 
 /// An owner file: parses under C4 3 and meets its rules.

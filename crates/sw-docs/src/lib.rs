@@ -23,6 +23,7 @@ pub mod owner;
 pub mod person;
 pub mod policy;
 pub mod reports;
+pub mod v2;
 pub mod wire;
 
 pub use api::{

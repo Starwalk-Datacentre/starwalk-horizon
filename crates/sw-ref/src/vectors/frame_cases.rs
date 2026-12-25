@@ -580,7 +580,7 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
             "another-format",
             head5.replace("starwalk-receipt", "starwalk-report"),
         ),
-        ("version-2", head5.replace("version = 1", "version = 2")),
+        ("version-3", head5.replace("version = 1", "version = 3")),
         (
             "node-line-is-another-key",
             head5.replace("node = app-1", "name = app-1"),
@@ -636,5 +636,23 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
         fill(513 - base).into_bytes(),
         None,
     )?;
+    // version 2 has the same five lines and may be larger
+    let head2 = head5.replace("version = 1", "version = 2");
+    position_case(set, "version-2", head2.clone().into_bytes(), Some((7, 3)))?;
+    position_case(
+        set,
+        "valid-example-receipt-click",
+        get("wire/receipt-click"),
+        Some((1_798_100_000, 18)),
+    )?;
+    for (version, head, most) in [(1, head5, 16384), (2, &head2, 65536)] {
+        for (size, want) in [(most, Some((7, 3))), (most + 1, None)] {
+            let mut long = head.as_bytes().to_vec();
+            long.resize(size - 1, b'x');
+            long.push(b'\n');
+            let name = format!("limit-version-{version}-of-{size}-bytes");
+            position_case(set, &name, long, want)?;
+        }
+    }
     Ok(())
 }

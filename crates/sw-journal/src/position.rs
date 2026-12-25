@@ -10,8 +10,11 @@ use sw_text::{Refusal, Scalar, Value};
 /// The most bytes of a receipt in which the five lines must lie.
 pub const WINDOW: usize = 512;
 
-/// The most bytes in a receipt (C6 5).
-pub const MAX_RECEIPT: usize = 16_384;
+/// The most bytes in a receipt of version 2 (C6 5).
+pub const MAX_RECEIPT: usize = 65_536;
+
+/// The most bytes in a receipt of version 1 (C6 5.1).
+const MAX_RECEIPT_1: usize = 16_384;
 
 /// The epoch and the number of a receipt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,7 +26,7 @@ pub struct Position {
 }
 
 /// The position of a receipt, from its first five lines. The receipt ends in LF and is at most
-/// 16384 bytes.
+/// 65536 bytes, 16384 in version 1.
 ///
 /// # Errors
 /// `bad_format` for any other form.
@@ -39,8 +42,13 @@ pub fn read(receipt: &[u8]) -> Result<Position, Refusal> {
         .map_or(0, |i| i + 1);
     let mut lines = window.get(..end).unwrap_or_default().split(|&b| b == b'\n');
     let mut next = || lines.next().ok_or(Refusal::BadFormat);
-    if next()? != b"format = starwalk-receipt" || next()? != b"version = 1" {
+    if next()? != b"format = starwalk-receipt" {
         return Err(Refusal::BadFormat);
+    }
+    match next()? {
+        b"version = 2" => {}
+        b"version = 1" if receipt.len() <= MAX_RECEIPT_1 => {}
+        _ => return Err(Refusal::BadFormat),
     }
     if !next()?.starts_with(b"node = ") {
         return Err(Refusal::BadFormat);
@@ -51,8 +59,9 @@ pub fn read(receipt: &[u8]) -> Result<Position, Refusal> {
 }
 
 /// The refusals that could end differently for the same bytes (C10 4.2): the first seven are
-/// about the signatures, the last three about the node at that moment.
-const PASSING: [&[u8]; 10] = [
+/// about the signatures, the next three about the node at that moment, and the rest are those of
+/// C2 5 step 10, about what the server can do then. Version 1 has none of these.
+const PASSING: [&[u8]; 24] = [
     b"bad_signature",
     b"unknown_signer",
     b"key_type_denied",
@@ -63,12 +72,27 @@ const PASSING: [&[u8]; 10] = [
     b"clock",
     b"not_yet",
     b"internal",
+    b"no_filter",
+    b"device_missing",
+    b"address_taken",
+    b"cannot_lend",
+    b"no_port",
+    b"no_value",
+    b"no_space",
+    b"source_gone",
+    b"source_changed",
+    b"copy_gone",
+    b"copies_full",
+    b"nothing_ready",
+    b"nothing_to_undo",
+    b"nothing_to_do",
 ];
 
 /// The item that a receipt answers for when the node is asked about it again (C10 4.2): its
 /// `digest`, line 9, which every receipt has after its required keys `node` to `kind`. `None`
-/// for a `local` receipt, whose digest names the policy in force and no item, and for a refusal
-/// that could end differently for the same bytes, so that such an item is decided again.
+/// for a `local` or `self` receipt, whose digest names what is in force and no item, for a click,
+/// because only an approval and a bundle are asked about, and for a refusal that could end
+/// differently for the same bytes, so that such an item is decided again.
 ///
 /// # Errors
 /// `bad_format` for any other form.
@@ -89,17 +113,19 @@ pub fn item(receipt: &[u8]) -> Result<Option<[u8; 32]>, Refusal> {
         Ok(Value::Digest(d)) => d,
         _ => return Err(Refusal::BadFormat),
     };
-    // `ref` is optional and stands before `result` and `code` (C6 5).
+    // `ref`, `action` and `by` are optional and stand before `result` and `code` (C6 5).
     let mut line = next()?;
-    if line.starts_with(b"ref = ") {
-        line = next()?;
+    for key in [&b"ref = "[..], b"action = ", b"by = "] {
+        if line.starts_with(key) {
+            line = next()?;
+        }
     }
     let result = line.strip_prefix(b"result = ").ok_or(Refusal::BadFormat)?;
     let code = next()?.strip_prefix(b"code = ").ok_or(Refusal::BadFormat)?;
     let passing = result == b"refused" && PASSING.contains(&code);
     match kind {
         b"kind = intent" | b"kind = bundle" => Ok((!passing).then_some(digest)),
-        b"kind = local" => Ok(None),
+        b"kind = local" | b"kind = self" | b"kind = click" => Ok(None),
         _ => Err(Refusal::BadFormat),
     }
 }
@@ -215,13 +241,52 @@ mod tests {
         assert_eq!(super::item(without_ref.as_bytes()), Ok(Some(digest)));
     }
 
+    /// A receipt of version 2 has its place where one of version 1 has it, may be four times as
+    /// large, and answers for its item in the same way.
+    #[test]
+    fn version_2_is_read_by_position_too() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/contracts/examples/wire/receipt-click"
+        );
+        let click = std::fs::read_to_string(path).unwrap();
+        let at = Position {
+            epoch: 1_798_100_000,
+            rseq: 18,
+        };
+        assert_eq!(read(click.as_bytes()), Ok(at));
+        assert_eq!(super::item(click.as_bytes()), Ok(None));
+        let digest = sw_docs::v2::receipt::Receipt::parse(click.as_bytes())
+            .unwrap()
+            .digest;
+        let intent = click
+            .replace("kind = click", "kind = intent")
+            .replace("by = admin-lead\n", "");
+        assert_eq!(super::item(intent.as_bytes()), Ok(Some(digest)));
+        for (code, item) in [("no_space", None), ("not_in_list", Some(digest))] {
+            let refused = intent.replace(
+                "result = applied\ncode = ok",
+                &format!("result = refused\ncode = {code}"),
+            );
+            assert_eq!(super::item(refused.as_bytes()), Ok(item), "{code}");
+        }
+        for (version, most) in [("version = 1", 16_384), ("version = 2", 65_536)] {
+            let mut long = click.replace("version = 2", version);
+            long.extend(std::iter::repeat_n('x', most - long.len() - 1));
+            long.push('\n');
+            assert_eq!(read(long.as_bytes()), Ok(at), "{version}");
+            long.insert(long.len() - 1, 'x');
+            assert_eq!(read(long.as_bytes()), Err(Refusal::BadFormat), "{version}");
+        }
+    }
+
     #[test]
     fn any_other_form_is_refused() {
         let good = "format = starwalk-receipt\nversion = 1\nnode = app-1\nepoch = 5\nrseq = 1\n";
         assert!(read(good.as_bytes()).is_ok());
         for bad in [
             good.replace("receipt", "report"),
-            good.replace("version = 1", "version = 2"),
+            good.replace("version = 1", "version = 3"),
             good.replace("node =", "app ="),
             good.replace("epoch = 5", "epoch = 05"),
             good.replace("rseq = 1", "rseq = x"),

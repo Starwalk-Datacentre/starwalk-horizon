@@ -27,6 +27,7 @@ use crate::owner::{self, OwnerFile};
 use crate::person::{self, Person};
 use crate::policy::{self, Policy};
 use crate::reports::{self, Logs, Receipt, Report};
+use crate::v2;
 use crate::wire::{self, Bye, Csr, Hello, Read, Stored, Welcome, Work, WorkAck};
 
 /// An invariant that broke. The fuzz target turns it into a crash.
@@ -502,6 +503,158 @@ pub fn person_parse(data: &[u8]) -> Result<(), Fault> {
         person::SCHEMA.max_bytes,
         Person::parse,
         Person::to_bytes,
+    )
+}
+
+/// The fuzz target `click`: arbitrary bytes into the reader of a click.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn click(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-click\nversion = 1\n",
+        v2::click::SCHEMA.max_bytes,
+        v2::click::Click::parse,
+        v2::click::Click::to_bytes,
+    )
+}
+
+/// The fuzz target `policy_2`: arbitrary bytes into the reader of a policy of version 2, and into the one that reads
+/// both versions.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn policy_2(data: &[u8]) -> Result<(), Fault> {
+    use v2::policy::Policy as New;
+    both(
+        data,
+        "format = starwalk-policy\nversion = 2\n",
+        v2::policy::SCHEMA.max_bytes,
+        New::parse,
+        New::to_bytes,
+    )?;
+    // What only version 1 can say opens nothing.
+    match (New::read(data), New::parse(data)) {
+        (Ok(read), Ok(new)) if read == new => Ok(()),
+        (Ok(read), Err(Refusal::BadVersion)) if read.opens_nothing_new() => Ok(()),
+        (Err(read), Err(new)) if read == new || new == Refusal::BadVersion => Ok(()),
+        _ => Err(Fault::Rule),
+    }
+}
+
+/// The fuzz target `receipt_2`: arbitrary bytes into the reader of a receipt of version 2.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn receipt_2(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-receipt\nversion = 2\n",
+        v2::receipt::SCHEMA.max_bytes,
+        v2::receipt::Receipt::parse,
+        v2::receipt::Receipt::to_bytes,
+    )
+}
+
+/// The fuzz target `report_2`: arbitrary bytes into the readers of a report and of a logs header of version 2.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn report_2(data: &[u8]) -> Result<(), Fault> {
+    use v2::{logs, logs::Logs, report, report::Report};
+    both(
+        data,
+        "format = starwalk-report\nversion = 2\n",
+        report::SCHEMA.max_bytes,
+        Report::parse,
+        Report::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-logs\nversion = 2\n",
+        logs::SCHEMA.max_bytes,
+        Logs::parse,
+        Logs::to_bytes,
+    )
+}
+
+/// The fuzz target `read_2`: arbitrary bytes into the reader of a read of version 2.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn read_2(data: &[u8]) -> Result<(), Fault> {
+    both(
+        data,
+        "format = starwalk-read\nversion = 2\n",
+        v2::wire::READ_SCHEMA.max_bytes,
+        v2::wire::Read::parse,
+        v2::wire::Read::to_bytes,
+    )
+}
+
+/// The fuzz target `work_2`: arbitrary bytes into the readers of a work header and of its answer, version 2.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn work_2(data: &[u8]) -> Result<(), Fault> {
+    use v2::wire::{WORK_SCHEMA, WORKACK_SCHEMA, Work, WorkAck};
+    both(
+        data,
+        "format = starwalk-work\nversion = 2\n",
+        WORK_SCHEMA.max_bytes,
+        Work::parse,
+        Work::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-workack\nversion = 2\n",
+        WORKACK_SCHEMA.max_bytes,
+        WorkAck::parse,
+        WorkAck::to_bytes,
+    )
+}
+
+/// The fuzz target `hcall_2`: arbitrary bytes into the reader of a helper call of version 2, for every verb in each
+/// direction.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn hcall_2(data: &[u8]) -> Result<(), Fault> {
+    use v2::hcall::{Hcall, SCHEMA, Verb};
+    for verb in Verb::all() {
+        for direction in [Direction::Request, Direction::Answer] {
+            both(
+                data,
+                "format = starwalk-hcall\nversion = 2\n",
+                SCHEMA.max_bytes,
+                |bytes| Hcall::parse(bytes, verb, direction),
+                |call| call.to_bytes(verb, direction),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The fuzz target `appstate`: arbitrary bytes into the readers of an app's state and of a server's, version 2.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn appstate(data: &[u8]) -> Result<(), Fault> {
+    use v2::{appstate, appstate::AppState, nodestate, nodestate::NodeState};
+    both(
+        data,
+        "format = starwalk-appstate\nversion = 1\n",
+        appstate::SCHEMA.max_bytes,
+        AppState::parse,
+        AppState::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-nodestate\nversion = 2\n",
+        nodestate::SCHEMA.max_bytes,
+        NodeState::parse,
+        NodeState::to_bytes,
     )
 }
 

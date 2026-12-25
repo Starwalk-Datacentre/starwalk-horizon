@@ -1,0 +1,52 @@
+format = starwalk-policy
+version = 2
+policy_version = 3
+applies_to = app-1,app-2
+max_validity = 3600
+registries = docker.io,ghcr.io
+mirror = docker.io mirror.example.com/hub
+mirror = ghcr.io mirror.example.com:5000
+memory_mb_per_app = 512
+cpu_millis_per_app = 64000
+apps_max = 40
+log_mb = 20
+app_ports_first = 21000
+app_ports_last = 21063
+docker = lab
+devices = graphics,serial
+device = clock /dev/ttyS0
+device = radio /dev/ttyUSB0
+home_card = eth0
+power_config = no
+power_self_update = no
+power_server_docker = yes
+power_server_network = no
+power_software_keys = no
+
+[environment lab]
+signers = 1
+verify_required = no
+clicks = backup,restart,start,stop,undo,update
+accesses = all-rights,containers,device,docker,home,server-docker,vpn
+rights = usual
+lend = /media,/mnt,/srv
+wait_days_min = 0
+memory_named = no
+
+[environment live]
+signers = 8
+verify_required = yes
+clicks = none
+accesses = none
+rights = none
+lend = none
+wait_days_min = 30
+memory_named = yes
+
+[app shop]
+environment = live
+
+[signer admin-lead]
+key_1 = sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGYaYlf5Fn5PmI+TgRayFXdFzUHP5rGD2q0KEKcO+ckrAAAABHNzaDo=
+apps = *
+actions = deploy,remove

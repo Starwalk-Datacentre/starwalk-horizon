@@ -1,0 +1,5 @@
+format = starwalk-hcall
+version = 2
+verb = restart
+app = photos
+docker = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

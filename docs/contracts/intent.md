@@ -1,6 +1,6 @@
 # C2 Intent
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". See `conventions.md` section 11.
 
 **Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does, with version 1 of the format, is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/intent.md).
 
@@ -123,7 +123,7 @@ The name is the container's name in the app's own network.
 | `user` | `who` | The user inside |
 | `workdir` | `inside`, or `/` | |
 | `rights` | `usual`, `none`, or a list, required | The eleven rights that Podman gives by itself, none, or some of them: `chown, dac_override, fowner, fsetid, kill, net_bind_service, setfcap, setgid, setpcap, setuid, sys_chroot`. They hold inside only |
-| `access` | 3.7, repeated, sorted | |
+| `access` | 3.7, repeated, sorted by the whole line | |
 | `docker_of` | a container | It gets the Docker of that container |
 | `network_of` | a container | It shares that one's network, names and ports |
 | `port` | `<port>` or `<port>/udp`, repeated, by number | A port that the server offers on 127.0.0.1, under a number that stays the app's own for its whole life. It opens nothing to the outside (C9 9.4) |
@@ -314,9 +314,9 @@ approval = sha256:<hex>
 approval = sha256:<hex>
 ```
 
-`approval` repeats, sorted, 2 to 24 times. At most 2048 bytes and 32 lines. The approvals may be for several servers. The list is signed once, in the namespace `starwalk-intent`, and an approval of a list needs no signature of its own.
+`approval` repeats, sorted, 2 to 24 times. At most 2048 bytes and 32 lines. The approvals may be for several servers. The list is signed once, in the namespace `starwalk-list`, and an approval of a list needs no signature of its own.
 
-A signature counts for an approval when it is over the bytes of the approval, or over a list that names its digest. One key counts once. Each approval is checked and carried out by itself: when one is refused, the others go on. A server sees the digests of the others and nothing else of them.
+A signature counts for an approval when it is over the bytes of the approval, or over a list that names its digest. Each of the two counts in its own namespace only. One key counts once. Each approval is checked and carried out by itself: when one is refused, the others go on. A server sees the digests of the others and nothing else of them.
 
 ## 5. What a node does
 
@@ -529,7 +529,7 @@ Both print `Good "starwalk-intent" signature`. These must fail, and do: the same
 
 At most 512 bytes and 16 lines. **It is not signed.** Horizon says it, over the connection that the server opened. So the server believes nothing of it but the verb and the name, and `by` is written down as Horizon's word.
 
-A click, ten days after the approval in section 8. Its receipt is in C6 10:
+A click, ten days after the approval in section 8. Its receipt is in C6 10. The file is `examples/wire/click`:
 
 ```text
 format = starwalk-click
@@ -632,6 +632,7 @@ With revision 23. Each name is a test that must exist before the part it names i
 |---|---|
 | Horizon changes an approval after it was signed | A refusal as `bad_signature`: the signature covers the exact bytes |
 | Horizon shows one approval and has a person sign another | Nothing. `sw` builds the digest, the sentences and the text it shows from the bytes it signs, not from what Horizon says |
+| Somebody shows a signature over a list as one over an approval, or the other way round | Nothing. It does not verify, because the namespace is part of what is signed |
 | Horizon replays an old signed approval | A refusal: the id is remembered, the approval has expired, and the generation is not higher |
 | Horizon replays an old approval after the node's state was restored from a backup | An accepted approval, if it has not expired. At most `max_validity`, one hour by default. The advice is to wait it out |
 | A taken Horizon says clicks | It can stop, start, restart and undo apps and take ready versions, within the limits of 9.4, where clicks are on. It can lock a server. No new app, image, line, setting, folder, access or port. No data deleted or put back to an old state. No clicks on a server set to Strict (C3 3.4) |

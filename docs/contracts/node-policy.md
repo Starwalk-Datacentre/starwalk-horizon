@@ -1,6 +1,6 @@
 # C3 Node policy
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/node-policy.md).
 
@@ -33,7 +33,7 @@ In this order:
 | `applies_to` | `star(list(name))` | yes | `*`, or the nodes this policy is for. The node's own name must be in it |
 | `max_validity` | `uint` | yes | 60 to 86400. The longest an approval may live, `expires` minus `created` |
 | `registries` | `list(registry)` | yes | Where images may come from |
-| `mirror` | `<registry> <registry>[/<path>]`, repeated, sorted | no | Images of the first come from the second. Root trusts it for which content a name has |
+| `mirror` | `<registry> <registry>[/<path>]`, repeated, sorted | no | Once for each registry. Images of the first come from the second. Root trusts it for which content a name has |
 | `memory_mb_per_app` | `uint`, 16 to 65536 | no | The most that one app may have. An approval without a number gets this one. No limit if absent |
 | `cpu_millis_per_app` | `uint`, 50 to 64000 | no | The same |
 | `apps_max` | `uint`, 1 to 500 | no | 500 if absent |
@@ -43,7 +43,7 @@ In this order:
 | `docker` | `none`, or an environment | yes | Whether this server shows what runs in Docker, and whose rules hold for it |
 | `devices` | `set` of `graphics`, `serial`, `tuner` | yes | The kinds that may be lent (6.1) |
 | `device` | `<name> <path in /dev>`, repeated, sorted | no | One more device, by root. The path has the form of `folder` (C1 3.4) and starts with `/dev/` |
-| `home_card` | a name of a network card, 1 to 15 characters from `A-Za-z0-9_.-` | no | For `home`. Absent: the one that leads to the internet |
+| `home_card` | a name of a network card, 1 to 15 characters, with the form of a `tag` (C1 3.4) | no | For `home`. Absent: the one that leads to the internet |
 | `power_config`, `power_self_update` | `no` | yes | They have no actions yet (section 6) |
 | `power_server_docker`, `power_server_network` | `bool` | yes | Root's switch for the two accesses that give away the server |
 | `power_software_keys` | `bool` | yes | `yes` lets signers use software keys (C2 section 4) |
@@ -169,8 +169,22 @@ The installer, which root runs, writes the first rules of a new node: the daily 
 
 Not even when the policy says so. A policy that names one is refused.
 
-- **Folders:** `/`, and everything in or above `/bin`, `/boot`, `/dev`, `/etc`, `/lib*`, `/proc`, `/run`, `/sbin`, `/sys` and `/usr`. The folders of Docker, Podman and StarWalk. `/home` and `/root` as a whole. The real path counts, with every link followed.
-- **Devices:** disks and their parts, memory, consoles, keyboards and mice, raw USB and raw disk access, the security chip.
+- **Folders.** `/` itself. Everything in or above these: `/bin`, `/boot`, `/dev`, `/etc`, every folder whose name starts with `/lib`, `/proc`, `/run`, `/sbin`, `/sys`, `/usr`, `/var/run`, `/var/lib/containerd`, `/var/lib/containers`, `/var/lib/docker`, every folder whose name starts with `/var/lib/starwalk`, and `/var/snap/docker`. So `/var` and `/var/lib` are refused too, and `/var/www` is not. `/home` and `/root` as a whole: a folder in them can be lent. The real path counts, with every link followed.
+- **Devices,** by the first name below `/dev/`, with all inside it:
+
+| What | Names |
+|---|---|
+| Disks and their parts | `block`, `disk`, `mapper`, and all that start with `bcache`, `dm-`, `drbd`, `hd`, `loop`, `mmcblk`, `nbd`, `nvme`, `rbd`, `sd`, `vd`, `xvd`, `zram`. `md`, `mtd`, `pmem`, `ram`, `sr` and `zd`, alone or with a number |
+| Memory | `core`, `cpu`, `kmem`, `kmsg`, `mem`, `nvram`, `port` |
+| Consoles | `console`, `ptmx`, `pts`, all that start with `vcs`. `fd` and `tty`, alone or with a number |
+| Keyboards and mice | `input`, `psaux`, all that start with `hidraw`, `mouse`, `uhid`, `uinput` |
+| Raw USB | `bus`, `usb` alone or with a number, all that start with `usbmon` |
+| Raw disk access | `bsg`, `char`, `sg` alone or with a number |
+| The security chip | All that start with `tpm` |
+
+`ttyUSB0`, `ttyACM0` and `ttyS0` are serial ports and no consoles, so they are not on the list.
+
+The kinds that `devices` names, and what belongs to them:
 
 | Kind | Devices |
 |---|---|
@@ -199,7 +213,7 @@ With no key pasted yet, the file has no `signer` section and nobody can sign. Th
 
 ## 9. Worked example
 
-**The policy of a new server,** without its last lines for `staging` and the signer:
+**The policy of a new server,** without its last lines for `staging` and the signer. All of it is in `examples/policy-2`:
 
 ```text
 format = starwalk-policy
@@ -302,6 +316,7 @@ With revision 23. Each name is a test that must exist before the part it names i
 | A policy that names a software key while software keys are off | A refusal, so a wrong file is noticed at once |
 | A policy that widens a power, sent over the network | Nothing: only root changes a power, by hand |
 | A policy that would lend a system folder, a link to one, or a disk | A refusal of the whole file |
+| A dangerous device that is not on the list in 6.1 | Nothing by itself. Root has to name it on the server first, and then a person has to allow it to an app |
 | A taken Horizon, on a server with the Normal set | The daily clicks, for apps that people allowed (C2 12). On a server set to Strict: none |
 | A taken Horizon that reports a different policy than the node has | A wrong screen. The node's own receipts carry the policy version and digest, and `sw` shows the node's, not Horizon's |
 | Someone in the group `docker` on the node | The node, as without Horizon. Docker gives that group root |

@@ -267,7 +267,12 @@ pub fn check_nodestate(raw: &[u8]) -> Result<Doc, Refuse> {
 ///
 /// `bad_format` for any difference.
 pub fn receipt_position(receipt: &[u8]) -> Result<(u64, u64), Refuse> {
-    if receipt.len() > 16384 || !receipt.ends_with(b"\n") {
+    let most = if receipt.starts_with(b"format = starwalk-receipt\nversion = 2\n") {
+        65536
+    } else {
+        16384
+    };
+    if receipt.len() > most || !receipt.ends_with(b"\n") {
         return Err(Refuse::bad("not a receipt: size or the final LF"));
     }
     let head = receipt.get(..receipt.len().min(512)).unwrap_or(receipt);
@@ -282,7 +287,7 @@ pub fn receipt_position(receipt: &[u8]) -> Result<(u64, u64), Refuse> {
         ));
     }
     if first != b"format = starwalk-receipt"
-        || second != b"version = 1"
+        || !matches!(second, b"version = 1" | b"version = 2")
         || !third.starts_with(b"node = ")
     {
         return Err(Refuse::bad("the first three lines are not the fixed ones"));
@@ -399,7 +404,7 @@ mod tests {
         for bad in [
             &b"format = starwalk-receipt\nversion = 1\nnode = app-1\nepoch = 1\nrseq = 02\nprev = x\n"[..],
             b"format = starwalk-receipt\nversion = 1\nnode = app-1\nrseq = 2\nepoch = 1\nprev = x\n",
-            b"format = starwalk-receipt\nversion = 2\nnode = app-1\nepoch = 1\nrseq = 2\n",
+            b"format = starwalk-receipt\nversion = 3\nnode = app-1\nepoch = 1\nrseq = 2\n",
             b"format = starwalk-report\nversion = 1\nnode = app-1\nepoch = 1\nrseq = 2\n",
             b"format = starwalk-receipt\nversion = 1\nname = app-1\nepoch = 1\nrseq = 2\n",
             b"format = starwalk-receipt\nversion = 1\nnode = app-1\nepoch = 1\nrseq = 2",

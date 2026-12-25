@@ -44,7 +44,7 @@ pub fn check_receipt(raw: &[u8]) -> Result<Doc, Refuse> {
             "ref, app and generation are for an intent only",
         ));
     }
-    let refusal = |code: &str| REFUSALS.iter().any(|(_, codes)| codes.contains(&code));
+    let refusal = is_refusal_of_version_1;
     if !doc
         .get("code")
         .is_some_and(|code| code == "ok" || refusal(code) || ENDINGS.contains(&code))
@@ -63,6 +63,12 @@ pub fn check_receipt(raw: &[u8]) -> Result<Doc, Refuse> {
         }
     }
     Ok(doc)
+}
+
+/// A refusal code that a receipt of version 1 may have. Version 2 has these and more.
+#[must_use]
+pub fn is_refusal_of_version_1(code: &str) -> bool {
+    REFUSALS.iter().any(|(_, codes)| codes.contains(&code))
 }
 
 /// The refusal codes, by the contract that names them.

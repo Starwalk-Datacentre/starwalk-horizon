@@ -1,6 +1,6 @@
 # C6 Reports and receipts
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/reports-and-receipts.md).
 
@@ -66,16 +66,16 @@ The keys, in this order:
 | `kind` | `code` | yes | `intent`: people signed it. `click`: somebody clicked. `self`: the server did it at night. `bundle`: an owner signed it. `local`: root did it on the server, or the journal is new (section 4) |
 | `digest` | `digest` | yes | SHA-256 of the approval, the click, or the policy. For `self`, and for what root does to an app, of the approval in force. For any other `local`, and for an app without one, of the policy file now in force |
 | `ref` | `id` | no | The id of the approval or of the click. Only for `intent` and `click` |
-| `action` | `name` | no | An action (C2 3.1), or a verb (C2 9.2) |
-| `by` | `name` | no | For a click: whom Horizon named. It is Horizon's word |
+| `action` | `name` | no | An action (C2 3.1), or for a click its verb (C2 9.2) |
+| `by` | `name` | no | Only for a click: whom Horizon named. It is Horizon's word |
 | `result` | `code` | yes | `applied`, `refused`, `rolled_back`, `failed`, `installed` or `changed` |
 | `code` | `code` | yes | `ok`, a refusal code (C1, C2, C4), or one of `health_failed`, `pull_failed`, `digest_mismatch`, `start_failed`, `journal_reset`, `policy_changed`, `interrupted`, `source_gone`, `loan_failed`, `no_space`, `registry_limit` |
 | `policy_version` | `uint` | yes | The policy in force after the decision |
 | `app` or `docker` | `name` or `dockerid` | no | What it was about. Never both |
-| `generation` | `uint` | no | For `intent` with an app |
+| `generation` | `uint` | no | Only for `intent` with an app |
 | `approval` | `digest` | no | The approval in force after it |
 | `container` | `name` | no | The one that did not start |
-| `missing_mb` | `uint` | no | With `no_space` |
+| `missing_mb` | `uint` | no | Only with `no_space` |
 | `image` | `<container> <source> <tag or -> <digest> <time>`, repeated, sorted | no | What runs after it, and when the server first saw that content |
 | `copy` | `time` | no | The copy that was made |
 | `undo_until` | `time` | no | Until when `undo` can go back (C2 3.11) |
@@ -107,7 +107,7 @@ A server with 0.1.0 writes version 1, and a journal keeps what it wrote. Horizon
 
 ## 6. The report
 
-Format name `starwalk-report`, version 2. At most 1048576 bytes and 32768 lines. Signed. One every 30 seconds, or when asked (C5 8). It holds up to 500 apps and 1,000 containers. At that size, with every name as long as it may be, it is 877,514 bytes and 11,325 lines (measured with a throwaway model). When something does not fit, the server leaves out the sizes of folders first, then copies, the oldest first, then Docker's containers, and says `cut = yes`.
+Format name `starwalk-report`, version 2. At most 1048576 bytes and 32768 lines. Signed. One every 30 seconds, or when asked (C5 8). It holds up to 500 apps and 1,000 containers of apps, and up to 1,000 of Docker, counted by themselves. With all the apps and their containers, and every name as long as it may be, it is 877,514 bytes and 11,325 lines (measured). When something does not fit, the server leaves out the sizes of folders first, then copies, the oldest first, then Docker's containers, and says `cut = yes`.
 
 The keys at the top, in this order:
 
@@ -165,7 +165,7 @@ Then one `[app <name>]` for each app:
 | `step_mb` | `<done> <all>`, each a `uint` | no | How much of the step is done, in MB. Only beside `step = fetch` and `step = copy`, and only when the server knows both. The first is not more than the second |
 | `updates`, `wait_days` | as in the approval | no | |
 | `undo_until`, `docker_until` | `time` | no | Until when one can go back: one step, or to Docker |
-| `container` | `<name> <state> <since> <restarts> <cpu_millis> <memory_mb> <source> <tag or -> <digest>`, repeated, sorted | no | `<cpu_millis>` is its load in thousandths of one core: 2000 is two cores. With `form = 1` there is one, with the name of the app and `-` for the tag |
+| `container` | `<name> <state> <since> <restarts> <cpu_millis> <memory_mb> <source> <tag or -> <digest>`, repeated, sorted | no | `<cpu_millis>` is its load in thousandths of one core: 2000 is two cores. With `form = 1` there is exactly one, with the name of the app and `-` for the tag |
 | `port` | `<container> <port> <port on 127.0.0.1>`, repeated, sorted | no | The port inside may end with `/udp` (C2 3.3) |
 | `ready` | `<container> <tag> <digest> <first seen>`, repeated, sorted | no | A click takes it (C2 3.8) |
 | `waiting` | the same | no | It is too young |
@@ -176,7 +176,7 @@ Then one `[app <name>]` for each app:
 | `data` | `<name> <MB> <time>`, repeated, sorted | no | A data folder of the app, its size, and when it was counted. One that has not been counted yet has no line. A lent folder has none either |
 | `copy` | `<time> <why> <MB> <approval>`, repeated, sorted | no | `<why>` is `backup`, `deploy`, `move`, `restore`, `undo` or `update` |
 
-Then one `[docker <n>]` for each container that Docker has, when the policy shows them. `<n>` counts from 1:
+Then one `[docker <n>]` for each container that Docker has, only with `docker = shown`. `<n>` counts from 1, without a gap:
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
@@ -191,6 +191,8 @@ Then one `[docker <n>]` for each container that Docker has, when the policy show
 | `port` | `<port> open` or `<port> local`, repeated, sorted | no | On the server. `<port>` may end with `/udp`, as for an app. `open`: others can reach it. `local`: only the server itself |
 
 The report has no line `image` for an app, because `container` says it.
+
+**What stands once.** One line for each container in `container`, `ready`, `waiting` and `next`, and one for each folder in `data` and each moment in `copy`. A container may have several lines in `port`, `wants_more`, `not_again` and `gone`. These are sorted by the whole line. A port of a container stands once, and so does a port of the server within one app.
 
 **The step.** While it fetches, the server adds up the files in the folder that Podman fetches into, and it takes the sizes from the image's own list. What it has from before is in neither number. While it copies, it counts what it has written. It never guesses: when it does not know, the step has no numbers.
 
@@ -233,8 +235,8 @@ Format name `starwalk-logs`, version 2, the header of a `LOGS` frame (C5). Signe
 | `truncated` | `bool` | yes | `yes` when older lines were asked for that are not in the answer |
 | `next` | `<moment> <count>` | no | Where the next older answer begins. With `truncated = yes`, and only then |
 | `oldest` | `moment` | no | The oldest line that the server still has of these containers. Absent when it has none |
-| `counted` | `moment` | no | How far back the counts go, when the time was too short for all of them |
-| `slot` | `<lines> <marked>`, repeated, given | no | With `slots`, and then exactly so many, the oldest part first: how many lines, and how many of them have a `mark` |
+| `counted` | `moment` | no | How far back the counts go, when the time was too short for all of them. Only beside a `slot` |
+| `slot` | `<lines> <marked>`, repeated, given | no | With `slots`, and then exactly so many, the oldest part first: how many lines, and how many of them have a `mark`, which is never more. Only for an app |
 | `body` | `digest` | yes | SHA-256 of the body. The signature covers the header, so it binds the body through this |
 
 The largest header has 3,232 bytes.
@@ -271,7 +273,7 @@ Then, for each kind:
 | `docker` | One `[container <n>]` and one `[folder <n>]` for each, below |
 | `writes` | `app`, `wrote`* (`<container> <path>`, at most 200) |
 
-`before` is `<tag> <digest> <made>`. A key with a star repeats, sorted, except `dns`, which is given. `left_out` stands last and says how many did not fit. The window asks again for those.
+`before` is `<tag> <digest> <made>`. A key with a star repeats, sorted by the whole line, except `dns`, which is given. `left_out` stands last and says how many did not fit. The window asks again for those.
 
 **`[container <n>]`**, 1 to 24, with these keys in this order: `id`, `name`, `state`, `restart`, `project`, `managed_by` (another tool, such as Coolify), `image`, `source`, `tag`, `digest`, `image_id`, `called`*, `hostname`, `start`, `user`, `workdir`, `rights`, `wants`*, `port`*, `health`, `memory_mb`, `cpu_millis`, `shm_mb`, `stop_signal`, `stop_wait`, `init`, `read_only`, `tty`, `stdin`, `ulimit`*, `sysctl`*, `dns`*, `kept`*, `kept_label`*, `network`*, `left_out`.
 
@@ -317,7 +319,7 @@ The web page says "checked by Horizon" next to a state, with the key's fingerpri
 
 ## 10. Worked example
 
-**The receipt of the click** in C2 9.1, in version 2. It was made and read back with a throwaway model, and the digests of images are made up. The digest in `digest` is that of the click:
+**The receipt of the click** in C2 9.1, in version 2. It was made and read back with a throwaway model, and the digests of images are made up. The digest in `digest` is that of the click. The file is `examples/wire/receipt-click`:
 
 ```text
 format = starwalk-receipt
@@ -343,7 +345,7 @@ copy = 1799006412
 undo_until = 1799611242
 ```
 
-**The files in `examples/wire/`** are of version 1. They stay as they are, because that is what a server with 0.1.0 sends. A real OpenSSH key signed them (not a security key, as a node's report key is a software key). Files of version 2 come with the code. The node's report key fingerprint is `SHA256:RqZo2X2CCBMvUGwvdWfxtiKcPBdaenw0XG6QuDDP5Wc`.
+**The files in `examples/wire/`** are of version 1. They stay as they are, because that is what a server with 0.1.0 sends. A real OpenSSH key signed them (not a security key, as a node's report key is a software key). The signed files of version 2 come with the code. The node's report key fingerprint is `SHA256:RqZo2X2CCBMvUGwvdWfxtiKcPBdaenw0XG6QuDDP5Wc`.
 
 The node `app-1` installed the bundle of C4 (receipt 1, about an hour before), then applied `examples/intent`. Receipt 2, `receipt2`, with `rseq = 2`:
 

@@ -1,0 +1,6 @@
+format = starwalk-read
+version = 2
+id = 3q8d5n1w7r2t4	y6b9c0e2f4g6h
+kind = image
+source = docker.io/library/postgres
+tag = 16-alpine

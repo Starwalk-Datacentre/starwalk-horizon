@@ -20,6 +20,7 @@ pub mod more;
 pub mod mutations;
 pub mod sig_cases;
 pub mod text_cases;
+pub mod v2_cases;
 
 /// The most bytes the whole set may take. It was 2 MiB before revision 23 added a dozen formats.
 pub const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
@@ -272,6 +273,7 @@ pub fn generate(examples_dir: &Path) -> Result<Set, String> {
     frame_cases::add_all(&mut set, &built, &fixed)?;
     mutations::add_all(&mut set, &built, &fixed)?;
     text_cases::add_all(&mut set)?;
+    v2_cases::add_all(&mut set, &built)?;
     let problems = set.problems();
     if problems.is_empty() {
         Ok(set)

@@ -15,7 +15,7 @@ use sw_docs::icall::{self, Icall, Op};
 use sw_docs::{
     Bye, Challenge, Config, Csr, Denylist, Enrol, ErrorDoc, Hello, Intent, IssuerState, Keys, Logs,
     NodeConf, NodeKey, NodeRecord, NodeSerials, NodeState, OwnerFile, Person, Policy, Proposals,
-    Read, Receipt, Report as NodeReport, SessionDoc, Stored, Welcome, Work, WorkAck,
+    Read, Receipt, Report as NodeReport, SessionDoc, Stored, Welcome, Work, WorkAck, v2,
 };
 use sw_policy::{bundle, intent};
 use sw_sig::{Namespace, Require, armor, check_blob, sha256, verify};
@@ -216,6 +216,18 @@ fn is_covered(group: &str) -> bool {
             | "receipt-position"
             | "types"
             | "line-order"
+            | "policy-2"
+            | "click"
+            | "work-2"
+            | "workack-2"
+            | "read-2"
+            | "receipt-2"
+            | "report-2"
+            | "logs-2"
+            | "hcall-2"
+            | "hcall-2-answer"
+            | "nodestate-2"
+            | "appstate"
     )
 }
 
@@ -289,7 +301,14 @@ pub fn verdict(group: &str, files: &Files) -> Option<String> {
             let verb = verb.trim_end_matches('\n');
             // A verb that no call has: the frame refuses its type byte before the document is
             // read (C10 3.2), which is step 1.2.
-            if group.starts_with("hcall") && Verb::ALL.iter().all(|v| v.name() != verb) {
+            let version_2 = matches!(group, "hcall-2" | "hcall-2-answer");
+            if version_2 && v2::hcall::Verb::from_name(verb).is_none() {
+                return None;
+            }
+            if group.starts_with("hcall")
+                && !version_2
+                && Verb::ALL.iter().all(|v| v.name() != verb)
+            {
                 return None;
             }
             if group.starts_with("icall") && Op::ALL.iter().all(|o| o.name() != verb) {
@@ -554,6 +573,30 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
             let call = Icall::parse(input)?;
             call.check(op, direction)?;
             call.to_bytes()
+        }
+        "policy-2" => v2::policy::Policy::parse(input)?.to_bytes(),
+        "click" => v2::click::Click::parse(input)?.to_bytes(),
+        "work-2" => v2::wire::Work::parse(input)?.to_bytes(),
+        "workack-2" => v2::wire::WorkAck::parse(input)?.to_bytes(),
+        "read-2" => v2::wire::Read::parse(input)?.to_bytes(),
+        "receipt-2" => v2::receipt::Receipt::parse(input)?.to_bytes(),
+        "report-2" => v2::report::Report::parse(input)?.to_bytes(),
+        "logs-2" => v2::logs::Logs::parse(input)?.to_bytes(),
+        "nodestate-2" => v2::nodestate::NodeState::parse(input)?.to_bytes(),
+        "appstate" => {
+            let state = v2::appstate::AppState::parse(input)?;
+            // As for version 1 of the state (G11).
+            state.check_user(|name| sha256(name).unwrap_or_default())?;
+            state.to_bytes()
+        }
+        "hcall-2" | "hcall-2-answer" => {
+            let direction = if group == "hcall-2" {
+                Direction::Request
+            } else {
+                Direction::Answer
+            };
+            let verb = v2::hcall::Verb::from_name(verb).ok_or(Refusal::Internal)?;
+            v2::hcall::Hcall::parse(input, verb, direction)?.to_bytes(verb, direction)
         }
         _ => Err(Refusal::Internal),
     }

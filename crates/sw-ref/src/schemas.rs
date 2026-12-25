@@ -93,8 +93,8 @@ const POLICY_TOP: &[Key] = &[
     req("power_software_keys", Ty::Bool),
 ];
 const POLICY_ENVIRONMENT: &[Key] = &[req("signers", Ty::Uint), opt("verify_required", Ty::Bool)];
-const POLICY_APP: &[Key] = &[req("environment", Ty::Name)];
-const POLICY_SIGNER: &[Key] = &[
+pub(crate) const POLICY_APP: &[Key] = &[req("environment", Ty::Name)];
+pub(crate) const POLICY_SIGNER: &[Key] = &[
     req("key_1", Ty::Pubkey),
     opt("key_2", Ty::Pubkey),
     opt("key_3", Ty::Pubkey),
@@ -834,7 +834,10 @@ pub static ALL: [Named; 32] = [
 /// The schema with this short name.
 #[must_use]
 pub fn by_name(name: &str) -> Option<&'static Schema> {
-    ALL.iter().find(|n| n.name == name).map(|n| n.schema)
+    ALL.iter()
+        .find(|n| n.name == name)
+        .map(|n| n.schema)
+        .or_else(|| crate::v2::schema_of(name))
 }
 
 #[cfg(test)]

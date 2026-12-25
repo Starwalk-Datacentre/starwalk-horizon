@@ -1,6 +1,6 @@
 # C1 Conventions
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/conventions.md).
 
@@ -38,7 +38,9 @@ Each format lists its section kinds in an order. Sections of one kind are sorted
 
 No key appears twice in one place, except one that repeats. No section appears twice. No key or section that the format does not list is allowed.
 
-**A key that repeats.** A contract may say that a key repeats. Its lines stand together, with nothing between them. The contract names their order. **Sorted** is by the bytes of the value, or of the part that the contract names, and no two are equal. **Given** means that the order has a meaning, as in the words of a command.
+**A key that repeats.** A contract may say that a key repeats. Its lines stand together, with nothing between them. The contract names their order. **Sorted** is by the bytes of the value, or of the part that the contract names, and no two are equal. When the lines have parts and the contract names none, it is the first part, so each first part stands once. **Given** means that the order has a meaning, as in the words of a command. A key without a number of its own may repeat as often as the lines of its document allow.
+
+**A key that is only `yes`** is never written with `no`. It is absent instead.
 
 ### 3.4 Types
 
@@ -188,7 +190,8 @@ The namespace is part of what is signed. A signature made for one use does not v
 
 | Namespace | Signed by | Covers |
 |---|---|---|
-| `starwalk-intent` | An admin's key | An intent, or a list of intents (C2) |
+| `starwalk-intent` | An admin's key | An intent (C2) |
+| `starwalk-list` | An admin's key | A list of digests that are allowed with one touch (C2 4.2). Added in revision 25 |
 | `starwalk-policy` | An owner key | A policy (C4) |
 | `starwalk-report` | A node's report key | A report, a receipt or facts (C6) |
 | `starwalk-request` | An admin's key | A request that `sw` makes to Horizon (C8) |
@@ -353,6 +356,7 @@ A change to a frozen contract is a dated revision here, and only additive change
   Changed: C1 3, 4, 6, 7, 8, 9, 10, 12; C2 all, new 3.3 to 3.14, 4.2, 9 and 12; C3 all, new 3.4, 3.5 and 6.1; C4 1, 3 to 6, 11 to 14; C5 1 to 8, 10 to 15, new 7.1; C6 1 to 7, 9 to 13, new 5.1, 6.1, 7.1 and 7.2; C7 1, 8, 12, 14, 15; C8 all, new 4.1 and 5.4; C9 2 to 6, 8 to 10, 12 to 14, new 9.1 to 9.6 and 10.5; C10 1 to 6, 9 to 12, 14, new 4.6 and 5.1 to 5.3.
 
 - **Revision 24, 25 Dec 2026. Approved by Rohan on 25 Dec 2026**: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". It is what the pages of `docs/ui-plan.md` need. Version 2 of the formats is in no release, so it changes in place, and no document that exists becomes invalid.
+- **Revision 25, 25 Dec 2026. Approved by Rohan on 25 Dec 2026**: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Writing the formats of version 2 twice showed where the text was unclear. A log goes back to its first line, and not 7 days (C5 5, C10 4.3). The folders and devices that are never lent are a written list (C3 6.1). `sw logs` has no limit of 7 days either (C8 5.3). A signed list has the namespace `starwalk-list` (6.1, C2 4.2, C8 5). Twelve small answers say in one sentence each what both readers already did. All of it is about version 2, which is in no release.
   - A and E: a report says at which step an action is, and how far. B: 40 reports a minute. C and K: a page that looks again by itself is no use of a session, and an Admin can make sessions shorter. D: load and memory of each container, and the number of cores. F: a log of 10 MB for each container that outlives a restart, with the time of each line, a search and counts. G: the size of each data folder. H: changes chosen on a page (`starwalk-changes`). I: how long Horizon keeps an approval. J is charts over time, and needs nothing in a contract.
   - Thirteen places where revision 23 left a choice, found by writing two readers from its text. Four of them are new rules: `who`, the path of `device`, a port of Docker with `/udp`, and `__` or `--` in the path of an image.
 

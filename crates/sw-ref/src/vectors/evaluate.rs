@@ -18,7 +18,14 @@ use crate::text::Refuse;
 pub type Files = BTreeMap<String, Vec<u8>>;
 
 /// The groups whose cases name a verb in `<case>.verb`.
-pub const VERB_GROUPS: [&str; 4] = ["hcall", "hcall-answer", "icall", "icall-answer"];
+pub const VERB_GROUPS: [&str; 6] = [
+    "hcall",
+    "hcall-answer",
+    "icall",
+    "icall-answer",
+    "hcall-2",
+    "hcall-2-answer",
+];
 
 fn line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)

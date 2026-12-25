@@ -33,6 +33,12 @@ Documents. The input is `<case>.in`, and the verdict is `accept sha256:...` or `
 | `nodestate`, `nodekey`, `issuerstate`, `noderecord`, `nodeserials` | C10 | With the caps and the rules of C10 6.1 and 8 |
 | `hcall`, `icall` | C10 4.3 and 8 | A call, for the verb in `<case>.verb`: it must have exactly the keys of that verb |
 | `hcall-answer`, `icall-answer` | C10 4.2 and 8 | The call document of an `OK` answer, for the verb in `<case>.verb` |
+| `policy-2` | C3 3 | A policy of version 2, with the rules of C3 3.1 to 3.3 and what is never lent (6.1) |
+| `click` | C2 9.1 | A click: the verb, and what it is for |
+| `work-2`, `workack-2`, `read-2` | C5 5 | The header documents of version 2. A `read` has the keys of its kind and no others |
+| `receipt-2`, `report-2`, `logs-2` | C6 5 to 7.1 | The same documents as above in version 2. At most 500 apps and 1,000 of their containers in a report |
+| `nodestate-2`, `appstate` | C10 6.1 | What a server keeps about itself and about one app |
+| `hcall-2`, `hcall-2-answer` | C10 4.2 and 4.3 | A call of version 2 and the call document of an `OK` answer, for the verb in `<case>.verb` |
 | `types` | C1 3.3, 3.4 and 3.6 | A small format that no contract has, with one key for each type that revision 23 added. Its keys are below |
 
 More than one input.
@@ -113,11 +119,13 @@ A difference is settled by the contract, and then becomes a case of its own here
 | `mut-` | One byte of an example replaced, removed or inserted, from a fixed seed. Most are refused. A few are still good documents, and then the digest is that of the changed document |
 | `amb-` | The case rests on a reading that the contract text does not settle. See below |
 
+In the groups of version 2 the first word is the document that a case starts from, and the rest says what is different: `policy-lend-etc` is the policy with `/etc` lent. `<document>-without-<key>` has one required key less, and a number at the end is a limit, at it and one over.
+
 Other names say what they test.
 
 ## Readings the text does not settle
 
-None at present. Where the product and the second reader were compared and the text did not settle a reading, revisions 5 and 6 (`conventions.md` section 11) wrote it into the contracts. A case that rests on a new one starts with `amb-`, and a `mut-` case may rest on one without saying so.
+None at present. Where the product and the second reader were compared and the text did not settle a reading, revisions 5, 6 and 25 (`conventions.md` section 11) wrote it into the contracts. A case that rests on a new one starts with `amb-`, and a `mut-` case may rest on one without saying so.
 
 ## What is not here
 

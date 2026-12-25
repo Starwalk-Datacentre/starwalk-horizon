@@ -1,0 +1,11 @@
+format = starwalk-logs
+version = 2
+node = app-1
+id = 3q8d5n1w7r2t4y6b9c0e2f4g6h
+docker = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+failed = no
+time = 1799006460
+lines = 0
+truncated = no
+body = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+

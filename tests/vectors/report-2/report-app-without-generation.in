@@ -1,0 +1,111 @@
+format = starwalk-report
+version = 2
+node = app-1
+epoch = 1798100000
+seq = 30112
+time = 1799006460
+rseq = 18
+rdigest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+agent_version = 0.2.0
+policy_version = 1
+policy_digest = sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+policy_source = local
+max_validity = 3600
+state = ok
+clock_synced = yes
+cert_expires = 1803106400
+uptime = 903211
+os = Debian GNU/Linux 13 (trixie)
+kernel = 6.12.63
+arch = x86_64
+runtime = Podman 5.4.2, rootless
+cpu_percent = 4
+memory_percent = 31
+disk_percent = 22
+cores = 8
+memory_mb = 16384
+disk_free_mb = 388120
+can = home,lend,lock
+locked = 1799006000
+clicks_refused = 2
+looked = 1798999400
+registry = docker.io registry_limit
+registry = ghcr.io timeout
+registries = docker.io,ghcr.io
+devices = graphics
+device = radio /dev/ttyUSB0
+docker = shown
+docker_environment = lab
+docker_left_out = 1
+cut = yes
+
+[environment lab]
+signers = 1
+verify_required = no
+clicks = backup,restart,start,stop,undo,update
+accesses = containers,home
+rights = usual
+lend = /srv
+wait_days_min = 0
+memory_named = no
+
+[app photos]
+environment = lab
+form = 2
+approval = sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+fits = no
+state = running
+since = 1799006442
+action = update
+step = fetch
+step_mb = 12 940
+updates = self
+wait_days = 3
+undo_until = 1799611242
+docker_until = 1798700000
+container = database running 1799006420 0 35 210 docker.io/library/postgres 16.9-alpine sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+container = server starting 1799006431 2 1200 602 registry.example.com/photos/server - sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+port = server 3001 20001
+port = server 3001/udp 20002
+ready = server 2.5.1 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1798900000
+waiting = database 16.10-alpine sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 1798906400
+wants_more = server 2.6.0
+next = database 17.*-alpine 17.5-alpine
+not_again = server 2.4.9 sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+gone = server 2.5.0
+data = library 1410 1799000000
+data = thumbs 0 1799000000
+copy = 1798106412 deploy 1390 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+copy = 1799006412 update 1410 sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+[app shop]
+environment = lab
+generation = 42
+form = 1
+fits = yes
+state = stopped
+since = 1799006442
+container = shop stopped 1799006420 0 0 0 registry.example.com/shop - sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+port = shop 8080 20003
+
+[docker 1]
+id = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+name = photos_db.1
+image = postgres:16-alpine
+state = done
+since = 1798106590
+project = photos
+moved_to = photos
+cpu_millis = 0
+memory_mb = 0
+
+[docker 2]
+id = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+name = Jenkins
+image = jenkins/jenkins:lts
+state = unhealthy
+since = 1789466400
+cpu_millis = 120
+memory_mb = 940
+port = 50000/udp local
+port = 8080 open
