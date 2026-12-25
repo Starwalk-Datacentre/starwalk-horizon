@@ -127,7 +127,7 @@ None of this replaces an outside review. These passes were made on paper and aga
 
 ## What was tried so far, and what was not
 
-This is about revisions 23 to 25. No program uses them yet. The types of C1 and the formats of version 2 that part 1 of the plan needs are written, in the product and in the second reader. The two agree on the cases in `tests/vectors/` and on six million random ones.
+This is about revisions 23 to 26. No program uses them yet. The types of C1 and the formats of version 2 that part 1 of the plan needs are written, in the product and in the second reader. The two agree on the cases in `tests/vectors/` and on six million random ones. The move of a server's state from 0.1.0 is written too. It was tried on made up servers in a test folder, stopped after each of its steps, and not yet on a real one.
 
 **The formats,** with a throwaway model outside this repository:
 

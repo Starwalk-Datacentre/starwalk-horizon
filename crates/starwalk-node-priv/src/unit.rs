@@ -124,6 +124,16 @@ pub fn image_of(unit: &str) -> Option<Image> {
     }
 }
 
+/// The port inside the container that a unit of 0.1.0 publishes on `127.0.0.1`.
+#[must_use]
+pub fn container_port_of(unit: &str) -> Option<u16> {
+    let line = unit.lines().find_map(|l| l.strip_prefix("ExecStart="))?;
+    let mut words = line.split_ascii_whitespace();
+    words.find(|word| *word == "--publish")?;
+    let (_, inner) = words.next()?.strip_prefix("127.0.0.1:")?.split_once(':')?;
+    inner.parse().ok().filter(|port| *port != 0)
+}
+
 /// The limits of one container: its memory in MiB, and its CPU in thousandths when it has one.
 pub type Limits = (u32, Option<u32>);
 

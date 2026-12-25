@@ -2,7 +2,7 @@
 //! files and the keys, and the only one that holds the report key. It takes one command at a time
 //! and never waits for a container, a network or a person.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -21,6 +21,7 @@ use sw_journal::logs::Cleaned;
 use sw_journal::position;
 use sw_policy::files::{self, InForce, Opened, PolicyFiles, usable};
 use sw_policy::state::{self as rules, Journal, Owed, Start};
+use sw_policy::v2::state::Ended;
 use sw_policy::{Code, Reading, Signature, Weight, bundle, intent};
 use sw_sig::{Namespace, Signer, new_seed, private_key_pem, sha256};
 use zeroize::Zeroizing;
@@ -210,31 +211,38 @@ impl JournalView {
         Ok((epoch, rseq, pairs))
     }
 
-    /// The `ref` of every receipt of every epoch, but of refusals: a refused second delivery of
-    /// an item carries the same `ref` and is not what the action ended with (C10 6.4).
+    /// How each action of 0.1.0 ended, by the `ref` of its receipt, in every epoch. Refusals are left out: a refused
+    /// second delivery of an item carries the same `ref` and is not what the action ended with (C10 6.4).
     ///
     /// # Errors
     /// The journal could not be read.
-    fn references(&self) -> io::Result<HashSet<String>> {
+    pub fn endings(&self) -> io::Result<HashMap<String, Ended>> {
         let entries = self
             .index
             .read()
             .map_err(|_| io::Error::other("lock"))?
             .entries()
             .to_vec();
-        let mut found = HashSet::new();
+        let mut found = HashMap::new();
         for entry in entries {
             let (receipt, _) = self.record(&entry)?;
             if let Ok(receipt) = Receipt::parse(&receipt)
                 && receipt.result != "refused"
+                && let Some(reference) = receipt.reference
             {
-                found.extend(receipt.reference);
+                let ended = Ended {
+                    applied: receipt.result == "applied",
+                    time: receipt.time,
+                };
+                found.insert(reference, ended);
             }
         }
         Ok(found)
     }
 
-    fn last(&self) -> Option<Entry> {
+    /// The newest receipt.
+    #[must_use]
+    pub fn last(&self) -> Option<Entry> {
         self.index.read().ok().and_then(|i| i.last().copied())
     }
 }
@@ -521,7 +529,7 @@ fn read_owner(layout: &Layout) -> OwnerFile {
 /// The journal that a start looks at (C10 6.4).
 struct Held {
     epoch: u32,
-    refs: HashSet<String>,
+    refs: HashMap<String, Ended>,
     view: Arc<JournalView>,
 }
 
@@ -531,7 +539,7 @@ impl Journal for Held {
     }
 
     fn has_intent(&self, id: &str) -> bool {
-        self.refs.contains(id)
+        self.refs.contains_key(id)
     }
 
     fn has_digest(&self, digest: &[u8; 32]) -> bool {
@@ -819,9 +827,9 @@ impl Writer {
                 .is_some_and(|s| s.apps.iter().any(|a| a.open.is_some()));
             // Only then are the receipts read whole, for their `ref`.
             let refs = if open {
-                self.journal.references().unwrap_or_default()
+                self.journal.endings().unwrap_or_default()
             } else {
-                HashSet::new()
+                HashMap::new()
             };
             Held {
                 epoch: self.journal.last().map_or(0, |e| e.epoch),

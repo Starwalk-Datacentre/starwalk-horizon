@@ -1,0 +1,306 @@
+//! The state on disk with one file for each app (C10 6 and 6.1), and the one time that the state of 0.1.0 is read
+//! and written anew (C9 10.5).
+//!
+//! The move is safe to repeat. `state` keeps the old form until every app has its file, and is replaced last. A crash
+//! before that starts the move again from the old state, and a crash after it finds the move done.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+
+use sw_docs::v2::appstate::AppState;
+use sw_docs::v2::nodestate::NodeState;
+use sw_policy::v2::state::{Before, Ended, Unit, take_over};
+use sw_sig::sha256;
+use sw_text::{Refusal, Type};
+
+use crate::disk;
+use crate::layout::Layout;
+use crate::unit;
+use crate::writer::JournalView;
+
+/// The most bytes in the state and in the file of an app (C10 6).
+const MAX_BYTES: u64 = 131_072;
+
+/// The most files of apps (C10 6.1).
+pub const MAX_APPS: usize = 1000;
+
+/// The most bytes in a unit.
+const MAX_UNIT: u64 = 65_536;
+
+/// What a start finds.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    /// The server's own part. `None` when it is lost (C10 6.4).
+    pub node: Option<NodeState>,
+    /// The apps, by name.
+    pub apps: BTreeMap<String, AppState>,
+    /// The apps whose file cannot be used. The others are not touched by it.
+    pub damaged: BTreeSet<String>,
+    /// The state was one of 0.1.0, and was written anew.
+    pub moved: bool,
+}
+
+/// What 0.1.0 left on a real server: the units, and the receipts of its journal.
+#[derive(Debug)]
+pub struct Old {
+    /// The folder of the units: `/etc/systemd/user`.
+    pub units: PathBuf,
+    /// How the actions ended, by the id of their intent.
+    pub endings: HashMap<String, Ended>,
+    /// The number of the newest receipt.
+    pub newest: u32,
+    /// Where the log lines go.
+    pub log: fn(&str),
+}
+
+impl Old {
+    /// What lies in the folder of units and in the journal.
+    ///
+    /// # Errors
+    /// The journal could not be read. Without it nobody knows whether an open action had its receipt.
+    pub fn of(units: PathBuf, journal: &JournalView, log: fn(&str)) -> io::Result<Old> {
+        Ok(Old {
+            units,
+            endings: journal.endings()?,
+            newest: journal.last().map_or(0, |entry| entry.rseq),
+            log,
+        })
+    }
+}
+
+/// What `sw-files` says about a name that is there and is no plain file within the limit.
+fn is_no_unit(error: &io::Error) -> bool {
+    let link = rustix::io::Errno::LOOP.raw_os_error();
+    error.raw_os_error() == Some(link) || error.kind() == io::ErrorKind::Other
+}
+
+impl Before for Old {
+    type Error = io::Error;
+
+    fn unit(&self, app: &str, user: &str) -> io::Result<Option<Unit>> {
+        let path = self.units.join(format!("starwalk-{app}.service"));
+        let bytes = match disk::read(&path, MAX_UNIT) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Ok(None),
+            // A link, a folder or a file that is far too long is no unit of 0.1.0, and stays none. It must not keep
+            // the whole server from starting. Any other failure can be over at the next start.
+            Err(error) if is_no_unit(&error) => {
+                (self.log)(&format!("the unit of {app} is not used: {error}"));
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        // An app may be named like another app's first check, so the user decides whose unit it is.
+        if !unit::belongs_to(&text, user) {
+            return Ok(None);
+        }
+        Ok(unit::image_of(&text)
+            .zip(unit::container_port_of(&text))
+            .map(|(image, inner)| Unit { image, inner }))
+    }
+
+    fn ended(&self, id: &str) -> Option<Ended> {
+        self.endings.get(id).copied()
+    }
+
+    fn newest(&self) -> u32 {
+        self.newest
+    }
+}
+
+/// Reads the state and the files of the apps. A state of 0.1.0 is moved first.
+///
+/// # Errors
+/// The file system failed in the middle of the move, or a unit could not be read. The old state is still in place
+/// then, and the next start tries again.
+pub fn load<B: Before<Error = io::Error>>(
+    layout: &Layout,
+    before: &B,
+    now: u64,
+    log: fn(&str),
+) -> io::Result<Loaded> {
+    let bytes = match disk::read(&layout.state_file(), MAX_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            log(&format!("the state cannot be read: {error}"));
+            None
+        }
+    };
+    let mut loaded = Loaded::default();
+    if let Some(bytes) = bytes {
+        match NodeState::parse(&bytes) {
+            Ok(node) => loaded.node = Some(node),
+            Err(Refusal::BadVersion) => {
+                if let Some(node) = move_old(layout, &bytes, before, now, log)? {
+                    loaded.node = Some(node);
+                    loaded.moved = true;
+                }
+            }
+            Err(refusal) => log(&format!("the state is damaged: {refusal}")),
+        }
+    }
+    read_apps(layout, &mut loaded, log)?;
+    Ok(loaded)
+}
+
+/// The state of 0.1.0, written in the form of today. `None` when it is damaged.
+fn move_old<B: Before<Error = io::Error>>(
+    layout: &Layout,
+    bytes: &[u8],
+    before: &B,
+    now: u64,
+    log: fn(&str),
+) -> io::Result<Option<NodeState>> {
+    let old = sw_docs::NodeState::parse(bytes).and_then(|old| {
+        old.check_users(|name| sha256(name).unwrap_or_default())?;
+        Ok(old)
+    });
+    let old = match old {
+        Ok(old) => old,
+        Err(refusal) => {
+            log(&format!("the state of 0.1.0 is damaged: {refusal}"));
+            return Ok(None);
+        }
+    };
+    make_folder(layout)?;
+    // What lies there is from a move that did not finish, or root put an old state back. An app with an approval is
+    // never thrown away for an older state.
+    let mut there = Loaded::default();
+    read_apps(layout, &mut there, |_| {})?;
+    if there.apps.values().any(|app| app.form == 2) {
+        log("an old state was put back after apps were allowed in the new form: it is not used");
+        return Ok(None);
+    }
+    let (node, apps) = take_over(&old, before, now)?;
+
+    save(layout, &layout.state_of_0_1_0(), bytes)?;
+    for name in there.apps.keys().chain(&there.damaged) {
+        forget_app(layout, name)?;
+    }
+    for app in &apps {
+        save_app(layout, app)?;
+    }
+    // The move counts from here.
+    save_node(layout, &node)?;
+    log(&format!(
+        "the state of 0.1.0 is written anew, with {} apps",
+        apps.len()
+    ));
+    Ok(Some(node))
+}
+
+fn make_folder(layout: &Layout) -> io::Result<()> {
+    let folder = layout.apps();
+    match DirBuilder::new().mode(0o700).create(&folder) {
+        Ok(()) => disk::sync_folder(&folder),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn read_apps(layout: &Layout, loaded: &mut Loaded, log: fn(&str)) -> io::Result<()> {
+    let entries = match fs::read_dir(layout.apps()) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut names = BTreeSet::new();
+    for entry in entries {
+        match entry?.file_name().into_string() {
+            Ok(name) if Type::NAME.check(&name).is_ok() => {
+                names.insert(name);
+            }
+            _ => log("a file in the folder of the apps has no app's name, and is left alone"),
+        }
+    }
+    for (at, name) in names.into_iter().enumerate() {
+        let read = if at < MAX_APPS {
+            read_app(layout, &name)
+        } else {
+            Err("more apps than a server may have".to_owned())
+        };
+        match read {
+            Ok(app) => {
+                loaded.apps.insert(name, app);
+            }
+            Err(why) => {
+                log(&format!("the file of the app {name} is damaged: {why}"));
+                loaded.damaged.insert(name);
+            }
+        }
+    }
+    // Nobody can say which of two apps with one port is right, so neither file is used.
+    let mut owners: BTreeMap<u16, BTreeSet<&str>> = BTreeMap::new();
+    for app in loaded.apps.values() {
+        for port in &app.ports {
+            owners.entry(port.host).or_default().insert(&app.app);
+        }
+    }
+    let twice: BTreeSet<String> = owners
+        .into_values()
+        .filter(|apps| apps.len() > 1)
+        .flatten()
+        .map(str::to_owned)
+        .collect();
+    for name in twice {
+        log(&format!("the app {name} has a port that another app has"));
+        loaded.apps.remove(&name);
+        loaded.damaged.insert(name);
+    }
+    Ok(())
+}
+
+fn read_app(layout: &Layout, name: &str) -> Result<AppState, String> {
+    let bytes = disk::read(&layout.app(name), MAX_BYTES)
+        .map_err(|error| error.to_string())?
+        .ok_or("it is gone")?;
+    let app = AppState::parse(&bytes).map_err(|refusal| refusal.to_string())?;
+    app.check_user(|name| sha256(name).unwrap_or_default())
+        .map_err(|_| "its user is another app's")?;
+    if app.app != name {
+        return Err("it is about another app".to_owned());
+    }
+    Ok(app)
+}
+
+fn save(layout: &Layout, path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    disk::replace(path, Some(&layout.tmp()), bytes, 0o600, layout.root)
+}
+
+/// Writes the server's own part.
+///
+/// # Errors
+/// A rule of C10 6.1 is broken, or the file system failed. The old file is then still in place.
+pub fn save_node(layout: &Layout, node: &NodeState) -> io::Result<()> {
+    let bytes = node.to_bytes().map_err(io::Error::other)?;
+    save(layout, &layout.state_file(), &bytes)
+}
+
+/// Writes the file of one app, and no other.
+///
+/// # Errors
+/// As [`save_node`].
+pub fn save_app(layout: &Layout, app: &AppState) -> io::Result<()> {
+    // Written first: only a name that the format takes becomes a part of a path.
+    let bytes = app.to_bytes().map_err(io::Error::other)?;
+    make_folder(layout)?;
+    save(layout, &layout.app(&app.app), &bytes)
+}
+
+/// Deletes the file of an app that may be forgotten.
+///
+/// # Errors
+/// The name is no app's, or the file system failed. A file that is gone already is no error.
+pub fn forget_app(layout: &Layout, name: &str) -> io::Result<()> {
+    Type::NAME.check(name).map_err(io::Error::other)?;
+    let path = layout.app(name);
+    match fs::remove_file(&path) {
+        Ok(()) => disk::sync_folder(&path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}

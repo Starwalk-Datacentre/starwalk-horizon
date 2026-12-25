@@ -13,6 +13,7 @@ pub mod intent;
 mod signatures;
 pub mod state;
 pub mod stored;
+pub mod v2;
 pub mod view;
 
 pub use code::Code;

@@ -9,6 +9,7 @@
 //! * [`disk`]: opening files without following links, and replacing them in one step.
 //! * [`system`]: what is asked of Linux, behind one trait, so the rest is tested anywhere.
 //! * [`actions`]: what runs when an intent is accepted. In step 1.2 a stub.
+//! * [`store`]: the state with one file for each app, and the move from the state of 0.1.0. Not used yet.
 //! * [`writer`]: the one thread that decides, signs and writes (C10 5).
 //! * [`server`]: the two sockets, their checks, limits and rates (C10 3 and 4).
 //! * [`client`]: the command line, a client of the root socket.
@@ -23,6 +24,7 @@ pub mod health;
 pub mod install;
 pub mod layout;
 pub mod server;
+pub mod store;
 pub mod system;
 pub mod unit;
 pub mod writer;

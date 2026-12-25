@@ -18,7 +18,9 @@ use starwalk_node_priv::actions::{Actions, Job, Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
 use starwalk_node_priv::layout::{Layout, Owner};
 use starwalk_node_priv::server::{self, Handle, Options, Timing};
+use starwalk_node_priv::store::{self, Old};
 use starwalk_node_priv::system::{NodeFacts, System};
+use starwalk_node_priv::writer::{Parts, Table as Watched, Writer};
 use sw_docs::hcall::{Hcall, Verb};
 use sw_docs::policy::{Environment, Policy, Signer, Star};
 use sw_docs::{Action, Deploy, Intent, NodeState, OwnerFile, Receipt, Report};
@@ -1608,4 +1610,85 @@ fn reload_invalid() {
     let after = node.report();
     assert_eq!((after.state.as_str(), after.rseq), ("ok", before.rseq));
     assert_eq!(after.max_validity, Some(3600));
+}
+
+/// What a helper of 0.1.0 wrote itself is moved with its journal: an action whose receipt is there is closed, and one
+/// that was running stays open for its receipt (C9 10.5, C10 6.4).
+#[test]
+fn a_real_state_is_moved_with_its_journal() {
+    let mut node = Node::enrolled();
+    let shop = intent(1, "shop", 1, deploy());
+    let blog = intent(2, "blog", 1, deploy());
+    let gone = intent(3, "blog", 2, Action::Remove);
+    for item in [&shop, &blog, &gone] {
+        node.decide(item, &both(), "intent").unwrap();
+        node.await_receipt(item);
+    }
+    let removed = node.find(&gone).unwrap();
+    assert_eq!(removed.result, "applied");
+    // Killed in the middle of a third app's first deploy.
+    node.gate.shut();
+    let wiki = intent(4, "wiki", 1, deploy());
+    node.decide(&wiki, &both(), "intent").unwrap();
+    node.stop();
+    // And as if the removal's receipt was written, and the state not yet.
+    let path = node.layout.state_dir.join("state");
+    let mut state = node.state();
+    let app = state.apps.iter_mut().find(|a| a.name == "blog").unwrap();
+    app.removed = None;
+    app.open = Some(sw_docs::Open {
+        id: removed.reference.clone().unwrap(),
+        digest: removed.digest,
+        action: "remove".to_owned(),
+    });
+    let written = state.to_bytes().unwrap();
+
+    // The journal as the helper opens it.
+    let (commands, _held) = std::sync::mpsc::sync_channel(1);
+    let parts = Parts {
+        layout: node.layout.clone(),
+        system: node.system.clone(),
+        actions: node.gate.clone(),
+        table: Arc::new(Mutex::new(Watched::default())),
+        version: (0, 1, 0),
+        commands,
+        log: quiet_log,
+    };
+    let held = Writer::start(parts);
+    let (writer, journal) = held.unwrap();
+    drop(writer);
+    let newest = journal.last().unwrap().rseq;
+    std::fs::write(&path, &written).unwrap();
+
+    let old = Old::of(node.base.join("units"), &journal, quiet_log).unwrap();
+    let loaded = store::load(&node.layout, &old, START + 5, quiet_log).unwrap();
+    assert!(loaded.moved && loaded.damaged.is_empty());
+    assert_eq!(loaded.apps["blog"].removed, Some(removed.time));
+    assert_eq!(loaded.apps["blog"].open, None);
+    assert_eq!(
+        (loaded.apps["shop"].generation, &loaded.apps["shop"].open),
+        (1, &None)
+    );
+    // The start above gave the third app its receipt, so nothing is owed for it any more.
+    assert_eq!(node_open(&loaded, "wiki"), None);
+
+    // Without that receipt it is still owed, after the newest one.
+    std::fs::write(&path, &written).unwrap();
+    let mut before = Old::of(node.base.join("units"), &journal, quiet_log).unwrap();
+    before
+        .endings
+        .remove(&Intent::parse(&wiki).unwrap().id)
+        .unwrap();
+    let loaded = store::load(&node.layout, &before, START + 5, quiet_log).unwrap();
+    assert_eq!(
+        node_open(&loaded, "wiki"),
+        Some((sha256(&wiki).unwrap(), newest))
+    );
+}
+
+fn node_open(loaded: &store::Loaded, app: &str) -> Option<([u8; 32], u32)> {
+    loaded.apps[app]
+        .open
+        .as_ref()
+        .map(|open| (open.digest, open.rseq))
 }

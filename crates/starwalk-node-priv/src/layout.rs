@@ -56,6 +56,20 @@ impl Layout {
         self.state_dir.join("state")
     }
 
+    /// The state as 0.1.0 left it, kept beside the new one (C9 10.5).
+    pub(crate) fn state_of_0_1_0(&self) -> PathBuf {
+        self.state_dir.join("state.0.1.0")
+    }
+
+    /// The folder with one file for each app (C10 6).
+    pub(crate) fn apps(&self) -> PathBuf {
+        self.state_dir.join("apps")
+    }
+
+    pub(crate) fn app(&self, name: &str) -> PathBuf {
+        self.apps().join(name)
+    }
+
     pub(crate) fn journal(&self) -> PathBuf {
         self.state_dir.join("journal")
     }
