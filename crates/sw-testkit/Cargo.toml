@@ -13,6 +13,9 @@ publish.workspace = true
 aws-lc-rs.workspace = true
 sw-sig = { path = "../sw-sig" }
 sw-text = { path = "../sw-text" }
+# A server as 0.1.0 leaves it: its state and its journal.
+sw-docs = { path = "../sw-docs", optional = true }
+sw-journal = { path = "../sw-journal", optional = true }
 # The stand-in Horizon: a TLS server with test certificates that speaks C5.
 sw-frame = { path = "../sw-frame", optional = true }
 # `tls12` only here, so that the stand-in can offer it and the agent can be seen to refuse it.
@@ -27,6 +30,7 @@ test = false
 doc = false
 
 [features]
+before = ["dep:sw-docs", "dep:sw-journal"]
 horizon = ["dep:sw-frame", "dep:rustls", "dep:rcgen"]
 
 [lints]

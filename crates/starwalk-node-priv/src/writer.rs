@@ -1,48 +1,50 @@
-//! The writer (contract C10 5): the one thread that changes the state, the journal, the policy
-//! files and the keys, and the only one that holds the report key. It takes one command at a time
-//! and never waits for a container, a network or a person.
+//! The writer (contract C10 5): the one thread that changes the state, the journal, the policy files and the keys,
+//! and the only one that holds the report key. It takes one command at a time and never waits for a container, a
+//! network or a person.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use sw_docs::hcall::Direction;
+use sw_docs::nodestate::app_user;
+use sw_docs::v2::appstate::{AppState, Open};
+use sw_docs::v2::click::{Target, VERBS};
+use sw_docs::v2::hcall::{Hcall, Verb};
+use sw_docs::v2::nodestate::NodeState;
+use sw_docs::v2::policy::Policy;
+use sw_docs::v2::receipt::{self, Kind, Receipt};
+use sw_docs::v2::report::{App, Container, Docker, Doing, MAX_APPS, Report};
+use sw_docs::v2::{Action, State, Step};
 use sw_docs::wire::WorkKind;
-use sw_docs::{
-    Action, Hcall, Intent, Logs, NodeState, Policy, Receipt, ReceiptKind, ReceiptSignature, Report,
-    ReportApp,
-};
-use sw_journal::logs::Cleaned;
-use sw_policy::files::{self, InForce, PolicyFiles};
-use sw_policy::state::{self as rules, Journal, Owed, Start};
-use sw_policy::v2::state::Ended;
-use sw_policy::{Code, Reading, Signature, Weight, bundle, intent};
+use sw_policy::files::{self, Form, InForce, PolicyFiles};
+use sw_policy::v2::click::{self, Decision, Look, Minute, Server};
+use sw_policy::v2::{approval, bundle, state as rules};
+use sw_policy::{Code, Signature, Weight, bundle as install};
 use sw_sig::{Namespace, sha256};
 
-use crate::actions::{Actions, Job, Outcome, Running};
+use crate::actions::{Outcome, Running};
 use crate::chain::{Chain, JournalView, Pair};
 use crate::disk;
 use crate::enrol::{self, Key, read_key, read_node};
 use crate::layout::Layout;
 use crate::rules::{Files, Installing, read_owner};
+use crate::runs::{Job, Runs};
+use crate::store::{self, Old};
 use crate::system::{NodeFacts, System};
 
-/// The longest an action runs before it is stopped (C10 5 rule 4).
+/// The longest an action runs before the writer gives up on it (C10 5 rule 4).
 pub const ACTION_LIMIT: Duration = Duration::from_secs(1800);
 
 /// The commands that may wait for the writer (C10 5).
 pub const QUEUE: usize = 16;
 
 /// What the writer answers: the parts of an `OK`, or the code of an `ERROR`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Answer {
-    /// The parts, the call document first.
-    Ok(Vec<Vec<u8>>),
-    /// The code.
-    Error(&'static str),
-}
+pub type Answer = Result<Vec<Vec<u8>>, &'static str>;
 
 /// Where the writer sends an answer.
 pub type Reply = Sender<Answer>;
@@ -52,12 +54,14 @@ pub type Reply = Sender<Answer>;
 pub enum Command {
     /// The agent's `decide`.
     Decide {
-        /// Intent or bundle.
+        /// Approval or bundle.
         kind: WorkKind,
         /// The item, as it arrived.
         item: Vec<u8>,
-        /// Its signature files.
+        /// The signatures over it.
         signatures: Vec<Vec<u8>>,
+        /// Signatures over a list came with it.
+        list: bool,
         /// The answer.
         reply: Reply,
     },
@@ -70,35 +74,48 @@ pub enum Command {
         /// The answer.
         reply: Reply,
     },
+    /// A click that Horizon sent (C2 9).
+    Click {
+        /// Its bytes.
+        click: Vec<u8>,
+        /// The answer.
+        reply: Reply,
+    },
+    /// Root starts, stops, restarts, locks or unlocks (C10 4.6).
+    Act {
+        /// What.
+        verb: Action,
+        /// The app, or the server.
+        target: Target,
+        /// The answer. For an app it comes when the action has ended.
+        reply: Reply,
+    },
+    /// A worker is about to begin a step.
+    Step {
+        /// The app.
+        app: String,
+        /// Which of the writer's actions.
+        number: u64,
+        /// The step.
+        step: Step,
+        /// Dropped when the step is written down.
+        saved: Sender<()>,
+    },
     /// A worker ended.
     Done {
-        /// The intent's id.
-        id: String,
+        /// The app.
+        app: String,
+        /// Which of the writer's actions.
+        number: u64,
         /// How it ended.
         outcome: Outcome,
+        /// How the app is now.
+        now: Option<Running>,
     },
     /// The signed report.
     Report {
         /// When the agent's certificate ends.
         cert_expires: u64,
-        /// The answer.
-        reply: Reply,
-    },
-    /// The user of an app, for the reader that fetches its logs.
-    LogsTarget {
-        /// The app.
-        app: String,
-        /// The user, or `None` for an app the node does not have.
-        reply: Sender<Option<String>>,
-    },
-    /// Sign the header of a cleaned logs body.
-    SignLogs {
-        /// The id of the `READ`.
-        id: String,
-        /// The app.
-        app: String,
-        /// The body.
-        body: Cleaned,
         /// The answer.
         reply: Reply,
     },
@@ -109,9 +126,9 @@ pub enum Command {
     },
     /// Begin an enrolment (C10 4.2).
     EnrolBegin {
-        /// The node's name.
+        /// The server's name.
         node: String,
-        /// Enrol an enrolled node again.
+        /// Enrol an enrolled server again.
         replace: bool,
         /// The answer.
         reply: Reply,
@@ -139,46 +156,55 @@ pub enum Command {
 pub struct Table {
     /// systemd says the clock is synchronised.
     pub clock_synced: bool,
-    /// The node's numbers.
+    /// The server's numbers.
     pub facts: Option<NodeFacts>,
-    /// The apps that run, by name.
-    pub apps: BTreeMap<String, Running>,
-    /// The apps the node has, with their users, for the monitor.
+    /// How each app is, by its name. `None` for one that has no unit.
+    pub apps: BTreeMap<String, Option<Running>>,
+    /// The apps that the server has, with their users, for the monitor.
     pub known: Vec<(String, String)>,
+    /// One more for each action that ended. A look that began before one says nothing about the apps after it.
+    pub ended: u64,
 }
 
-/// An accepted intent whose action is running.
+/// An action that runs.
 struct Pending {
-    /// The port its first check uses, while it runs.
-    check_port: Option<u16>,
-    app: String,
-    generation: u32,
+    number: u64,
+    kind: Kind,
     digest: [u8; 32],
-    signatures: Vec<ReceiptSignature>,
+    reference: Option<String>,
+    by: Option<String>,
+    generation: Option<u32>,
+    action: Action,
     started: Instant,
+    /// Root waits for the end.
+    reply: Option<Reply>,
 }
 
 /// What a receipt says, but for its place in the chain.
 struct Draft {
-    kind: ReceiptKind,
+    kind: Kind,
     digest: [u8; 32],
     reference: Option<String>,
+    action: Option<Action>,
+    by: Option<String>,
     result: &'static str,
     code: &'static str,
-    app: Option<String>,
+    target: Target,
     generation: Option<u32>,
-    signatures: Vec<ReceiptSignature>,
+    signatures: Vec<receipt::Signature>,
 }
 
 impl Draft {
-    fn new(kind: ReceiptKind, digest: [u8; 32], result: &'static str, code: &'static str) -> Draft {
+    fn new(kind: Kind, digest: [u8; 32], result: &'static str, code: &'static str) -> Draft {
         Draft {
             kind,
             digest,
             reference: None,
+            action: None,
+            by: None,
             result,
             code,
-            app: None,
+            target: Target::Server,
             generation: None,
             signatures: Vec::new(),
         }
@@ -189,10 +215,12 @@ impl Draft {
 pub struct Parts {
     /// Where the files are.
     pub layout: Layout,
+    /// Where the units of 0.1.0 are: `/etc/systemd/user`.
+    pub units: PathBuf,
     /// The system.
     pub system: Arc<dyn System>,
     /// What runs.
-    pub actions: Arc<dyn Actions>,
+    pub runs: Arc<dyn Runs>,
     /// The monitor's table.
     pub table: Arc<Mutex<Table>>,
     /// The version of this build.
@@ -218,11 +246,18 @@ pub struct Writer {
     node: Option<String>,
     key: Key,
     state: Option<NodeState>,
+    apps: BTreeMap<String, AppState>,
+    /// The apps whose file cannot be used. Nothing writes to it.
+    damaged: BTreeSet<String>,
     next_seq: u32,
-    policy: Option<InForce>,
+    policy: Option<InForce<Policy>>,
     invalid: bool,
     seen_file: Option<Option<[u8; 32]>>,
-    open: HashMap<String, Pending>,
+    /// The actions that run, by their app.
+    pending: BTreeMap<String, Pending>,
+    actions: u64,
+    minute: Minute,
+    clicks_refused: u32,
     pending_node: Option<String>,
     _lock: File,
 }
@@ -242,24 +277,24 @@ fn internal<E: std::fmt::Display>(log: fn(&str), what: &str) -> impl Fn(E) -> &'
     }
 }
 
-fn zero_if_none(digest: Option<[u8; 32]>) -> [u8; 32] {
-    digest.unwrap_or([0; 32])
-}
-
 /// The empty call document that opens most answers.
-fn call() -> Vec<u8> {
-    Hcall::default().to_bytes().unwrap_or_default()
+pub(crate) fn empty_call() -> Vec<u8> {
+    // The answers without a key all have this one form.
+    Hcall::default()
+        .to_bytes(Verb::Key, Direction::Answer)
+        .unwrap_or_default()
 }
 
-fn recorded(signatures: &[Signature]) -> Vec<ReceiptSignature> {
+fn recorded(signatures: &[Signature]) -> Vec<receipt::Signature> {
     signatures
         .iter()
-        .take(8)
-        .map(|s| ReceiptSignature {
+        .take(approval::MAX_SIGNATURES)
+        .map(|s| receipt::Signature {
             key: s.fingerprint,
             person: s.person.clone(),
             flags: s.flags.map(u32::from),
             counter: s.counter,
+            list: None,
             result: match s.weight {
                 Weight::Counted => "counted",
                 Weight::NotCounted(code) => code.as_str(),
@@ -270,50 +305,30 @@ fn recorded(signatures: &[Signature]) -> Vec<ReceiptSignature> {
         .collect()
 }
 
-fn read_state(layout: &Layout) -> Option<NodeState> {
-    let bytes = disk::read(&layout.state_file(), 65_536).ok()??;
-    let state = NodeState::parse(&bytes).ok()?;
-    state
-        .check_users(|name| sha256(name).unwrap_or_default())
-        .ok()?;
-    Some(state)
+/// The user of an app, from its name alone (C10 6.1): for an app whose file is damaged.
+fn user_of(app: &str) -> String {
+    app_user(&sha256(app.as_bytes()).unwrap_or_default())
 }
 
-fn write_state(layout: &Layout, state: &NodeState) -> io::Result<()> {
-    let bytes = state.to_bytes().map_err(io::Error::other)?;
-    let tmp = layout.tmp();
-    disk::replace(&layout.state_file(), Some(&tmp), &bytes, 0o600, layout.root)
+/// The digest of what was sent, or of its first bytes when it was longer than such an item may be (C6 5).
+fn digest_of(item: &[u8], most: usize) -> Result<[u8; 32], &'static str> {
+    sha256(item.get(..most).unwrap_or(item)).map_err(|_| "internal")
 }
 
-/// The journal that a start looks at (C10 6.4).
-struct Held {
-    epoch: u32,
-    refs: HashMap<String, Ended>,
-    view: Arc<JournalView>,
-}
-
-impl Journal for Held {
-    fn epoch(&self) -> u32 {
-        self.epoch
-    }
-
-    fn has_intent(&self, id: &str) -> bool {
-        self.refs.contains_key(id)
-    }
-
-    fn has_digest(&self, digest: &[u8; 32]) -> bool {
-        // A refusal is not the receipt of an installed bundle (C10 6.4).
-        self.view.find(digest).is_ok_and(|found| {
-            found.is_some_and(|(receipt, _)| {
-                Receipt::parse(&receipt).is_ok_and(|r| r.result != "refused")
-            })
-        })
+/// Whether a receipt of either version is about something that was done, and not a refusal.
+fn is_done(receipt: &[u8]) -> bool {
+    match Receipt::parse(receipt) {
+        Ok(receipt) => receipt.result != "refused",
+        Err(_) => sw_docs::Receipt::parse(receipt).is_ok_and(|old| old.result != "refused"),
     }
 }
 
 impl Writer {
-    /// Takes the lock, loads the policy, reads the state and the journal and reconciles them
-    /// (C10 5 rule 6). The sockets are served only after this.
+    /// Takes the lock, loads the policy, reads the state and the journal and reconciles them (C10 5 rule 6). A state
+    /// of 0.1.0 is written anew on the way. The sockets are served only after this.
+    ///
+    /// An app that was in the middle of an action is brought back by a worker, while the sockets are served already:
+    /// until that has ended its record stays open, and the app is `busy`.
     ///
     /// # Errors
     /// Another helper holds the lock, or the file system failed.
@@ -321,30 +336,41 @@ impl Writer {
         let layout = parts.layout.clone();
         let log = parts.log;
         let lock = disk::claim(&layout)?;
-        let key = read_key(&layout);
         let (chain, lost) = Chain::open(&layout, log)?;
         let view = chain.view.clone();
+        let before = if Old::is_there(&layout) {
+            Old::of(parts.units.clone(), &view, log)?
+        } else {
+            Old::nothing(log)
+        };
+        let loaded = store::load(&layout, &before, parts.system.now(), log)?;
         let mut writer = Writer {
             chain,
             node: read_node(&layout),
-            state: read_state(&layout),
-            key,
+            key: read_key(&layout),
+            state: loaded.node,
+            apps: loaded.apps,
+            damaged: loaded.damaged,
             next_seq: 1,
             policy: None,
             invalid: false,
             seen_file: None,
-            open: HashMap::new(),
+            pending: BTreeMap::new(),
+            actions: 0,
+            minute: Minute::default(),
+            clicks_refused: 0,
             pending_node: None,
             _lock: lock,
             parts,
         };
         let edited = writer.load_policy_at_start();
         if matches!(writer.key, Key::Ready(_)) && writer.node.is_some() {
-            writer.recover(lost);
+            writer.recover(lost)?;
             if edited {
                 writer.policy_changed();
             }
         }
+        writer.tell_monitor();
         Ok((writer, view))
     }
 
@@ -356,30 +382,12 @@ impl Writer {
         self.parts.system.now()
     }
 
-    fn clock(&self) -> Reading {
-        Reading {
-            now: self.now(),
-            synchronised: self.parts.table.lock().is_ok_and(|t| t.clock_synced),
-        }
-    }
-
-    fn policy_version(&self) -> u32 {
-        self.policy.as_ref().map_or(0, |p| p.policy.policy_version)
-    }
-
     fn policy_digest(&self) -> Option<[u8; 32]> {
         self.policy.as_ref().and_then(|p| sha256(&p.bytes).ok())
     }
 
     fn files(&self) -> Files<'_> {
-        Files {
-            layout: &self.parts.layout,
-            max: files::MAX_POLICY_BYTES,
-        }
-    }
-
-    fn keep_last_good(&self, bytes: &[u8]) {
-        self.files().keep_last_good(bytes, self.parts.log);
+        files_of(&self.parts.layout)
     }
 
     /// Loads the policy and says whether the file was edited by hand while the helper was down.
@@ -399,13 +407,13 @@ impl Writer {
         {
             let bundle = self.state.as_ref().and_then(|s| s.bundle).map(|b| b.1);
             edited = before.is_some() && bundle != self.policy_digest();
-            self.keep_last_good(&in_force.bytes);
+            self.files().keep_last_good(&in_force.bytes, self.parts.log);
         }
         edited
     }
 
-    /// Looks at the policy file again and takes a change by hand (C10 5 rule 5). Gives the
-    /// receipt of the change, if one was written.
+    /// Looks at the policy file again and takes a change by hand (C10 5 rule 5). Gives the receipt of the change, if
+    /// one was written.
     fn check_policy(&mut self) -> Option<Pair> {
         let node = self.node.clone()?;
         let digest = self.files().digest();
@@ -418,7 +426,7 @@ impl Writer {
         if loaded.keep_as_last_good
             && let Some(in_force) = &loaded.in_force
         {
-            self.keep_last_good(&in_force.bytes);
+            self.files().keep_last_good(&in_force.bytes, self.parts.log);
         }
         let before = self.policy_digest();
         self.policy = loaded.in_force;
@@ -428,184 +436,298 @@ impl Writer {
             .flatten()
     }
 
+    fn policy_changed(&mut self) -> Option<Pair> {
+        self.state.as_ref()?;
+        let digest = self.policy_digest().unwrap_or_default();
+        let draft = Draft::new(Kind::Local, digest, "changed", "policy_changed");
+        self.write_receipt(draft).ok()
+    }
+
     /// `reload` (C10 4.2): takes a change of the file, and says why a file cannot be used, also when a report has
     /// looked at it before.
     fn reload(&mut self) -> Answer {
+        let node = self.enrolled()?;
         let changed = self.check_policy();
-        let mut first = call();
-        if self.invalid
-            && let Some(node) = &self.node
-        {
+        let mut first = empty_call();
+        if self.invalid {
             let file = self.files().policy();
             // The reason is ASCII and short. If it did not fit, the answer still has to say that there is one.
-            let why = files::explain::<Policy>(node, file.as_ref())
+            let why = files::explain::<Policy>(&node, file.as_ref())
                 .unwrap_or_else(|| "it cannot be read".to_owned());
             let answer = Hcall {
                 invalid: Some(why.chars().take(200).collect()),
                 ..Hcall::default()
             };
-            first = match answer.to_bytes() {
-                Ok(bytes) => bytes,
-                Err(_) => return Answer::Error("internal"),
-            };
+            first = answer
+                .to_bytes(Verb::Reload, Direction::Answer)
+                .map_err(|_| "internal")?;
         }
         let mut parts = vec![first];
         if let Some((receipt, signature)) = changed {
             parts.extend([receipt, signature]);
         }
-        Answer::Ok(parts)
+        Ok(parts)
     }
 
-    fn policy_changed(&mut self) -> Option<Pair> {
-        self.state.as_ref()?;
-        let digest = zero_if_none(self.policy_digest());
-        let draft = Draft::new(ReceiptKind::Local, digest, "changed", "policy_changed");
-        self.write_receipt(draft).ok()
-    }
-
-    /// The loss table and reconcile of C10 6.4. It starts and stops no app.
-    fn recover(&mut self, journal_lost: bool) {
+    /// The loss table and reconcile of C10 6.4.
+    fn recover(&mut self, journal_lost: bool) -> io::Result<()> {
         let Some(node) = self.node.clone() else {
-            return;
+            return Ok(());
         };
-        let held = (!journal_lost).then(|| {
-            let open = self
-                .state
-                .as_ref()
-                .is_some_and(|s| s.apps.iter().any(|a| a.open.is_some()));
-            // Only then are the receipts read whole, for their `ref`.
-            let refs = if open {
-                self.chain.view.endings().unwrap_or_default()
-            } else {
-                HashMap::new()
-            };
-            Held {
-                epoch: self.chain.view.last().map_or(0, |e| e.epoch),
-                refs,
-                view: self.chain.view.clone(),
-            }
-        });
-        let start = Start {
-            node: &node,
-            journal: held.as_ref(),
-            state: self.state.take(),
-            policy: self.policy.as_ref().map(|p| &p.policy),
-            policy_digest: self.files().digest(),
-        };
-        let recovered = rules::recover(start, &self.clock());
-        self.next_seq = recovered.state.seq.max(1);
-        self.state = Some(recovered.state);
-        if self.save_state().is_err() {
-            return;
+        let now = self.now();
+        if self.state.is_none() {
+            self.log("the state is lost: approvals wait, and the server is locked");
         }
-        if recovered.journal_reset {
-            let digest = zero_if_none(self.policy_digest());
-            let draft = Draft::new(ReceiptKind::Local, digest, "changed", "journal_reset");
+        let epoch = (!journal_lost).then(|| self.chain.view.last().map_or(0, |e| e.epoch));
+        let max_validity = self.policy.as_ref().map(|p| p.policy.max_validity);
+        let (state, reset) = rules::after_loss(&node, self.state.take(), epoch, max_validity, now);
+        self.next_seq = state.seq.max(1);
+        self.state = Some(state);
+        self.save_node().map_err(io::Error::other)?;
+        if reset {
+            let digest = self.policy_digest().unwrap_or_default();
+            let draft = Draft::new(Kind::Local, digest, "changed", "journal_reset");
             let _ = self.write_receipt(draft);
         }
-        for owed in recovered.owed {
-            if let Owed::Interrupted { app, .. } = &owed {
-                self.settle(app);
+        self.reconcile_apps(reset);
+        self.reconcile_bundle(reset);
+        self.forget(now)
+    }
+
+    /// Rule 5 of reconcile: drops what has expired.
+    fn forget(&mut self, now: u64) -> io::Result<()> {
+        let Some(state) = self.state.as_mut() else {
+            return Ok(());
+        };
+        for name in rules::prune(state, &mut self.apps, now) {
+            match store::forget_app(&self.parts.layout, &name) {
+                Ok(()) => {
+                    self.apps.remove(&name);
+                }
+                Err(error) => self.log(&format!("cannot forget the app {name}: {error}")),
             }
-            let draft = match owed {
-                Owed::Interrupted {
-                    app,
-                    id,
-                    digest,
-                    generation,
-                } => Draft {
-                    reference: Some(id),
-                    app: Some(app),
-                    generation: Some(generation),
-                    ..Draft::new(ReceiptKind::Intent, digest, "failed", "interrupted")
-                },
-                Owed::Installed { digest } => {
-                    Draft::new(ReceiptKind::Bundle, digest, "installed", "ok")
-                }
-                Owed::BundleInterrupted { digest } => {
-                    Draft::new(ReceiptKind::Bundle, digest, "failed", "interrupted")
-                }
+        }
+        self.save_node().map_err(io::Error::other)
+    }
+
+    /// Rules 1 to 3 of reconcile, for each app with an open record.
+    fn reconcile_apps(&mut self, reset: bool) {
+        let open: Vec<(String, Open)> = self
+            .apps
+            .iter()
+            .filter_map(|(name, app)| Some((name.clone(), app.open.clone()?)))
+            .collect();
+        for (name, mut open) in open {
+            if reset {
+                // The numbers of the new journal have nothing to do with those of the old one.
+                open.rseq = 0;
+            }
+            if let Some(receipt) = self.receipt_of(&name, &open) {
+                let applied = receipt.result == "applied";
+                self.close(&name, applied, receipt.time);
+                continue;
+            }
+            let Some(app) = self.apps.get(&name).cloned() else {
+                continue;
             };
-            let _ = self.write_receipt(draft);
+            let kind = match &open.id {
+                None if open.action == Action::Update => Kind::SelfDone,
+                None => Kind::Local,
+                // An accepted approval is in the app's own list. One of 0.1.0 was a deploy or a removal.
+                Some(id)
+                    if VERBS.contains(&open.action)
+                        && !app.used.iter().any(|used| &used.id == id) =>
+                {
+                    Kind::Click
+                }
+                Some(_) => Kind::Intent,
+            };
+            let pending = Pending {
+                number: 0,
+                kind,
+                digest: open.digest,
+                reference: open.id.clone(),
+                by: None,
+                generation: (kind == Kind::Intent).then_some(app.generation),
+                action: open.action,
+                started: Instant::now(),
+                reply: None,
+            };
+            if app.form == 1
+                && matches!(open.action, Action::Start | Action::Stop | Action::Restart)
+            {
+                let (user, stopped) = (app.user.clone(), app.stopped);
+                open.step = Step::Back;
+                if let Some(app) = self.apps.get_mut(&name) {
+                    app.open = Some(open);
+                }
+                let _ = self.save_app(&name);
+                self.spawn(&name, pending, move |runs, app, _| {
+                    let result = if runs.back(app, &user, stopped) {
+                        "rolled_back"
+                    } else {
+                        "failed"
+                    };
+                    Outcome {
+                        result,
+                        code: "interrupted",
+                    }
+                });
+                continue;
+            }
+            // 0.1.0 did not write down how far it was, so nobody can say that the old version came back. What runs
+            // stands in the receipt.
+            if app.form == 1 {
+                self.settle(&name, &app.user);
+            }
+            let outcome = Outcome {
+                result: "failed",
+                code: "interrupted",
+            };
+            let _ = self.end(&name, pending, outcome);
         }
     }
 
-    /// An app whose action was interrupted may have the bound of a first check still: it is set
-    /// back to what its unit runs, on a thread of its own so that the start waits for nothing.
-    fn settle(&self, app: &str) {
-        let user = self
-            .state
-            .as_ref()
-            .and_then(|s| s.apps.iter().find(|a| a.name == app))
-            .map(|a| a.user.clone());
-        let Some(user) = user else {
+    /// The receipt that was written for an open record, when the crash came after it.
+    fn receipt_of(&self, app: &str, open: &Open) -> Option<Receipt> {
+        let epoch = self.state.as_ref()?.epoch;
+        let mut from = open.rseq;
+        loop {
+            let (newest, _, pairs) = self.chain.view.after(epoch, from).ok()?;
+            if newest != epoch {
+                return None;
+            }
+            let last = pairs.len();
+            for (bytes, _) in pairs {
+                let Ok(receipt) = Receipt::parse(&bytes) else {
+                    continue;
+                };
+                if receipt.target == Target::App(app.to_owned())
+                    && receipt.action == Some(open.action)
+                    && receipt.result != "refused"
+                {
+                    return Some(receipt);
+                }
+            }
+            if last == 0 {
+                return None;
+            }
+            from = from.saturating_add(u32::try_from(last).ok()?);
+        }
+    }
+
+    /// Rule 4 of reconcile: the bundle that was accepted last and has no receipt.
+    fn reconcile_bundle(&mut self, reset: bool) {
+        let Some((_, digest)) = self.state.as_ref().and_then(|s| s.bundle) else {
             return;
         };
-        let (actions, app) = (self.parts.actions.clone(), app.to_owned());
+        let found = self.chain.view.find(&digest);
+        if !reset && matches!(&found, Ok(Some((receipt, _))) if is_done(receipt)) {
+            return;
+        }
+        let draft = if self.files().digest() == Some(digest) {
+            Draft::new(Kind::Bundle, digest, "installed", "ok")
+        } else {
+            Draft::new(Kind::Bundle, digest, "failed", "interrupted")
+        };
+        let _ = self.write_receipt(draft);
+    }
+
+    /// An app whose deploy 0.1.0 did not finish may have the bound of a first check still. It is set back on a thread
+    /// of its own, so that the start waits for nothing.
+    fn settle(&self, app: &str, user: &str) {
+        let (runs, app, user) = (self.parts.runs.clone(), app.to_owned(), user.to_owned());
         let started = std::thread::Builder::new()
             .name("starwalk-settle".to_owned())
-            .spawn(move || actions.settle(&app, &user));
+            .spawn(move || runs.settle(&app, &user));
         if let Err(error) = started {
             self.log(&format!("cannot set a bound back: {error}"));
         }
     }
 
-    fn save_state(&self) -> Result<(), &'static str> {
+    fn save_node(&self) -> Result<(), &'static str> {
         let state = self.state.as_ref().ok_or("internal")?;
+        store::save_node(&self.parts.layout, state)
+            .map_err(internal(self.parts.log, "cannot save the state"))
+    }
+
+    fn save_app(&self, name: &str) -> Result<(), &'static str> {
+        let app = self.apps.get(name).ok_or("internal")?;
+        store::save_app(&self.parts.layout, app)
+            .map_err(internal(self.parts.log, "cannot save the state of an app"))
+    }
+
+    /// The apps that the monitor looks at.
+    fn tell_monitor(&self) {
         if let Ok(mut table) = self.parts.table.lock() {
-            table.known = state
-                .apps
-                .iter()
-                .filter(|a| a.removed.is_none())
-                .map(|a| (a.name.clone(), a.user.clone()))
+            let there = self.apps.values().filter(|app| app.removed.is_none());
+            table.known = there
+                .map(|app| (app.app.clone(), app.user.clone()))
+                .chain(
+                    self.damaged
+                        .iter()
+                        .map(|name| (name.clone(), user_of(name))),
+                )
                 .collect();
         }
-        write_state(&self.parts.layout, state)
-            .map_err(internal(self.parts.log, "cannot save the state"))
     }
 
     /// Makes a receipt, signs it, appends it to the journal and flushes it.
     fn write_receipt(&mut self, draft: Draft) -> Result<Pair, &'static str> {
         let log = self.parts.log;
-        let Key::Ready(signer) = &self.key else {
-            return Err("internal");
-        };
         let state = self.state.as_ref().ok_or("internal")?;
         let next = self.chain.next(state.epoch)?;
+        let app = match &draft.target {
+            Target::App(name) => self.apps.get(name),
+            _ => None,
+        };
         let receipt = Receipt {
             node: state.node.clone(),
             epoch: next.epoch,
             rseq: next.rseq,
             prev: next.prev,
-            time: self.parts.system.now(),
+            time: self.now(),
             kind: draft.kind,
             digest: draft.digest,
             reference: draft.reference,
+            action: draft.action,
+            by: draft.by,
             result: draft.result.to_owned(),
             code: draft.code.to_owned(),
-            policy_version: self.policy_version(),
-            app: draft.app,
+            policy_version: self.policy.as_ref().map_or(0, |p| p.policy.policy_version),
+            target: draft.target,
             generation: draft.generation,
+            approval: app.and_then(|app| app.approval),
+            container: None,
+            missing_mb: None,
+            images: app.map(|app| app.runs.clone()).unwrap_or_default(),
+            copy: None,
+            undo_until: app.and_then(|app| app.undo_until),
             signatures: draft.signatures,
         };
         let bytes = receipt
             .to_bytes()
             .map_err(internal(log, "a receipt cannot be written"))?;
-        let signature = signer
-            .sign(Namespace::Report, &bytes)
-            .map_err(internal(log, "cannot sign"))?;
+        let signature = self.sign(&bytes)?;
         self.chain.append(&next, &bytes, &signature, log)?;
         Ok((bytes, signature))
     }
 
-    fn answer_receipt(&mut self, draft: Draft) -> Answer {
-        match self.write_receipt(draft) {
-            Ok((receipt, signature)) => Answer::Ok(vec![call(), receipt, signature]),
-            Err(code) => Answer::Error(code),
-        }
+    fn sign(&self, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+        let Key::Ready(signer) = &self.key else {
+            return Err("internal");
+        };
+        signer
+            .sign(Namespace::Report, bytes)
+            .map_err(internal(self.parts.log, "cannot sign"))
     }
 
-    /// The node's name when it is enrolled and can sign.
+    fn answer_receipt(&mut self, draft: Draft) -> Answer {
+        let (receipt, signature) = self.write_receipt(draft)?;
+        Ok(vec![empty_call(), receipt, signature])
+    }
+
+    /// The server's name when it is enrolled and can sign.
     fn enrolled(&self) -> Result<String, &'static str> {
         match (&self.key, &self.node, &self.state) {
             (Key::Ready(_), Some(node), Some(_)) => Ok(node.clone()),
@@ -628,282 +750,433 @@ impl Writer {
 
     /// Carries out one command.
     pub fn handle(&mut self, command: Command) {
-        match command {
+        let (reply, answer) = match command {
             Command::Decide {
                 kind,
                 item,
                 signatures,
+                list,
                 reply,
             } => {
                 let answer = match kind {
-                    WorkKind::Intent => self.intent(&item, &signatures),
+                    WorkKind::Intent => self.approval(&item, &signatures, list),
                     WorkKind::Bundle => self.bundle(&item, &signatures),
                 };
-                let _ = reply.send(answer);
+                (reply, answer)
             }
             Command::InstallBundle {
                 policy,
                 signatures,
                 reply,
+            } => (reply, self.bundle(&policy, &signatures)),
+            Command::Click { click, reply } => (reply, self.click(&click)),
+            Command::Act {
+                verb,
+                target,
+                reply,
+            } => match self.act(verb, target, &reply) {
+                Some(answer) => (reply, answer),
+                // The end of the action answers.
+                None => return,
+            },
+            Command::Step {
+                app,
+                number,
+                step,
+                saved,
             } => {
-                let _ = reply.send(self.bundle(&policy, &signatures));
+                self.step(&app, number, step);
+                drop(saved);
+                return;
             }
-            Command::Done { id, outcome } => self.done(&id, outcome),
+            Command::Done {
+                app,
+                number,
+                outcome,
+                now,
+            } => {
+                self.done(&app, number, outcome, now);
+                return;
+            }
             Command::Report {
                 cert_expires,
                 reply,
-            } => {
-                let _ = reply.send(self.report(cert_expires));
-            }
-            Command::LogsTarget { app, reply } => {
-                let user = self.state.as_ref().and_then(|s| {
-                    s.apps
-                        .iter()
-                        .find(|a| a.name == app && a.removed.is_none())
-                        .map(|a| a.user.clone())
-                });
-                let _ = reply.send(user);
-            }
-            Command::SignLogs {
-                id,
-                app,
-                body,
-                reply,
-            } => {
-                let _ = reply.send(self.logs(id, app, body));
-            }
-            Command::Reload { reply } => {
-                let answer = match self.enrolled() {
-                    Err(code) => Answer::Error(code),
-                    Ok(_) => self.reload(),
-                };
-                let _ = reply.send(answer);
-            }
+            } => (reply, self.report(cert_expires)),
+            Command::Reload { reply } => (reply, self.reload()),
             Command::EnrolBegin {
                 node,
                 replace,
                 reply,
-            } => {
-                let answer = self
-                    .enrol_begin(&node, replace)
-                    .unwrap_or_else(Answer::Error);
-                let _ = reply.send(answer);
-            }
+            } => (reply, self.enrol_begin(&node, replace)),
             Command::EnrolFinish {
                 owner,
                 parts,
                 reply,
-            } => {
-                let answer = self
-                    .enrol_finish(owner, parts)
-                    .unwrap_or_else(Answer::Error);
-                let _ = reply.send(answer);
+            } => (reply, self.enrol_finish(owner, parts)),
+            Command::Key { reply } => (reply, self.key()),
+            Command::Stop => return,
+        };
+        let _ = reply.send(answer);
+    }
+
+    fn key(&self) -> Answer {
+        match &self.key {
+            Key::Ready(signer) => {
+                let line = format!("{}\n", signer.public());
+                Ok(vec![empty_call(), line.into_bytes()])
             }
-            Command::Key { reply } => {
-                let answer = match &self.key {
-                    Key::Ready(signer) => {
-                        Answer::Ok(vec![call(), format!("{}\n", signer.public()).into_bytes()])
-                    }
-                    Key::Damaged => Answer::Error("internal"),
-                    Key::Missing => Answer::Error("not_enrolled"),
-                };
-                let _ = reply.send(answer);
-            }
-            Command::Stop => {}
+            Key::Damaged => Err("internal"),
+            Key::Missing => Err("not_enrolled"),
         }
     }
 
-    /// C2 5: the decision on an intent, and the start of its action.
-    fn intent(&mut self, item: &[u8], signatures: &[Vec<u8>]) -> Answer {
+    /// An approval. No app can be added or changed yet, so each is refused, and its receipt says why.
+    fn approval(&mut self, item: &[u8], signatures: &[Vec<u8>], list: bool) -> Answer {
         self.check_policy();
-        let node = match self.enrolled() {
-            Ok(node) => node,
-            Err(code) => return Answer::Error(code),
-        };
-        let Some(state) = &self.state else {
-            return Answer::Error("not_enrolled");
-        };
+        self.enrolled()?;
         let files: Vec<&[u8]> = signatures.iter().map(Vec::as_slice).collect();
-        let decision = intent::decide(
-            &intent::Node {
-                name: &node,
-                policy: self.policy.as_ref().map(|p| &p.policy),
-                state,
-            },
-            item,
-            &files,
-            &self.clock(),
-        );
-        match decision {
-            intent::Decision::Busy => Answer::Error("busy"),
-            intent::Decision::Refused { code, signatures } => {
-                // The intent is read only when a signature of it verified (C2 5 step 3).
-                let parsed = signatures
-                    .iter()
-                    .any(|s| s.person.is_some())
-                    .then(|| Intent::parse(item).ok())
-                    .flatten();
-                let read = item
-                    .get(..sw_docs::intent::SCHEMA.max_bytes)
-                    .unwrap_or(item);
-                let Ok(digest) = sha256(read) else {
-                    return Answer::Error("internal");
-                };
-                let mut draft = Draft::new(ReceiptKind::Intent, digest, "refused", code.as_str());
-                draft.signatures = recorded(&signatures);
-                if let Some(parsed) = parsed {
-                    draft.reference = Some(parsed.id);
-                    draft.app = Some(parsed.app);
-                    draft.generation = Some(parsed.generation);
-                }
-                self.answer_receipt(draft)
+        let policy = self.policy.as_ref().map(|p| &p.policy);
+        let (code, signatures) = approval::refuse(policy, item, &files, list);
+        let digest = digest_of(item, approval::MAX_BYTES)?;
+        self.answer_receipt(Draft {
+            signatures: recorded(&signatures),
+            ..Draft::new(Kind::Intent, digest, "refused", code.as_str())
+        })
+    }
+
+    /// C2 9: a click. A refused one gets its code and no receipt.
+    fn click(&mut self, bytes: &[u8]) -> Answer {
+        self.check_policy();
+        let name = self.enrolled()?;
+        let now = self.now();
+        let mut minute = std::mem::take(&mut self.minute);
+        let decision = self.with_server(&name, |server| {
+            click::decide(server, bytes, &mut minute, now)
+        });
+        self.minute = minute;
+        let accepted = match decision? {
+            Decision::Accepted(accepted) => *accepted,
+            Decision::Refused(code) => {
+                self.clicks_refused = self.clicks_refused.saturating_add(1);
+                return Err(code.as_str());
             }
-            intent::Decision::Accepted(accepted) => {
-                // Step 10: the intent is recorded before anything is done.
-                let previous = self.state.replace(accepted.state);
-                if let Err(code) = self.save_state() {
-                    self.state = previous;
-                    return Answer::Error(code);
-                }
-                let intent = accepted.intent;
-                let record = self
-                    .state
-                    .as_ref()
-                    .and_then(|s| s.apps.iter().find(|a| a.name == intent.app));
-                let Some(record) = record else {
-                    return Answer::Error("internal");
-                };
-                let policy = self.policy.as_ref().map(|p| &p.policy);
-                let (memory_mb, cpu_millis) = match (&intent.action, policy) {
-                    (Action::Deploy(deploy), Some(policy)) => (
-                        deploy.memory_mb.unwrap_or(policy.memory_mb_per_app),
-                        deploy.cpu_millis.or(policy.cpu_millis_per_app),
-                    ),
-                    _ => (0, None),
-                };
-                let job = Job {
-                    id: intent.id.clone(),
-                    app: intent.app.clone(),
-                    user: record.user.clone(),
-                    port: record.port,
-                    check_port: matches!(intent.action, Action::Deploy(_))
-                        .then(|| self.check_port(&accepted.digest))
-                        .flatten(),
-                    memory_mb,
-                    cpu_millis,
-                    registries: policy.map(|p| p.registries.clone()).unwrap_or_default(),
-                    action: intent.action.clone(),
-                };
-                self.open.insert(
-                    intent.id.clone(),
-                    Pending {
-                        check_port: job.check_port,
-                        app: intent.app,
-                        generation: intent.generation,
-                        digest: accepted.digest,
-                        signatures: recorded(&accepted.signatures),
-                        started: Instant::now(),
-                    },
-                );
-                self.spawn(job);
-                Answer::Ok(vec![call()])
+        };
+        // Written down before anything is done, the server's part first: an id that was used up for nothing does no
+        // harm, and one that is used twice might.
+        let before = self.state.replace(accepted.state);
+        if let Err(code) = self.save_node() {
+            self.state = before;
+            return Err(code);
+        }
+        if let Some(app) = accepted.app {
+            self.keep(app)?;
+        }
+        let click = accepted.click;
+        if accepted.done {
+            return self.answer_receipt(Draft {
+                reference: Some(click.id),
+                action: Some(click.verb),
+                by: Some(click.by),
+                target: click.target,
+                ..Draft::new(Kind::Click, accepted.digest, "applied", "ok")
+            });
+        }
+        let Target::App(app) = click.target else {
+            return Err("internal");
+        };
+        let pending = Pending {
+            number: 0,
+            kind: Kind::Click,
+            digest: accepted.digest,
+            reference: Some(click.id),
+            by: Some(click.by),
+            generation: None,
+            action: click.verb,
+            started: Instant::now(),
+            reply: None,
+        };
+        self.begin(&app, pending);
+        Ok(vec![empty_call()])
+    }
+
+    /// Takes the new state of one app, and gives the old one back when it cannot be saved.
+    fn keep(&mut self, app: AppState) -> Result<(), &'static str> {
+        let name = app.app.clone();
+        let before = self.apps.insert(name.clone(), app);
+        self.save_app(&name).inspect_err(|_| {
+            if let Some(before) = before {
+                self.apps.insert(name.clone(), before);
             }
+        })
+    }
+
+    /// Lets a decision look at the server as it is now.
+    fn with_server<T>(
+        &self,
+        name: &str,
+        decide: impl FnOnce(&Server<'_>) -> T,
+    ) -> Result<T, &'static str> {
+        let state = self.state.as_ref().ok_or("internal")?;
+        let running = self.pending.keys().cloned().collect();
+        let look = |app: &str| self.look(app);
+        Ok(decide(&Server {
+            name,
+            policy: self.policy.as_ref().map(|p| &p.policy),
+            state,
+            apps: &self.apps,
+            damaged: &self.damaged,
+            running: &running,
+            newest: self.newest(),
+            look: &look,
+        }))
+    }
+
+    /// The number of the newest receipt of this epoch.
+    fn newest(&self) -> u32 {
+        let epoch = self.state.as_ref().map(|s| s.epoch);
+        let last = self.chain.view.last().filter(|e| Some(e.epoch) == epoch);
+        last.map_or(0, |e| e.rseq)
+    }
+
+    fn look(&self, app: &str) -> Look {
+        let table = self.parts.table.lock().ok();
+        let seen = table.and_then(|table| table.apps.get(app).cloned());
+        let up = seen.map(|now| now.is_some_and(|now| matches!(now.state, "running" | "starting")));
+        Look {
+            up,
+            // Versions and approvals come with the apps of today.
+            ready: false,
+            in_force: None,
         }
     }
 
-    fn spawn(&mut self, job: Job) {
-        let actions = self.parts.actions.clone();
-        let commands = self.parts.commands.clone();
-        let id = job.id.clone();
+    /// C10 4.6: root's own command. `None` when the answer comes with the end of the action.
+    fn act(&mut self, verb: Action, target: Target, reply: &Reply) -> Option<Answer> {
+        self.check_policy();
+        match self.act_now(verb, target, reply) {
+            Ok(true) => None,
+            Ok(false) => {
+                let digest = self.policy_digest().unwrap_or_default();
+                Some(self.answer_receipt(Draft {
+                    action: Some(verb),
+                    ..Draft::new(Kind::Local, digest, "applied", "ok")
+                }))
+            }
+            Err(code) => Some(Err(code)),
+        }
+    }
+
+    /// Whether an action began. If not, it is done.
+    fn act_now(
+        &mut self,
+        verb: Action,
+        target: Target,
+        reply: &Reply,
+    ) -> Result<bool, &'static str> {
+        let node = self.enrolled()?;
+        let now = self.now();
+        let name = match target {
+            Target::Server => {
+                let mut state = self.state.clone().ok_or("internal")?;
+                let changed = match verb {
+                    Action::Lock => click::lock(&mut state, now),
+                    _ => click::unlock(&mut state, None),
+                };
+                changed.map_err(Code::as_str)?;
+                let before = self.state.replace(state);
+                self.save_node().inspect_err(|_| self.state = before)?;
+                return Ok(false);
+            }
+            Target::App(name) => name,
+            // The part that talks to Docker comes later. Until then no container of it is known here.
+            Target::Docker(_) => return Err("unknown_app"),
+        };
+        self.with_server(&node, |server| click::by_root(server, &name, verb))?
+            .map_err(Code::as_str)?;
+        let approval = self.apps.get(&name).and_then(|app| app.approval);
+        let digest = approval.or(self.policy_digest()).unwrap_or_default();
+        if let Some(app) = self.apps.get(&name) {
+            let mut app = app.clone();
+            app.open = Some(Open {
+                id: None,
+                digest,
+                action: verb,
+                step: Step::Start,
+                rseq: self.newest(),
+                copy: None,
+            });
+            self.keep(app)?;
+        }
+        let pending = Pending {
+            number: 0,
+            kind: Kind::Local,
+            digest,
+            reference: None,
+            by: None,
+            generation: None,
+            action: verb,
+            started: Instant::now(),
+            reply: Some(reply.clone()),
+        };
+        self.begin(&name, pending);
+        Ok(true)
+    }
+
+    /// Starts the worker of an action that is written down.
+    fn begin(&mut self, name: &str, pending: Pending) {
+        let app = self.apps.get(name);
+        let job = Job {
+            app: name.to_owned(),
+            user: app.map_or_else(|| user_of(name), |app| app.user.clone()),
+            verb: pending.action,
+            stopped: app.is_some_and(|app| app.stopped),
+        };
+        self.spawn(name, pending, move |runs, _, step| runs.act(&job, step));
+    }
+
+    fn spawn(
+        &mut self,
+        name: &str,
+        mut pending: Pending,
+        work: impl FnOnce(&dyn Runs, &str, &dyn Fn(Step)) -> Outcome + Send + 'static,
+    ) {
+        self.actions += 1;
+        let number = self.actions;
+        pending.number = number;
+        self.pending.insert(name.to_owned(), pending);
+        let (runs, commands) = (self.parts.runs.clone(), self.parts.commands.clone());
+        let (app, user) = (name.to_owned(), {
+            let known = self.apps.get(name);
+            known.map_or_else(|| user_of(name), |app| app.user.clone())
+        });
+        let worker = move || {
+            // The step is on disk before it begins. If it cannot be written, the record names the step before, and
+            // the way back from there is the same.
+            let step = |step: Step| {
+                let (saved, wait) = mpsc::channel();
+                let command = Command::Step {
+                    app: app.clone(),
+                    number,
+                    step,
+                    saved,
+                };
+                if commands.send(command).is_ok() {
+                    let _ = wait.recv();
+                }
+            };
+            let outcome = work(runs.as_ref(), &app, &step);
+            let now = runs.look(&app, &user);
+            let _ = commands.send(Command::Done {
+                app,
+                number,
+                outcome,
+                now,
+            });
+        };
         let started = std::thread::Builder::new()
             .name("starwalk-worker".to_owned())
-            .spawn(move || {
-                let outcome = actions.run(&job);
-                let _ = commands.send(Command::Done {
-                    id: job.id,
-                    outcome,
-                });
-            });
+            .spawn(worker);
         if let Err(error) = started {
             self.log(&format!("cannot start a worker: {error}"));
-            self.done(&id, Outcome::NOT_STARTED);
+            if let Some(pending) = self.pending.remove(name) {
+                self.finish(name, pending, Outcome::STOPPED);
+            }
         }
     }
 
-    /// A port of the policy's range for a deploy's first check (C2 3.1 step 2), that no app holds
-    /// and no running action checks on. It is taken from the upper half, away from the ports of
-    /// apps, at a place that the intent gives: a port that something else holds, or that a
-    /// stopped helper left a check on, then does not stop every deploy.
-    fn check_port(&self, digest: &[u8; 32]) -> Option<u16> {
-        let (first, last) = self.policy.as_ref()?.policy.ports();
-        let apps = self.state.as_ref()?.apps.as_slice();
-        let free = |port: u16| {
-            !apps.iter().any(|a| a.port == Some(port))
-                && !self.open.values().any(|p| p.check_port == Some(port))
-        };
-        let seed = u16::from_be_bytes([digest[0], digest[1]]);
-        spread_port(first, last, seed, free)
+    /// C10 5 rule 4: the step's name is saved before the step.
+    fn step(&mut self, name: &str, number: u64, step: Step) {
+        if self.pending.get(name).is_none_or(|p| p.number != number) {
+            return;
+        }
+        let open = self.apps.get_mut(name).and_then(|app| app.open.as_mut());
+        if let Some(open) = open {
+            open.step = step;
+            let _ = self.save_app(name);
+        }
     }
 
-    /// C10 5 rule 4: the receipt first, then the open record is cleared.
-    fn done(&mut self, id: &str, outcome: Outcome) {
-        let Some(pending) = self.open.remove(id) else {
-            return;
-        };
-        let open = self.state.as_ref().is_some_and(|s| {
-            s.apps
-                .iter()
-                .any(|a| a.name == pending.app && a.open.as_ref().is_some_and(|o| o.id == id))
-        });
-        if !open {
+    fn done(&mut self, name: &str, number: u64, outcome: Outcome, now: Option<Running>) {
+        if let Ok(mut table) = self.parts.table.lock() {
+            table.apps.insert(name.to_owned(), now);
+            table.ended += 1;
+        }
+        if self.pending.get(name).is_none_or(|p| p.number != number) {
             return;
         }
-        let draft = Draft {
-            reference: Some(id.to_owned()),
-            app: Some(pending.app.clone()),
-            generation: Some(pending.generation),
-            signatures: pending.signatures,
-            ..Draft::new(
-                ReceiptKind::Intent,
-                pending.digest,
-                outcome.result,
-                outcome.code,
-            )
-        };
-        if self.write_receipt(draft).is_err() {
-            return;
+        if let Some(pending) = self.pending.remove(name) {
+            self.finish(name, pending, outcome);
         }
-        let now = self.now();
-        if let Some(state) = self.state.as_mut() {
-            rules::action_ended(state, &pending.app, outcome.result == "applied", now);
-        }
-        let _ = self.save_state();
     }
 
-    /// Stops the actions that have run past [`ACTION_LIMIT`].
+    /// Ends an action, and tells root when root waits for it.
+    fn finish(&mut self, name: &str, mut pending: Pending, outcome: Outcome) {
+        let reply = pending.reply.take();
+        let ended = self.end(name, pending, outcome);
+        if let Some(reply) = reply {
+            let _ = reply
+                .send(ended.map(|(receipt, signature)| vec![empty_call(), receipt, signature]));
+        }
+    }
+
+    /// The receipt first, then the open record is cleared (C10 5 rule 4).
+    fn end(
+        &mut self,
+        name: &str,
+        pending: Pending,
+        outcome: Outcome,
+    ) -> Result<Pair, &'static str> {
+        let receipt = self.write_receipt(Draft {
+            reference: pending.reference,
+            action: Some(pending.action),
+            by: pending.by,
+            target: Target::App(name.to_owned()),
+            generation: pending.generation,
+            ..Draft::new(pending.kind, pending.digest, outcome.result, outcome.code)
+        })?;
+        self.close(name, outcome.result == "applied", self.now());
+        Ok(receipt)
+    }
+
+    /// Clears an open record and takes over what its receipt said.
+    fn close(&mut self, name: &str, applied: bool, time: u64) {
+        let Some(app) = self.apps.get_mut(name) else {
+            return;
+        };
+        let removed = app.open.as_ref().map(|open| open.action) == Some(Action::Remove);
+        click::ended(app, applied);
+        if removed && applied {
+            app.removed = Some(time);
+            app.ports = Vec::new();
+            app.runs = Vec::new();
+        }
+        let _ = self.save_app(name);
+        self.tell_monitor();
+    }
+
+    /// Gives up on the actions that have run past [`ACTION_LIMIT`].
     pub fn stop_overdue(&mut self, now: Instant) {
+        let late = |p: &Pending| now.saturating_duration_since(p.started) > ACTION_LIMIT;
         let overdue: Vec<String> = self
-            .open
+            .pending
             .iter()
-            .filter(|(_, p)| now.saturating_duration_since(p.started) > ACTION_LIMIT)
-            .map(|(id, _)| id.clone())
+            .filter(|(_, pending)| late(pending))
+            .map(|(name, _)| name.clone())
             .collect();
-        for id in overdue {
-            self.done(&id, Outcome::STOPPED);
+        for name in overdue {
+            if let Some(pending) = self.pending.remove(&name) {
+                self.finish(&name, pending, Outcome::STOPPED);
+            }
         }
     }
 
     /// C4 5: a policy bundle, decided and installed in one command.
     fn bundle(&mut self, policy: &[u8], signatures: &[Vec<u8>]) -> Answer {
         self.check_policy();
-        let node = match self.enrolled() {
-            Ok(node) => node,
-            Err(code) => return Answer::Error(code),
-        };
-        let Some(state) = &self.state else {
-            return Answer::Error("not_enrolled");
-        };
-        let owner = read_owner(&self.parts.layout);
+        let node = self.enrolled()?;
+        let layout = self.parts.layout.clone();
+        let state = self.state.as_ref().ok_or("internal")?;
+        let owner = read_owner(&layout);
         let files: Vec<&[u8]> = signatures.iter().map(Vec::as_slice).collect();
         let decision = bundle::decide(
             &bundle::Node {
@@ -915,61 +1188,52 @@ impl Writer {
             policy,
             &files,
         );
-        let read = policy
-            .get(..sw_docs::policy::SCHEMA.max_bytes)
-            .unwrap_or(policy);
-        let Ok(digest) = sha256(read) else {
-            return Answer::Error("internal");
-        };
+        let most = usize::try_from(Policy::MAX_BYTES).map_err(|_| "internal")?;
+        let digest = digest_of(policy, most)?;
         match decision {
-            bundle::Decision::Duplicate { digest } => match self.chain.view.find(&digest) {
-                Ok(Some((receipt, signature))) => Answer::Ok(vec![call(), receipt, signature]),
-                Ok(None) => {
-                    let draft = Draft::new(ReceiptKind::Bundle, digest, "installed", "ok");
-                    self.answer_receipt(draft)
+            bundle::Decision::Duplicate { digest } => {
+                let found = self.chain.view.find(&digest);
+                match found.map_err(internal(self.parts.log, "cannot read the journal"))? {
+                    Some((receipt, signature)) => Ok(vec![empty_call(), receipt, signature]),
+                    None => {
+                        self.answer_receipt(Draft::new(Kind::Bundle, digest, "installed", "ok"))
+                    }
                 }
-                Err(error) => {
-                    self.log(&format!("cannot read the journal: {error}"));
-                    Answer::Error("internal")
-                }
-            },
-            bundle::Decision::Refused { code, signatures } => {
-                let mut draft = Draft::new(ReceiptKind::Bundle, digest, "refused", code.as_str());
-                draft.signatures = recorded(&signatures);
-                self.answer_receipt(draft)
             }
-            bundle::Decision::Install(install) => {
-                let layout = self.parts.layout.clone();
-                let mut installer = Installing::new(
-                    Files {
-                        layout: &layout,
-                        max: files::MAX_POLICY_BYTES,
-                    },
-                    |state: &NodeState| write_state(&layout, state),
-                );
-                let done = bundle::install(&mut installer, &install.state, policy);
-                // The state was saved first, whatever happened after it.
-                if let Some(saved) = read_state(&self.parts.layout) {
-                    self.state = Some(saved);
+            bundle::Decision::Refused { code, signatures } => self.answer_receipt(Draft {
+                signatures: recorded(&signatures),
+                ..Draft::new(Kind::Bundle, digest, "refused", code.as_str())
+            }),
+            bundle::Decision::Install(accepted) => {
+                let mut saved = false;
+                let done = {
+                    let save = |state: &NodeState| store::save_node(&layout, state);
+                    let mut installer = Installing::new(files_of(&layout), save);
+                    install::install(&mut installer, &accepted.state, policy)
+                };
+                // The state was saved first, whatever happened after it. What is on disk counts.
+                if let Ok(Some(state)) = store::read_node(&layout) {
+                    saved = state.bundle == accepted.state.bundle;
+                    self.state = Some(state);
                 }
-                let signatures = recorded(&install.signatures);
                 let draft = match done {
-                    Ok(()) => {
+                    Ok(()) if saved => {
                         self.policy = Some(InForce {
-                            policy: install.policy.clone(),
+                            policy: accepted.policy,
                             bytes: policy.to_vec(),
                         });
                         self.invalid = false;
                         self.seen_file = Some(Some(digest));
-                        Draft::new(ReceiptKind::Bundle, digest, "installed", "ok")
+                        Draft::new(Kind::Bundle, digest, "installed", "ok")
                     }
+                    Ok(()) => return Err("internal"),
                     Err(error) => {
                         self.log(&format!("cannot install the bundle: {error}"));
-                        Draft::new(ReceiptKind::Bundle, digest, "failed", "internal")
+                        Draft::new(Kind::Bundle, digest, "failed", "internal")
                     }
                 };
                 self.answer_receipt(Draft {
-                    signatures,
+                    signatures: recorded(&accepted.signatures),
                     ..draft
                 })
             }
@@ -979,31 +1243,28 @@ impl Writer {
     /// C6 6: the report, with the next number.
     fn report(&mut self, cert_expires: u64) -> Answer {
         self.check_policy();
-        if let Err(code) = self.enrolled() {
-            return Answer::Error(code);
-        }
+        self.enrolled()?;
         // The saved number is a ceiling: it is raised before it is reached (C10 6.1).
         let next = self.next_seq;
-        let raise = self.state.as_ref().is_some_and(|s| next >= s.seq);
-        if raise {
-            if let Some(state) = self.state.as_mut() {
-                state.seq = next.saturating_add(100);
-            }
-            if let Err(code) = self.save_state() {
-                return Answer::Error(code);
-            }
+        if let Some(state) = self.state.as_mut()
+            && next >= state.seq
+        {
+            state.seq = next.saturating_add(100);
+            self.save_node()?;
         }
         self.next_seq = next.saturating_add(1);
-        match self.build_report(next, cert_expires) {
-            Ok(answer) => answer,
-            Err(code) => Answer::Error(code),
-        }
+        let bytes = self
+            .build_report(next, cert_expires)?
+            .to_bytes()
+            .map_err(internal(self.parts.log, "a report cannot be written"))?;
+        let signature = self.sign(&bytes)?;
+        Ok(vec![empty_call(), bytes, signature])
     }
 
-    fn build_report(&mut self, seq: u32, cert_expires: u64) -> Result<Answer, &'static str> {
-        let log = self.parts.log;
+    fn build_report(&self, seq: u32, cert_expires: u64) -> Result<Report, &'static str> {
         let now = self.now();
-        let state = self.state.as_ref().ok_or("not_enrolled")?;
+        let state = self.state.as_ref().ok_or("internal")?;
+        let policy = self.policy.as_ref().map(|p| &p.policy);
         let last = self.chain.view.last().filter(|e| e.epoch == state.epoch);
         let digest = self.policy_digest();
         let source = match digest {
@@ -1011,7 +1272,7 @@ impl Writer {
             Some(digest) if state.bundle.is_some_and(|b| b.1 == digest) => "bundle",
             Some(_) => "local",
         };
-        let word = if self.policy.is_none() {
+        let word = if policy.is_none() {
             "no_policy"
         } else if self.invalid {
             "policy_invalid"
@@ -1025,25 +1286,15 @@ impl Writer {
             Some(facts) => facts.clone(),
             None => self.parts.system.facts(),
         };
-        let apps = state
+        let mut apps: Vec<App> = self
             .apps
-            .iter()
-            .filter(|a| a.removed.is_none())
-            .filter_map(|a| {
-                let running = table.apps.get(&a.name)?;
-                Some(ReportApp {
-                    name: a.name.clone(),
-                    environment: a.environment.clone(),
-                    generation: a.generation,
-                    image: running.image.clone(),
-                    state: running.state.to_owned(),
-                    since: running.since,
-                    restarts: running.restarts,
-                    port: a.port,
-                })
-            })
+            .values()
+            .filter(|app| app.removed.is_none())
+            .filter_map(|app| report_app(app, table.apps.get(&app.app)?.as_ref(), now))
             .collect();
-        let report = Report {
+        let cut = apps.len() > MAX_APPS;
+        apps.truncate(MAX_APPS);
+        Ok(Report {
             node: state.node.clone(),
             epoch: state.epoch,
             seq,
@@ -1051,10 +1302,10 @@ impl Writer {
             rseq: last.map_or(0, |e| e.rseq),
             rdigest: last.map_or([0; 32], |e| e.digest),
             agent_version: self.parts.version,
-            policy_version: self.policy_version(),
-            policy_digest: zero_if_none(digest),
+            policy_version: policy.map_or(0, |p| p.policy_version),
+            policy_digest: digest.unwrap_or_default(),
             policy_source: source.to_owned(),
-            max_validity: self.policy.as_ref().map(|p| p.policy.max_validity),
+            max_validity: policy.map(|p| p.max_validity),
             state: word.to_owned(),
             clock_synced: table.clock_synced,
             cert_expires,
@@ -1066,79 +1317,57 @@ impl Writer {
             cpu_percent: facts.cpu_percent,
             memory_percent: facts.memory_percent,
             disk_percent: facts.disk_percent,
+            cores: facts.cores.max(1),
+            memory_mb: facts.memory_mb,
+            disk_free_mb: facts.disk_free_mb,
+            // An address at home, lending and the lock around apps come with the apps of today.
+            can: Vec::new(),
+            locked: state.locked,
+            clicks_refused: self.clicks_refused,
+            looked: None,
+            trouble: Vec::new(),
+            registries: policy.map(|p| p.registries.clone()).unwrap_or_default(),
+            devices: policy.map(|p| p.devices.clone()),
+            more_devices: policy.map(|p| p.more_devices.clone()).unwrap_or_default(),
+            // Nothing reads Docker's list yet, so it is not `shown`, whatever the policy says.
+            docker: if facts.docker {
+                Docker::Found
+            } else {
+                Docker::None
+            },
+            docker_environment: policy.and_then(|p| p.docker.clone()),
+            docker_left_out: None,
+            cut,
+            environments: policy.map(|p| p.environments.clone()).unwrap_or_default(),
             apps,
-        };
-        drop(table);
-        let bytes = report
-            .to_bytes()
-            .map_err(internal(log, "a report cannot be written"))?;
-        let signature = self.sign(Namespace::Report, &bytes)?;
-        Ok(Answer::Ok(vec![call(), bytes, signature]))
+            docker_containers: Vec::new(),
+        })
     }
 
-    fn sign(&self, namespace: Namespace, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
-        let Key::Ready(signer) = &self.key else {
-            return Err("internal");
-        };
-        signer
-            .sign(namespace, bytes)
-            .map_err(internal(self.parts.log, "cannot sign"))
-    }
-
-    /// C6 7: the header of a logs body, signed.
-    fn logs(&mut self, id: String, app: String, body: Cleaned) -> Answer {
-        let node = match self.enrolled() {
-            Ok(node) => node,
-            Err(code) => return Answer::Error(code),
-        };
-        let (Ok(bytes), Ok(digest)) = (u32::try_from(body.body.len()), sha256(&body.body)) else {
-            return Answer::Error("internal");
-        };
-        let header = Logs {
-            node,
-            id,
-            app,
-            time: self.now(),
-            lines: body.lines,
-            bytes,
-            truncated: body.truncated,
-            body: digest,
-        };
-        let header = match header.to_bytes() {
-            Ok(header) => header,
-            Err(_) => return Answer::Error("internal"),
-        };
-        match self.sign(Namespace::Report, &header) {
-            Ok(signature) => Answer::Ok(vec![call(), header, signature, body.body]),
-            Err(code) => Answer::Error(code),
-        }
-    }
-
-    /// C10 4.2 `enrol-begin`: the report key and the TLS key are made here, and the proof is
-    /// signed with the TLS key.
-    fn enrol_begin(&mut self, node: &str, replace: bool) -> Result<Answer, &'static str> {
-        let log = self.parts.log;
+    /// C10 4.2 `enrol-begin`: the report key and the TLS key are made here, and the proof is signed with the TLS key.
+    fn enrol_begin(&mut self, node: &str, replace: bool) -> Answer {
         if !matches!(self.key, Key::Missing) && !replace {
             return Err("already_enrolled");
         }
-        let (bytes, signature) = enrol::begin(&self.parts.layout, node, self.now(), log)?;
+        let (bytes, signature) =
+            enrol::begin(&self.parts.layout, node, self.now(), self.parts.log)?;
         self.pending_node = Some(node.to_owned());
-        Ok(Answer::Ok(vec![call(), bytes, signature]))
+        Ok(vec![empty_call(), bytes, signature])
     }
 
     /// C10 4.2 `enrol-finish`: every file is checked first, and nothing is written if one fails.
-    fn enrol_finish(&mut self, owner: bool, parts: Vec<Vec<u8>>) -> Result<Answer, &'static str> {
+    fn enrol_finish(&mut self, owner: bool, parts: Vec<Vec<u8>>) -> Answer {
         let log = self.parts.log;
         let layout = self.parts.layout.clone();
         let read = enrol::read(&layout, self.pending_node.as_deref(), owner, parts, log)?;
-        let policy = Policy::parse(&read.policy).map_err(|r| Code::from(r).as_str())?;
+        let policy = Policy::read(&read.policy).map_err(|r| Code::from(r).as_str())?;
         if !policy.applies_to.contains(&read.node) {
             return Err("wrong_node");
         }
         // Checked. Now the files.
         read.write_files(&layout, log)?;
 
-        // A new report key starts a new epoch (C10 6.3). App records stay.
+        // A new report key starts a new epoch (C10 6.3). The apps stay.
         let now = self.now();
         let epoch = self
             .chain
@@ -1157,73 +1386,109 @@ impl Writer {
                 bundle: None,
                 quarantine_until: None,
                 created: now,
-                apps: Vec::new(),
-                seen: Vec::new(),
+                locked: None,
+                clicks: None,
+                used: Vec::new(),
             },
         };
         self.next_seq = state.seq.max(1);
         self.state = Some(state);
-        self.save_state()?;
-        // The new key is kept, and `report-key.new` is removed only when everything else is
-        // done, so that `enrol-finish` can be run again after a crash (C10 4.2).
+        self.save_node()?;
+        // An action that still runs gets its receipt in the new epoch, which begins with number 1.
+        let open: Vec<String> = self
+            .apps
+            .iter_mut()
+            .filter_map(|(name, app)| {
+                app.open.as_mut()?.rseq = 0;
+                Some(name.clone())
+            })
+            .collect();
+        for name in open {
+            self.save_app(&name)?;
+        }
+        // The new key is kept, and `report-key.new` is removed only when everything else is done, so that
+        // `enrol-finish` can be run again after a crash (C10 4.2).
         read.write_key(&layout, log)?;
         self.key = Key::Ready(read.signer);
         self.node = Some(read.node);
         self.pending_node = None;
-        self.keep_last_good(&read.policy);
+        self.files().keep_last_good(&read.policy, log);
         self.policy = Some(InForce {
             policy,
             bytes: read.policy,
         });
         self.invalid = false;
         self.seen_file = Some(self.files().digest());
-        let digest = zero_if_none(self.policy_digest());
-        let draft = Draft::new(ReceiptKind::Local, digest, "changed", "policy_changed");
-        self.write_receipt(draft)?;
+        let digest = self.policy_digest().unwrap_or_default();
+        self.write_receipt(Draft::new(Kind::Local, digest, "changed", "policy_changed"))?;
         std::fs::remove_file(layout.report_key_new())
             .map_err(internal(log, "cannot remove the new report key"))?;
         self.parts
             .system
             .start_agent()
             .map_err(internal(log, "cannot start the agent"))?;
-        Ok(Answer::Ok(vec![call()]))
+        self.tell_monitor();
+        Ok(vec![empty_call()])
     }
 }
 
-/// A free port from `first` to `last`, looked for in the upper half before the whole range, from
-/// a place that `seed` gives.
-fn spread_port(first: u16, last: u16, seed: u16, free: impl Fn(u16) -> bool) -> Option<u16> {
-    let pick = |from: u16| {
-        // In 32 bits, so that no range of ports can overflow.
-        let count = u32::from(last.checked_sub(from)?) + 1;
-        let start = u32::from(seed) % count;
-        (0..count)
-            .filter_map(|i| u16::try_from(u32::from(from) + (start + i) % count).ok())
-            .find(|&port| free(port))
+fn files_of(layout: &Layout) -> Files<'_> {
+    Files {
+        layout,
+        max: Policy::MAX_BYTES,
+    }
+}
+
+/// One app as the report says it (C6 6). An app of 0.1.0 has one container with its own name. One that has never run
+/// has none, and is left out, as 0.1.0 did.
+fn report_app(app: &AppState, now: Option<&Running>, at: u64) -> Option<App> {
+    let runs = app.runs.first()?;
+    // systemd calls an app that was told to stop `failed` when its program says so on the way out.
+    let state = match now.map(|now| now.state) {
+        Some("running") => State::Running,
+        Some("starting") => State::Starting,
+        _ if app.stopped => State::Stopped,
+        _ => State::Failed,
     };
-    pick(first + last.saturating_sub(first) / 2).or_else(|| pick(first))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::spread_port;
-
-    #[test]
-    fn a_check_port_of_any_range() {
-        for seed in [0, 1, 499, 500, 32_767, u16::MAX] {
-            let port = spread_port(20_000, 20_999, seed, |_| true).unwrap();
-            assert!((20_499..=20_999).contains(&port), "{seed}: {port}");
-            // The widest range a policy can give.
-            let wide = spread_port(1_024, u16::MAX, seed, |_| true).unwrap();
-            assert!(wide >= 33_279, "{seed}: {wide}");
-            // Only one port free, in the lower half: it is found.
-            assert_eq!(
-                spread_port(1_024, u16::MAX, seed, |p| p == 1_024),
-                Some(1_024)
-            );
-            assert_eq!(spread_port(20_000, 20_999, seed, |_| false), None);
-        }
-        assert_eq!(spread_port(7_000, 7_000, 3, |_| true), Some(7_000));
-        assert_eq!(spread_port(2, 1, 3, |_| true), None);
-    }
+    let since = now.map_or(at, |now| now.since);
+    let container = Container {
+        name: runs.container.clone(),
+        state,
+        since,
+        restarts: now.map_or(0, |now| now.restarts),
+        cpu_millis: 0,
+        memory_mb: 0,
+        source: runs.source.clone(),
+        tag: runs.tag.clone(),
+        digest: runs.digest,
+    };
+    Some(App {
+        name: app.app.clone(),
+        environment: app.environment.clone(),
+        generation: app.generation,
+        form: app.form,
+        approval: app.approval,
+        fits: app.form == 1,
+        state,
+        since,
+        doing: app.open.as_ref().map(|open| Doing {
+            action: open.action,
+            step: Some(open.step),
+            step_mb: None,
+        }),
+        updates: None,
+        wait_days: None,
+        undo_until: app.undo_until,
+        docker_until: app.docker_until,
+        containers: vec![container],
+        ports: app.ports.clone(),
+        ready: Vec::new(),
+        waiting: Vec::new(),
+        wants_more: Vec::new(),
+        next: Vec::new(),
+        not_again: app.not_again.clone(),
+        gone: Vec::new(),
+        data: Vec::new(),
+        copies: app.copies.clone(),
+    })
 }

@@ -27,8 +27,9 @@ use sw_cli::node::{self, AddArgs, HostKey, Look, Root, Server, Wait};
 use sw_cli::release::Release;
 use sw_cli::tty::Tty;
 use sw_cli::{bundle, journal};
-use sw_docs::hcall::{Hcall, Verb};
+use sw_docs::hcall::Direction;
 use sw_docs::policy::Star;
+use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::{
     Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Policy, Receipt, ReceiptKind,
     ReceiptSignature, Report, ReportApp, SwNode,
@@ -494,12 +495,12 @@ impl Server for Pretend<'_> {
 
     fn finish(&mut self, _root: Root, frame: &[u8]) -> Result<(), Fail> {
         self.calls.push("finish".to_owned());
-        let frame = sw_frame::parse(frame, &sw_frame::ROOT_DOOR).unwrap();
+        let frame = sw_frame::parse(frame, &sw_frame::v2::ROOT_DOOR).unwrap();
         assert_eq!(frame.ftype, Verb::EnrolFinish.type_byte());
         self.finished = frame.parts;
         // As the helper does: the policy is written, and an owner file only when one is sent.
         self.policy = self.finished.last().cloned();
-        self.owner |= Hcall::parse(&self.finished[0]).unwrap().owner == Some(true);
+        self.owner |= owner_comes(&self.finished[0]) == Some(true);
         // The agent connects, and its first report reaches Horizon.
         let report = Report {
             node: self.node.clone(),
@@ -545,6 +546,12 @@ impl Server for Pretend<'_> {
             .unwrap();
         Ok(())
     }
+}
+
+/// Whether an owner file comes with the end of an enrolment, as its call says.
+fn owner_comes(call: &[u8]) -> Option<bool> {
+    let call = Hcall::parse(call, Verb::EnrolFinish, Direction::Request);
+    call.unwrap().owner
 }
 
 /// No network and no `cosign`: nothing in these tests downloads.
@@ -692,7 +699,7 @@ fn sw_adds_pins_and_revokes_a_server() {
     let [call, conf, certificate, root, owner, policy] = server.finished.as_slice() else {
         panic!("{} parts", server.finished.len());
     };
-    assert_eq!(Hcall::parse(call).unwrap().owner, Some(true));
+    assert_eq!(owner_comes(call), Some(true));
     let conf = NodeConf::parse(conf).unwrap();
     assert_eq!(
         (conf.node.as_str(), conf.horizon.as_str()),
@@ -761,7 +768,7 @@ fn sw_adds_pins_and_revokes_a_server() {
     let [call, _, _, _, policy] = server.finished.as_slice() else {
         panic!("{} parts", server.finished.len());
     };
-    assert_eq!(Hcall::parse(call).unwrap().owner, Some(false));
+    assert_eq!(owner_comes(call), Some(false));
     assert_eq!(*policy, hardened.to_bytes().unwrap());
     assert_eq!(
         pin_of(&folder, "web-1").unwrap().report_key,
@@ -785,7 +792,7 @@ fn sw_adds_pins_and_revokes_a_server() {
     let [call, _, _, _, owner, policy] = server.finished.as_slice() else {
         panic!("{} parts", server.finished.len());
     };
-    assert_eq!(Hcall::parse(call).unwrap().owner, Some(true));
+    assert_eq!(owner_comes(call), Some(true));
     assert_eq!(
         OwnerFile::parse(owner).unwrap().keys,
         std::slice::from_ref(&hardware)
@@ -819,7 +826,7 @@ fn sw_adds_pins_and_revokes_a_server() {
     let [call, _, _, _, policy] = server.finished.as_slice() else {
         panic!("{} parts", server.finished.len());
     };
-    assert_eq!(Hcall::parse(call).unwrap().owner, Some(false));
+    assert_eq!(owner_comes(call), Some(false));
     assert!(Policy::parse(policy).unwrap().signers.is_empty());
     assert!(
         typist

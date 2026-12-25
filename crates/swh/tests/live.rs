@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use common::{Base, Issuer, Machine, folders, helper, installed, now, printed};
 use sw_docs::config::Mode;
-use sw_docs::hcall::Hcall;
+use sw_docs::hcall::Direction;
+use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::{Config, Icall, NodeConf, Op, OwnerFile, Policy};
 use sw_horizon::registry::{self, Lookup};
 use sw_sig::Signer;
@@ -302,7 +303,7 @@ fn enrol_local() {
         );
 
         let parts = taken.lock().unwrap().first().cloned().unwrap();
-        let call = Hcall::parse(&parts[0]).unwrap();
+        let call = Hcall::parse(&parts[0], Verb::EnrolFinish, Direction::Request).unwrap();
         let hardware = name == "key";
         assert_eq!(call.owner, Some(hardware), "{name}");
         assert_eq!(parts.len(), if hardware { 6 } else { 5 }, "{name}");

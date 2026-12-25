@@ -6,8 +6,9 @@ use std::io;
 use std::time::Duration;
 
 use sw_docs::config::Mode;
-use sw_docs::hcall::{Hcall, Verb};
+use sw_docs::hcall::Direction;
 use sw_docs::policy::{Signer, Star};
+use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::{Config, Policy};
 use sw_sig::fingerprint;
 use sw_store::{People, State};
@@ -122,7 +123,7 @@ fn reload(paths: &Paths) -> Result<Option<String>, Fail> {
     match ask(paths, Verb::Reload, &Hcall::default(), Vec::new())? {
         Helper::Ok(parts) => parts
             .first()
-            .and_then(|first| Hcall::parse(first).ok())
+            .and_then(|first| Hcall::parse(first, Verb::Reload, Direction::Answer).ok())
             .map(|call| call.invalid)
             .ok_or_else(|| Fail::Failed("the node's helper answered with no call".to_owned())),
         Helper::Refused(code) => Ok(Some(format!("the node refused: {code}"))),

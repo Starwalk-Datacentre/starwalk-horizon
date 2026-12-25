@@ -24,7 +24,7 @@ listenfd.workspace = true
 signal-hook.workspace = true
 
 [dev-dependencies]
-sw-testkit = { path = "../sw-testkit" }
+sw-testkit = { path = "../sw-testkit", features = ["before"] }
 
 [lints]
 workspace = true

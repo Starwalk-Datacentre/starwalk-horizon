@@ -6,7 +6,8 @@ use std::io;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sw_docs::config::Mode;
-use sw_docs::hcall::{Hcall, Verb};
+use sw_docs::hcall::Direction;
+use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::{Enrol, ErrorDoc, Icall, NodeConf, NodeRecord, Op, OwnerFile, Policy, RecordState};
 use sw_frame::{ERROR_TYPE, Frame, OK_TYPE};
 use sw_horizon::{issuer, registry};
@@ -67,9 +68,10 @@ pub(crate) fn ask(
     call: &Hcall,
     parts: Vec<Vec<u8>>,
 ) -> Result<Helper, Fail> {
-    let mut all = vec![call.to_bytes().map_err(refused("the call"))?];
+    let call = call.to_bytes(verb, Direction::Request);
+    let mut all = vec![call.map_err(refused("the call"))?];
     all.extend(parts);
-    let answer = sw_frame::ask(
+    let answer = sw_frame::ask_v2(
         &paths.node_socket,
         &Frame::new(verb.type_byte(), all),
         WITHIN,

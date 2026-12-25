@@ -1,8 +1,5 @@
-//! What runs when an intent has been accepted (C2 3.1). The helper records the intent first
-//! (C2 5 step 10) and then runs this in a worker of its own.
-//!
-//! The real actions, with rootless Podman, are in [`crate::apps`]. [`Stub`] deploys nothing, and
-//! says so: it stands in where no container can run.
+//! What an accepted approval does (C2 3.1), as 0.1.0 did it, and how an action ends. The steps themselves, with rootless
+//! Podman, are in [`crate::apps`]. What a click does is in [`crate::runs`].
 
 use sw_docs::Action;
 use sw_text::Image;
@@ -106,26 +103,4 @@ pub trait Actions: Send + Sync + 'static {
     fn settle(&self, _app: &str, _user: &str) {}
     /// What the app printed since a time, the newest last, at most about `lines` lines.
     fn logs(&self, app: &str, user: &str, lines: u32, since: u64) -> Vec<u8>;
-}
-
-/// Step 1.2: no container runs. A deploy ends `failed` with `start_failed`, and a removal of an
-/// app, which has nothing to take away, ends `applied`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Stub;
-
-impl Actions for Stub {
-    fn run(&self, job: &Job) -> Outcome {
-        match job.action {
-            Action::Deploy(_) => Outcome::NOT_STARTED,
-            Action::Remove => Outcome::APPLIED,
-        }
-    }
-
-    fn observe(&self, _app: &str, _user: &str) -> Option<Running> {
-        None
-    }
-
-    fn logs(&self, _app: &str, _user: &str, _lines: u32, _since: u64) -> Vec<u8> {
-        Vec::new()
-    }
 }

@@ -8,8 +8,7 @@ use std::time::{Duration, Instant};
 
 use sw_docs::v2::wire::{Read, ReadKind};
 
-use super::helper::Helper;
-use crate::helper::{Failed, LogsAnswer, Signed};
+use crate::helper::{Failed, Helper, LogsAnswer, Signed};
 
 /// The least between two logs requests.
 const BETWEEN_LOGS: Duration = Duration::from_secs(2);

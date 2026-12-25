@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use starwalk_horizon_issuer as issuer;
-use sw_docs::hcall::{Hcall, Verb};
+use sw_docs::hcall::Direction;
+use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::{Enrol, ErrorDoc, Icall, Op};
 use sw_frame::{ERROR_TYPE, Frame, OK_TYPE};
 use sw_sig::{Namespace, Signer};
@@ -558,15 +559,20 @@ pub(crate) fn helper(paths: &Paths) -> (Held, PublicKey) {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
-            let Ok(frame) = sw_frame::read_frame(&mut stream, &sw_frame::ROOT_DOOR) else {
+            let Ok(frame) = sw_frame::read_frame(&mut stream, &sw_frame::v2::ROOT_DOOR) else {
                 continue;
             };
-            let call = Hcall::parse(&frame.parts[0]).unwrap();
-            if frame.ftype == Verb::Key.type_byte() {
+            let verb = Verb::from_type(frame.ftype).unwrap();
+            let call = Hcall::parse(&frame.parts[0], verb, Direction::Request).unwrap();
+            let empty = || {
+                let call = Hcall::default().to_bytes(verb, Direction::Answer);
+                call.unwrap()
+            };
+            if verb == Verb::Key {
                 // As the helper answers: its report key, or that it is not enrolled.
                 let (ftype, parts) = if enrolled {
                     let line = format!("{report_key}\n").into_bytes();
-                    (OK_TYPE, vec![Hcall::default().to_bytes().unwrap(), line])
+                    (OK_TYPE, vec![empty(), line])
                 } else {
                     let error = ErrorDoc::new("not_enrolled").to_bytes().unwrap();
                     (ERROR_TYPE, vec![error])
@@ -575,7 +581,7 @@ pub(crate) fn helper(paths: &Paths) -> (Held, PublicKey) {
                 stream.write_all(&bytes).unwrap();
                 continue;
             }
-            let answer = if frame.ftype == Verb::Reload.type_byte() {
+            let answer = if verb == Verb::Reload {
                 // A file it cannot use, or any file while a test has it refuse.
                 let good = sw_docs::Policy::parse(&std::fs::read(&rules).unwrap()).is_ok();
                 let refused = !good || std::fs::remove_file(&refuses).is_ok();
@@ -583,8 +589,8 @@ pub(crate) fn helper(paths: &Paths) -> (Held, PublicKey) {
                     invalid: refused.then(|| "line 5: a comment".to_owned()),
                     ..Hcall::default()
                 };
-                vec![call.to_bytes().unwrap()]
-            } else if frame.ftype == Verb::EnrolBegin.type_byte() {
+                vec![call.to_bytes(verb, Direction::Answer).unwrap()]
+            } else if verb == Verb::EnrolBegin {
                 let tls = Signer::from_seed(&[9; 32]).unwrap();
                 let enrol = Enrol {
                     node: call.node.unwrap(),
@@ -595,11 +601,11 @@ pub(crate) fn helper(paths: &Paths) -> (Held, PublicKey) {
                 .to_bytes()
                 .unwrap();
                 let signature = tls.sign(Namespace::Csr, &enrol).unwrap();
-                vec![Hcall::default().to_bytes().unwrap(), enrol, signature]
+                vec![empty(), enrol, signature]
             } else {
                 keep.lock().unwrap().push(frame.parts.clone());
                 enrolled = true;
-                vec![Hcall::default().to_bytes().unwrap()]
+                vec![empty()]
             };
             let bytes = Frame::new(OK_TYPE, answer).to_bytes().unwrap();
             stream.write_all(&bytes).unwrap();

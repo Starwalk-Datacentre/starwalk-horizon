@@ -20,7 +20,7 @@ zeroize.workspace = true
 signal-hook.workspace = true
 
 [dev-dependencies]
-sw-testkit = { path = "../sw-testkit", features = ["horizon"] }
+sw-testkit = { path = "../sw-testkit", features = ["before", "horizon"] }
 starwalk-node-priv = { path = "../starwalk-node-priv" }
 
 [lints]

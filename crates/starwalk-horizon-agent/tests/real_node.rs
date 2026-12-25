@@ -1,7 +1,8 @@
 //! The real node agent and root helper against the real listener, with the parse process behind it: C5
 //! `delivery` and the session, renewal and report of the C5 and C6 lists, "again against the real listener and
-//! parse process" (docs/phase1-plan.md step 1.4). The server had 0.1.0 before, and one test begins with it still
-//! there. What runs the apps is a stand-in that only counts.
+//! parse process" (docs/phase1-plan.md step 1.4). The server had 0.1.0 and one app
+//! before. What runs the apps is a stand-in that only counts. How Horizon treats a server that still has 0.1.0 is in
+//! `listener.rs`, with a stand-in for its agent.
 #![cfg(test)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -18,32 +19,32 @@ use common::{World, now, quick, quiet};
 use starwalk_horizon_agent::{Handle, Options, Timing, start};
 use starwalk_horizon_issuer as issuer;
 use starwalk_node::config::{Paths, Timing as AgentTiming};
-use starwalk_node::run::{Agent, Protocol};
-use starwalk_node_priv::actions::{Actions, Job, Outcome, Running};
+use starwalk_node::run::Agent;
+use starwalk_node_priv::actions::{Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
 use starwalk_node_priv::layout::{Layout, Owner};
+use starwalk_node_priv::runs::{Job, Runs};
 use starwalk_node_priv::server::{self, Options as HelperOptions};
 use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
-use starwalk_node_priv::v2::runs::{Job as Job2, Runs};
-use starwalk_node_priv::v2::server as server_2;
-use sw_docs::hcall::{Hcall, Verb};
 use sw_docs::nodestate::app_user;
 use sw_docs::policy::{Environment, Policy, Signer, Star};
 use sw_docs::v2::click::{Click, Target};
+use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{Click as Allowed, Policy as Policy2};
 use sw_docs::v2::receipt::{Kind as About, Receipt};
 use sw_docs::v2::report::Report;
 use sw_docs::v2::wire::{Parts, Work};
-use sw_docs::v2::{Action as Verb2, State, Step};
-use sw_docs::wire::{Read, WorkKind};
-use sw_docs::{Action, Deploy, Enrol, Icall, Intent, Op, OwnerFile};
+use sw_docs::v2::{Action, State, Step};
+use sw_docs::wire::WorkKind;
+use sw_docs::{Enrol, Icall, Op, OwnerFile};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks};
 use sw_sig::{Namespace, sha256};
 use sw_store::{Answered, View};
 use sw_testkit::TestKey;
-use sw_text::{Health, Image};
+use sw_testkit::before::{App as OldApp, Before};
+use sw_text::Image;
 
 const NODE: &str = "app-1";
 const SOON: Duration = Duration::from_secs(15);
@@ -88,7 +89,7 @@ impl System for TestSystem {
     }
 }
 
-/// What runs the apps, for the helpers of both versions. It waits while the gate is shut, and counts what it is
+/// What runs the apps. It waits while the gate is shut, and counts what it is
 /// asked to do.
 #[derive(Debug, Default)]
 struct Gate {
@@ -114,7 +115,7 @@ impl Gate {
 }
 
 impl Runs for Gate {
-    fn act(&self, _job: &Job2, _step: &dyn Fn(Step)) -> Outcome {
+    fn act(&self, _job: &Job, _step: &dyn Fn(Step)) -> Outcome {
         self.act()
     }
 
@@ -134,30 +135,17 @@ impl Runs for Gate {
     fn settle(&self, _app: &str, _user: &str) {}
 }
 
-impl Actions for Gate {
-    fn run(&self, _job: &Job) -> Outcome {
-        self.act()
-    }
-
-    fn observe(&self, _app: &str, _user: &str) -> Option<Running> {
-        None
-    }
-
-    fn logs(&self, _app: &str, _user: &str, _lines: u32, _since: u64) -> Vec<u8> {
-        b"one\ntwo\n".to_vec()
-    }
-}
-
 fn key(seed: u8) -> TestKey {
     TestKey::new(seed).unwrap()
 }
 
+/// The app that 0.1.0 left on the server.
+fn shop() -> OldApp<'static> {
+    OldApp::running("shop", 1)
+}
+
 fn image() -> Image {
-    Image {
-        registry: "registry.example.com".to_owned(),
-        path: "shop".to_owned(),
-        digest: [7; 32],
-    }
+    shop().image()
 }
 
 /// The rules of 0.1.0.
@@ -205,28 +193,10 @@ fn rules(version: u32, clicks: &[Allowed]) -> Policy2 {
     policy
 }
 
+/// The text of an approval, which this build refuses for its version.
 fn intent(number: u32) -> Vec<u8> {
-    Intent {
-        id: format!("7k2f9qxm4a8b6c3d5e1g0h2{number:03}"),
-        node: NODE.to_owned(),
-        app: "shop".to_owned(),
-        environment: "production".to_owned(),
-        generation: number,
-        created: now() - 5,
-        expires: now() + 600,
-        proposer: "admin-dev".to_owned(),
-        action: Action::Deploy(Deploy {
-            image: image(),
-            port: 8080,
-            health: Health::Tcp,
-            health_wait: None,
-            memory_mb: None,
-            cpu_millis: None,
-        }),
-        reason: "A test".to_owned(),
-    }
-    .to_bytes()
-    .unwrap()
+    format!("format = starwalk-intent\nversion = 2\nid = 7k2f9qxm4a8b6c3d5e1g0h2{number:03}\n")
+        .into_bytes()
 }
 
 /// The `WORK` frame of an item, signed with these keys.
@@ -252,7 +222,7 @@ fn work(kind: WorkKind, id: &str, item: &[u8], seeds: &[u8]) -> Vec<u8> {
     Frame::new(Kind::Work.byte(), parts).to_bytes().unwrap()
 }
 
-fn click(number: u32, verb: Verb2) -> Click {
+fn click(number: u32, verb: Action) -> Click {
     Click {
         id: format!("6k2f9qxm4a8b6c3d5e1g0h{number:04}"),
         node: NODE.to_owned(),
@@ -263,7 +233,7 @@ fn click(number: u32, verb: Verb2) -> Click {
     }
 }
 
-/// A node on this machine, enrolled with the real Horizon. It has 0.1.0 and the app `shop`, until its update.
+/// A node on this machine, enrolled with the real Horizon. It had 0.1.0 and the app `shop`.
 struct Node {
     base: PathBuf,
     paths: Paths,
@@ -275,6 +245,8 @@ struct Node {
 }
 
 impl Node {
+    /// As the update leaves it, before the new programs start. The enrolment is that of today: 0.1.0 made the same
+    /// keys and files. What it wrote about its app is put over them.
     fn new(world: &World, port: u16) -> Node {
         let base = std::env::temp_dir().join(format!("swr{}-{port}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -290,19 +262,37 @@ impl Node {
             gid: meta.gid(),
         };
         let layout = Layout::under(&base, me);
-        let gate = Arc::new(Gate::default());
-        let options = HelperOptions {
-            layout: layout.clone(),
-            system: Arc::new(TestSystem { me: me.uid }),
-            actions: gate.clone(),
-            version: (0, 1, 0),
-            log: quiet,
-            timing: server::Timing::default(),
+        let mut node = Node {
+            paths: Paths::under(&base),
+            base,
+            gate: Arc::default(),
+            layout,
+            helper: None,
+            stop: Arc::default(),
+            agent: None,
         };
-        let listen = |name: &str| UnixListener::bind(layout.run_dir.join(name)).unwrap();
-        let helper = server::serve(options, listen(AGENT_SOCKET), listen(ROOT_SOCKET)).unwrap();
+        node.start_helper();
+        node.enrol(world, port);
+        node.helper.take().unwrap().stop();
+        let old = policy().to_bytes().unwrap();
+        let before = Before {
+            node: NODE,
+            time: now(),
+            policy: &old,
+            signer: ("admin-lead", &key(1)),
+            apps: &[shop()],
+        };
+        before.leave(&node.layout.state_dir).unwrap();
+        node.write_unit();
+        let clicks = [Allowed::Restart, Allowed::Start, Allowed::Stop];
+        let bytes = rules(2, &clicks).to_bytes().unwrap();
+        std::fs::write(node.layout.etc_dir.join("policy"), bytes).unwrap();
+        node
+    }
+
+    fn enrol(&self, world: &World, port: u16) {
         let call = |verb, call: &Hcall, parts| {
-            client::call(&layout.run_dir.join(ROOT_SOCKET), verb, call, parts).unwrap()
+            client::call(&self.layout.run_dir.join(ROOT_SOCKET), verb, call, parts).unwrap()
         };
         let begun = call(
             Verb::EnrolBegin,
@@ -353,38 +343,10 @@ impl Node {
                 policy().to_bytes().unwrap(),
             ],
         );
-        let node = Node {
-            paths: Paths::under(&base),
-            base,
-            gate,
-            layout,
-            helper: Some(helper),
-            stop: Arc::default(),
-            agent: None,
-        };
-        node.deploy();
-        node
     }
 
-    /// The app `shop`, as 0.1.0 put it there.
-    fn deploy(&self) {
-        let item = intent(1);
-        let mut parts = vec![item.clone()];
-        for seed in [1, 2] {
-            let signature = key(seed).sign_hardware(Namespace::Intent, &item, 0x01, 1);
-            parts.push(signature.unwrap());
-        }
-        let call = Hcall {
-            kind: Some("intent".to_owned()),
-            ..Hcall::default()
-        };
-        let door = self.layout.run_dir.join(AGENT_SOCKET);
-        client::call(&door, Verb::Decide, &call, parts).unwrap();
-        let state = self.layout.state_dir.join("state");
-        wait_for("the deploy ends", || {
-            let state = sw_docs::NodeState::parse(&std::fs::read(&state).unwrap()).unwrap();
-            state.apps.len() == 1 && state.apps.iter().all(|app| app.open.is_none())
-        });
+    /// The unit that 0.1.0 wrote for the app.
+    fn write_unit(&self) {
         let values = Values {
             app: "shop",
             user: &app_user(&sha256(b"shop").unwrap()),
@@ -399,14 +361,8 @@ impl Node {
         std::fs::write(unit, render(APP_TEMPLATE, &values).unwrap()).unwrap();
     }
 
-    /// The new helper takes over from that of 0.1.0. An agent that runs is stopped first.
-    fn update(&mut self) {
-        self.stop_agent();
-        self.helper.take().unwrap().stop();
-        let clicks = [Allowed::Restart, Allowed::Start, Allowed::Stop];
-        let bytes = rules(2, &clicks).to_bytes().unwrap();
-        std::fs::write(self.layout.etc_dir.join("policy"), bytes).unwrap();
-        let options = server_2::Options {
+    fn start_helper(&mut self) {
+        let options = HelperOptions {
             layout: self.layout.clone(),
             units: self.base.join("units"),
             system: Arc::new(TestSystem {
@@ -423,36 +379,22 @@ impl Node {
             UnixListener::bind(path).unwrap()
         };
         let (agent, root) = (listen(AGENT_SOCKET), listen(ROOT_SOCKET));
-        self.helper = Some(server_2::serve(options, agent, root).unwrap());
+        self.helper = Some(server::serve(options, agent, root).unwrap());
     }
 
     fn updated(world: &World, port: u16) -> Node {
         let mut node = Node::new(world, port);
-        node.update();
-        node.start_agent(Protocol::Two);
+        node.start_helper();
+        node.start_agent();
         node
-    }
-
-    fn stop_agent(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(agent) = self.agent.take() {
-            agent.join().unwrap();
-        }
-        self.stop = Arc::default();
     }
 
     fn ran(&self) -> usize {
         self.gate.ran.load(Ordering::SeqCst)
     }
 
-    fn start_agent(&mut self, protocol: Protocol) {
-        let version = if protocol == Protocol::Two {
-            (0, 2, 0)
-        } else {
-            (0, 1, 0)
-        };
+    fn start_agent(&mut self) {
         let agent = Agent {
-            protocol,
             paths: self.paths.clone(),
             timing: AgentTiming {
                 report_every: Duration::from_secs(1),
@@ -464,7 +406,7 @@ impl Node {
                 longest: Duration::from_millis(400),
                 settled: Duration::from_secs(60),
             },
-            version,
+            version: (0, 2, 0),
             log: quiet,
         };
         let stop = self.stop.clone();
@@ -613,21 +555,21 @@ fn delivery() {
     assert_eq!(report.apps[0].state, State::Running);
     wait_for("the queue empties", || node.queued() == 0);
     let before = receipts(&world);
-    assert!(before >= 2 && node.ran() == 1, "{before}");
+    assert!(before >= 2 && node.ran() == 0, "{before}");
 
     // A click, its answer and its receipt.
     a_second();
-    let stop = click(1, Verb2::Stop);
+    let stop = click(1, Action::Stop);
     press(&world, &stop);
     assert_eq!(answer(&world, &stop), received());
     wait_for("the click's receipt", || receipts(&world) == before + 1);
     let done = decided(&world, &stop.to_bytes().unwrap()).unwrap();
     assert_eq!((done.kind, done.result.as_str()), (About::Click, "applied"));
     let clean = || starwalk_horizon_web::queue::clean(&world.layout, &parsed(&world), now());
-    assert_eq!((clean().unwrap(), node.ran()), (1, 2));
+    assert_eq!((clean().unwrap(), node.ran()), (1, 1));
 
-    // An approval, decided on the node, and its receipt back through Horizon. The new helper takes none of version
-    // 1, and those of version 2 come with adding an app.
+    // An approval, decided on the node, and its receipt back through Horizon. This build takes none yet:
+    // they come with adding an app.
     let one = intent(2);
     let id = "7k2f9qxm4a8b6c3d5e1g0h2002";
     let approval = work(WorkKind::Intent, id, &one, &[1, 2]);
@@ -645,13 +587,13 @@ fn delivery() {
 
     // Horizon stops and starts again on the same port. The node comes back, and the same work delivered again
     // is a duplicate: decided once, so no new receipt. A click that was still there does nothing.
-    press(&world, &click(2, Verb2::Start));
-    wait_for("the second click", || node.ran() == 3);
+    press(&world, &click(2, Action::Start));
+    wait_for("the second click", || node.ran() == 2);
     first.stop();
     let again = listener(&world, port);
     queue(&world, id, &approval);
     std::thread::sleep(Duration::from_secs(2));
-    assert_eq!((receipts(&world), node.ran()), (before + 3, 3));
+    assert_eq!((receipts(&world), node.ran()), (before + 3, 2));
 
     // A bundle delivered twice is installed once.
     let clicks = [Allowed::Restart, Allowed::Stop];
@@ -666,7 +608,7 @@ fn delivery() {
 
     // The app has something to do: the second click is refused at once, and not kept for later.
     node.gate.set(true);
-    let (busy, late) = (click(3, Verb2::Restart), click(4, Verb2::Stop));
+    let (busy, late) = (click(3, Action::Restart), click(4, Action::Stop));
     press(&world, &busy);
     assert_eq!(answer(&world, &busy), received());
     press(&world, &late);
@@ -678,7 +620,7 @@ fn delivery() {
 
     // Every receipt was confirmed, none refused to the parse process, and the node's queue is empty.
     wait_for("the queue empties", || node.queued() == 0);
-    assert_eq!((receipts(&world), node.ran()), (before + 5, 4));
+    assert_eq!((receipts(&world), node.ran()), (before + 5, 3));
     assert!(set_aside(&world).is_empty(), "{:?}", set_aside(&world));
 
     // Cut off by the web process: the session ends, and the node is not let back.
@@ -700,80 +642,41 @@ fn delivery() {
     again.stop();
 }
 
-/// Horizon is updated first. The server still has the agent and the helper of 0.1.0: it is seen, it answers for its
-/// logs, and nothing that Horizon could send makes it act. Then it is updated too, and its clicks work.
+/// What waited in the outbox while the server was updated: the approval is decided when the new agent comes, and the
+/// click from before does nothing. The journal of 0.1.0 reaches Horizon with it, and a new click works.
 #[test]
 fn a_server_of_0_1_0_and_its_update() {
     let world = world("both");
     let listener = listener(&world, 0);
     let mut node = Node::new(&world, listener.address().port());
-    node.start_agent(Protocol::One);
-    let report = newest(&world, |bytes| sw_docs::Report::parse(bytes).ok());
-    assert_eq!(report.agent_version, (0, 1, 0));
-    wait_for("the queue empties", || node.queued() == 0);
-    assert_eq!((receipts(&world), node.ran()), (2, 1));
-
-    // An approval that this server would carry out, in the words that it knows and in the new ones, and a click.
-    a_second();
     let (id, item) = ("7k2f9qxm4a8b6c3d5e1g0h2002", intent(2));
-    let frame = work(WorkKind::Intent, id, &item, &[1, 2]);
-    queue(&world, id, &frame);
-    let mut old = sw_frame::parse(&frame, &sw_frame::v2::from_horizon()).unwrap();
-    let old_id = "7k2f9qxm4a8b6c3d5e1g0h2003";
-    old.parts[0] = sw_docs::Work {
-        kind: WorkKind::Intent,
-        id: old_id.to_owned(),
-        digest: sha256(&item).unwrap(),
-        signatures: 2,
-    }
-    .to_bytes()
-    .unwrap();
-    queue(&world, old_id, &old.to_bytes().unwrap());
-    let before = click(1, Verb2::Stop);
+    queue(&world, id, &work(WorkKind::Intent, id, &item, &[1, 2]));
+    let before = click(1, Action::Stop);
     press(&world, &before);
+    a_second();
 
-    // A read for logs in its own version, answered into the view.
-    let read_id = "6k2f9qxm4a8b6c3d5e1g0h2j4n";
-    let read = Read {
-        id: read_id.to_owned(),
-        logs: true,
-        app: Some("shop".to_owned()),
-        lines: Some(100),
-        since: None,
-    }
-    .to_bytes()
-    .unwrap();
-    let frame = Frame::new(Kind::Read.byte(), vec![read])
-        .to_bytes()
-        .unwrap();
-    outbox::queue(&world.layout, NODE, read_id, Asks::Read, &frame, now())
-        .unwrap()
-        .unwrap();
-    wait_for("the logs", || {
-        parsed(&world)
-            .read_answered(NODE, Some(read_id), 0)
-            .unwrap()
-    });
-    std::thread::sleep(Duration::from_secs(2));
-    assert_eq!((receipts(&world), node.ran()), (2, 1));
-    assert_eq!(parsed(&world).answer(NODE, &before.id).unwrap(), None);
-
-    // The update. The approval that waited is decided now, and the click from before does nothing.
-    node.update();
-    node.start_agent(Protocol::Two);
-    newest(&world, |bytes| Report::parse(bytes).ok());
+    node.start_helper();
+    node.start_agent();
+    let report = newest(&world, |bytes| Report::parse(bytes).ok());
+    assert_eq!(report.agent_version, (0, 2, 0));
     wait_for("the approval is decided", || {
         decided(&world, &item).is_some()
     });
     assert_eq!(decided(&world, &item).unwrap().code, "bad_version");
+    let of_0_1_0 = parsed(&world).recent_receipts(100).unwrap();
+    let of_0_1_0 = of_0_1_0
+        .iter()
+        .filter(|held| sw_docs::Receipt::parse(&held.document).is_ok());
+    assert_eq!((of_0_1_0.count(), node.ran()), (2, 0));
+
     a_second();
-    let stop = click(2, Verb2::Stop);
+    let stop = click(2, Action::Stop);
     press(&world, &stop);
     assert_eq!(answer(&world, &stop), received());
     wait_for("the click's receipt", || {
         decided(&world, &stop.to_bytes().unwrap()).is_some()
     });
-    assert_eq!(node.ran(), 2);
+    assert_eq!(node.ran(), 1);
     assert_eq!(parsed(&world).answer(NODE, &before.id).unwrap(), None);
     assert!(set_aside(&world).is_empty(), "{:?}", set_aside(&world));
     listener.stop();
@@ -792,18 +695,18 @@ fn refusals() {
     let ran = node.ran();
 
     // Clicks: a kind that the rules do not allow, an app that is not there, and another server's.
-    let not_allowed = click(1, Verb2::Update);
+    let not_allowed = click(1, Action::Update);
     let unknown = Click {
         target: Target::App("wiki".to_owned()),
-        ..click(2, Verb2::Stop)
+        ..click(2, Action::Stop)
     };
     let elsewhere = Click {
         node: "app-2".to_owned(),
-        ..click(3, Verb2::Stop)
+        ..click(3, Action::Stop)
     };
     let old = Click {
         created: now() - 600,
-        ..click(4, Verb2::Stop)
+        ..click(4, Action::Stop)
     };
     for (click, code) in [
         (not_allowed, "click_denied"),
@@ -878,7 +781,7 @@ fn refusals() {
     assert!(decided(&world, &item).is_none());
 
     // A good click acts once. The same one under another time in the outbox is known.
-    let good = click(9, Verb2::Restart);
+    let good = click(9, Action::Restart);
     press(&world, &good);
     assert_eq!(answer(&world, &good), received());
     wait_for("its receipt", || receipts(&world) == held + 4);

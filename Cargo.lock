@@ -1244,7 +1244,9 @@ dependencies = [
  "aws-lc-rs",
  "rcgen",
  "rustls",
+ "sw-docs",
  "sw-frame",
+ "sw-journal",
  "sw-sig",
  "sw-text",
 ]

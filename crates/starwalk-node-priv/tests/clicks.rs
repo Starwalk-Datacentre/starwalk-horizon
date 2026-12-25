@@ -1,614 +1,27 @@
 #![cfg(test)]
-//! The helper of version 2 on real sockets and real files, in a temporary folder. The server before it is one of
-//! 0.1.0, made by the helper of 0.1.0 itself. The clock, the system and what runs are under the test's control.
-//!
-//! What needs root and Linux, such as systemd and the callers' users, runs on a virtual machine, and not here.
+//! Clicks, the lock and the way back after a crash (contracts C2 9 and C10 6), on a server that had 0.1.0 before.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+mod common;
+
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::os::unix::fs::MetadataExt;
+use std::sync::atomic::Ordering;
 
-use starwalk_node_priv::actions::{self, Actions, Outcome, Running};
-use starwalk_node_priv::client::{self as old_client, AGENT_SOCKET, ROOT_SOCKET};
-use starwalk_node_priv::layout::{Layout, Owner};
-use starwalk_node_priv::server::{self as old_server, Handle, Timing};
-use starwalk_node_priv::system::{NodeFacts, System};
-use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
-use starwalk_node_priv::v2::client;
-use starwalk_node_priv::v2::runs::{Job, Runs};
-use starwalk_node_priv::v2::server::{self, Options};
-use sw_docs::policy::{Environment as OldEnvironment, Policy as OldPolicy, Signer, Star};
+use common::{APPS, START, World, lead, owner_key, policy, says, until};
+use starwalk_node_priv::client::{self, ROOT_SOCKET};
+use sw_docs::hcall::Direction;
 use sw_docs::v2::appstate::{AppState, Open};
-use sw_docs::v2::click::{Click, Target};
+use sw_docs::v2::click::Target;
 use sw_docs::v2::hcall::{Hcall, Verb};
-use sw_docs::v2::nodestate::NodeState;
-use sw_docs::v2::policy::{Click as Allowed, Policy};
+use sw_docs::v2::policy::Click as Allowed;
 use sw_docs::v2::receipt::{Kind, Receipt};
-use sw_docs::v2::report::{App, Docker, Report};
+use sw_docs::v2::report::Docker;
 use sw_docs::v2::wire::Parts;
 use sw_docs::v2::{Action, State, Step};
-use sw_docs::{Deploy, Intent, OwnerFile, hcall, nodestate::app_user};
-use sw_sig::{Namespace, Require, sha256, verify};
+use sw_sig::{Namespace, sha256};
 use sw_testkit::TestKey;
-use sw_text::{Health, Image};
-
-const NODE: &str = "app-1";
-const START: u64 = 1_800_000_000;
-/// The apps that 0.1.0 leaves, with their ports.
-const APPS: [&str; 3] = ["blog", "shop", "wiki"];
-
-struct TestSystem {
-    now: AtomicU64,
-    peer: u32,
-}
-
-impl System for TestSystem {
-    fn now(&self) -> u64 {
-        self.now.load(Ordering::SeqCst)
-    }
-
-    fn clock_synced(&self) -> bool {
-        true
-    }
-
-    fn peer_uid(&self, _stream: &UnixStream) -> Option<u32> {
-        Some(self.peer)
-    }
-
-    fn facts(&self) -> NodeFacts {
-        NodeFacts {
-            uptime: 100,
-            os: "Debian GNU/Linux 13 (trixie)".to_owned(),
-            kernel: "6.12.48-amd64".to_owned(),
-            arch: "x86_64".to_owned(),
-            runtime: "Podman 5.4.2, rootless".to_owned(),
-            cpu_percent: 3,
-            memory_percent: 40,
-            disk_percent: 12,
-            cores: 4,
-            memory_mb: 7941,
-            disk_free_mb: 41_000,
-            docker: true,
-        }
-    }
-
-    fn start_agent(&self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// What runs on the server: it outlives every helper, as the apps do.
-#[derive(Default)]
-struct Ground {
-    up: Mutex<BTreeMap<String, bool>>,
-    /// Everything the helpers asked of it, in order.
-    asked: Mutex<Vec<String>>,
-    /// The step before which an action waits, until the gate opens.
-    shut: Mutex<Option<Step>>,
-    opened: Condvar,
-    /// How many actions wait at the gate.
-    waiting: AtomicUsize,
-    /// Apps that do not start.
-    broken: Mutex<BTreeSet<String>>,
-}
-
-impl Ground {
-    fn shut(&self, at: Step) {
-        *self.shut.lock().unwrap() = Some(at);
-    }
-
-    fn open(&self) {
-        *self.shut.lock().unwrap() = None;
-        self.opened.notify_all();
-    }
-
-    fn pass(&self, step: Step) {
-        let mut shut = self.shut.lock().unwrap();
-        if *shut == Some(step) {
-            self.waiting.fetch_add(1, Ordering::SeqCst);
-            while *shut == Some(step) {
-                shut = self.opened.wait(shut).unwrap();
-            }
-            self.waiting.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
-
-    fn is_up(&self, app: &str) -> bool {
-        self.up.lock().unwrap().get(app) == Some(&true)
-    }
-
-    fn set(&self, app: &str, up: bool) {
-        self.up.lock().unwrap().insert(app.to_owned(), up);
-    }
-
-    fn note(&self, what: String) {
-        self.asked.lock().unwrap().push(what);
-    }
-
-    fn asked(&self) -> Vec<String> {
-        std::mem::take(&mut self.asked.lock().unwrap())
-    }
-
-    fn see(&self, app: &str) -> Option<Running> {
-        let up = *self.up.lock().unwrap().get(app)?;
-        Some(Running {
-            image: Image {
-                registry: "registry.example.com".to_owned(),
-                path: format!("team/{app}"),
-                digest: [1; 32],
-            },
-            state: if up { "running" } else { "failed" },
-            since: START - 50,
-            restarts: 0,
-        })
-    }
-}
-
-impl Runs for Ground {
-    fn act(&self, job: &Job, step: &dyn Fn(Step)) -> Outcome {
-        self.note(format!("{} {}", job.verb.as_str(), job.app));
-        self.pass(Step::Start);
-        let up = job.verb != Action::Stop;
-        let works = !self.broken.lock().unwrap().contains(&job.app);
-        self.set(&job.app, up && works);
-        if !up {
-            return Outcome::APPLIED;
-        }
-        step(Step::Check);
-        self.pass(Step::Check);
-        if works {
-            return Outcome::APPLIED;
-        }
-        if !job.stopped {
-            return Outcome::NOT_STARTED;
-        }
-        step(Step::Back);
-        self.pass(Step::Back);
-        self.set(&job.app, false);
-        Outcome::NOT_RUNNING
-    }
-
-    fn back(&self, app: &str, _user: &str, stopped: bool) -> bool {
-        self.note(format!("back {app} stopped={stopped}"));
-        self.set(app, !stopped);
-        true
-    }
-
-    fn look(&self, app: &str, _user: &str) -> Option<Running> {
-        self.see(app)
-    }
-
-    fn settle(&self, app: &str, _user: &str) {
-        self.note(format!("settle {app}"));
-    }
-}
-
-/// The actions of 0.1.0 on the same ground.
-struct Before(Arc<Ground>);
-
-impl Actions for Before {
-    fn run(&self, job: &actions::Job) -> Outcome {
-        self.0.pass(Step::Fetch);
-        self.0.set(&job.app, true);
-        Outcome::APPLIED
-    }
-
-    fn observe(&self, app: &str, _user: &str) -> Option<Running> {
-        self.0.see(app)
-    }
-
-    fn logs(&self, _app: &str, _user: &str, _lines: u32, _since: u64) -> Vec<u8> {
-        b"started\n".to_vec()
-    }
-}
-
-fn quiet(_: &str) {}
-
-fn owner_key() -> TestKey {
-    TestKey::new(10).unwrap()
-}
-
-fn lead() -> TestKey {
-    TestKey::new(1).unwrap()
-}
-
-fn user(app: &str) -> String {
-    app_user(&sha256(app.as_bytes()).unwrap())
-}
-
-fn old_policy() -> OldPolicy {
-    OldPolicy {
-        policy_version: 1,
-        applies_to: Star::Only(vec![NODE.to_owned()]),
-        max_validity: 3600,
-        registries: vec!["registry.example.com".to_owned()],
-        memory_mb_per_app: 512,
-        cpu_millis_per_app: None,
-        apps_max: 20,
-        app_ports_first: None,
-        app_ports_last: None,
-        power_config: false,
-        power_self_update: false,
-        power_software_keys: false,
-        environments: vec![OldEnvironment {
-            name: "production".to_owned(),
-            signers: 1,
-            verify_required: None,
-        }],
-        apps: Vec::new(),
-        signers: vec![Signer {
-            person: "admin-lead".to_owned(),
-            keys: vec![lead().hardware().unwrap()],
-            apps: Star::All,
-            actions: Star::Only(vec!["deploy".to_owned(), "remove".to_owned()]),
-        }],
-    }
-}
-
-/// The same rules as [`old_policy`], as a person writes them today: with the daily clicks.
-fn policy() -> Policy {
-    let mut policy = Policy::read(&old_policy().to_bytes().unwrap()).unwrap();
-    policy.policy_version = 2;
-    for environment in &mut policy.environments {
-        environment.clicks = vec![Allowed::Restart, Allowed::Start, Allowed::Stop];
-    }
-    policy
-}
-
-/// A server in a folder of its own.
-struct World {
-    base: PathBuf,
-    layout: Layout,
-    system: Arc<TestSystem>,
-    ground: Arc<Ground>,
-    handle: Option<Handle>,
-    clicks: u32,
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        self.ground.open();
-        if let Some(handle) = self.handle.take() {
-            handle.stop();
-        }
-        let _ = fs::remove_dir_all(&self.base);
-    }
-}
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-impl World {
-    /// An empty folder, and nothing that runs.
-    fn empty() -> World {
-        let number = NEXT.fetch_add(1, Ordering::SeqCst);
-        // Short, as a socket's path is.
-        let base = std::env::temp_dir().join(format!("sw2{}-{number}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(base.join("run")).unwrap();
-        fs::create_dir_all(base.join("units")).unwrap();
-        fs::set_permissions(&base, fs::Permissions::from_mode(0o755)).unwrap();
-        let me = Owner::current();
-        let layout = Layout::under(&base, me);
-        for (folder, mode) in [
-            (&layout.etc_dir, 0o755),
-            (&layout.state_dir, 0o700),
-            (&layout.agent_dir, 0o700),
-        ] {
-            fs::create_dir_all(folder).unwrap();
-            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
-        }
-        World {
-            base,
-            layout,
-            system: Arc::new(TestSystem {
-                now: AtomicU64::new(START),
-                peer: me.uid,
-            }),
-            ground: Arc::default(),
-            handle: None,
-            clicks: 0,
-        }
-    }
-
-    /// A server of 0.1.0 with [`APPS`] running, stopped for the update.
-    fn of_0_1_0() -> World {
-        let mut world = World::empty();
-        world.start_old();
-        world.enrol_old();
-        for (number, app) in (1..).zip(APPS) {
-            world.deploy_old(number, app);
-            world.old_ends();
-        }
-        world.stop();
-        world
-    }
-
-    /// The same with the helper of today, and the daily clicks in its rules.
-    fn updated() -> World {
-        let mut world = World::of_0_1_0();
-        world.write_policy(&policy());
-        world.start();
-        world.ground.asked();
-        world
-    }
-
-    fn listen(&self, name: &str) -> UnixListener {
-        let path = self.layout.run_dir.join(name);
-        let _ = fs::remove_file(&path);
-        UnixListener::bind(path).unwrap()
-    }
-
-    fn start_old(&mut self) {
-        let options = old_server::Options {
-            layout: self.layout.clone(),
-            system: self.system.clone(),
-            actions: Arc::new(Before(self.ground.clone())),
-            version: (0, 1, 0),
-            log: quiet,
-            timing: Timing::default(),
-        };
-        let (agent, root) = (self.listen(AGENT_SOCKET), self.listen(ROOT_SOCKET));
-        self.handle = Some(old_server::serve(options, agent, root).unwrap());
-    }
-
-    fn start(&mut self) {
-        let options = Options {
-            layout: self.layout.clone(),
-            units: self.base.join("units"),
-            system: self.system.clone(),
-            runs: self.ground.clone(),
-            version: (0, 2, 0),
-            log: quiet,
-            timing: Timing::default(),
-        };
-        let (agent, root) = (self.listen(AGENT_SOCKET), self.listen(ROOT_SOCKET));
-        self.handle = Some(server::serve(options, agent, root).unwrap());
-    }
-
-    /// As a crash would: what is open stays open, and a worker that waits at the gate says nothing any more.
-    fn stop(&mut self) {
-        self.handle.take().unwrap().stop();
-    }
-
-    fn call_old(&self, verb: hcall::Verb, call: &hcall::Hcall, parts: Vec<Vec<u8>>) {
-        let door = match verb {
-            hcall::Verb::Decide => AGENT_SOCKET,
-            _ => ROOT_SOCKET,
-        };
-        old_client::call(&self.layout.run_dir.join(door), verb, call, parts).unwrap();
-    }
-
-    fn enrol_old(&self) {
-        let begin = hcall::Hcall {
-            node: Some(NODE.to_owned()),
-            ..hcall::Hcall::default()
-        };
-        self.call_old(hcall::Verb::EnrolBegin, &begin, Vec::new());
-        let finish = hcall::Hcall {
-            owner: Some(true),
-            ..hcall::Hcall::default()
-        };
-        let parts = enrol_parts(old_policy().to_bytes().unwrap());
-        self.call_old(hcall::Verb::EnrolFinish, &finish, parts);
-    }
-
-    /// A deploy that 0.1.0 accepts, and the unit that it writes.
-    fn deploy_old(&self, number: u32, app: &str) {
-        let image = Image {
-            registry: "registry.example.com".to_owned(),
-            path: format!("team/{app}"),
-            digest: [u8::try_from(number).unwrap(); 32],
-        };
-        let item = Intent {
-            id: format!("7k2f9qxm4a8b6c3d5e1g0h2{number:03}"),
-            node: NODE.to_owned(),
-            app: app.to_owned(),
-            environment: "production".to_owned(),
-            generation: 1,
-            created: START - 10,
-            expires: START + 3590,
-            proposer: "admin-lead".to_owned(),
-            action: sw_docs::Action::Deploy(Deploy {
-                image: image.clone(),
-                port: 8080,
-                health: Health::Tcp,
-                health_wait: None,
-                memory_mb: None,
-                cpu_millis: None,
-            }),
-            reason: "A test".to_owned(),
-        }
-        .to_bytes()
-        .unwrap();
-        let signature = lead()
-            .sign_hardware(Namespace::Intent, &item, 0x01, 1)
-            .unwrap();
-        let call = hcall::Hcall {
-            kind: Some("intent".to_owned()),
-            ..hcall::Hcall::default()
-        };
-        self.call_old(hcall::Verb::Decide, &call, vec![item, signature]);
-        let values = Values {
-            app,
-            user: &user(app),
-            image: &image,
-            port: 20_000,
-            container_port: 8080,
-            memory_mb: 256,
-            cpu_millis: Some(500),
-            network: Network::Pasta,
-        };
-        let unit = self.base.join(format!("units/starwalk-{app}.service"));
-        fs::write(unit, render(APP_TEMPLATE, &values).unwrap()).unwrap();
-    }
-
-    fn old_ends(&self) {
-        let path = self.layout.state_dir.join("state");
-        until("the deploy did not end", || {
-            let state = sw_docs::NodeState::parse(&fs::read(&path).unwrap()).unwrap();
-            state.apps.iter().all(|app| app.open.is_none())
-        });
-    }
-
-    fn write_policy(&self, policy: &Policy) {
-        fs::write(
-            self.layout.etc_dir.join("policy"),
-            policy.to_bytes().unwrap(),
-        )
-        .unwrap();
-    }
-
-    fn agent(&self, verb: Verb, call: &Hcall, parts: Vec<Vec<u8>>) -> Result<Vec<Vec<u8>>, String> {
-        client::call(&self.layout.run_dir.join(AGENT_SOCKET), verb, call, parts)
-    }
-
-    fn root(&self, verb: Verb, call: &Hcall, parts: Vec<Vec<u8>>) -> Result<Vec<Vec<u8>>, String> {
-        client::call(&self.layout.run_dir.join(ROOT_SOCKET), verb, call, parts)
-    }
-
-    /// The signed part of an answer, after its signature.
-    fn signed(&self, parts: &[Vec<u8>]) -> Vec<u8> {
-        let key = fs::read(self.layout.state_dir.join("report-key")).unwrap();
-        let key = sw_docs::NodeKey::parse(&key).unwrap().public;
-        let keys = [key.blob().to_vec()];
-        verify(&parts[2], &parts[1], Namespace::Report, &keys, Require::Any)
-            .expect("signed by the server");
-        parts[1].clone()
-    }
-
-    fn receipt(&self, parts: &[Vec<u8>]) -> Receipt {
-        Receipt::parse(&self.signed(parts)).expect("a receipt")
-    }
-
-    fn report(&self) -> Report {
-        let call = Hcall {
-            cert_expires: Some(START + 90 * 86_400),
-            ..Hcall::default()
-        };
-        let parts = self.agent(Verb::Report, &call, Vec::new()).unwrap();
-        Report::parse(&self.signed(&parts)).expect("a report")
-    }
-
-    fn reported(&self, app: &str) -> App {
-        let apps = self.report().apps;
-        apps.into_iter().find(|a| a.name == app).expect(app)
-    }
-
-    fn click(&mut self, verb: Action, app: &str) -> Click {
-        self.clicks += 1;
-        Click {
-            id: format!("6k2f9qxm4a8b6c3d5e1g0h{:04}", self.clicks),
-            node: NODE.to_owned(),
-            created: self.system.now(),
-            verb,
-            target: match verb {
-                Action::Lock => Target::Server,
-                _ => Target::App(app.to_owned()),
-            },
-            by: "admin-lead".to_owned(),
-        }
-    }
-
-    fn send(&self, click: &Click) -> Result<Vec<Vec<u8>>, String> {
-        let bytes = click.to_bytes().unwrap();
-        self.agent(Verb::Click, &Hcall::default(), vec![bytes])
-    }
-
-    fn press(&mut self, verb: Action, app: &str) -> Result<Vec<Vec<u8>>, String> {
-        let click = self.click(verb, app);
-        self.send(&click)
-    }
-
-    fn act(&self, verb: Action, target: Target) -> Result<Receipt, String> {
-        let call = Hcall {
-            verb: Some(verb),
-            target,
-            ..Hcall::default()
-        };
-        let parts = self.root(Verb::Act, &call, Vec::new())?;
-        Ok(self.receipt(&parts))
-    }
-
-    /// Every receipt of the journal's newest epoch, as its bytes, in order.
-    fn journal(&self) -> Vec<Vec<u8>> {
-        let mut all = Vec::new();
-        let mut at = (0, 0);
-        loop {
-            let call = Hcall {
-                epoch: Some(at.0),
-                rseq: Some(at.1),
-                ..Hcall::default()
-            };
-            let parts = self.agent(Verb::Receipts, &call, Vec::new()).unwrap();
-            let newest = Hcall::parse(&parts[0], Verb::Receipts, hcall::Direction::Answer).unwrap();
-            let pairs: Vec<_> = parts[1..].chunks(2).map(|pair| pair[0].clone()).collect();
-            if pairs.is_empty() {
-                return all;
-            }
-            all.extend(pairs);
-            at = (newest.epoch.unwrap(), u32::try_from(all.len()).unwrap());
-        }
-    }
-
-    fn newest(&self) -> Receipt {
-        Receipt::parse(self.journal().last().unwrap()).unwrap()
-    }
-
-    fn app(&self, name: &str) -> AppState {
-        let file = self.layout.state_dir.join("apps").join(name);
-        AppState::parse(&fs::read(file).unwrap()).unwrap()
-    }
-
-    fn state(&self) -> NodeState {
-        NodeState::parse(&fs::read(self.layout.state_dir.join("state")).unwrap()).unwrap()
-    }
-
-    fn ends(&self, app: &str) {
-        until("the action did not end", || self.app(app).open.is_none());
-    }
-
-    fn waits_at_the_gate(&self) {
-        until("nothing came to the gate", || {
-            self.ground.waiting.load(Ordering::SeqCst) == 1
-        });
-    }
-}
-
-fn enrol_parts(policy: Vec<u8>) -> Vec<Vec<u8>> {
-    let conf = format!(
-        "format = starwalk-nodeconf\nversion = 1\nnode = {NODE}\nhorizon = 10.0.0.5\nagent_port = 9443\n"
-    );
-    let certificate = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
-    let owner = OwnerFile {
-        required: 1,
-        keys: vec![owner_key().hardware().unwrap()],
-    };
-    vec![
-        conf.into_bytes(),
-        certificate.to_vec(),
-        certificate.to_vec(),
-        owner.to_bytes().unwrap(),
-        policy,
-    ]
-}
-
-fn until(what: &str, mut is: impl FnMut() -> bool) {
-    let last = Instant::now() + Duration::from_secs(10);
-    while !is() {
-        assert!(Instant::now() < last, "{what}");
-        sleep(Duration::from_millis(5));
-    }
-}
-
-fn says(receipt: &Receipt) -> (Kind, &str, &str) {
-    (receipt.kind, &receipt.result, &receipt.code)
-}
+use sw_testkit::before::App as OldApp;
 
 /// The number, the epoch and `prev` of a receipt of either version.
 fn place(bytes: &[u8]) -> (u32, u32, [u8; 32]) {
@@ -969,12 +382,14 @@ fn a_receipt_that_is_there_only_clears_the_record() {
 /// 0.1.0 was stopped for the update in the middle of a deploy. The receipt that it owed is written, once.
 #[test]
 fn an_action_that_0_1_0_left_open_gets_its_receipt() {
-    let mut world = World::of_0_1_0();
-    world.start_old();
-    world.ground.shut(Step::Fetch);
-    world.deploy_old(9, "notes");
-    world.waits_at_the_gate();
-    world.stop();
+    let notes = OldApp {
+        name: "notes",
+        number: 9,
+        ended: false,
+    };
+    let [blog, shop, wiki] =
+        [("blog", 1), ("shop", 2), ("wiki", 3)].map(|(app, number)| OldApp::running(app, number));
+    let mut world = World::before(&[blog, notes, shop, wiki]);
     world.start();
     world.ends("notes");
     until("the bound was not set back", || {
@@ -1102,27 +517,13 @@ fn a_lost_state_locks_the_server() {
 #[test]
 fn approvals_wait_and_bundles_narrow() {
     let mut world = World::updated();
-    let decide = |world: &World, kind: &str, item: &[u8], signatures: Vec<Vec<u8>>| {
-        let call = Hcall {
-            kind: Some(kind.to_owned()),
-            parts: Some(Parts {
-                files: None,
-                list: None,
-                signatures: u32::try_from(signatures.len()).unwrap(),
-            }),
-            ..Hcall::default()
-        };
-        let mut parts = vec![item.to_vec()];
-        parts.extend(signatures);
-        world.agent(Verb::Decide, &call, parts)
-    };
     let item = b"format = starwalk-intent\nversion = 2\n";
     let by = |key: TestKey| key.sign_hardware(Namespace::Intent, item, 0x01, 1).unwrap();
-    let refused = world.receipt(&decide(&world, "intent", item, vec![by(lead())]).unwrap());
+    let refused = world.receipt(&world.decide("intent", item, vec![by(lead())]).unwrap());
     assert_eq!(says(&refused), (Kind::Intent, "refused", "bad_version"));
     assert_eq!(refused.signatures[0].person.as_deref(), Some("admin-lead"));
     assert_eq!(refused.digest, sha256(item).unwrap());
-    let stranger = world.receipt(&decide(&world, "intent", item, vec![by(owner_key())]).unwrap());
+    let stranger = world.receipt(&world.decide("intent", item, vec![by(owner_key())]).unwrap());
     assert_eq!(says(&stranger), (Kind::Intent, "refused", "unknown_signer"));
     // A count that is not the number of parts.
     let call = Hcall {
@@ -1140,15 +541,8 @@ fn approvals_wait_and_bundles_narrow() {
     let mut narrow = policy();
     narrow.policy_version = 3;
     narrow.environments[0].clicks = vec![Allowed::Restart];
-    let bundle = |policy: &Policy| {
-        let bytes = policy.to_bytes().unwrap();
-        let signature = owner_key()
-            .sign_hardware(Namespace::Policy, &bytes, 0x01, 1)
-            .unwrap();
-        (bytes, vec![signature])
-    };
-    let (bytes, signatures) = bundle(&narrow);
-    let installed = world.receipt(&decide(&world, "bundle", &bytes, signatures.clone()).unwrap());
+    let bytes = narrow.to_bytes().unwrap();
+    let installed = world.bundle(&bytes, &owner_key());
     assert_eq!(says(&installed), (Kind::Bundle, "installed", "ok"));
     assert_eq!(installed.policy_version, 3);
     assert_eq!(world.report().policy_source, "bundle");
@@ -1157,12 +551,11 @@ fn approvals_wait_and_bundles_narrow() {
         "click_denied"
     );
     // The same again gives the receipt of the first time.
-    let again = world.receipt(&decide(&world, "bundle", &bytes, signatures).unwrap());
+    let again = world.bundle(&bytes, &owner_key());
     assert_eq!(again, installed);
     let mut wide = policy();
     wide.policy_version = 4;
-    let (bytes, signatures) = bundle(&wide);
-    let refused = world.receipt(&decide(&world, "bundle", &bytes, signatures).unwrap());
+    let refused = world.bundle(&wide.to_bytes().unwrap(), &owner_key());
     assert_eq!(refused.result, "refused");
     assert_eq!(world.report().policy_version, 3);
     // Root may widen, by hand.
@@ -1184,7 +577,7 @@ fn approvals_wait_and_bundles_narrow() {
     let parts = world
         .root(Verb::Reload, &Hcall::default(), Vec::new())
         .unwrap();
-    let answer = Hcall::parse(&parts[0], Verb::Reload, hcall::Direction::Answer).unwrap();
+    let answer = Hcall::parse(&parts[0], Verb::Reload, Direction::Answer).unwrap();
     assert!(answer.invalid.is_some() && parts.len() == 1);
     let report = world.report();
     assert_eq!(
@@ -1196,28 +589,14 @@ fn approvals_wait_and_bundles_narrow() {
 /// A server that never ran 0.1.0 is enrolled by the helper of today. Enrolled again, it keeps its apps.
 #[test]
 fn a_new_server_is_enrolled() {
-    let enrol = |world: &World, replace: bool| {
-        let begin = Hcall {
-            node: Some(NODE.to_owned()),
-            replace: replace.then_some(true),
-            ..Hcall::default()
-        };
-        world.root(Verb::EnrolBegin, &begin, Vec::new())?;
-        let finish = Hcall {
-            owner: Some(true),
-            ..Hcall::default()
-        };
-        let parts = enrol_parts(policy().to_bytes().unwrap());
-        world.root(Verb::EnrolFinish, &finish, parts)
-    };
     let mut world = World::empty();
     world.start();
     assert_eq!(world.press(Action::Lock, "").unwrap_err(), "not_enrolled");
-    enrol(&world, false).unwrap();
+    world.enrol(&policy().to_bytes().unwrap()).unwrap();
     let report = world.report();
     assert_eq!((report.rseq, report.seq, report.apps.len()), (1, 1, 0));
     assert_eq!(report.state, "ok");
-    assert_eq!(enrol(&world, false).unwrap_err(), "already_enrolled");
+    assert_eq!(world.enrol_begin(false).unwrap_err(), "already_enrolled");
 
     // Again, while an app stops, and the helper crashes: the receipt still comes, and once.
     let mut world = World::updated();
@@ -1226,7 +605,7 @@ fn a_new_server_is_enrolled() {
     world.press(Action::Stop, "shop").unwrap();
     world.waits_at_the_gate();
     world.system.now.fetch_add(60, Ordering::SeqCst);
-    enrol(&world, true).unwrap();
+    world.enrol_again().unwrap();
     assert_eq!(world.app("shop").open.unwrap().rseq, 0);
     world.ground.open();
     world.ends("shop");

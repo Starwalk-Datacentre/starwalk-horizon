@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use starwalk_node::config::{Paths, Timing};
-use starwalk_node::run::{Agent, Protocol};
+use starwalk_node::run::Agent;
 
 fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
@@ -28,7 +28,6 @@ fn main() -> ExitCode {
     match (args.next().as_deref(), args.next()) {
         (None, None) => {
             let agent = Agent {
-                protocol: Protocol::One,
                 paths: Paths::system(),
                 timing: Timing::default(),
                 version: version(),

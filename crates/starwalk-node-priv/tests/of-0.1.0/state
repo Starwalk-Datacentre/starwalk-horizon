@@ -1,0 +1,39 @@
+format = starwalk-nodestate
+version = 1
+node = app-1
+epoch = 1800000000
+seq = 1
+created = 1800000000
+
+[app blog]
+environment = production
+generation = 2
+user = swa-def53e95f1fc7a2a
+removed = 1800000000
+
+[app shop]
+environment = production
+generation = 1
+port = 20000
+user = swa-8d9001d32c6a703d
+
+[app wiki]
+environment = production
+generation = 1
+port = 20001
+user = swa-12a435ec8454c6d1
+open_id = 7k2f9qxm4a8b6c3d5e1g0h2004
+open_digest = sha256:5ccc023a99f7b5a51dc896d5bb9ff9fe1278c81ee5617f28617993303f7ae421
+open_action = deploy
+
+[seen 7k2f9qxm4a8b6c3d5e1g0h2001]
+expires = 1800003590
+
+[seen 7k2f9qxm4a8b6c3d5e1g0h2002]
+expires = 1800003590
+
+[seen 7k2f9qxm4a8b6c3d5e1g0h2003]
+expires = 1800003590
+
+[seen 7k2f9qxm4a8b6c3d5e1g0h2004]
+expires = 1800003590

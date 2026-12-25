@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
 use starwalk_node_priv::health;
-use sw_docs::Policy;
-use sw_docs::hcall::{Hcall, Verb};
+use sw_docs::hcall::Direction;
+use sw_docs::v2::hcall::{Hcall, Verb};
+use sw_docs::v2::policy::Policy;
 use sw_text::{Scalar, Value};
 
 const RUN_DIR: &str = "/run/starwalk-node";
@@ -47,7 +48,7 @@ fn print_rest(parts: &[Vec<u8>]) -> Result<(), String> {
 fn reloaded(parts: &[Vec<u8>]) -> Result<(), String> {
     let call = parts
         .first()
-        .and_then(|first| Hcall::parse(first).ok())
+        .and_then(|first| Hcall::parse(first, Verb::Reload, Direction::Answer).ok())
         .ok_or("the helper's answer is not one")?;
     if let Some(why) = call.invalid {
         return Err(format!(
@@ -57,7 +58,7 @@ fn reloaded(parts: &[Vec<u8>]) -> Result<(), String> {
     let policy = std::fs::read(POLICY)
         .map_err(|e| format!("{POLICY}: {e}"))
         .and_then(|bytes| {
-            Policy::parse(&bytes).map_err(|_| format!("{POLICY} changed just now: run it again"))
+            Policy::read(&bytes).map_err(|_| format!("{POLICY} changed just now: run it again"))
         })?;
     let people: Vec<&str> = policy.signers.iter().map(|s| s.person.as_str()).collect();
     let people = if people.is_empty() {
@@ -121,12 +122,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 .take(1 << 20)
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())?;
-            let request = sw_frame::parse(&bytes, &sw_frame::ROOT_DOOR)
+            let request = sw_frame::parse(&bytes, &sw_frame::v2::ROOT_DOOR)
                 .map_err(|e| format!("standard input is not an enrol-finish request: {e}"))?;
             if request.ftype != Verb::EnrolFinish.type_byte() {
                 return Err("standard input is not an enrol-finish request".to_owned());
             }
-            client::send(&root_socket(), &request).map(|_| ())
+            client::finish(&root_socket(), &request)
         }
         ["key"] => print_rest(&ask(Verb::Key, &Hcall::default(), Vec::new())?),
         ["reload"] => reloaded(&ask(Verb::Reload, &Hcall::default(), Vec::new())?),
@@ -225,11 +226,14 @@ mod linux {
     pub(super) fn serve() -> Result<(), String> {
         let layout = Layout::system(agent()?);
         let (agent, root) = sockets()?;
-        let apps = Apps::new(Programs, Folders::system(), layout.root, say);
+        let folders = Folders::system();
+        let units = folders.units.clone();
+        let apps = Apps::new(Programs, folders, layout.root, say);
         let options = Options {
             layout,
+            units,
             system: Arc::new(Linux::new()),
-            actions: Arc::new(apps),
+            runs: Arc::new(apps),
             version: version(),
             log: say,
             timing: server::Timing::default(),

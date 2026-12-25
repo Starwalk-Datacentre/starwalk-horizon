@@ -4,6 +4,8 @@
 //! 6.4 says a hardware key does, with the flags and the counter that the test chooses, or as a
 //! software key does. The keys are test values. Nothing trusts them.
 
+#[cfg(feature = "before")]
+pub mod before;
 #[cfg(feature = "horizon")]
 pub mod horizon;
 #[cfg(feature = "horizon")]

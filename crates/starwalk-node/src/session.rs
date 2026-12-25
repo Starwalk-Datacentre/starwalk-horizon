@@ -1,8 +1,8 @@
 //! One session with Horizon (C5 6 and 7), over a stream that has already done TLS.
 //!
-//! The session says `HELLO`, waits for `WELCOME`, then reports on time, hands work to the helper,
-//! sends each receipt until a `STORED` covers it, answers reads and renews the certificate. A
-//! frame that is wrong is answered with `BYE` and the connection is closed.
+//! The session says `HELLO`, waits for `WELCOME`, then reports on time, hands work and clicks to the helper, sends each
+//! receipt until a `STORED` covers it, answers reads and renews the certificate. A click is handed over once and
+//! kept nowhere. A frame that is wrong is answered with `BYE` and the connection is closed.
 
 use std::collections::{BTreeSet, HashSet};
 use std::io::{self, Read, Write};
@@ -11,19 +11,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustls::crypto::CryptoProvider;
-use sw_docs::wire::{Bye, Csr, Hello, Read as ReadDoc, Stored, Welcome, Work, WorkAck, WorkStatus};
-use sw_frame::{Decoder, Frame, Kind, from_horizon};
+use sw_docs::v2::wire::{CLICK_CODES, Read as ReadDoc, Work, WorkAck};
+use sw_docs::wire::{Bye, Csr, Hello, Stored, Welcome, WorkStatus};
+use sw_frame::{Decoder, Frame, Kind, v2::from_horizon};
 use sw_journal::position;
 use sw_sig::{Namespace, Signer, sha256};
-use sw_text::Refusal;
+use sw_text::{Refusal, Scalar, Value};
 
 use crate::config::{Paths, Timing};
 use crate::helper::{Decided, Failed, Helper, Signed};
 use crate::identity::{self, Identity};
 use crate::queue::{Place, Queue};
+use crate::reads::{Done, Reads, Taken};
 
-/// The seconds between two logs requests (C5 8).
-const BETWEEN_LOGS: Duration = Duration::from_secs(2);
+/// The version of the protocol.
+const PROTOCOL: u32 = 2;
 
 /// The least between a report and one that a `READ` asks for. The answer still comes within the
 /// 5 seconds of C5 8, and a flood of reads makes no flood of reports.
@@ -69,6 +71,7 @@ pub struct Context<'a> {
 
 struct Session<'a, S> {
     ctx: Context<'a>,
+    reads: Reads,
     stream: S,
     decoder: Decoder,
     /// Since when part of a frame has been held.
@@ -81,11 +84,10 @@ struct Session<'a, S> {
     /// A `READ` asked for a report that is not yet sent.
     asked: bool,
     polled: Instant,
-    logged: Option<Instant>,
     stored: Place,
     /// The places sent in this session.
     sent: BTreeSet<Place>,
-    /// The items accepted whose receipts are still to come.
+    /// The items and clicks accepted whose receipts are still to come, by the digest of their bytes.
     running: HashSet<[u8; 32]>,
     renewal: Option<Signer>,
     renewal_asked: bool,
@@ -101,11 +103,42 @@ fn lost<E: std::fmt::Display>(error: E) -> End {
     End::Lost(error.to_string())
 }
 
+/// Whether the parts after the header are exactly those that it names (C5 5).
+fn fits(work: &Work, sent: &[Vec<u8>]) -> bool {
+    let over_list = work.parts.list.map_or(0, |(_, signatures)| signatures);
+    let signatures = work.parts.signatures.saturating_add(over_list);
+    let others = 1 + usize::from(work.parts.files.is_some()) + usize::from(over_list > 0);
+    let files = work
+        .parts
+        .files
+        .is_none_or(|bytes| sent.get(1).map(Vec::len) == usize::try_from(bytes).ok());
+    files && usize::try_from(signatures).is_ok_and(|n| sent.len() == others + n)
+}
+
+/// The id of a click, its third line, for the answer. The helper reads the rest.
+fn id_of(click: &[u8]) -> Option<String> {
+    let line = click.split(|&b| b == b'\n').nth(2)?;
+    let text = std::str::from_utf8(line.strip_prefix(b"id = ")?).ok()?;
+    match Scalar::Id.parse(text) {
+        Ok(Value::Id(id)) => Some(id),
+        _ => None,
+    }
+}
+
+/// The helper's code, if it is one of these.
+fn known(error: &Failed, codes: &[&'static str]) -> Option<&'static str> {
+    let Failed::Code(code) = error else {
+        return None;
+    };
+    codes.iter().find(|known| *known == code).copied()
+}
+
 /// Keeps a session until it ends.
 pub fn run<S: Read + Write>(ctx: Context<'_>, stream: S) -> End {
     let stored = ctx.queue.stored();
     let mut session = Session {
         ctx,
+        reads: Reads::new(ctx.helper.clone()),
         stream,
         decoder: Decoder::new(from_horizon()),
         partial: None,
@@ -116,7 +149,6 @@ pub fn run<S: Read + Write>(ctx: Context<'_>, stream: S) -> End {
         reported: None,
         asked: false,
         polled: Instant::now(),
-        logged: None,
         stored,
         sent: BTreeSet::new(),
         running: HashSet::new(),
@@ -165,7 +197,7 @@ impl<S: Read + Write> Session<'_, S> {
         let hello = Hello {
             node: self.ctx.node.to_owned(),
             agent_version: self.ctx.version,
-            protocols: vec![1],
+            protocols: vec![PROTOCOL],
             time: now(),
             epoch,
             rseq,
@@ -243,6 +275,9 @@ impl<S: Read + Write> Session<'_, S> {
             let _ = self.refill();
             self.send_receipts()?;
         }
+        while let Some(done) = self.reads.next_done() {
+            self.answer(done)?;
+        }
         if !self.renewal_asked && self.ctx.identity.renewal_due(SystemTime::now()) {
             self.renew()?;
         }
@@ -257,13 +292,16 @@ impl<S: Read + Write> Session<'_, S> {
         match kind {
             Kind::Bye => {
                 let code = Bye::parse(&first).map_or_else(|_| "bad_format".to_owned(), |b| b.code);
+                if self.welcome.is_none() && code == "bad_version" {
+                    self.log("this Horizon is older than this server. Update Horizon first");
+                }
                 return Err(End::Bye(code));
             }
             Kind::Ping => return self.send(Kind::Pong, Vec::new()),
             Kind::Pong => return Ok(()),
             Kind::Welcome if self.welcome.is_none() => {
                 let welcome = Welcome::parse(&first).map_err(|r| self.refused(r))?;
-                if welcome.protocol != 1 {
+                if welcome.protocol != PROTOCOL {
                     return Err(self.leave("bad_version"));
                 }
                 self.welcome = Some(welcome);
@@ -277,7 +315,8 @@ impl<S: Read + Write> Session<'_, S> {
         }
         match kind {
             Kind::Work => self.work(frame.parts),
-            Kind::Read => self.read(&first),
+            Kind::Click => self.click(first),
+            Kind::Read => self.read(first),
             Kind::Stored => self.on_stored(&first),
             Kind::Cert => self.certificate(&first),
             _ => Err(self.leave("bad_format")),
@@ -294,6 +333,13 @@ impl<S: Read + Write> Session<'_, S> {
         self.send(Kind::WorkAck, vec![bytes])
     }
 
+    /// What this receipt is about does not run any more.
+    fn ended(&mut self, receipt: &[u8]) {
+        if let Ok(digest) = position::digest(receipt) {
+            self.running.remove(&digest);
+        }
+    }
+
     /// Keeps a receipt until it is stored, and sends it if it has not been in this session.
     fn receipt(&mut self, (receipt, signature): Signed) -> Result<(), End> {
         let Ok(at) = position::read(&receipt) else {
@@ -301,9 +347,7 @@ impl<S: Read + Write> Session<'_, S> {
             return Ok(());
         };
         let place = (at.epoch, at.rseq);
-        if let Ok(Some(item)) = position::item(&receipt) {
-            self.running.remove(&item);
-        }
+        self.ended(&receipt);
         if place <= self.stored {
             return Ok(());
         }
@@ -382,9 +426,7 @@ impl<S: Read + Write> Session<'_, S> {
                 let Ok(at) = position::read(&receipt) else {
                     continue;
                 };
-                if let Ok(Some(item)) = position::item(&receipt) {
-                    self.running.remove(&item);
-                }
+                self.ended(&receipt);
                 if (at.epoch, at.rseq) > self.stored {
                     let _ = self
                         .ctx
@@ -403,12 +445,11 @@ impl<S: Read + Write> Session<'_, S> {
         let mut parts = parts.into_iter();
         let header = parts.next().unwrap_or_default();
         let work = Work::parse(&header).map_err(|r| self.refused(r))?;
-        let item = parts.next().unwrap_or_default();
-        let signatures: Vec<Vec<u8>> = parts.collect();
-        if signatures.len() != work.signatures as usize {
+        let sent: Vec<Vec<u8>> = parts.collect();
+        if !fits(&work, &sent) {
             return Err(self.leave("bad_format"));
         }
-        let Ok(digest) = sha256(&item) else {
+        let Some(Ok(digest)) = sent.first().map(|item| sha256(item)) else {
             return self.ack(&work.id, WorkStatus::Refused, Some("internal"));
         };
         match self.ctx.helper.find(digest) {
@@ -420,38 +461,53 @@ impl<S: Read + Write> Session<'_, S> {
                 return self.receipt(found);
             }
             Ok(None) => {}
+            Err(error) => return self.refuse_work(&work.id, &error),
+        }
+        match self.ctx.helper.decide(work.kind, work.parts, sent) {
+            Ok(decided) => self.accepted(&work.id, digest, decided),
+            Err(error) => self.refuse_work(&work.id, &error),
+        }
+    }
+
+    fn refuse_work(&mut self, id: &str, error: &Failed) -> Result<(), End> {
+        self.log(&error.to_string());
+        let code = known(error, &["bad_format", "busy", "internal", "too_large"]);
+        self.ack(id, WorkStatus::Refused, Some(code.unwrap_or("internal")))
+    }
+
+    /// C5 7.1: a click goes to the helper once, as it came. What the agent reads of it is the id, for the answer.
+    fn click(&mut self, click: Vec<u8>) -> Result<(), End> {
+        let Some(id) = id_of(&click) else {
+            return Err(self.leave("bad_format"));
+        };
+        let decided = match sha256(&click) {
+            Ok(digest) => self
+                .ctx
+                .helper
+                .click(click)
+                .map(|decided| (digest, decided)),
+            Err(_) => Err(Failed::Code("internal".to_owned())),
+        };
+        match decided {
+            Ok((digest, decided)) => self.accepted(&id, digest, decided),
             Err(error) => {
                 self.log(&error.to_string());
-                let code = if error == Failed::Code("busy".to_owned()) {
-                    "busy"
-                } else {
-                    "internal"
-                };
-                return self.ack(&work.id, WorkStatus::Refused, Some(code));
+                // A click has no `internal` (C2 9.3).
+                let code = known(&error, &CLICK_CODES).unwrap_or("busy");
+                self.ack(&id, WorkStatus::Refused, Some(code))
             }
         }
-        match self.ctx.helper.decide(work.kind, item, signatures) {
-            Ok(Decided::Accepted) => {
+    }
+
+    /// The helper took it: its receipt is here, or comes when the action has ended.
+    fn accepted(&mut self, id: &str, digest: [u8; 32], decided: Decided) -> Result<(), End> {
+        self.ack(id, WorkStatus::Received, None)?;
+        match decided {
+            Decided::Accepted => {
                 self.running.insert(digest);
-                self.ack(&work.id, WorkStatus::Received, None)
+                Ok(())
             }
-            Ok(Decided::Receipt(receipt)) => {
-                self.ack(&work.id, WorkStatus::Received, None)?;
-                self.receipt(receipt)
-            }
-            Err(error) => {
-                self.log(&error.to_string());
-                let code = match &error {
-                    Failed::Code(code)
-                        if ["busy", "internal", "too_large", "bad_format"]
-                            .contains(&code.as_str()) =>
-                    {
-                        code.as_str()
-                    }
-                    _ => "internal",
-                };
-                self.ack(&work.id, WorkStatus::Refused, Some(code))
-            }
+            Decided::Receipt(receipt) => self.receipt(receipt),
         }
     }
 
@@ -474,27 +530,37 @@ impl<S: Read + Write> Session<'_, S> {
         }
     }
 
-    /// C5 8: a report at once, or bounded logs.
-    fn read(&mut self, part: &[u8]) -> Result<(), End> {
-        let read = ReadDoc::parse(part).map_err(|r| self.refused(r))?;
-        if !read.logs {
-            self.asked = true;
-            return Ok(());
+    /// C5 8: a report at once, or something that takes longer.
+    fn read(&mut self, part: Vec<u8>) -> Result<(), End> {
+        let read = ReadDoc::parse(&part).map_err(|r| self.refused(r))?;
+        let kind = read.kind;
+        match self.reads.take(read, part, Instant::now()) {
+            Taken::Yes => {}
+            Taken::Report => self.asked = true,
+            Taken::TooSoon => self.log(&format!("a read of {} came too soon", kind.as_str())),
         }
-        let Some(app) = read.app else {
-            return Ok(());
-        };
-        if self.logged.is_some_and(|t| t.elapsed() < BETWEEN_LOGS) {
-            return Ok(());
-        }
-        self.logged = Some(Instant::now());
-        match self.ctx.helper.logs(&read.id, &app, read.lines, read.since) {
-            Ok((header, signature, body)) => self.send(Kind::Logs, vec![header, signature, body]),
-            Err(error) => {
-                self.log(&error.to_string());
-                Ok(())
+        Ok(())
+    }
+
+    fn answer(&mut self, done: Done) -> Result<(), End> {
+        let failed = match done {
+            Done::Logs(Ok((header, signature, body))) => {
+                return self.send(Kind::Logs, vec![header, signature, body]);
             }
+            Done::Facts(Ok((facts, signature))) => {
+                return self.send(Kind::Facts, vec![facts, signature]);
+            }
+            // The report is the answer, also when the helper could not look: it says when it last did.
+            Done::Looked(looked) => {
+                self.asked = true;
+                looked.err()
+            }
+            Done::Logs(Err(error)) | Done::Facts(Err(error)) => Some(error),
+        };
+        if let Some(error) = failed {
+            self.log(&error.to_string());
         }
+        Ok(())
     }
 
     /// C10 9.3: a `STORED` is believed, also when it is lower, and then what follows it is sent

@@ -24,7 +24,7 @@ tokio-rustls.workspace = true
 signal-hook.workspace = true
 
 [dev-dependencies]
-sw-testkit = { path = "../sw-testkit", features = ["horizon"] }
+sw-testkit = { path = "../sw-testkit", features = ["before", "horizon"] }
 # The tests' Horizon: the real issuer makes the certificates and serves its socket. It is here for tests
 # only, so its features never reach the listener that ships.
 starwalk-horizon-issuer = { path = "../starwalk-horizon-issuer" }

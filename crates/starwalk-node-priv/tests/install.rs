@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use starwalk_node_priv::install::{AGENT_FOLDER, FOLDERS, PROGRAMS, UNITS, settings};
-use sw_frame::{AGENT_DOOR, ROOT_DOOR};
+use sw_frame::v2::{AGENT_DOOR, ROOT_DOOR};
 
 fn unit(name: &str) -> &'static str {
     UNITS.iter().find(|(n, _)| *n == name).unwrap().1
@@ -81,10 +81,10 @@ fn node_install() {
     assert!(text("containers-policy.json").contains("\"docker\":{}"));
     assert!(text("templates/app.service").contains("ExecStart=/usr/bin/podman run "));
     // A verb of one door is not of the other.
-    for verb in [0x11, 0x12, 0x13, 0x14, 0x15] {
+    for verb in 0x11..=0x19 {
         assert!(AGENT_DOOR.other_door.contains(&verb));
     }
-    for verb in [0x01, 0x02, 0x03, 0x04, 0x05] {
+    for verb in 0x01..=0x08 {
         assert!(ROOT_DOOR.other_door.contains(&verb));
     }
 }

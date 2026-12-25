@@ -6,43 +6,39 @@
 //! person can check elsewhere with `sw-check chain`: the receipts it got, as a journal, and the
 //! node's report key.
 //!
-//! `standin apps` deploys `traefik/whoami` by digest from Docker Hub with rootless Podman, is
-//! refused an image from another registry, forces a rollback before and after the switch, and
-//! leaves the app running. `standin crash` kills the helper in the middle of a check, after a
-//! second delivery. `standin remove` takes the app away again. Each takes a first generation, for
-//! a node that knows the app already.
+//! `standin apps` enrols a server again that had 0.1.0 and apps before, and says what it reports of them.
+//! `standin click <verb> <app>` does the same, presses one button, and says what came back.
 
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use starwalk_node_priv::client;
-use sw_docs::hcall::{Hcall, Verb};
-use sw_docs::nodestate::app_user;
-use sw_docs::policy::{Environment, Policy, Signer, Star};
-use sw_docs::wire::{Bye, Read, Stored, Welcome, Work, WorkAck, WorkKind};
-use sw_docs::{Action, Deploy, Enrol, Intent, Logs, OwnerFile, Receipt, Report};
+use sw_docs::policy::{Environment, Policy as OldPolicy, Signer, Star};
+use sw_docs::v2::Action;
+use sw_docs::v2::click::{Click, Target};
+use sw_docs::v2::hcall::{Hcall, Verb};
+use sw_docs::v2::policy::{Click as Allowed, Policy};
+use sw_docs::v2::receipt::Receipt;
+use sw_docs::v2::report::Report;
+use sw_docs::v2::wire::{Lines, Parts, Read, ReadKind, Work, WorkAck};
+use sw_docs::wire::{Bye, Stored, Welcome, WorkKind};
+use sw_docs::{Enrol, OwnerFile};
 use sw_frame::Kind;
 use sw_journal::journal;
 use sw_sig::{Namespace, sha256};
 use sw_testkit::TestKey;
 use sw_testkit::horizon::{Ca, Horizon, Listen, Session};
-use sw_text::{Health, Image, PublicKey, Scalar, Value};
+use sw_text::PublicKey;
 
 const NODE: &str = "app-1";
 const ROOT: &str = "/run/starwalk-node/root.sock";
 const PORT: u16 = 9443;
 const SOON: Duration = Duration::from_secs(30);
-/// How long a receipt may take: a deploy pulls an image and checks it twice.
+/// How long a receipt may take: a restart waits until the app has run for a while.
 const ACTION: Duration = Duration::from_secs(150);
-/// The sample app by digest (`traefik/whoami` v1.10.2 and v1.10.3), and an image from a registry
-/// that the policy does not list.
-const WHOAMI_OLD: &str = "docker.io/traefik/whoami@sha256:\
-1474027c316661cdec87df2623e13a41e7e1ce0ba99c24917631de8f300b5420";
-const WHOAMI_NEW: &str = "docker.io/traefik/whoami@sha256:\
-43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c";
-const ELSEWHERE: &str = "quay.io/podman/hello@sha256:\
-0000000000000000000000000000000000000000000000000000000000000000";
+/// The text of an approval, which this build refuses for its version: adding an app is not built yet.
+const APPROVAL: &[u8] = b"format = starwalk-intent\nversion = 2\nid = 7k2f9qxm4a8b6c3d5e1g0h2001\n";
 
 fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
@@ -66,7 +62,8 @@ fn key(seed: u8) -> Result<TestKey, String> {
     TestKey::new(seed).map_err(fault)
 }
 
-fn policy(version: u32, registry: &str) -> Result<Policy, String> {
+/// Rules with two signers, an owner and the daily clicks.
+fn policy(version: u32) -> Result<Policy, String> {
     let signer = |person: &str, seed: u8| -> Result<Signer, String> {
         Ok(Signer {
             person: person.to_owned(),
@@ -75,11 +72,11 @@ fn policy(version: u32, registry: &str) -> Result<Policy, String> {
             actions: Star::Only(vec!["deploy".to_owned(), "remove".to_owned()]),
         })
     };
-    Ok(Policy {
+    let old = OldPolicy {
         policy_version: version,
         applies_to: Star::Only(vec![NODE.to_owned()]),
         max_validity: 3600,
-        registries: vec![registry.to_owned()],
+        registries: vec!["docker.io".to_owned()],
         memory_mb_per_app: 512,
         cpu_millis_per_app: None,
         apps_max: 20,
@@ -95,12 +92,17 @@ fn policy(version: u32, registry: &str) -> Result<Policy, String> {
         }],
         apps: Vec::new(),
         signers: vec![signer("admin-dev", 2)?, signer("admin-lead", 1)?],
-    })
+    };
+    let mut policy = Policy::read(&old.to_bytes().map_err(text)?).map_err(text)?;
+    for environment in &mut policy.environments {
+        environment.clicks = vec![Allowed::Restart, Allowed::Start, Allowed::Stop];
+    }
+    Ok(policy)
 }
 
 /// Enrols the node as `sw node add` will, with a certificate of the stand-in's CA. `again` enrols
 /// an enrolled node, as `--replace` does. Gives the node's report key, which is what `sw` pins.
-fn enrol(ca: &Ca, again: bool, registry: &str) -> Result<PublicKey, String> {
+fn enrol(ca: &Ca, again: bool) -> Result<PublicKey, String> {
     let ask = |verb, call: &Hcall, parts| client::call(Path::new(ROOT), verb, call, parts);
     let call = Hcall {
         node: Some(NODE.to_owned()),
@@ -125,7 +127,7 @@ fn enrol(ca: &Ca, again: bool, registry: &str) -> Result<PublicKey, String> {
         certificate.into_bytes(),
         ca.pem().as_bytes().to_vec(),
         owner.to_bytes().map_err(text)?,
-        policy(1, registry)?.to_bytes().map_err(text)?,
+        policy(1)?.to_bytes().map_err(text)?,
     ];
     let call = Hcall {
         owner: Some(true),
@@ -134,34 +136,6 @@ fn enrol(ca: &Ca, again: bool, registry: &str) -> Result<PublicKey, String> {
     ask(Verb::EnrolFinish, &call, parts)?;
     say("enrolled: the helper has its files, and systemd (re)started the agent");
     Ok(proof.report_key)
-}
-
-fn intent(number: u32, generation: u32) -> Result<Vec<u8>, String> {
-    Intent {
-        id: format!("7k2f9qxm4a8b6c3d5e1g0h2{number:03}"),
-        node: NODE.to_owned(),
-        app: "shop".to_owned(),
-        environment: "production".to_owned(),
-        generation,
-        created: now() - 5,
-        expires: now() + 600,
-        proposer: "admin-dev".to_owned(),
-        action: Action::Deploy(Deploy {
-            image: Image {
-                registry: "registry.example.com".to_owned(),
-                path: "shop".to_owned(),
-                digest: [7; 32],
-            },
-            port: 8080,
-            health: Health::Tcp,
-            health_wait: None,
-            memory_mb: None,
-            cpu_millis: None,
-        }),
-        reason: "A lab test".to_owned(),
-    }
-    .to_bytes()
-    .map_err(text)
 }
 
 /// Sends an item with its signatures, and gives what the node answered and decided.
@@ -201,7 +175,11 @@ fn deliver(
         kind,
         id: "7k2f9qxm4a8b6c3d5e1g0h2j4n".to_owned(),
         digest: sha256(item).map_err(text)?,
-        signatures: u32::try_from(seeds.len()).map_err(text)?,
+        parts: Parts {
+            files: None,
+            list: None,
+            signatures: u32::try_from(seeds.len()).map_err(text)?,
+        },
     };
     let mut parts = vec![header.to_bytes().map_err(text)?, item.to_vec()];
     for &seed in seeds {
@@ -238,10 +216,11 @@ fn run(folder: Option<&str>) -> Result<(), String> {
     let ca = Ca::new().map_err(fault)?;
     let listen = Listen {
         port: PORT,
+        frames: sw_frame::v2::from_node(),
         ..Listen::default()
     };
     let horizon = Horizon::new(&ca, &listen).map_err(fault)?;
-    let report_key = enrol(&ca, false, "registry.example.com")?;
+    let report_key = enrol(&ca, false)?;
     let mut kept = Vec::new();
     let mut session = horizon.accept(SOON).map_err(fault)?;
     let hello = session.expect(Kind::Hello, SOON).map_err(fault)?;
@@ -250,7 +229,7 @@ fn run(folder: Option<&str>) -> Result<(), String> {
         hello.parts.first().map_or(0, Vec::len)
     ));
     let welcome = Welcome {
-        protocol: 1,
+        protocol: 2,
         time: now(),
         ping: 30,
         idle: 90,
@@ -275,50 +254,21 @@ fn run(folder: Option<&str>) -> Result<(), String> {
         report.memory_percent,
         report.disk_percent
     ));
-    let item = intent(1, 1)?;
-    send(
-        &mut session,
-        WorkKind::Intent,
-        &item,
-        &[1],
-        "deploy, one signature",
-        &mut kept,
-    )?;
-    send(
-        &mut session,
-        WorkKind::Intent,
-        &item,
-        &[1, 2],
-        "the same, now with two signatures",
-        &mut kept,
-    )?;
-    send(
-        &mut session,
-        WorkKind::Intent,
-        &item,
-        &[1, 2],
-        "the same again",
-        &mut kept,
-    )?;
-    send(
-        &mut session,
-        WorkKind::Intent,
-        &intent(2, 1)?,
-        &[1, 2],
-        "generation 1 again",
-        &mut kept,
-    )?;
-    send(
-        &mut session,
-        WorkKind::Intent,
-        &intent(3, 2)?,
-        &[99, 98],
-        "signed by strangers",
-        &mut kept,
-    )?;
-    let bundle = policy(2, "registry.example.com")?
-        .to_bytes()
-        .map_err(text)?;
+    for (seeds, what) in [
+        ([98, 99], "approval signed by strangers"),
+        ([1, 2], "approval signed by both admins"),
+        ([1, 2], "the same again"),
+    ] {
+        send(
+            &mut session,
+            WorkKind::Intent,
+            APPROVAL,
+            &seeds,
+            what,
+            &mut kept,
+        )?;
+    }
+    let bundle = policy(2)?.to_bytes().map_err(text)?;
     send(
         &mut session,
         WorkKind::Bundle,
@@ -327,9 +277,7 @@ fn run(folder: Option<&str>) -> Result<(), String> {
         "policy bundle 2 from the owner",
         &mut kept,
     )?;
-    let older = policy(1, "registry.example.com")?
-        .to_bytes()
-        .map_err(text)?;
+    let older = policy(1)?.to_bytes().map_err(text)?;
     send(
         &mut session,
         WorkKind::Bundle,
@@ -338,22 +286,6 @@ fn run(folder: Option<&str>) -> Result<(), String> {
         "policy bundle 1 again",
         &mut kept,
     )?;
-    let read = Read {
-        id: "3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned(),
-        logs: true,
-        app: Some("shop".to_owned()),
-        lines: Some(10),
-        since: None,
-    };
-    session
-        .send(Kind::Read, vec![read.to_bytes().map_err(text)?])
-        .map_err(fault)?;
-    let logs = session.expect(Kind::Logs, SOON).map_err(fault)?;
-    let header = Logs::parse(logs.parts.first().ok_or("no logs")?).map_err(text)?;
-    say(&format!(
-        "logs of shop: {} lines, {} bytes",
-        header.lines, header.bytes
-    ));
     if let Some(folder) = folder {
         let folder = Path::new(folder);
         std::fs::write(folder.join("receipts.bin"), &kept).map_err(text)?;
@@ -363,7 +295,7 @@ fn run(folder: Option<&str>) -> Result<(), String> {
     // Enrolled again while it runs: the agent is restarted, says BYE, and comes back with the
     // new certificate.
     let old = session.certificate.clone();
-    let _ = enrol(&ca, true, "registry.example.com")?;
+    let _ = enrol(&ca, true)?;
     let last = session.closed(SOON).map_err(fault)?;
     let bye = last
         .iter()
@@ -387,14 +319,15 @@ fn run(folder: Option<&str>) -> Result<(), String> {
 
 /// Enrols the node and takes its session to the point where it takes work: welcomed, with its
 /// first receipt stored and its first report read.
-fn connect(again: bool, registry: &str) -> Result<(Horizon, Session), String> {
+fn connect(again: bool) -> Result<(Horizon, Session), String> {
     let ca = Ca::new().map_err(fault)?;
     let listen = Listen {
         port: PORT,
+        frames: sw_frame::v2::from_node(),
         ..Listen::default()
     };
     let horizon = Horizon::new(&ca, &listen).map_err(fault)?;
-    enrol(&ca, again, registry)?;
+    enrol(&ca, again)?;
     // An agent enrolled before may still try with its old certificate: the next one is ours.
     let until = std::time::Instant::now() + SOON;
     let mut session = loop {
@@ -406,7 +339,7 @@ fn connect(again: bool, registry: &str) -> Result<(Horizon, Session), String> {
     };
     session.expect(Kind::Hello, SOON).map_err(fault)?;
     let welcome = Welcome {
-        protocol: 1,
+        protocol: 2,
         time: now(),
         ping: 120,
         idle: 600,
@@ -422,81 +355,16 @@ fn connect(again: bool, registry: &str) -> Result<(Horizon, Session), String> {
     Ok((horizon, session))
 }
 
-fn image(reference: &str) -> Result<Image, String> {
-    match Scalar::Image.parse(reference) {
-        Ok(Value::Image(image)) => Ok(image),
-        _ => Err(format!("not an image: {reference}")),
-    }
-}
-
-/// An intent for the app `whoami`, signed by both admins.
-fn whoami(
-    session: &mut Session,
-    number: u32,
-    generation: u32,
-    action: Action,
-    what: &str,
-) -> Result<(), String> {
-    let item = whoami_intent(number, generation, action)?;
-    send(
-        session,
-        WorkKind::Intent,
-        &item,
-        &[1, 2],
-        what,
-        &mut Vec::new(),
-    )
-}
-
-fn whoami_intent(number: u32, generation: u32, action: Action) -> Result<Vec<u8>, String> {
-    Intent {
-        id: format!("7k2f9qxm4a8b6c3d5e1g0h3{number:03}"),
-        node: NODE.to_owned(),
-        app: "whoami".to_owned(),
-        environment: "production".to_owned(),
-        generation,
-        created: now() - 5,
-        expires: now() + 900,
-        proposer: "admin-dev".to_owned(),
-        action,
-        reason: "A lab test".to_owned(),
-    }
-    .to_bytes()
-    .map_err(text)
-}
-
-fn deploy(reference: &str, container_port: u16) -> Result<Action, String> {
-    Ok(Action::Deploy(Deploy {
-        image: image(reference)?,
-        port: container_port,
-        health: Health::Http("/".to_owned()),
-        health_wait: Some(10),
-        memory_mb: Some(128),
-        cpu_millis: Some(500),
-    }))
-}
-
-/// What answers on the app's port: the first line of its answer to a `GET`.
-fn answers(port: u16) -> String {
-    let line = || -> std::io::Result<String> {
-        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-        stream.write_all(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")?;
-        let mut answer = String::new();
-        std::io::Read::read_to_string(&mut stream, &mut answer)?;
-        Ok(answer.lines().next().unwrap_or_default().to_owned())
-    };
-    line().unwrap_or_else(|e| format!("nothing: {e}"))
-}
-
 /// Reads a report and says what it holds of its apps.
 fn apps_of(session: &mut Session) -> Result<(), String> {
     let read = Read {
         id: "3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned(),
-        logs: false,
+        kind: ReadKind::Report,
         app: None,
-        lines: None,
-        since: None,
+        container: None,
+        docker: Vec::new(),
+        image: None,
+        lines: Lines::default(),
     };
     // The monitor looks every 10 seconds.
     std::thread::sleep(Duration::from_secs(11));
@@ -516,242 +384,65 @@ fn apps_of(session: &mut Session) -> Result<(), String> {
         say("report: no app runs");
     }
     for app in &report.apps {
+        let ports: Vec<_> = app.ports.iter().map(|port| format!("{port:?}")).collect();
         say(&format!(
-            "report: app {} generation {} {} on 127.0.0.1:{}, image {}...",
+            "report: app {} generation {} {} since {}, {}",
             app.name,
             app.generation,
-            app.state,
-            app.port.unwrap_or_default(),
-            app.image.to_string().get(..48).unwrap_or_default(),
+            app.state.as_str(),
+            app.since,
+            ports.join(", "),
         ));
     }
     Ok(())
 }
 
-/// Stops the new version once, as soon as the app's unit holds it: a failure after the switch.
-fn break_after_switch(digest: &str) -> std::thread::JoinHandle<()> {
-    let digest = digest.to_owned();
-    std::thread::spawn(move || {
-        let user = sha256(b"whoami").map(|h| app_user(&h)).unwrap_or_default();
-        let unit = "starwalk-whoami.service";
-        let until = std::time::Instant::now() + Duration::from_secs(60);
-        while std::time::Instant::now() < until {
-            let text = std::fs::read_to_string(format!("/etc/systemd/user/{unit}"));
-            if text.is_ok_and(|t| t.contains(&digest)) {
-                std::thread::sleep(Duration::from_millis(900));
-                let machine = format!("--machine={user}@.host");
-                let _ = std::process::Command::new("/usr/bin/systemctl")
-                    .args(["--user", &machine, "stop", unit])
-                    .status();
-                say("(the new version was stopped from outside, after the switch)");
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    })
-}
-
-/// Deploys the sample app with rootless Podman and takes it through its refusals.
-fn apps(first: u32) -> Result<(), String> {
-    let (_horizon, mut session) = connect(true, "docker.io")?;
-    let started = std::time::Instant::now();
-    whoami(
-        &mut session,
-        first + 1,
-        first,
-        deploy(WHOAMI_OLD, 80)?,
-        "deploy v1.10.2",
-    )?;
-    say(&format!(
-        "  took {} s; 127.0.0.1:20000 says {}",
-        started.elapsed().as_secs(),
-        answers(20_000)
-    ));
-    apps_of(&mut session)?;
-    whoami(
-        &mut session,
-        first + 2,
-        first + 1,
-        deploy(ELSEWHERE, 80)?,
-        "deploy from quay.io",
-    )?;
-    whoami(
-        &mut session,
-        first + 3,
-        first + 1,
-        deploy(WHOAMI_NEW, 8081)?,
-        "deploy v1.10.3 with a port nothing listens on",
-    )?;
-    say(&format!("  127.0.0.1:20000 says {}", answers(20_000)));
-    apps_of(&mut session)?;
-    whoami(
-        &mut session,
-        first + 4,
-        first + 2,
-        deploy(WHOAMI_NEW, 80)?,
-        "deploy v1.10.3",
-    )?;
-    apps_of(&mut session)?;
-    let breaker = break_after_switch(WHOAMI_OLD.rsplit(':').next().unwrap_or_default());
-    whoami(
-        &mut session,
-        first + 5,
-        first + 3,
-        deploy(WHOAMI_OLD, 80)?,
-        "deploy v1.10.2 again, stopped after the switch",
-    )?;
-    let _ = breaker.join();
-    say(&format!("  127.0.0.1:20000 says {}", answers(20_000)));
-    apps_of(&mut session)?;
-    Ok(())
-}
-
-/// What a program prints, or nothing.
-fn printed(program: &str, args: &[&str]) -> String {
-    std::process::Command::new(program)
-        .args(args)
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .unwrap_or_default()
-}
-
-/// Whether a process of the version on trial runs: one in the first check's unit.
-fn on_trial_runs(user: &str) -> bool {
-    printed("/usr/bin/pgrep", &["-u", user, "-x", "whoami"])
-        .lines()
-        .any(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
-                .is_ok_and(|c| c.contains(".canary.service"))
-        })
-}
-
-/// The app's bound, and what the kernel was told to take first of each version that runs.
-fn bound_and_victims(user: &str) {
-    let uid = printed("/usr/bin/id", &["-u", user]);
-    let slice = format!("user-{uid}.slice");
-    let max = printed(
-        "/usr/bin/systemctl",
-        &["show", &slice, "-p", "MemoryMax", "--value"],
-    );
-    let max: u64 = max.parse().unwrap_or(0);
-    say(&format!("  the app's bound: {} MiB", max / 1024 / 1024));
-    for pid in printed("/usr/bin/pgrep", &["-u", user, "-x", "whoami"]).lines() {
-        let read = |file: &str| std::fs::read_to_string(format!("/proc/{pid}/{file}"));
-        let on_trial = read("cgroup").is_ok_and(|c| c.contains(".canary.service"));
-        say(&format!(
-            "  the version {}: oom_score_adj {}",
-            if on_trial { "on trial" } else { "that serves" },
-            read("oom_score_adj").unwrap_or_default().trim(),
-        ));
-    }
-}
-
-/// A second delivery while an action runs, and the helper killed in it: what serves goes on, the
-/// bound is set back, and the action's receipt is still written. Then a deploy as usual.
-fn crash(first: u32) -> Result<(), String> {
-    let (_horizon, mut session) = connect(true, "docker.io")?;
-    let user = app_user(&sha256(b"whoami").map_err(text)?);
-    whoami(
-        &mut session,
-        first + 1,
-        first,
-        deploy(WHOAMI_OLD, 80)?,
-        "deploy v1.10.2",
-    )?;
-    bound_and_victims(&user);
-    // A check that runs long: nothing listens on the port it asks for.
-    let Action::Deploy(mut slow) = deploy(WHOAMI_NEW, 8081)? else {
-        return Err("no deploy".to_owned());
-    };
-    slow.health_wait = Some(60);
-    let item = whoami_intent(first + 2, first + 1, Action::Deploy(slow))?;
-    let status = deliver(&mut session, WorkKind::Intent, &item, &[1, 2])?;
-    say(&format!(
-        "deploy v1.10.3 with a check that will take a minute: {status}"
-    ));
-    // The image is pulled first: wait until the version on trial runs.
-    let until = std::time::Instant::now() + ACTION;
-    while !on_trial_runs(&user) && std::time::Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    std::thread::sleep(Duration::from_secs(2));
-    bound_and_victims(&user);
-    send(
-        &mut session,
-        WorkKind::Intent,
-        &item,
-        &[1, 2],
-        "the same again while it runs",
-        &mut Vec::new(),
-    )?;
-    let kill = ["kill", "--signal=SIGKILL", "starwalk-node-priv.service"];
-    printed("/usr/bin/systemctl", &kill);
-    say("(the helper was killed in the middle of the check)");
-    let receipt = stored(&mut session, &mut Vec::new())?;
-    say(&format!(
-        "receipt {}: {} ({}) for generation {}",
-        receipt.rseq,
-        receipt.result,
-        receipt.code,
-        receipt.generation.unwrap_or(0)
-    ));
-    std::thread::sleep(Duration::from_secs(3));
-    say(&format!("  127.0.0.1:20000 says {}", answers(20_000)));
-    bound_and_victims(&user);
-    whoami(
-        &mut session,
-        first + 3,
-        first + 2,
-        deploy(WHOAMI_NEW, 80)?,
-        "deploy v1.10.3 after it",
-    )?;
-    bound_and_victims(&user);
-    let trial = Path::new("/etc/systemd/user/starwalk-whoami.canary.service");
-    say(&format!("  a unit on trial is left: {}", trial.exists()));
-    apps_of(&mut session)
-}
-
-/// Removes the sample app.
-fn remove(generation: u32) -> Result<(), String> {
-    let (_horizon, mut session) = connect(true, "docker.io")?;
-    let read = Read {
-        id: "3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned(),
-        logs: true,
-        app: Some("whoami".to_owned()),
-        lines: Some(5),
-        since: None,
+/// Presses a button for an app, and says what came back.
+fn press(session: &mut Session, verb: Action, app: &str) -> Result<(), String> {
+    let click = Click {
+        // Another one for each second.
+        id: format!("6k2f9qxm4a8b{:014}", now()),
+        node: NODE.to_owned(),
+        created: now(),
+        verb,
+        target: Target::App(app.to_owned()),
+        by: "admin-lead".to_owned(),
     };
     session
-        .send(Kind::Read, vec![read.to_bytes().map_err(text)?])
+        .send(Kind::Click, vec![click.to_bytes().map_err(text)?])
         .map_err(fault)?;
-    let logs = session.expect(Kind::Logs, SOON).map_err(fault)?;
-    let header = Logs::parse(logs.parts.first().ok_or("no logs")?).map_err(text)?;
-    say(&format!("logs of whoami: {} lines", header.lines));
-    for line in String::from_utf8_lossy(logs.parts.get(2).ok_or("no body")?).lines() {
-        say(&format!("  | {line}"));
+    let ack = session.expect(Kind::WorkAck, SOON).map_err(fault)?;
+    let ack = WorkAck::parse(ack.parts.first().ok_or("no ack")?).map_err(text)?;
+    let what = format!("{} {app}: {}", verb.as_str(), ack.status.as_str());
+    if let Some(code) = ack.code {
+        say(&format!("{what} ({code})"));
+        return Ok(());
     }
-    whoami(
-        &mut session,
-        generation,
-        generation,
-        Action::Remove,
-        "remove whoami",
-    )?;
-    say(&format!("  127.0.0.1:20000 says {}", answers(20_000)));
-    apps_of(&mut session)?;
+    let receipt = stored(session, &mut Vec::new())?;
+    say(&format!(
+        "{what}, then receipt {} {} ({})",
+        receipt.rseq, receipt.result, receipt.code
+    ));
     Ok(())
 }
 
 fn main() -> Result<(), String> {
-    let argument = std::env::args().nth(1);
-    // A node that knows the app needs a higher generation, and new intent ids with it.
-    let given = std::env::args()
-        .nth(2)
-        .and_then(|text| text.parse::<u32>().ok());
-    match argument.as_deref() {
-        Some("apps") => apps(given.unwrap_or(1)),
-        Some("crash") => crash(given.unwrap_or(1)),
-        Some("remove") => remove(given.unwrap_or(100)),
-        folder => run(folder),
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = given.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        [] => run(None),
+        ["apps"] => {
+            let (_horizon, mut session) = connect(true)?;
+            apps_of(&mut session)
+        }
+        ["click", verb, app] => {
+            let known = Action::ALL.iter().find(|action| action.as_str() == *verb);
+            let verb = *known.ok_or("no such verb")?;
+            let (_horizon, mut session) = connect(true)?;
+            press(&mut session, verb, app)?;
+            apps_of(&mut session)
+        }
+        [folder] => run(Some(folder)),
+        _ => Err("usage: standin [folder] | apps | click <verb> <app>".to_owned()),
     }
 }
