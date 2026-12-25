@@ -14,7 +14,8 @@ use sw_sig::sha256;
 
 use crate::position;
 
-const RECORD: [Spec; 1] = [Kind::Receipt.spec()];
+/// A journal holds receipts of both versions, and those of version 2 may be larger (C6 5).
+const RECORD: [Spec; 1] = [Kind::Receipt.spec_2()];
 
 /// The one type of frame that a journal holds.
 pub const TABLE: Table = Table {
@@ -334,7 +335,9 @@ mod tests {
         assert_eq!(read(&zeros), Err(Damage::Frame));
         let other = record(b"format = starwalk-report\nversion = 1\n", b"s").unwrap();
         assert_eq!(read(&other), Err(Damage::Position));
-        assert!(record(&vec![b'x'; 30_000], b"s").is_err());
+        // The largest receipt with the largest signature file of C6 5 fits, and one byte more does not.
+        assert!(record(&vec![b'x'; 65_536], &[b's'; 8192]).is_ok());
+        assert!(record(&vec![b'x'; 65_537], &[b's'; 8192]).is_err());
     }
 
     /// The example journal of C10 10 holds the two receipts of C6 10.

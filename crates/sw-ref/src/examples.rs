@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::b64;
-use crate::frames::{AGENT_DOOR, ANSWER, Sender, pack, unpack_local, unpack_wire};
+use crate::frames::{AGENT_DOOR, ANSWER, Sender, pack, unpack_local, unpack_wire, unpack_wire_2};
 use crate::prim::{digest_text, ed25519_public, hex, sha256};
 use crate::schemas;
 use crate::sshsig::{
@@ -226,7 +226,7 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 60] = [
+pub const GENERATED: [&str; 65] = [
     "allowed_signers_intent",
     "allowed_signers_owner",
     "api/allowed_signers_request",
@@ -273,9 +273,13 @@ pub const GENERATED: [&str; 60] = [
     "wire/bye",
     "wire/click",
     "wire/csr",
+    "wire/frame-click.bin",
+    "wire/frame-hello-2.bin",
     "wire/frame-hello.bin",
     "wire/frame-work.bin",
+    "wire/frame-workack.bin",
     "wire/hello",
+    "wire/hello-2",
     "wire/logs",
     "wire/logs.body",
     "wire/read",
@@ -287,6 +291,7 @@ pub const GENERATED: [&str; 60] = [
     "wire/welcome",
     "wire/work",
     "wire/workack",
+    "wire/workack-2",
 ];
 
 /// The name of the schema that reads a document file of the examples, if it is a document.
@@ -305,6 +310,8 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         "receipt1" | "receipt2" => "receipt",
         "receipt-click" => return Some("receipt-2"),
         "click" => return Some("click"),
+        "hello-2" => "hello",
+        "workack-2" => return Some("workack-2"),
         "policy-2" => return Some("policy-2"),
         "first-person" => "person",
         n if n.starts_with("hcall-") => "hcall",
@@ -317,7 +324,8 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         .map(|n| n.name)
 }
 
-/// The files of version 2: the policy of a new server (C3 9), a click (C2 9.1) and its receipt (C6 10).
+/// The files of version 2: the policy of a new server (C3 9), a click (C2 9.1), its receipt (C6 10), and three frames
+/// of the agent protocol (C5 12).
 fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
     let environment = |name: &str| {
         format!(
@@ -353,14 +361,45 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
          copy = 1799006412\nundo_until = 1799611242\n",
         digest_text(click.as_bytes())
     );
+    let workack = "format = starwalk-workack\nversion = 2\nid = 7a4c2e9g1j5m8p3r6t0v4x7z2b\nstatus = received\n";
+    out.doc(
+        "wire/hello-2",
+        lines(&[
+            "format = starwalk-hello",
+            "version = 1",
+            "node = app-1",
+            "agent_version = 0.2.0",
+            "protocols = 2",
+            "time = 1799006390",
+            "epoch = 1798100000",
+            "rseq = 17",
+            "stored = 17",
+        ]),
+        &schemas::HELLO,
+    )?;
     for (path, text, group) in [
         ("policy-2", policy.as_str(), "policy-2"),
         ("wire/click", click, "click"),
         ("wire/receipt-click", receipt.as_str(), "receipt-2"),
+        ("wire/workack-2", workack, "workack-2"),
     ] {
         crate::v2::check(group, text.as_bytes(), None)
             .map_err(|_| BuildError::NotCanonical(path))?;
         out.put(path, text.as_bytes().to_vec());
+    }
+    for (path, ftype, part, sender) in [
+        ("wire/frame-hello-2.bin", 0x01, "wire/hello-2", Sender::Node),
+        ("wire/frame-click.bin", 0x13, "wire/click", Sender::Horizon),
+        (
+            "wire/frame-workack.bin",
+            0x12,
+            "wire/workack-2",
+            Sender::Node,
+        ),
+    ] {
+        let frame = pack(ftype, &[out.need(part)?]).ok_or(BuildError::Crypto)?;
+        unpack_wire_2(&frame, sender).map_err(|_| BuildError::NotCanonical(path))?;
+        out.put(path, frame);
     }
     Ok(())
 }

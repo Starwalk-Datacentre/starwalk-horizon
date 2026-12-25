@@ -1,8 +1,52 @@
-//! The frames of the helper's sockets in version 2 (contract C10 4.2 and 4.5): more verbs than in 0.1.0, and larger
-//! limits. The agent and the helper come from one release, so no program reads both tables.
+//! The frames of version 2: those of the helper's sockets (contract C10 4.2 and 4.5), and those of the agent
+//! protocol (contract C5 4). Both have more types than in 0.1.0, and larger limits. The agent and the helper come
+//! from one release, so no program reads both tables of a socket. Horizon reads both of the agent protocol.
 
 use crate::local::{ERROR, OK_TYPE};
-use crate::{Spec, Table};
+use crate::{Kind, Spec, Table};
+
+const FROM_NODE: [Spec; 10] = [
+    Kind::Hello.spec_2(),
+    Kind::Bye.spec_2(),
+    Kind::Ping.spec_2(),
+    Kind::Pong.spec_2(),
+    Kind::WorkAck.spec_2(),
+    Kind::Report.spec_2(),
+    Kind::Receipt.spec_2(),
+    Kind::Logs.spec_2(),
+    Kind::Facts.spec_2(),
+    Kind::Renew.spec_2(),
+];
+
+const FROM_HORIZON: [Spec; 9] = [
+    Kind::Welcome.spec_2(),
+    Kind::Bye.spec_2(),
+    Kind::Ping.spec_2(),
+    Kind::Pong.spec_2(),
+    Kind::Work.spec_2(),
+    Kind::Read.spec_2(),
+    Kind::Click.spec_2(),
+    Kind::Stored.spec_2(),
+    Kind::Cert.spec_2(),
+];
+
+/// What Horizon accepts from a server that speaks version 2. Everything that one of version 1 sends is inside it.
+#[must_use]
+pub const fn from_node() -> Table {
+    Table {
+        specs: &FROM_NODE,
+        other_door: &[],
+    }
+}
+
+/// What a server of version 2 accepts from Horizon.
+#[must_use]
+pub const fn from_horizon() -> Table {
+    Table {
+        specs: &FROM_HORIZON,
+        other_door: &[],
+    }
+}
 
 /// The agent's verbs, `decide` to `look`.
 const AGENT: [Spec; 8] = [

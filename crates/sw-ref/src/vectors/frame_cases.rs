@@ -1,18 +1,18 @@
 //! The groups about frames and about reading a receipt by position: `frame` (C5 4, with the
-//! sender in `<case>.sender`), `lframe` (C10 3.2, with the table in `<case>.table`) and
+//! sender in `<case>.sender`, `node` and `horizon` in version 1, `node-2` and `horizon-2` in version 2), `lframe` (C10 3.2, with the table in `<case>.table`) and
 //! `receipt-position` (C10 9.3).
 
 use super::Set;
 use crate::examples::{Built, Fixed};
 use crate::frames::{
-    AGENT_DOOR, AGENT_DOOR_2, ANSWER, ANSWER_2, ISSUER, LocalType, ROOT_DOOR, ROOT_DOOR_2, Sender,
-    WIRE, pack, repack, unpack_local, unpack_wire,
+    AGENT_DOOR, AGENT_DOOR_2, ANSWER, ANSWER_2, Frame, ISSUER, LocalType, ROOT_DOOR, ROOT_DOOR_2,
+    Sender, WIRE, WIRE_2, WireType, pack, repack, unpack_local, unpack_wire, unpack_wire_2,
 };
 use crate::internal::receipt_position;
 use crate::prim::{hex, sha256};
-use crate::text::Code;
+use crate::text::{Code, Refuse};
 
-fn verdict_of(result: Result<crate::frames::Frame, crate::text::Refuse>) -> String {
+fn verdict_of(result: Result<Frame, Refuse>) -> String {
     match result {
         Ok(frame) => match repack(&frame) {
             Some(bytes) => format!("accept sha256:{}", hex(&sha256(&bytes))),
@@ -59,8 +59,9 @@ struct Row {
     limit: usize,
 }
 
-fn rows_of_wire() -> Vec<Row> {
-    WIRE.iter()
+fn rows_of_wire(table: &[WireType]) -> Vec<Row> {
+    table
+        .iter()
         .map(|t| Row {
             code: t.code,
             name: t.name.to_lowercase(),
@@ -313,68 +314,37 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
         header(0x01, 1, &[u32::MAX]),
         Some(Want::Refuse(Code::TooLarge)),
     )?;
-    for r in rows_of_wire() {
-        // each type from the side that may send it, and from the other
-        let sender = WIRE
-            .iter()
-            .find(|t| t.code == r.code)
-            .map_or(Sender::Either, |t| t.from);
-        let (ok, other) = match sender {
-            Sender::Node => (Sender::Node, Some(Sender::Horizon)),
-            Sender::Horizon => (Sender::Horizon, Some(Sender::Node)),
-            Sender::Either => (Sender::Node, None),
-        };
-        let name = r.name.clone();
-        let frame = small(r.code, usize::from(r.parts.0.max(1).min(r.parts.1.max(1))));
-        if r.parts.1 > 0
-            && let Some(other) = other
-        {
-            let line = verdict_of(unpack_wire(&frame, other));
-            if line != "refuse bad_format" {
-                return Err(format!("frame/{name}-from-the-wrong-side: {line}"));
-            }
-            let who = if other == Sender::Node {
-                "node"
-            } else {
-                "horizon"
-            };
-            set.add(
-                "frame",
-                &format!("{name}-from-the-wrong-side"),
-                vec![
-                    ("in", frame.clone()),
-                    ("sender", format!("{who}\n").into_bytes()),
-                ],
-                &line,
-            );
+    wire_types(set, &WIRE, unpack_wire, "", "")?;
+    wire_types(set, &WIRE_2, unpack_wire_2, "2-", "-2")?;
+    for (name, sender, path) in [
+        (
+            "2-valid-example-hello",
+            Sender::Node,
+            "wire/frame-hello-2.bin",
+        ),
+        (
+            "2-valid-example-click",
+            Sender::Horizon,
+            "wire/frame-click.bin",
+        ),
+        (
+            "2-valid-example-workack",
+            Sender::Node,
+            "wire/frame-workack.bin",
+        ),
+    ] {
+        let data = get(path);
+        let line = verdict_of(unpack_wire_2(&data, sender));
+        if !meets(&line, Want::Accept) {
+            return Err(format!("frame/{name} came out as: {line}"));
         }
-        let each = |set: &mut Set, case: &str, data: Vec<u8>, want: Want| -> Result<(), String> {
-            let (who, line) = (
-                match ok {
-                    Sender::Horizon => "horizon",
-                    _ => "node",
-                },
-                verdict_of(unpack_wire(&data, ok)),
-            );
-            if !meets(&line, want) {
-                return Err(format!("frame/{case} came out as: {line}"));
-            }
-            set.add(
-                "frame",
-                case,
-                vec![("in", data), ("sender", format!("{who}\n").into_bytes())],
-                &line,
-            );
-            Ok(())
-        };
-        let mut pending: Vec<(String, Vec<u8>, Want)> = Vec::new();
-        type_cases(std::slice::from_ref(&r), &mut |case, data, want| {
-            pending.push((case.to_string(), data, want));
-            Ok(())
-        })?;
-        for (case, data, want) in pending {
-            each(set, &case, data, want)?;
-        }
+        let who = side(sender);
+        set.add(
+            "frame",
+            name,
+            vec![("in", data), ("sender", format!("{who}-2\n").into_bytes())],
+            &line,
+        );
     }
 
     // ---- C10 local frames
@@ -655,6 +625,82 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
             long.push(b'\n');
             let name = format!("limit-version-{version}-of-{size}-bytes");
             position_case(set, &name, long, want)?;
+        }
+    }
+    Ok(())
+}
+
+/// What a sender is called in `<case>.sender`.
+fn side(sender: Sender) -> &'static str {
+    match sender {
+        Sender::Horizon => "horizon",
+        _ => "node",
+    }
+}
+
+/// The cases of every type of one version of the agent protocol. `before` and `after` are what the names of its
+/// cases and of its senders have more than those of version 1.
+fn wire_types(
+    set: &mut Set,
+    table: &[WireType],
+    read: fn(&[u8], Sender) -> Result<Frame, Refuse>,
+    before: &str,
+    after: &str,
+) -> Result<(), String> {
+    for r in rows_of_wire(table) {
+        // each type from the side that may send it, and from the other
+        let sender = table
+            .iter()
+            .find(|t| t.code == r.code)
+            .map_or(Sender::Either, |t| t.from);
+        let (ok, other) = match sender {
+            Sender::Node => (Sender::Node, Some(Sender::Horizon)),
+            Sender::Horizon => (Sender::Horizon, Some(Sender::Node)),
+            Sender::Either => (Sender::Node, None),
+        };
+        let name = r.name.clone();
+        let frame = small(r.code, usize::from(r.parts.0.max(1).min(r.parts.1.max(1))));
+        if r.parts.1 > 0
+            && let Some(other) = other
+        {
+            let line = verdict_of(read(&frame, other));
+            if line != "refuse bad_format" {
+                return Err(format!("frame/{before}{name}-from-the-wrong-side: {line}"));
+            }
+            let who = side(other);
+            set.add(
+                "frame",
+                &format!("{before}{name}-from-the-wrong-side"),
+                vec![
+                    ("in", frame.clone()),
+                    ("sender", format!("{who}{after}\n").into_bytes()),
+                ],
+                &line,
+            );
+        }
+        let each = |set: &mut Set, case: &str, data: Vec<u8>, want: Want| -> Result<(), String> {
+            let (who, line) = (side(ok), verdict_of(read(&data, ok)));
+            if !meets(&line, want) {
+                return Err(format!("frame/{before}{case} came out as: {line}"));
+            }
+            set.add(
+                "frame",
+                &format!("{before}{case}"),
+                vec![
+                    ("in", data),
+                    ("sender", format!("{who}{after}\n").into_bytes()),
+                ],
+                &line,
+            );
+            Ok(())
+        };
+        let mut pending: Vec<(String, Vec<u8>, Want)> = Vec::new();
+        type_cases(std::slice::from_ref(&r), &mut |case, data, want| {
+            pending.push((case.to_string(), data, want));
+            Ok(())
+        })?;
+        for (case, data, want) in pending {
+            each(set, &case, data, want)?;
         }
     }
     Ok(())

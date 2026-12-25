@@ -19,7 +19,7 @@ use common::{World, now, quick, quiet};
 use starwalk_horizon_agent::{Handle, Options, Timing, start};
 use starwalk_horizon_issuer as issuer;
 use starwalk_node::config::{Paths, Timing as AgentTiming};
-use starwalk_node::run::Agent;
+use starwalk_node::run::{Agent, Protocol};
 use starwalk_node_priv::actions::{Actions, Job, Outcome, Running};
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
 use starwalk_node_priv::layout::{Layout, Owner};
@@ -318,6 +318,7 @@ impl Node {
 
     fn start_agent(&mut self) {
         let agent = Agent {
+            protocol: Protocol::One,
             paths: self.paths.clone(),
             timing: AgentTiming {
                 report_every: Duration::from_secs(1),

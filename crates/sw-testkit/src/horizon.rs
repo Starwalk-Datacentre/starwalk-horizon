@@ -16,7 +16,7 @@ use rustls::server::WebPkiClientVerifier;
 use rustls::{
     RootCertStore, ServerConfig, ServerConnection, StreamOwned, SupportedProtocolVersion,
 };
-use sw_frame::{Decoder, Frame, Kind, from_node};
+use sw_frame::{Decoder, Frame, Kind, Table, from_node};
 use sw_text::PublicKey;
 
 use crate::Fault;
@@ -141,6 +141,8 @@ pub struct Listen<'a> {
     pub port: u16,
     /// The protocol versions it offers.
     pub versions: &'a [&'static SupportedProtocolVersion],
+    /// The frames it takes from a node: those of one version of the protocol.
+    pub frames: Table,
 }
 
 impl Default for Listen<'static> {
@@ -149,6 +151,7 @@ impl Default for Listen<'static> {
             certificate_for: "127.0.0.1",
             port: 0,
             versions: TLS13_ONLY,
+            frames: from_node(),
         }
     }
 }
@@ -157,6 +160,7 @@ impl Default for Listen<'static> {
 pub struct Horizon {
     listener: TcpListener,
     config: Arc<ServerConfig>,
+    frames: Table,
 }
 
 impl std::fmt::Debug for Horizon {
@@ -191,6 +195,7 @@ impl Horizon {
         Ok(Horizon {
             listener,
             config: Arc::new(config),
+            frames: listen.frames,
         })
     }
 
@@ -241,7 +246,7 @@ impl Horizon {
             .map(|c| c.to_vec());
         Ok(Session {
             stream: StreamOwned::new(connection, socket),
-            decoder: Decoder::new(from_node()),
+            decoder: Decoder::new(self.frames),
             certificate,
         })
     }

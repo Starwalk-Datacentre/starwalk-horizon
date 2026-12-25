@@ -13,8 +13,8 @@ use sw_sig::claimed_key;
 /// A receipt's place: its epoch and number.
 pub type Place = (u32, u32);
 
-/// The most bytes in a queued record: a `RECEIPT` frame.
-const MAX_RECORD: u64 = 20_480 + 10;
+/// The most bytes in a queued record: a `RECEIPT` frame of version 2 of the protocol, whose receipts are the larger.
+const MAX_RECORD: u64 = 73_728 + 10;
 
 /// The queue and the stored position.
 #[derive(Clone, Debug)]
@@ -193,6 +193,18 @@ mod tests {
             .sign_hardware(Namespace::Report, receipt, 0x01, 1)
             .unwrap();
         queue.add(place, receipt, &signature).unwrap();
+    }
+
+    /// The largest receipt of C6 5 is kept and given back.
+    #[test]
+    fn the_largest_receipt_is_kept() {
+        let folder = std::env::temp_dir().join(format!("swl{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let queue = Queue::open(&folder).unwrap();
+        let (receipt, signature) = (vec![b'x'; 65_536], vec![b'y'; 8192]);
+        queue.add((10, 1), &receipt, &signature).unwrap();
+        assert_eq!(queue.get((10, 1)).unwrap(), Some((receipt, signature)));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

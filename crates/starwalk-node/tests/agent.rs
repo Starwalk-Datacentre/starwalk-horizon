@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use starwalk_node::config::{Paths, Timing};
-use starwalk_node::run::Agent;
+use starwalk_node::run::{Agent, Protocol};
 use starwalk_node_priv::actions::{Actions, Job, Outcome, Running};
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
 use starwalk_node_priv::layout::{Layout, Owner};
@@ -330,6 +330,7 @@ impl Node {
 
     fn agent(&self) -> Agent {
         Agent {
+            protocol: Protocol::One,
             paths: self.paths.clone(),
             timing: self.timing,
             version: (0, 1, 0),

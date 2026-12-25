@@ -58,6 +58,29 @@ pub fn read(receipt: &[u8]) -> Result<Position, Refusal> {
     Ok(Position { epoch, rseq })
 }
 
+/// The digest of what a receipt is about, line 9, whatever became of it. For an approval, a bundle and a click it
+/// is the digest of their bytes (C6 5), so the agent sees by it that something it waits for has ended.
+///
+/// # Errors
+/// `bad_format` for any other form.
+pub fn digest(receipt: &[u8]) -> Result<[u8; 32], Refusal> {
+    read(receipt)?;
+    let window = receipt.get(..WINDOW.min(receipt.len())).unwrap_or_default();
+    let line = window.split(|&b| b == b'\n').nth(8);
+    digest_of(line.ok_or(Refusal::BadFormat)?)
+}
+
+fn digest_of(line: &[u8]) -> Result<[u8; 32], Refusal> {
+    let text = line
+        .strip_prefix(b"digest = ")
+        .and_then(|rest| std::str::from_utf8(rest).ok())
+        .ok_or(Refusal::BadFormat)?;
+    match Scalar::Digest.parse(text) {
+        Ok(Value::Digest(digest)) => Ok(digest),
+        _ => Err(Refusal::BadFormat),
+    }
+}
+
 /// The refusals that could end differently for the same bytes (C10 4.2): the first seven are
 /// about the signatures, the next three about the node at that moment, and the rest are those of
 /// C2 5 step 10, about what the server can do then. Version 1 has none of these.
@@ -105,14 +128,7 @@ pub fn item(receipt: &[u8]) -> Result<Option<[u8; 32]>, Refusal> {
         return Err(Refusal::BadFormat);
     }
     let kind = next()?;
-    let digest = next()?
-        .strip_prefix(b"digest = ")
-        .and_then(|rest| std::str::from_utf8(rest).ok())
-        .ok_or(Refusal::BadFormat)?;
-    let digest = match Scalar::Digest.parse(digest) {
-        Ok(Value::Digest(d)) => d,
-        _ => return Err(Refusal::BadFormat),
-    };
+    let digest = digest_of(next()?)?;
     // `ref`, `action` and `by` are optional and stand before `result` and `code` (C6 5).
     let mut line = next()?;
     for key in [&b"ref = "[..], b"action = ", b"by = "] {
@@ -179,6 +195,12 @@ mod tests {
         let receipt = String::from_utf8(receipt).unwrap();
         let local = receipt.replace("kind = intent", "kind = local");
         assert_eq!(super::item(local.as_bytes()), Ok(None));
+        // The agent waits for a click too, but nobody asks about one again.
+        assert_eq!(super::digest(local.as_bytes()), Ok(digest));
+        let click = std::fs::read(path("click")).unwrap();
+        let receipt = std::fs::read(path("receipt-click")).unwrap();
+        assert_eq!(super::item(&receipt), Ok(None));
+        assert_eq!(super::digest(&receipt), Ok(sw_sig::sha256(&click).unwrap()));
     }
 
     /// C10 4.2: a refusal that could end differently for the same bytes answers for nothing,

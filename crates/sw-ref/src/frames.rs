@@ -49,7 +49,7 @@ const fn wire(
     }
 }
 
-/// The table of C5 4.
+/// The table of C5 4 in version 1 of the protocol.
 pub static WIRE: [WireType; 14] = [
     wire(0x01, "HELLO", Sender::Node, (1, 1), 4096),
     wire(0x02, "WELCOME", Sender::Horizon, (1, 1), 4096),
@@ -63,6 +63,26 @@ pub static WIRE: [WireType; 14] = [
     wire(0x21, "RECEIPT", Sender::Node, (2, 2), 20480),
     wire(0x22, "STORED", Sender::Horizon, (1, 1), 1024),
     wire(0x23, "LOGS", Sender::Node, (3, 3), 278_528),
+    wire(0x30, "RENEW", Sender::Node, (2, 2), 8192),
+    wire(0x31, "CERT", Sender::Horizon, (1, 1), 8192),
+];
+
+/// The table of C5 4 as it is today, for version 2 of the protocol. [`WIRE`] is what 0.1.0 has.
+pub static WIRE_2: [WireType; 16] = [
+    wire(0x01, "HELLO", Sender::Node, (1, 1), 4096),
+    wire(0x02, "WELCOME", Sender::Horizon, (1, 1), 4096),
+    wire(0x03, "BYE", Sender::Either, (1, 1), 1024),
+    wire(0x04, "PING", Sender::Either, (0, 0), 0),
+    wire(0x05, "PONG", Sender::Either, (0, 0), 0),
+    wire(0x10, "WORK", Sender::Horizon, (3, 12), 786_432),
+    wire(0x11, "READ", Sender::Horizon, (1, 1), 4096),
+    wire(0x12, "WORKACK", Sender::Node, (1, 1), 1024),
+    wire(0x13, "CLICK", Sender::Horizon, (1, 1), 512),
+    wire(0x20, "REPORT", Sender::Node, (2, 2), 1_114_112),
+    wire(0x21, "RECEIPT", Sender::Node, (2, 2), 73_728),
+    wire(0x22, "STORED", Sender::Horizon, (1, 1), 1024),
+    wire(0x23, "LOGS", Sender::Node, (3, 3), 278_528),
+    wire(0x24, "FACTS", Sender::Node, (2, 2), 278_528),
     wire(0x30, "RENEW", Sender::Node, (2, 2), 8192),
     wire(0x31, "CERT", Sender::Horizon, (1, 1), 8192),
 ];
@@ -212,17 +232,30 @@ fn read_parts(
     Ok(out)
 }
 
-/// Reads a frame of C5 4 sent by `sender` (`Node` or `Horizon`).
+/// Reads a frame of C5 4 in version 1 of the protocol, sent by `sender` (`Node` or `Horizon`).
 ///
 /// # Errors
 ///
 /// `bad_format`, or `too_large` for a total over the limit of the type.
 pub fn unpack_wire(data: &[u8], sender: Sender) -> Result<Frame, Refuse> {
+    unpack_from(data, &WIRE, sender)
+}
+
+/// The same in version 2.
+///
+/// # Errors
+///
+/// As [`unpack_wire`].
+pub fn unpack_wire_2(data: &[u8], sender: Sender) -> Result<Frame, Refuse> {
+    unpack_from(data, &WIRE_2, sender)
+}
+
+fn unpack_from(data: &[u8], table: &[WireType], sender: Sender) -> Result<Frame, Refuse> {
     let mut r = Reader::new(data);
     let (Some(ftype), Some(count)) = (r.u8(), r.u8()) else {
         return Err(Refuse::bad("less than two bytes"));
     };
-    let row = WIRE
+    let row = table
         .iter()
         .find(|t| t.code == ftype)
         .ok_or(Refuse::bad("a type that does not exist"))?;
@@ -326,6 +359,18 @@ mod tests {
             code(unpack_wire(&[0x10, 3, 0, 0, 0, 1], Sender::Horizon)),
             Code::BadFormat
         );
+    }
+
+    #[test]
+    fn a_click_is_a_frame_of_version_2_only() {
+        let click = pack(0x13, &[b"doc"]).unwrap();
+        assert!(unpack_wire_2(&click, Sender::Horizon).is_ok());
+        assert_eq!(code(unpack_wire_2(&click, Sender::Node)), Code::BadFormat);
+        assert_eq!(code(unpack_wire(&click, Sender::Horizon)), Code::BadFormat);
+        // more work fits in a frame of version 2
+        let work = pack(0x10, &[&[b'x'; 262_144], b"y", b"z"]).unwrap();
+        assert_eq!(code(unpack_wire(&work, Sender::Horizon)), Code::TooLarge);
+        assert!(unpack_wire_2(&work, Sender::Horizon).is_ok());
     }
 
     #[test]

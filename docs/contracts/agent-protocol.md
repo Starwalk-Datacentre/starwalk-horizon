@@ -262,7 +262,7 @@ When starwalk-ca is connected, certificates come from it and `RENEW` is not used
 
 ## 12. Worked example
 
-Files are in `examples/wire/`. They are frames of protocol 1, with which 0.1.0 works. Those of protocol 2 come with the code. The first frame a node sends, `frame-hello.bin`, 148 bytes. Its start:
+Files are in `examples/wire/`. First the frames of protocol 1, with which 0.1.0 works. Those of protocol 2 follow after them. The first frame a node sends, `frame-hello.bin`, 148 bytes. Its start:
 
 ```
 01 01 0000008e   then 142 bytes: the document below
@@ -300,6 +300,31 @@ signatures = 2
 ```
 
 Its `digest` is the SHA-256 of the intent. The helper does not use it. It checks everything again from the intent and the signatures.
+
+**Protocol 2.** The first frame of a server of today, `frame-hello-2.bin`, 150 bytes, begins with `01 01 00000090`. Its document of 144 bytes, `hello-2`:
+
+```
+format = starwalk-hello
+version = 1
+node = app-1
+agent_version = 0.2.0
+protocols = 2
+time = 1799006390
+epoch = 1798100000
+rseq = 17
+stored = 17
+```
+
+Somebody clicks "Update" for the app `photos`. The frame `frame-click.bin`, 151 bytes, begins with `13 01 00000091`, and the 145 bytes after it are the click of C2 9.1. The server answers with `frame-workack.bin`, 94 bytes, which begins with `12 01 00000058`. Its document of 88 bytes, `workack-2`, has the `id` of the click:
+
+```
+format = starwalk-workack
+version = 2
+id = 7a4c2e9g1j5m8p3r6t0v4x7z2b
+status = received
+```
+
+When the update has ended, the receipt of C6 10 follows in a `RECEIPT`.
 
 A renewal request, `examples/wire/csr`, with its signature `csr.sig`:
 
@@ -341,7 +366,7 @@ It prints `Good "starwalk-csr" signature for app-1`.
 - `rate_limits`: every row of section 10.
 - `renew`: a proof from another key, a stale `time`, a name that is not the session's, a `CERT` that does not match the key.
 - `tls_profile`: TLS 1.2 refused, no client certificate refused, a certificate on the denylist refused, a wrong address refused.
-- `wire_examples`: the two frames in `examples/wire/` parse, and every refusal in the list above holds for them when altered.
+- `wire_examples`: the five frames in `examples/wire/` parse, and every refusal in the list above holds for them when altered.
 
 With revision 23. Each name is a test that must exist before the part it names is done: `old_server_gets_no_work`, `click_is_never_sent_twice`. Fuzz targets: `read_2`, `work_2`.
 

@@ -61,13 +61,15 @@ fn check(data: &[u8], table: &Table) -> Result<(), Fault> {
     Ok(())
 }
 
-/// The fuzz target `frame_parse`: the agent protocol, from each side.
+/// The fuzz target `frame_parse`: the agent protocol, from each side, in both versions.
 ///
 /// # Errors
 /// A [`Fault`] if an invariant broke.
 pub fn frame_parse(data: &[u8]) -> Result<(), Fault> {
     check(data, &from_node())?;
-    check(data, &from_horizon())
+    check(data, &from_horizon())?;
+    check(data, &v2::from_node())?;
+    check(data, &v2::from_horizon())
 }
 
 /// The fuzz target `lframe_parse`: every table of the local sockets.

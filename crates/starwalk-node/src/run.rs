@@ -20,6 +20,7 @@ use crate::helper::Helper;
 use crate::identity::{self, Identity};
 use crate::queue::Queue;
 use crate::session::{self, Context, End};
+use crate::v2;
 
 /// The name of the protocol in the TLS handshake (C5 3).
 pub const ALPN: &[u8] = b"starwalk-agent/1";
@@ -27,9 +28,20 @@ pub const ALPN: &[u8] = b"starwalk-agent/1";
 /// How often a waiting read gives up, so that the timers run.
 const TICK: Duration = Duration::from_millis(250);
 
+/// The version of the protocol that an agent speaks. It speaks one, and the helper beside it is of the same release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protocol {
+    /// That of 0.1.0. It goes when Horizon speaks both.
+    One,
+    /// That of today (C5 3).
+    Two,
+}
+
 /// The agent.
 #[derive(Clone, Debug)]
 pub struct Agent {
+    /// What it speaks.
+    pub protocol: Protocol,
     /// Its paths.
     pub paths: Paths,
     /// The times.
@@ -147,7 +159,10 @@ impl Agent {
             log: self.log,
             stop,
         };
-        Ok(session::run(context, stream))
+        Ok(match self.protocol {
+            Protocol::One => session::run(context, stream),
+            Protocol::Two => v2::session::run(context, stream),
+        })
     }
 
     /// Runs until told to stop.

@@ -327,6 +327,8 @@ fn wire_frame(files: &Files) -> String {
     let table = match String::from_utf8_lossy(file(files, "sender")).trim_end() {
         "node" => sw_frame::from_node(),
         "horizon" => sw_frame::from_horizon(),
+        "node-2" => sw_frame::v2::from_node(),
+        "horizon-2" => sw_frame::v2::from_horizon(),
         _ => return refused(Refusal::Internal),
     };
     packed(sw_frame::parse(file(files, "in"), &table))

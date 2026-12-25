@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use super::docs;
 use crate::frames::{
     AGENT_DOOR, AGENT_DOOR_2, ANSWER, ANSWER_2, ISSUER, ROOT_DOOR, ROOT_DOOR_2, Sender, repack,
-    unpack_local, unpack_wire,
+    unpack_local, unpack_wire, unpack_wire_2,
 };
 use crate::internal::receipt_position;
 use crate::policy::{self, Bundle};
@@ -103,12 +103,13 @@ pub fn evaluate(group: &str, files: &Files) -> String {
             }
         }
         "frame" => {
-            let sender = if line(get("sender")) == "horizon" {
-                Sender::Horizon
-            } else {
-                Sender::Node
-            };
-            frame_verdict(unpack_wire(get("in"), sender))
+            let input = get("in");
+            frame_verdict(match line(get("sender")).as_str() {
+                "horizon" => unpack_wire(input, Sender::Horizon),
+                "node-2" => unpack_wire_2(input, Sender::Node),
+                "horizon-2" => unpack_wire_2(input, Sender::Horizon),
+                _ => unpack_wire(input, Sender::Node),
+            })
         }
         "lframe" => {
             let which = line(get("table"));

@@ -9,6 +9,7 @@
 //! * [`queue`]: the receipts that no `STORED` covers yet.
 //! * [`helper`]: the calls to the helper on its socket.
 //! * [`session`]: one connection, frame by frame.
+//! * [`v2`]: the session and the calls in version 2 of the protocol.
 //! * [`run`]: connect, keep a session, wait, and connect again.
 
 pub mod config;
@@ -17,3 +18,4 @@ pub mod identity;
 pub mod queue;
 pub mod run;
 pub mod session;
+pub mod v2;

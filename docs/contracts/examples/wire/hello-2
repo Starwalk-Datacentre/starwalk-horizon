@@ -1,0 +1,9 @@
+format = starwalk-hello
+version = 1
+node = app-1
+agent_version = 0.2.0
+protocols = 2
+time = 1799006390
+epoch = 1798100000
+rseq = 17
+stored = 17
