@@ -24,9 +24,9 @@ use crate::unit::{self, Limits, Network, Values};
 /// The whole of one action. It is under the 1800 seconds of C10 5 rule 4, so that the helper
 /// never gives up on an action whose programs still run.
 const BUDGET: Duration = Duration::from_secs(1700);
-const SHORT: Duration = Duration::from_secs(30);
+pub(crate) const SHORT: Duration = Duration::from_secs(30);
 const PULL: Duration = Duration::from_secs(600);
-const START: Duration = Duration::from_secs(120);
+pub(crate) const START: Duration = Duration::from_secs(120);
 /// Between the two passes of the second check (C2 3.1 step 4).
 const BETWEEN_PASSES: Duration = Duration::from_secs(2);
 /// What the second check may take beyond what the first took.
@@ -71,12 +71,12 @@ enum Switched {
 }
 
 /// Why an action ended early: how, and a line for the log.
-struct Stop {
-    outcome: Outcome,
-    why: String,
+pub(crate) struct Stop {
+    pub(crate) outcome: Outcome,
+    pub(crate) why: String,
 }
 
-fn internal(why: impl Into<String>) -> Stop {
+pub(crate) fn internal(why: impl Into<String>) -> Stop {
     Stop {
         outcome: Outcome::STOPPED,
         why: why.into(),
@@ -84,7 +84,7 @@ fn internal(why: impl Into<String>) -> Stop {
 }
 
 /// A program's failure in one line that is safe to log: what it printed is cut and cleaned.
-fn brief(what: &str, failed: &Failed) -> String {
+pub(crate) fn brief(what: &str, failed: &Failed) -> String {
     let said: String = failed
         .said
         .lines()
@@ -103,7 +103,7 @@ fn brief(what: &str, failed: &Failed) -> String {
 
 /// Whether a name is one that the helper gives an app's user (C9 9): `swa-` and 16 hex
 /// characters. Nothing is made, changed or removed for any other.
-fn is_app_user(user: &str) -> bool {
+pub(crate) fn is_app_user(user: &str) -> bool {
     user.strip_prefix("swa-").is_some_and(|hex| {
         hex.len() == 16
             && hex
@@ -154,7 +154,9 @@ pub struct Apps<C> {
     folders: Folders,
     root: Owner,
     major: Mutex<Option<u32>>,
-    log: fn(&str),
+    pub(crate) log: fn(&str),
+    /// How long an app has to run without a restart to count as healthy (C2 3.10).
+    pub(crate) steady: Duration,
 }
 
 impl<C: Commands> Apps<C> {
@@ -167,10 +169,18 @@ impl<C: Commands> Apps<C> {
             root,
             major: Mutex::new(None),
             log,
+            steady: Duration::from_secs(10),
         }
     }
 
-    fn run_program(
+    /// With another time that an app has to run without a restart: for tests.
+    #[must_use]
+    pub fn steady_after(mut self, steady: Duration) -> Apps<C> {
+        self.steady = steady;
+        self
+    }
+
+    pub(crate) fn run_program(
         &self,
         until: Instant,
         limit: Duration,
@@ -182,7 +192,7 @@ impl<C: Commands> Apps<C> {
     }
 
     /// `systemctl` towards the app user's own manager.
-    fn manager(
+    pub(crate) fn manager(
         &self,
         until: Instant,
         limit: Duration,
@@ -253,7 +263,7 @@ impl<C: Commands> Apps<C> {
     }
 
     /// The uid and gid of a user, from the local list.
-    fn account(&self, name: &str) -> Option<(u32, u32)> {
+    pub(crate) fn account(&self, name: &str) -> Option<(u32, u32)> {
         let list = std::fs::read_to_string(self.folders.etc.join("passwd")).ok()?;
         list.lines().find_map(|line| {
             let mut fields = line.split(':');
@@ -498,7 +508,7 @@ impl<C: Commands> Apps<C> {
         unit::render(&text, values).map_err(internal)
     }
 
-    fn read_unit(&self, name: &str) -> Result<Option<String>, Stop> {
+    pub(crate) fn read_unit(&self, name: &str) -> Result<Option<String>, Stop> {
         let path = self.folders.units.join(name);
         let bytes = sw_files::read(&path, UNIT_MAX)
             .map_err(|e| internal(format!("{}: {e}", path.display())))?;

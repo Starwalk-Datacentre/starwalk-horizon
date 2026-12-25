@@ -103,7 +103,12 @@ fn check_sizes(intent: &[u8], signatures: &[&[u8]]) -> Result<(), Code> {
     Ok(())
 }
 
-fn verify_all(intent: &[u8], signatures: &[&[u8]], keys: &[&[u8]], software_keys: bool) -> Looked {
+pub(crate) fn verify_all(
+    intent: &[u8],
+    signatures: &[&[u8]],
+    keys: &[&[u8]],
+    software_keys: bool,
+) -> Looked {
     look(
         intent,
         signatures,

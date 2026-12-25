@@ -4,10 +4,11 @@
 //! The facts of a file come through a trait, so the rules run anywhere. The helper (step 1.2)
 //! reads them from Linux.
 
-use sw_docs::Policy;
-use sw_docs::policy::SCHEMA;
+use sw_docs::policy::{self, Star};
+use sw_docs::{Policy, v2};
+use sw_text::{Refusal, Schema};
 
-/// The most bytes in a policy file (C3 4).
+/// The most bytes in a policy file of version 1 (C3 3.5).
 pub const MAX_POLICY_BYTES: u64 = 65_536;
 
 /// The most bytes in an owner file (C4 3).
@@ -114,20 +115,88 @@ pub trait PolicyFiles {
     fn last_good(&self) -> Option<Vec<u8>>;
 }
 
+/// What a policy file is read as. A helper of 0.1.0 reads version 1. One of today reads both, as version 2.
+pub trait Form: Sized {
+    /// The most bytes in the file.
+    const MAX_BYTES: u64;
+    /// The words for a file that is larger.
+    const TOO_LARGE: &'static str;
+
+    /// The format that these bytes are read under.
+    fn schema(bytes: &[u8]) -> &'static Schema<'static>;
+
+    /// The policy, and the first rule of C3 3.3 that it breaks.
+    ///
+    /// # Errors
+    /// `too_large`, `bad_version` and `bad_format`.
+    fn examine(bytes: &[u8]) -> Result<(Self, Option<&'static str>), Refusal>;
+
+    /// The servers it is for.
+    fn applies_to(&self) -> &Star;
+}
+
+impl Form for Policy {
+    const MAX_BYTES: u64 = MAX_POLICY_BYTES;
+    const TOO_LARGE: &'static str = "it is larger than 64 KiB";
+
+    fn schema(_: &[u8]) -> &'static Schema<'static> {
+        &policy::SCHEMA
+    }
+
+    fn examine(bytes: &[u8]) -> Result<(Policy, Option<&'static str>), Refusal> {
+        let policy = Policy::from_document(&sw_text::parse(bytes, &policy::SCHEMA)?)?;
+        let broken = policy.broken_rule();
+        Ok((policy, broken))
+    }
+
+    fn applies_to(&self) -> &Star {
+        &self.applies_to
+    }
+}
+
+impl Form for v2::policy::Policy {
+    const MAX_BYTES: u64 = 131_072;
+    const TOO_LARGE: &'static str = "it is larger than 128 KiB";
+
+    fn schema(bytes: &[u8]) -> &'static Schema<'static> {
+        match sw_text::parse(bytes, &v2::policy::SCHEMA) {
+            Err(Refusal::BadVersion) => &policy::SCHEMA,
+            _ => &v2::policy::SCHEMA,
+        }
+    }
+
+    fn examine(bytes: &[u8]) -> Result<(Self, Option<&'static str>), Refusal> {
+        match sw_text::parse(bytes, &v2::policy::SCHEMA) {
+            // The rules of version 1 are its own (C3 3.5).
+            Err(Refusal::BadVersion) => <Policy as Form>::examine(bytes)
+                .map(|(policy, broken)| (v2::policy::Policy::from(&policy), broken)),
+            read => {
+                let policy = v2::policy::Policy::from_document(&read?)?;
+                let broken = policy.broken_rule();
+                Ok((policy, broken))
+            }
+        }
+    }
+
+    fn applies_to(&self) -> &Star {
+        &self.applies_to
+    }
+}
+
 /// The policy in force.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InForce {
+pub struct InForce<P = Policy> {
     /// The policy.
-    pub policy: Policy,
+    pub policy: P,
     /// The bytes it was read from.
     pub bytes: Vec<u8>,
 }
 
 /// What a load found.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Loaded {
+pub struct Loaded<P = Policy> {
     /// The policy to decide from, or none: then every intent is `policy_denied` (C3 5).
-    pub in_force: Option<InForce>,
+    pub in_force: Option<InForce<P>>,
     /// The policy file cannot be used. Reports say `policy_invalid`.
     pub invalid: bool,
     /// The file loaded, so the helper keeps its bytes as the last good copy.
@@ -137,9 +206,9 @@ pub struct Loaded {
 /// Loads the policy of a node: the file when it can be used, else the last good copy, else
 /// nothing. It never guesses what a broken file meant.
 #[must_use]
-pub fn load(node: &str, files: &impl PolicyFiles) -> Loaded {
+pub fn load<P: Form>(node: &str, files: &impl PolicyFiles) -> Loaded<P> {
     let current = files.policy().and_then(|opened| {
-        usable(&opened.facts, &opened.folders, MAX_POLICY_BYTES).ok()?;
+        usable(&opened.facts, &opened.folders, P::MAX_BYTES).ok()?;
         for_node(node, opened.bytes)
     });
     match current {
@@ -159,35 +228,39 @@ pub fn load(node: &str, files: &impl PolicyFiles) -> Loaded {
 /// Why the policy file cannot be used, for the person who edits it, or `None` when it can. The words are ours: none
 /// come from the file, so they are safe to print and to put in an answer (C10 4.3).
 #[must_use]
-pub fn explain(node: &str, file: Option<&Opened>) -> Option<String> {
+pub fn explain<P: Form>(node: &str, file: Option<&Opened>) -> Option<String> {
     let Some(file) = file else {
         return Some("there is no file".to_owned());
     };
-    if let Err(why) = usable(&file.facts, &file.folders, MAX_POLICY_BYTES) {
+    if let Err(why) = usable(&file.facts, &file.folders, P::MAX_BYTES) {
         let words = match why {
             Unusable::Missing => "there is no file",
             Unusable::NotAFile => "it is a link or not a regular file",
             Unusable::NotRootOwned => "it does not belong to root: run sudo chown root:root on it",
             Unusable::Writable => "others than root may write it: run sudo chmod 644 on it",
             Unusable::Folder => "others than root may write a folder above it",
-            Unusable::TooLarge => "it is larger than 64 KiB",
+            Unusable::TooLarge => P::TOO_LARGE,
         };
         return Some(words.to_owned());
     }
     let bytes = &file.bytes;
-    if let Some(number) = sw_text::refused_at(bytes, &SCHEMA) {
-        return Some(format!("line {number}: {}", wrong_line(bytes, number)));
+    let schema = P::schema(bytes);
+    if let Some(number) = sw_text::refused_at(bytes, schema) {
+        return Some(format!(
+            "line {number}: {}",
+            wrong_line(bytes, number, schema)
+        ));
     }
-    match sw_text::parse(bytes, &SCHEMA).and_then(|doc| Policy::from_document(&doc)) {
+    match P::examine(bytes) {
         // No one line is at fault.
         Err(_) if bytes.is_empty() => Some("it is empty".to_owned()),
         Err(_) if !bytes.ends_with(b"\n") => {
             Some("the last line has no end: press Enter after it".to_owned())
         }
         Err(_) => Some("it has a line that is too long".to_owned()),
-        Ok(policy) => match policy.broken_rule() {
+        Ok((policy, broken)) => match broken {
             Some(rule) => Some(rule.to_owned()),
-            None if !policy.applies_to.contains(node) => {
+            None if !policy.applies_to().contains(node) => {
                 Some(format!("applies_to does not name this server, {node}"))
             }
             None => None,
@@ -197,7 +270,7 @@ pub fn explain(node: &str, file: Option<&Opened>) -> Option<String> {
 
 /// What is wrong with a line that the reader refused: the mistakes that people make by hand, and otherwise that it is
 /// not what belongs there.
-fn wrong_line(bytes: &[u8], number: usize) -> &'static str {
+fn wrong_line(bytes: &[u8], number: usize, schema: &Schema<'_>) -> &'static str {
     let line = |n: usize| bytes.split(|b| *b == b'\n').nth(n.wrapping_sub(1));
     // Behind the last line there is one more, empty piece.
     let lines = bytes.iter().filter(|b| **b == b'\n').count();
@@ -232,10 +305,16 @@ fn wrong_line(bytes: &[u8], number: usize) -> &'static str {
     let Some((key, value)) = text.split_once(" = ").filter(|(key, _)| name(key)) else {
         return "it is not a setting. A setting is a name, a space, an equals sign, a space and a value";
     };
-    let known = SCHEMA
+    // The first two lines are read before the settings, and are no settings themselves.
+    match key {
+        "format" => return "not the format of this file",
+        "version" => return "a version that this program does not know",
+        _ => {}
+    }
+    let known = schema
         .fields
         .iter()
-        .chain(SCHEMA.sections.iter().flat_map(|s| s.fields))
+        .chain(schema.sections.iter().flat_map(|s| s.fields))
         .find(|field| field.name == key);
     let Some(field) = known else {
         return "a setting that this file does not have";
@@ -256,10 +335,7 @@ fn wrong_line(bytes: &[u8], number: usize) -> &'static str {
 }
 
 /// The bytes as a policy for this node: they parse, keep the rules of C3 3.3, and name it.
-fn for_node(node: &str, bytes: Vec<u8>) -> Option<InForce> {
-    let policy = Policy::parse(&bytes).ok()?;
-    policy
-        .applies_to
-        .contains(node)
-        .then_some(InForce { policy, bytes })
+fn for_node<P: Form>(node: &str, bytes: Vec<u8>) -> Option<InForce<P>> {
+    let (policy, broken) = P::examine(&bytes).ok()?;
+    (broken.is_none() && policy.applies_to().contains(node)).then_some(InForce { policy, bytes })
 }

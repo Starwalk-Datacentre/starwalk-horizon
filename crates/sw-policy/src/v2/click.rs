@@ -373,6 +373,26 @@ fn not_busy(
     deny(open || runs || !room, Code::Busy)
 }
 
+/// What root starts, stops or restarts on the server itself (C10 4.6): without the clicks of the environment, their
+/// limits and the lock. What nobody can do to the app at this moment is still refused.
+///
+/// # Errors
+/// `unknown_app`, `policy_denied`, `nothing_to_do` and `busy`.
+pub fn by_root(server: &Server<'_>, name: &str, verb: Action) -> Result<(), Code> {
+    let verb = verb_of(verb).ok_or(Code::BadFormat)?;
+    let known = server.apps.get(name).filter(|app| app.removed.is_none());
+    let look = (server.look)(name);
+    match known {
+        Some(app) => something_to_do(verb, app, &look, 0)?,
+        None => {
+            deny(!server.damaged.contains(name), Code::UnknownApp)?;
+            deny(verb != Allowed::Stop, Code::PolicyDenied)?;
+            deny(look.up == Some(false), Code::NothingToDo)?;
+        }
+    }
+    not_busy(server, name, known, true)
+}
+
 /// From now on the server takes no click (C2 9.6). Root's own command does the same.
 ///
 /// # Errors

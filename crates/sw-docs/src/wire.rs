@@ -228,7 +228,9 @@ impl WorkKind {
         }
     }
 
-    pub(crate) fn from_word(word: &str) -> Option<WorkKind> {
+    /// The kind that a document writes with this word.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<WorkKind> {
         match word {
             "intent" => Some(WorkKind::Intent),
             "bundle" => Some(WorkKind::Bundle),

@@ -5,8 +5,8 @@
 use super::Set;
 use crate::examples::{Built, Fixed};
 use crate::frames::{
-    AGENT_DOOR, ANSWER, ISSUER, LocalType, ROOT_DOOR, Sender, WIRE, pack, repack, unpack_local,
-    unpack_wire,
+    AGENT_DOOR, AGENT_DOOR_2, ANSWER, ANSWER_2, ISSUER, LocalType, ROOT_DOOR, ROOT_DOOR_2, Sender,
+    WIRE, pack, repack, unpack_local, unpack_wire,
 };
 use crate::internal::receipt_position;
 use crate::prim::{hex, sha256};
@@ -378,11 +378,14 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
     }
 
     // ---- C10 local frames
-    let tables: [Table; 4] = [
+    let tables: [Table; 7] = [
         ("agent", &AGENT_DOOR, Some(&ROOT_DOOR)),
         ("root", &ROOT_DOOR, Some(&AGENT_DOOR)),
         ("answer", &ANSWER, None),
         ("issuer", &ISSUER, None),
+        ("agent-2", &AGENT_DOOR_2, Some(&ROOT_DOOR_2)),
+        ("root-2", &ROOT_DOOR_2, Some(&AGENT_DOOR_2)),
+        ("answer-2", &ANSWER_2, None),
     ];
     for (table_name, table, other) in tables {
         let one = |set: &mut Set, case: &str, data: Vec<u8>, want: Want| -> Result<(), String> {

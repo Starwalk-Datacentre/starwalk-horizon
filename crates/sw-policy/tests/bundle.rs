@@ -307,6 +307,7 @@ impl Disk {
 }
 
 impl Installer for Disk {
+    type State = NodeState;
     type Error = ();
 
     fn save_state(&mut self, state: &NodeState) -> Result<(), ()> {
@@ -387,7 +388,7 @@ fn bundle_install() {
     for steps in 0..=6 {
         let mut disk = start.clone();
         disk.steps_left = steps;
-        let done = install(&mut disk, &accepted, &new);
+        let done = install(&mut disk, &accepted.state, &new);
         assert_eq!(done.is_ok(), steps == 6, "after {steps} steps");
         assert!(disk.policy == old || disk.policy == new, "after {steps}");
         // The rename is the fifth step.
@@ -413,7 +414,7 @@ fn bundle_install() {
     }
     let mut disk = start;
     disk.steps_left = 6;
-    install(&mut disk, &accepted, &new).unwrap();
+    install(&mut disk, &accepted.state, &new).unwrap();
     assert_eq!(disk.policy, new);
     assert_eq!(disk.previous, Some(old));
     assert_eq!(disk.last_good, Some(new));

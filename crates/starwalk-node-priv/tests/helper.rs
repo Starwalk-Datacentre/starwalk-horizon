@@ -66,6 +66,10 @@ impl System for TestSystem {
             cpu_percent: 3,
             memory_percent: 40,
             disk_percent: 12,
+            cores: 4,
+            memory_mb: 7941,
+            disk_free_mb: 41_000,
+            docker: false,
         }
     }
 

@@ -16,10 +16,10 @@ use sw_policy::v2::state::{Before, Ended, Unit, take_over};
 use sw_sig::sha256;
 use sw_text::{Refusal, Type};
 
+use crate::chain::JournalView;
 use crate::disk;
 use crate::layout::Layout;
 use crate::unit;
-use crate::writer::JournalView;
 
 /// The most bytes in the state and in the file of an app (C10 6).
 const MAX_BYTES: u64 = 131_072;
@@ -57,6 +57,24 @@ pub struct Old {
 }
 
 impl Old {
+    /// Whether the state is still one of 0.1.0. Only then is the whole journal read for it.
+    #[must_use]
+    pub fn is_there(layout: &Layout) -> bool {
+        let bytes = disk::read(&layout.state_file(), MAX_BYTES).ok().flatten();
+        bytes.is_some_and(|bytes| matches!(NodeState::parse(&bytes), Err(Refusal::BadVersion)))
+    }
+
+    /// For a server whose state is not one of 0.1.0.
+    #[must_use]
+    pub fn nothing(log: fn(&str)) -> Old {
+        Old {
+            units: PathBuf::new(),
+            endings: HashMap::new(),
+            newest: 0,
+            log,
+        }
+    }
+
     /// What lies in the folder of units and in the journal.
     ///
     /// # Errors
@@ -269,6 +287,15 @@ fn read_app(layout: &Layout, name: &str) -> Result<AppState, String> {
 
 fn save(layout: &Layout, path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     disk::replace(path, Some(&layout.tmp()), bytes, 0o600, layout.root)
+}
+
+/// The server's own part as it is on disk now. `None` when it is lost.
+///
+/// # Errors
+/// It could not be read.
+pub fn read_node(layout: &Layout) -> io::Result<Option<NodeState>> {
+    let bytes = disk::read(&layout.state_file(), MAX_BYTES)?;
+    Ok(bytes.and_then(|bytes| NodeState::parse(&bytes).ok()))
 }
 
 /// Writes the server's own part.

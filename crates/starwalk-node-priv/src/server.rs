@@ -2,27 +2,26 @@
 //! the limits and the rates. One thread accepts on each socket and one reads each connection. The
 //! readers answer what only reads, and hand everything else to the writer.
 
-use std::collections::{HashMap, VecDeque};
-use std::io::{self, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::io;
+use std::os::unix::net::UnixListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::net::{RecvFlags, recv};
 use sw_docs::hcall::{Direction, Hcall, Verb};
 use sw_docs::wire::WorkKind;
-use sw_docs::{Door, ErrorDoc};
-use sw_frame::{Deadline, ERROR_TYPE, Frame, OK_TYPE, ReadError, Table as Frames};
+use sw_frame::Frame;
 use sw_policy::Code;
 
 use crate::actions::Actions;
+use crate::chain::JournalView;
+use crate::doors::{self, Rates, Socket};
+pub use crate::doors::{Handle, Timing};
 use crate::layout::Layout;
 use crate::system::System;
-use crate::writer::{Answer, Command, JournalView, Parts, QUEUE, Table, Writer};
+use crate::writer::{Answer, Command, Parts, QUEUE, Table, Writer};
 
 /// The limits of C10 4.5.
 mod limits {
@@ -30,14 +29,10 @@ mod limits {
 
     pub(super) const AGENT_CONNECTIONS: usize = 8;
     pub(super) const ROOT_CONNECTIONS: usize = 2;
-    pub(super) const QUIET: Duration = Duration::from_secs(30);
-    pub(super) const BODY: Duration = Duration::from_secs(10);
-    pub(super) const WRITE: Duration = Duration::from_secs(10);
     pub(super) const REPORT: Duration = Duration::from_secs(3);
     pub(super) const LOGS: Duration = Duration::from_secs(6);
     pub(super) const OTHER: Duration = Duration::from_secs(10);
     pub(super) const BETWEEN_LOGS: Duration = Duration::from_secs(2);
-    pub(super) const MINUTE: Duration = Duration::from_secs(60);
     pub(super) const DECIDE_A_MINUTE: usize = 10;
     pub(super) const REPORT_A_MINUTE: usize = 12;
     pub(super) const LOOK_A_MINUTE: usize = 60;
@@ -66,55 +61,11 @@ pub struct Options {
     pub timing: Timing,
 }
 
-/// The two waits of a connection that C10 4.5 sets. Tests make them short.
-#[derive(Clone, Copy, Debug)]
-pub struct Timing {
-    /// A connection that says nothing for this long is closed.
-    pub quiet: Duration,
-    /// A body must arrive within this after its header.
-    pub body: Duration,
-}
-
-impl Default for Timing {
-    fn default() -> Timing {
-        Timing {
-            quiet: limits::QUIET,
-            body: limits::BODY,
-        }
-    }
-}
-
 impl std::fmt::Debug for Options {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Options")
             .field("layout", &self.layout)
             .finish_non_exhaustive()
-    }
-}
-
-/// The calls of the last minute, by what is counted.
-#[derive(Debug, Default)]
-struct Rates {
-    calls: HashMap<&'static str, VecDeque<Instant>>,
-    last_logs: Option<Instant>,
-    logs_running: bool,
-}
-
-impl Rates {
-    /// Counts one call of `what` if fewer than `most` were made in the last minute.
-    fn take(&mut self, what: &'static str, most: usize, now: Instant) -> bool {
-        let times = self.calls.entry(what).or_default();
-        while times
-            .front()
-            .is_some_and(|t| now.saturating_duration_since(*t) >= limits::MINUTE)
-        {
-            times.pop_front();
-        }
-        if times.len() >= most {
-            return false;
-        }
-        times.push_back(now);
-        true
     }
 }
 
@@ -126,39 +77,14 @@ struct Shared {
     journal: Arc<JournalView>,
     commands: SyncSender<Command>,
     rates: Mutex<Rates>,
-    log: fn(&str),
-    timing: Timing,
+    logs: Mutex<LastLogs>,
 }
 
-/// A helper that is serving.
-#[derive(Debug)]
-pub struct Handle {
-    stop: Arc<AtomicBool>,
-    commands: SyncSender<Command>,
-    writer: JoinHandle<()>,
-    others: Vec<JoinHandle<()>>,
-}
-
-impl Handle {
-    /// Stops accepting, lets the writer finish its command and leaves open records open
-    /// (C10 5 rule 7).
-    pub fn stop(self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = self.commands.send(Command::Stop);
-        let _ = self.writer.join();
-        for thread in self.others {
-            let _ = thread.join();
-        }
-    }
-
-    /// Serves until `asked` is set, as by SIGTERM, and then stops as [`Handle::stop`] does. It
-    /// also returns if the writer ends on its own.
-    pub fn serve_until(self, asked: &AtomicBool) {
-        while !asked.load(Ordering::SeqCst) && !self.writer.is_finished() {
-            thread::sleep(Duration::from_millis(100));
-        }
-        self.stop();
-    }
+/// The one fetch of logs that runs at a time.
+#[derive(Debug, Default)]
+struct LastLogs {
+    running: bool,
+    ended: Option<Instant>,
 }
 
 fn look(system: &dyn System, actions: &dyn Actions, table: &Mutex<Table>) {
@@ -205,19 +131,35 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
         journal,
         commands: commands.clone(),
         rates: Mutex::new(Rates::default()),
-        log: options.log,
-        timing: options.timing,
+        logs: Mutex::new(LastLogs::default()),
     });
     let mut others = Vec::new();
-    for (listener, door) in [(agent, Door::Agent), (root, Door::Root)] {
-        listener.set_nonblocking(true)?;
+    let (agent_uid, root_uid) = (shared.layout.agent.uid, shared.layout.root.uid);
+    for (listener, table, allowed, most) in [
+        (
+            agent,
+            sw_frame::AGENT_DOOR,
+            agent_uid,
+            limits::AGENT_CONNECTIONS,
+        ),
+        (
+            root,
+            sw_frame::ROOT_DOOR,
+            root_uid,
+            limits::ROOT_CONNECTIONS,
+        ),
+    ] {
         let shared = shared.clone();
-        let stop = stop.clone();
-        others.push(
-            thread::Builder::new()
-                .name("starwalk-accept".to_owned())
-                .spawn(move || accept(&listener, door, &shared, &stop))?,
-        );
+        let socket = Socket {
+            allowed,
+            most,
+            table,
+            timing: options.timing,
+            system: options.system.clone(),
+            log: options.log,
+            answer: Box::new(move |frame| request(frame, &shared)),
+        };
+        others.push(doors::open(listener, socket, stop.clone())?);
     }
     let (system, actions) = (options.system, options.actions);
     let monitor_stop = stop.clone();
@@ -237,134 +179,12 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
     );
     Ok(Handle {
         stop,
-        commands,
+        end: Box::new(move || {
+            let _ = commands.send(Command::Stop);
+        }),
         writer,
         others,
     })
-}
-
-fn accept(listener: &UnixListener, door: Door, shared: &Arc<Shared>, stop: &AtomicBool) {
-    let open = Arc::new(AtomicUsize::new(0));
-    let most = match door {
-        Door::Agent => limits::AGENT_CONNECTIONS,
-        Door::Root => limits::ROOT_CONNECTIONS,
-    };
-    while !stop.load(Ordering::SeqCst) {
-        let stream = match listener.accept() {
-            Ok((stream, _)) => stream,
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                wait_for_a_caller(listener);
-                continue;
-            }
-            Err(error) => {
-                (shared.log)(&format!("cannot accept: {error}"));
-                thread::sleep(Duration::from_secs(1));
-                continue;
-            }
-        };
-        let allowed = match door {
-            Door::Agent => shared.layout.agent.uid,
-            Door::Root => shared.layout.root.uid,
-        };
-        // Another user is closed with no answer.
-        if shared.system.peer_uid(&stream) != Some(allowed) {
-            (shared.log)("denied: a caller of the wrong user");
-            continue;
-        }
-        if open.fetch_add(1, Ordering::SeqCst) >= most {
-            open.fetch_sub(1, Ordering::SeqCst);
-            continue;
-        }
-        let shared = shared.clone();
-        let count = open.clone();
-        let started = thread::Builder::new()
-            .name("starwalk-reader".to_owned())
-            .spawn(move || {
-                connection(stream, door, &shared);
-                count.fetch_sub(1, Ordering::SeqCst);
-            });
-        if started.is_err() {
-            open.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
-}
-
-/// Sleeps until someone connects, or a moment passes and `stop` is looked at again.
-fn wait_for_a_caller(listener: &UnixListener) {
-    let mut fds = [PollFd::new(listener, PollFlags::IN)];
-    let moment = Timespec {
-        tv_sec: 0,
-        tv_nsec: 200_000_000,
-    };
-    if poll(&mut fds, Some(&moment)).is_err() {
-        thread::sleep(Duration::from_millis(200));
-    }
-}
-
-fn frames(door: Door) -> Frames {
-    match door {
-        Door::Agent => sw_frame::AGENT_DOOR,
-        Door::Root => sw_frame::ROOT_DOOR,
-    }
-}
-
-fn error_frame(code: &str) -> Frame {
-    let body = ErrorDoc::new(code).to_bytes().unwrap_or_default();
-    Frame::new(ERROR_TYPE, vec![body])
-}
-
-fn send(stream: &mut UnixStream, frame: &Frame) -> io::Result<()> {
-    let bytes = frame
-        .to_bytes()
-        .map_err(|_| io::Error::other("an answer that does not fit a frame"))?;
-    stream.write_all(&bytes)
-}
-
-/// True when the caller has sent more before it has its answer (C10 3.1).
-fn sent_more(stream: &UnixStream) -> bool {
-    let mut one = [0u8; 1];
-    recv(stream, &mut one, RecvFlags::PEEK | RecvFlags::DONTWAIT).is_ok_and(|(got, _)| got > 0)
-}
-
-/// One request and its answer at a time, until the caller leaves or breaks a rule.
-fn connection(mut stream: UnixStream, door: Door, shared: &Shared) {
-    if stream.set_nonblocking(false).is_err()
-        || stream.set_write_timeout(Some(limits::WRITE)).is_err()
-    {
-        return;
-    }
-    let table = frames(door);
-    loop {
-        if stream.set_read_timeout(Some(shared.timing.quiet)).is_err() {
-            return;
-        }
-        let pending = match sw_frame::read_header(&mut stream, &table) {
-            Ok(pending) => pending,
-            Err(ReadError::Refused(why)) => {
-                let _ = send(&mut stream, &error_frame(why.as_str()));
-                return;
-            }
-            Err(ReadError::Closed | ReadError::Io(_)) => return,
-        };
-        // The whole body in time, not only each piece of it (C10 4.5).
-        let mut limited = Deadline::new(&mut stream, shared.timing.body);
-        let Ok(frame) = pending.read_body(&mut limited) else {
-            return;
-        };
-        if stream.set_write_timeout(Some(limits::WRITE)).is_err() {
-            return;
-        }
-        if sent_more(&stream) {
-            return;
-        }
-        let answer = match request(frame, shared) {
-            Ok(parts) => Frame::new(OK_TYPE, parts),
-            Err(code) => error_frame(code),
-        };
-        if send(&mut stream, &answer).is_err() {
-            return;
-        }
-    }
 }
 
 fn wait(receiver: &Receiver<Answer>, within: Duration) -> Result<Vec<Vec<u8>>, &'static str> {
@@ -538,19 +358,19 @@ fn logs(call: Hcall, shared: &Shared) -> Result<Vec<Vec<u8>>, &'static str> {
         return Err("bad_format");
     }
     {
-        let mut rates = shared.rates.lock().map_err(|_| "internal")?;
-        let soon = rates
-            .last_logs
+        let mut logs = shared.logs.lock().map_err(|_| "internal")?;
+        let soon = logs
+            .ended
             .is_some_and(|t| t.elapsed() < limits::BETWEEN_LOGS);
-        if rates.logs_running || soon {
+        if logs.running || soon {
             return Err("busy");
         }
-        rates.logs_running = true;
+        logs.running = true;
     }
     let result = fetch_logs(id, app, lines, since, shared);
-    if let Ok(mut rates) = shared.rates.lock() {
-        rates.logs_running = false;
-        rates.last_logs = Some(Instant::now());
+    if let Ok(mut logs) = shared.logs.lock() {
+        logs.running = false;
+        logs.ended = Some(Instant::now());
     }
     result
 }
@@ -588,27 +408,4 @@ fn fetch_logs(
         },
     )?;
     wait(&answer, limits::LOGS.saturating_sub(started.elapsed()))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::{Duration, Instant};
-
-    use super::Rates;
-
-    #[test]
-    fn a_minute_is_counted_as_it_slides() {
-        let mut rates = Rates::default();
-        let start = Instant::now();
-        for n in 0..10 {
-            assert!(
-                rates.take("decide", 10, start + Duration::from_secs(n)),
-                "{n}"
-            );
-        }
-        assert!(!rates.take("decide", 10, start + Duration::from_secs(59)));
-        assert!(rates.take("decide", 10, start + Duration::from_secs(60)));
-        assert!(!rates.take("decide", 10, start + Duration::from_secs(60)));
-        assert!(rates.take("report", 10, start));
-    }
 }

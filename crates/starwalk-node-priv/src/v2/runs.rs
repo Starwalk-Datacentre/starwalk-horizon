@@ -1,0 +1,232 @@
+//! What starts, stops and restarts an app. So far only apps that 0.1.0 started: one unit for each, written by 0.1.0.
+//! The helper of today changes neither that unit nor its container (C9 10.5). It starts it, stops it, and says
+//! whether it comes back when the server starts.
+
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use sw_docs::v2::{Action, Step};
+
+use crate::actions::{Actions, Outcome, Running};
+use crate::apps::{Apps, SHORT, START, Stop, brief, internal, is_app_user};
+use crate::commands::{Commands, Failed};
+use crate::unit;
+
+/// The longest that one of these actions takes. It is well under the limit of the writer, so the writer never gives up
+/// on an action whose programs still run.
+const BUDGET: Duration = Duration::from_secs(600);
+
+/// How many times the steady time an app may take until it has run that long without a restart.
+const TRIES: u32 = 6;
+
+/// One thing to do to an app that is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    /// The app.
+    pub app: String,
+    /// Its user on the server.
+    pub user: String,
+    /// `start`, `stop` or `restart`.
+    pub verb: Action,
+    /// Whether somebody had stopped it before.
+    pub stopped: bool,
+}
+
+/// The fixed steps that the helper runs for an app, and what it can see of it.
+pub trait Runs: Send + Sync + 'static {
+    /// Carries out a job, and calls `step` before each step after the first. It returns when all has ended.
+    fn act(&self, job: &Job, step: &dyn Fn(Step)) -> Outcome;
+    /// Brings an app back to how it was before an action that was interrupted: stopped, or running. Says whether it is
+    /// so now.
+    fn back(&self, app: &str, user: &str, stopped: bool) -> bool;
+    /// How an app is, or `None` when it has no unit.
+    fn look(&self, app: &str, user: &str) -> Option<Running>;
+    /// After an action of 0.1.0 that was interrupted: sets root's bound back to what the unit runs. It starts and
+    /// stops nothing.
+    fn settle(&self, app: &str, user: &str);
+}
+
+/// What an app's unit says at one moment.
+enum Now {
+    Runs(u32),
+    Starts,
+    Ended,
+}
+
+impl<C: Commands> Apps<C> {
+    /// The name of the app's unit, when it is there and belongs to the app's user.
+    fn own_unit(&self, app: &str, user: &str) -> Result<String, Stop> {
+        if !is_app_user(user) {
+            return Err(internal("not the name of an app's user"));
+        }
+        let name = format!("starwalk-{app}.service");
+        match self.read_unit(&name)? {
+            Some(text) if unit::belongs_to(&text, user) => Ok(name),
+            Some(_) => Err(internal(format!("{name} belongs to another app"))),
+            None => Err(internal(format!("{name} is not there"))),
+        }
+    }
+
+    /// Whether the app starts when the server does.
+    fn at_boot(&self, until: Instant, name: &str, yes: bool) -> Result<(), Stop> {
+        let verb = if yes { "enable" } else { "disable" };
+        self.run_program(
+            until,
+            SHORT,
+            "/usr/bin/systemctl",
+            &["--global", verb, name],
+        )
+        .map_err(|failed| internal(brief(&format!("systemctl {verb}"), &failed)))?;
+        Ok(())
+    }
+
+    fn now(&self, until: Instant, user: &str, name: &str) -> Result<Now, Failed> {
+        let args = ["show", name, "-p", "ActiveState", "-p", "NRestarts"];
+        let said = self.manager(until, SHORT, user, &args)?;
+        let said = String::from_utf8_lossy(&said);
+        let value = |key: &str| {
+            said.lines()
+                .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+                .unwrap_or_default()
+        };
+        Ok(match value("ActiveState") {
+            "active" => Now::Runs(value("NRestarts").parse().unwrap_or(0)),
+            "activating" | "reloading" => Now::Starts,
+            _ => Now::Ended,
+        })
+    }
+
+    /// Waits until the app has run for the steady time without a restart (C2 3.10 `running`). What 0.1.0 was told to
+    /// check is not in its unit, so this is all that can be asked.
+    fn runs_steadily(&self, until: Instant, user: &str, name: &str) -> bool {
+        let last = Instant::now() + self.steady * TRIES;
+        let mut since: Option<(Instant, u32)> = None;
+        while Instant::now() < last.min(until) {
+            match self.now(until, user, name) {
+                Ok(Now::Runs(restarts)) => match since {
+                    Some((from, before)) if before == restarts => {
+                        if from.elapsed() >= self.steady {
+                            return true;
+                        }
+                    }
+                    _ => since = Some((Instant::now(), restarts)),
+                },
+                Ok(Now::Starts) => since = None,
+                Ok(Now::Ended) => return false,
+                Err(failed) => {
+                    (self.log)(&brief("systemctl show", &failed));
+                    since = None;
+                }
+            }
+            sleep(self.steady / 10);
+        }
+        false
+    }
+
+    /// `start` or `restart`, and whether the app then runs. A unit that failed too often is allowed to try again.
+    fn bring_up(&self, until: Instant, user: &str, name: &str, verb: &str) -> bool {
+        let _ = self.manager(until, SHORT, user, &["reset-failed", name]);
+        match self.manager(until, START, user, &[verb, name]) {
+            Ok(_) => true,
+            Err(failed) => {
+                (self.log)(&brief(&format!("systemctl {verb}"), &failed));
+                false
+            }
+        }
+    }
+
+    /// Off, now and after a start of the server.
+    fn take_down(&self, until: Instant, user: &str, name: &str) -> Result<(), Stop> {
+        self.at_boot(until, name, false)?;
+        self.manager(until, START, user, &["stop", name])
+            .map_err(|failed| internal(brief("systemctl stop", &failed)))?;
+        Ok(())
+    }
+
+    fn act_on(&self, job: &Job, step: &dyn Fn(Step)) -> Result<Outcome, Stop> {
+        let until = Instant::now() + BUDGET;
+        let user = job.user.as_str();
+        let name = self.own_unit(&job.app, user)?;
+        let (outcome, was_down) = match job.verb {
+            Action::Stop => {
+                let Err(stop) = self.take_down(until, user, &name) else {
+                    return Ok(Outcome::APPLIED);
+                };
+                (self.log)(&format!("{}: {}", job.app, stop.why));
+                (Outcome::UNDONE, job.stopped)
+            }
+            Action::Start | Action::Restart => {
+                let verb = if job.verb == Action::Start {
+                    self.at_boot(until, &name, true)?;
+                    "start"
+                } else {
+                    "restart"
+                };
+                if self.bring_up(until, user, &name, verb) {
+                    step(Step::Check);
+                    if self.runs_steadily(until, user, &name) {
+                        return Ok(Outcome::APPLIED);
+                    }
+                }
+                // An app that nobody had stopped has nothing to go back to: systemd goes on trying to start it.
+                if !job.stopped {
+                    return Ok(Outcome::NOT_STARTED);
+                }
+                (Outcome::NOT_RUNNING, true)
+            }
+            _ => return Err(internal("an action that is not known here")),
+        };
+        step(Step::Back);
+        Ok(if self.back(&job.app, user, was_down) {
+            outcome
+        } else {
+            Outcome {
+                result: "failed",
+                ..outcome
+            }
+        })
+    }
+
+    fn bring_back(&self, app: &str, user: &str, stopped: bool) -> Result<bool, Stop> {
+        let until = Instant::now() + BUDGET;
+        let name = self.own_unit(app, user)?;
+        // Right after a start of the server the user's manager may not be there yet.
+        let soon = Instant::now() + self.steady * TRIES;
+        while let Err(failed) = self.manager(until, SHORT, user, &["show", "-p", "Version"]) {
+            if Instant::now() >= soon {
+                return Err(internal(brief("the user's manager", &failed)));
+            }
+            sleep(self.steady / 10);
+        }
+        if stopped {
+            self.take_down(until, user, &name)?;
+            return Ok(true);
+        }
+        self.at_boot(until, &name, true)?;
+        Ok(self.bring_up(until, user, &name, "start") && self.runs_steadily(until, user, &name))
+    }
+}
+
+impl<C: Commands> Runs for Apps<C> {
+    fn act(&self, job: &Job, step: &dyn Fn(Step)) -> Outcome {
+        self.act_on(job, step).unwrap_or_else(|stop| {
+            (self.log)(&format!("{}: {}", job.app, stop.why));
+            stop.outcome
+        })
+    }
+
+    fn back(&self, app: &str, user: &str, stopped: bool) -> bool {
+        self.bring_back(app, user, stopped).unwrap_or_else(|stop| {
+            (self.log)(&format!("{app}: {}", stop.why));
+            false
+        })
+    }
+
+    fn look(&self, app: &str, user: &str) -> Option<Running> {
+        Actions::observe(self, app, user)
+    }
+
+    fn settle(&self, app: &str, user: &str) {
+        Actions::settle(self, app, user);
+    }
+}

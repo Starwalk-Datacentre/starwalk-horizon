@@ -14,6 +14,7 @@ use starwalk_node_priv::actions::{Actions, Job, Outcome};
 use starwalk_node_priv::apps::{Apps, Folders};
 use starwalk_node_priv::commands::{Commands, Failed};
 use starwalk_node_priv::unit;
+use starwalk_node_priv::v2::runs::{self, Runs};
 use sw_docs::{Action, Deploy, nodestate::app_user as user_name};
 use sw_files::Owner;
 use sw_sig::sha256;
@@ -36,6 +37,12 @@ struct Ground {
     restarts: BTreeSet<[u8; 32]>,
     /// Images that do not start on an app's own port.
     no_start: BTreeSet<[u8; 32]>,
+    /// Apps that end right after each start, and are started again.
+    restless: BTreeSet<String>,
+    /// How often such an app was looked at.
+    looks: u32,
+    /// The units that start with the server.
+    enabled: BTreeSet<String>,
     /// The users' managers do not answer.
     no_manager: bool,
     pull_fails: bool,
@@ -170,8 +177,14 @@ impl Fake {
                 } else {
                     "inactive"
                 };
+                let restarts = if ground.restless.contains(*name) {
+                    ground.looks += 1;
+                    ground.looks
+                } else {
+                    0
+                };
                 Ok(format!(
-                    "ActiveState={state}\nNRestarts=0\nActiveEnterTimestamp=@1800000000\n\
+                    "ActiveState={state}\nNRestarts={restarts}\nActiveEnterTimestamp=@1800000000\n\
                      InactiveEnterTimestamp=\n"
                 )
                 .into_bytes())
@@ -282,6 +295,18 @@ impl Commands for Fake {
             }
             // The user's manager has stopped.
             ("/usr/bin/systemctl", ["is-active", ..]) => status(3),
+            ("/usr/bin/systemctl", ["--global", "enable", name]) => {
+                self.ground
+                    .lock()
+                    .unwrap()
+                    .enabled
+                    .insert((*name).to_owned());
+                done()
+            }
+            ("/usr/bin/systemctl", ["--global", "disable", name]) => {
+                self.ground.lock().unwrap().enabled.remove(*name);
+                done()
+            }
             ("/usr/bin/systemctl", ["set-property" | "revert", ..])
             | ("/usr/bin/systemctl", ["--global", ..])
             | ("/usr/bin/loginctl", _) => done(),
@@ -803,9 +828,9 @@ fn slice_limits() {
     );
 
     // After a restart, the bound is set back to what the unit runs.
-    node.apps.settle("shop", &user_of("shop"));
+    Actions::settle(&node.apps, "shop", &user_of("shop"));
     assert_eq!(bounds(&node.ran()), [bound(192, 320, "")]);
-    node.apps.settle("blog", &user_of("blog"));
+    Actions::settle(&node.apps, "blog", &user_of("blog"));
     assert!(node.ran().is_empty());
 
     // Removing the app takes the bound away with `revert`, before the user goes.
@@ -836,4 +861,88 @@ fn limits_of_a_unit() {
     }
     assert_eq!(unit::limits_of("ExecStart=/usr/bin/podman run x\n"), None);
     assert_eq!(unit::limits_of(""), None);
+}
+
+/// What the helper of today does to an app that 0.1.0 started (C9 10.5): the unit stays byte for byte, a stop holds
+/// over a start of the server, and an app that does not come up is left as somebody left it.
+#[test]
+fn an_app_of_0_1_0_is_started_and_stopped() {
+    use sw_docs::v2::{Action as Verb, Step};
+
+    const UNIT: &str = "starwalk-shop.service";
+    let mut node = Node::new();
+    assert_eq!(node.deploy("shop", 20_000, 1), Outcome::APPLIED);
+    node.apps = Apps::new(node.fake.clone(), node.fake.folders.clone(), me(), quiet)
+        .steady_after(Duration::from_millis(50));
+    let unit = node.unit(UNIT);
+    let user = user_of("shop");
+    let up = |node: &Node| {
+        let ground = node.ground();
+        let runs = ground
+            .running
+            .contains_key(&(user.clone(), UNIT.to_owned()));
+        (runs, ground.enabled.contains(UNIT))
+    };
+    let act = |node: &Node, verb: Verb, stopped: bool| {
+        let steps = Mutex::new(Vec::new());
+        let job = runs::Job {
+            app: "shop".to_owned(),
+            user: user.clone(),
+            verb,
+            stopped,
+        };
+        let outcome = Runs::act(&node.apps, &job, &|step| steps.lock().unwrap().push(step));
+        (outcome, steps.into_inner().unwrap())
+    };
+    node.ran();
+    assert_eq!(up(&node), (true, true));
+    assert_eq!(act(&node, Verb::Stop, false), (Outcome::APPLIED, vec![]));
+    assert_eq!(up(&node), (false, false));
+    let checked = (Outcome::APPLIED, vec![Step::Check]);
+    assert_eq!(act(&node, Verb::Start, true), checked);
+    assert_eq!(up(&node), (true, true));
+    assert_eq!(act(&node, Verb::Restart, false), checked);
+    // Nothing but these programs, and never one that makes or removes a container.
+    let ran = node.ran();
+    assert!(
+        ran.iter().all(|c| c.starts_with("/usr/bin/systemctl ")),
+        "{ran:?}"
+    );
+
+    // It ends right after each start. One that ran is left to systemd, which goes on trying.
+    node.ground().restless.insert(UNIT.to_owned());
+    let failed = (Outcome::NOT_STARTED, vec![Step::Check]);
+    assert_eq!(act(&node, Verb::Restart, false), failed);
+    assert_eq!(up(&node), (true, true));
+    // One that somebody had stopped is stopped again, and stays so.
+    assert_eq!(act(&node, Verb::Stop, false).0, Outcome::APPLIED);
+    let undone = (Outcome::NOT_RUNNING, vec![Step::Check, Step::Back]);
+    assert_eq!(act(&node, Verb::Start, true), undone);
+    assert_eq!(up(&node), (false, false));
+    node.ground().restless.clear();
+
+    // After a crash: back to how it was, whatever the crash left.
+    assert!(node.apps.back("shop", &user, false));
+    assert_eq!(up(&node), (true, true));
+    assert!(node.apps.back("shop", &user, true));
+    assert_eq!(up(&node), (false, false));
+    assert_eq!(node.unit(UNIT), unit);
+
+    // Another app's user, a name that is no app's user, and an app that is not there: nothing is run.
+    node.ran();
+    for (app, user) in [
+        ("shop", user_of("blog")),
+        ("shop", "root".to_owned()),
+        ("blog", user_of("blog")),
+    ] {
+        let job = runs::Job {
+            app: app.to_owned(),
+            user,
+            verb: Verb::Restart,
+            stopped: false,
+        };
+        assert_eq!(Runs::act(&node.apps, &job, &|_| {}), Outcome::STOPPED);
+        assert!(!node.apps.back(app, &job.user, false));
+    }
+    assert_eq!(node.ran(), Vec::<String>::new());
 }

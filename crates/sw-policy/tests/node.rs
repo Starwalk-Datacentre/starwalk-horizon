@@ -5,7 +5,7 @@
 mod common;
 
 use common::{NOW, change, empty_state, example, intent_text, policy_text};
-use sw_docs::{AppRecord, NodeState, Open, Seen};
+use sw_docs::{AppRecord, NodeState, Open, Policy, Seen};
 use sw_policy::files::{
     Facts, Folder, Kind, MAX_POLICY_BYTES, Opened, PolicyFiles, Unusable, explain, load, usable,
 };
@@ -145,7 +145,7 @@ fn policy_fallback() {
     let file = |bytes: &[u8]| Some((facts(bytes.len() as u64), bytes.to_vec()));
 
     // A good file is used and kept as the last good copy.
-    let loaded = load(
+    let loaded = load::<Policy>(
         "app-1",
         &Files {
             policy: file(&good),
@@ -168,7 +168,7 @@ fn policy_fallback() {
     ));
     let another = change(&policy_text(), "applies_to = app-1", "applies_to = app-2").into_bytes();
     for policy in [file(&broken), writable, None, file(&another)] {
-        let loaded = load(
+        let loaded = load::<Policy>(
             "app-1",
             &Files {
                 policy,
@@ -182,7 +182,7 @@ fn policy_fallback() {
 
     // With no last good copy there is no policy, and so no way to accept an intent.
     for last_good in [None, Some(broken.clone())] {
-        let loaded = load(
+        let loaded = load::<Policy>(
             "app-1",
             &Files {
                 policy: file(&broken),
@@ -565,8 +565,8 @@ fn a_file_that_cannot_be_used_says_why() {
             folders: FOLDERS.to_vec(),
             bytes: bytes.clone(),
         };
-        let said = explain("app-1", Some(&opened));
-        let loaded = load(
+        let said = explain::<Policy>("app-1", Some(&opened));
+        let loaded = load::<Policy>(
             "app-1",
             &Files {
                 policy: Some((facts(bytes.len() as u64), bytes)),
@@ -677,11 +677,11 @@ fn a_file_that_cannot_be_used_says_why() {
         bytes: Vec::new(),
     };
     assert!(
-        explain("app-1", Some(&writable))
+        explain::<Policy>("app-1", Some(&writable))
             .unwrap()
             .contains("chmod 644")
     );
-    assert!(explain("app-1", None).is_some());
+    assert!(explain::<Policy>("app-1", None).is_some());
 }
 
 /// The reason and the reader agree on every policy of the shared vectors, good and bad, and on each cut short.
@@ -705,10 +705,10 @@ fn the_reason_and_the_reader_agree() {
                 folders: FOLDERS.to_vec(),
                 bytes: bytes.clone(),
             };
-            let read = sw_docs::Policy::parse(&bytes);
+            let read = Policy::parse(&bytes);
             let usable = read.is_ok_and(|p| p.applies_to.contains("app-1"))
                 && bytes.len() as u64 <= MAX_POLICY_BYTES;
-            let said = explain("app-1", Some(&opened));
+            let said = explain::<Policy>("app-1", Some(&opened));
             assert_eq!(said.is_none(), usable, "{}: {said:?}", path.display());
             if let Some(said) = said {
                 assert!(sw_text::Type::TEXT.check(&said).is_ok(), "{said}");

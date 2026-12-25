@@ -13,18 +13,24 @@
 //! * [`writer`]: the one thread that decides, signs and writes (C10 5).
 //! * [`server`]: the two sockets, their checks, limits and rates (C10 3 and 4).
 //! * [`client`]: the command line, a client of the root socket.
+//! * [`v2`]: the helper of version 2, beside this one until the agent and Horizon speak it too.
 //! * [`install`]: the checks of a host and the installation of a node (C9 9).
 
 pub mod actions;
 pub mod apps;
+pub mod chain;
 pub mod client;
 pub mod commands;
 pub mod disk;
+mod doors;
+mod enrol;
 pub mod health;
 pub mod install;
 pub mod layout;
+mod rules;
 pub mod server;
 pub mod store;
 pub mod system;
 pub mod unit;
+pub mod v2;
 pub mod writer;

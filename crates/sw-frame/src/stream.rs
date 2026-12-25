@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::{
     Frame, ReadError, Reject, Table, answers, check_lengths, check_start, issuer_answers,
-    read_frame,
+    read_frame, v2,
 };
 
 /// Takes bytes as they arrive and gives whole frames, so that half a frame is not lost when a read
@@ -78,6 +78,15 @@ impl Decoder {
 /// The socket failed, or the request or the answer is no frame of the helper.
 pub fn ask(socket: &Path, request: &Frame, within: Duration) -> Result<Frame, ReadError> {
     let table = answers(request.ftype).ok_or(ReadError::Refused(Reject::BadFormat))?;
+    exchange(socket, request, &table, within)
+}
+
+/// Sends one request of version 2 on a socket of the helper and reads its answer: `OK` or `ERROR`.
+///
+/// # Errors
+/// As [`ask`].
+pub fn ask_v2(socket: &Path, request: &Frame, within: Duration) -> Result<Frame, ReadError> {
+    let table = v2::answers(request.ftype).ok_or(ReadError::Refused(Reject::BadFormat))?;
     exchange(socket, request, &table, within)
 }
 

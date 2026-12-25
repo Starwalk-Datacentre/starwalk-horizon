@@ -1,7 +1,9 @@
 //! What a node does with a policy bundle: the steps of C4 5 in their order.
 
-use sw_docs::{Bundle, NodeState, OwnerFile, Policy};
+use sw_docs::bundle::{MAX_POLICY_BYTES, MAX_SIGNATURE_FILES};
+use sw_docs::{NodeState, OwnerFile, Policy};
 use sw_sig::{Namespace, Require, sha256};
+use sw_text::MAX_SIGNATURE_FILE_BYTES;
 
 use crate::signatures::{Looked, look};
 use crate::{Code, Signature, Weight};
@@ -65,9 +67,34 @@ pub fn check(
     owner: &OwnerFile,
     node: &str,
 ) -> Result<(Policy, Vec<Signature>), (Code, Vec<Signature>)> {
+    let records = signed(policy, signatures, owner, MAX_POLICY_BYTES)?;
+    // Step 3: the policy and the rules of C3 3.3.
+    let parsed = match Policy::parse(policy) {
+        Ok(parsed) => parsed,
+        Err(refusal) => return Err((refusal.into(), records)),
+    };
+    // Step 4.
+    if !parsed.applies_to.contains(node) {
+        return Err((Code::WrongNode, records));
+    }
+    Ok((parsed, records))
+}
+
+/// Steps 1 and 2: the sizes, with at most `most` bytes in the policy, and the owner's signatures.
+pub(crate) fn signed(
+    policy: &[u8],
+    signatures: &[&[u8]],
+    owner: &OwnerFile,
+    most: usize,
+) -> Result<Vec<Signature>, (Code, Vec<Signature>)> {
     // Step 1.
-    if let Err(refusal) = Bundle::check_sizes(policy, signatures) {
-        return Err((refusal.into(), Vec::new()));
+    if policy.len() > most
+        || signatures.len() > MAX_SIGNATURE_FILES
+        || signatures
+            .iter()
+            .any(|file| file.len() > MAX_SIGNATURE_FILE_BYTES)
+    {
+        return Err((Code::TooLarge, Vec::new()));
     }
     // Step 2: nothing in the policy is read before its signatures are checked.
     let blobs: Vec<&[u8]> = owner.keys.iter().map(|key| key.blob()).collect();
@@ -109,16 +136,7 @@ pub fn check(
         };
         return Err((code, records));
     }
-    // Step 3: the policy and the rules of C3 3.3.
-    let parsed = match Policy::parse(policy) {
-        Ok(parsed) => parsed,
-        Err(refusal) => return Err((refusal.into(), records)),
-    };
-    // Step 4.
-    if !parsed.applies_to.contains(node) {
-        return Err((Code::WrongNode, records));
-    }
-    Ok((parsed, records))
+    Ok(records)
 }
 
 /// Decides one bundle.
@@ -177,13 +195,15 @@ pub fn decide(node: &Node<'_>, policy: &[u8], signatures: &[&[u8]]) -> Decision 
 
 /// The steps of C4 5 step 7, one call each, so that a stop between any two can be tried.
 pub trait Installer {
+    /// The state of the server.
+    type State;
     /// What a step can fail with.
     type Error;
     /// Saves the node's state, which records the version and the digest first (C10 6.1).
     ///
     /// # Errors
     /// A fault of the node.
-    fn save_state(&mut self, state: &NodeState) -> Result<(), Self::Error>;
+    fn save_state(&mut self, state: &Self::State) -> Result<(), Self::Error>;
     /// Writes the policy to a temporary file beside `policy`, with the checks of C3 4.
     ///
     /// # Errors
@@ -211,17 +231,17 @@ pub trait Installer {
     fn write_last_good(&mut self, policy: &[u8]) -> Result<(), Self::Error>;
 }
 
-/// Puts a decided bundle in place, in the order of C4 5 step 7. The first step that fails stops
+/// Puts a decided bundle in place, in the order of C4 5 step 7. `state` is the one with the bundle in it. The first step that fails stops
 /// it: before the rename the old policy stays in force, after it the new one does.
 ///
 /// # Errors
 /// The step's own.
 pub fn install<I: Installer>(
     installer: &mut I,
-    install: &Install,
+    state: &I::State,
     policy: &[u8],
 ) -> Result<(), I::Error> {
-    installer.save_state(&install.state)?;
+    installer.save_state(state)?;
     installer.write_temporary(policy)?;
     installer.flush_temporary()?;
     installer.keep_previous()?;

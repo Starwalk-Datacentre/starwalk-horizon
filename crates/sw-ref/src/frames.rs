@@ -113,6 +113,37 @@ pub static ANSWER: [LocalType; 2] = [
     local(0x81, "ERROR", (1, 1), 1024),
 ];
 
+/// The agent's verbs in version 2 (C10 4.2 and 4.5).
+pub static AGENT_DOOR_2: [LocalType; 8] = [
+    local(0x01, "decide", (3, 12), 786_432),
+    local(0x02, "find", (1, 1), 4096),
+    local(0x03, "receipts", (1, 1), 4096),
+    local(0x04, "report", (1, 1), 4096),
+    local(0x05, "logs", (1, 1), 4096),
+    local(0x06, "click", (2, 2), 4096),
+    local(0x07, "facts", (2, 2), 8192),
+    local(0x08, "look", (1, 1), 4096),
+];
+
+/// Root's verbs in version 2.
+pub static ROOT_DOOR_2: [LocalType; 9] = [
+    local(0x11, "enrol-begin", (1, 1), 4096),
+    local(0x12, "enrol-finish", (5, 6), 163_840),
+    local(0x13, "install-bundle", (3, 5), 147_456),
+    local(0x14, "reload", (1, 1), 4096),
+    local(0x15, "key", (1, 1), 4096),
+    local(0x16, "apps", (1, 1), 4096),
+    local(0x17, "act", (1, 1), 4096),
+    local(0x18, "export", (1, 1), 4096),
+    local(0x19, "rules", (1, 1), 4096),
+];
+
+/// The answers in version 2, with the largest of their limits, which is that of a report.
+pub static ANSWER_2: [LocalType; 2] = [
+    local(0x80, "OK", (1, 32), 1_118_208),
+    local(0x81, "ERROR", (1, 1), 1024),
+];
+
 /// The requests to the issuer (C10 8).
 pub static ISSUER: [LocalType; 6] = [
     local(0x01, "init", (1, 1), 2048),

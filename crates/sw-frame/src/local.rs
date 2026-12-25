@@ -15,7 +15,7 @@ pub const ERROR_TYPE: u8 = 0x81;
 /// needs far less: see `tests/vectors/README.md`.
 const ERROR_MAX: usize = 1024;
 
-const ERROR: Spec = Spec::new(ERROR_TYPE, 1, 1, ERROR_MAX);
+pub(crate) const ERROR: Spec = Spec::new(ERROR_TYPE, 1, 1, ERROR_MAX);
 
 /// The agent's verbs: `decide`, `find`, `receipts`, `report` and `logs`.
 const AGENT: [Spec; 5] = [
@@ -136,7 +136,7 @@ pub const fn issuer_answers(operation: u8) -> Option<Table> {
 #[cfg(test)]
 mod tests {
     use super::{AGENT_DOOR, ERROR_TYPE, ISSUER_DOOR, OK_TYPE, ROOT_DOOR, answers};
-    use crate::{Frame, Reject, Table, parse};
+    use crate::{Frame, Reject, Table, parse, v2};
 
     fn example(name: &str) -> Vec<u8> {
         let path = format!(
@@ -202,5 +202,29 @@ mod tests {
             limits(answers(verb).unwrap());
         }
         assert!(answers(0x06).is_none());
+        limits(v2::AGENT_DOOR);
+        limits(v2::ROOT_DOOR);
+        limits(v2::ANSWER_ANY);
+        for verb in (0x01..=0x08).chain(0x11..=0x19) {
+            limits(v2::answers(verb).unwrap());
+        }
+        for verb in [0x00, 0x09, 0x10, 0x1a, 0x21, 0x80] {
+            assert!(v2::answers(verb).is_none(), "{verb:#x}");
+        }
+    }
+
+    /// Each table names every verb of the other door, and no verb twice.
+    #[test]
+    fn a_verb_belongs_to_one_door() {
+        for (one, other) in [
+            (v2::AGENT_DOOR, v2::ROOT_DOOR),
+            (v2::ROOT_DOOR, v2::AGENT_DOOR),
+        ] {
+            let types: Vec<u8> = other.specs.iter().map(|s| s.ftype).collect();
+            assert_eq!(one.other_door, types);
+            for ftype in types {
+                assert_eq!(parse(&at(ftype, 1, 4), &one), Err(Reject::WrongDoor));
+            }
+        }
     }
 }

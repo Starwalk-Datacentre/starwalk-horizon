@@ -14,11 +14,12 @@
 //! socket.
 //!
 //! The tables are [`from_node`] and [`from_horizon`] for the agent protocol, [`AGENT_DOOR`],
-//! [`ROOT_DOOR`] and [`answers`] for the helper's sockets, and [`ISSUER_DOOR`] for the issuer's.
+//! [`ROOT_DOOR`] and [`answers`] for the helper's sockets, [`v2`] for the same in version 2, and [`ISSUER_DOOR`] for the issuer's.
 
 pub mod fuzz;
 mod local;
 mod stream;
+pub mod v2;
 mod wire;
 
 use std::fmt;
@@ -27,7 +28,7 @@ use std::io::{self, Read};
 pub use local::{
     AGENT_DOOR, ANSWER_ANY, ERROR_TYPE, ISSUER_DOOR, OK_TYPE, ROOT_DOOR, answers, issuer_answers,
 };
-pub use stream::{Deadline, Decoder, Timed, ask, ask_issuer};
+pub use stream::{Deadline, Decoder, Timed, ask, ask_issuer, ask_v2};
 pub use wire::{Kind, from_horizon, from_node};
 
 /// The most parts in any frame of the local sockets (C10 3.1). The agent protocol has fewer.

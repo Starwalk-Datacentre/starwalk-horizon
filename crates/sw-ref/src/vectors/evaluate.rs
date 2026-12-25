@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use super::docs;
 use crate::frames::{
-    AGENT_DOOR, ANSWER, ISSUER, ROOT_DOOR, Sender, repack, unpack_local, unpack_wire,
+    AGENT_DOOR, AGENT_DOOR_2, ANSWER, ANSWER_2, ISSUER, ROOT_DOOR, ROOT_DOOR_2, Sender, repack,
+    unpack_local, unpack_wire,
 };
 use crate::internal::receipt_position;
 use crate::policy::{self, Bundle};
@@ -115,6 +116,9 @@ pub fn evaluate(group: &str, files: &Files) -> String {
                 "agent" => (&AGENT_DOOR, Some(&ROOT_DOOR)),
                 "root" => (&ROOT_DOOR, Some(&AGENT_DOOR)),
                 "answer" => (&ANSWER, None),
+                "agent-2" => (&AGENT_DOOR_2, Some(&ROOT_DOOR_2)),
+                "root-2" => (&ROOT_DOOR_2, Some(&AGENT_DOOR_2)),
+                "answer-2" => (&ANSWER_2, None),
                 _ => (&ISSUER, None),
             };
             frame_verdict(unpack_local(get("in"), table, other))

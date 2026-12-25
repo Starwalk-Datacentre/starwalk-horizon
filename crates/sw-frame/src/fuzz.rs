@@ -9,7 +9,7 @@ use std::io::Cursor;
 
 use crate::{
     AGENT_DOOR, ANSWER_ANY, ISSUER_DOOR, ROOT_DOOR, ReadError, Table, answers, from_horizon,
-    from_node, issuer_answers, parse, read_frame,
+    from_node, issuer_answers, parse, read_frame, v2,
 };
 
 /// An invariant that broke. The fuzz target turns it into a crash.
@@ -75,11 +75,22 @@ pub fn frame_parse(data: &[u8]) -> Result<(), Fault> {
 /// # Errors
 /// A [`Fault`] if an invariant broke.
 pub fn lframe_parse(data: &[u8]) -> Result<(), Fault> {
-    for table in [AGENT_DOOR, ROOT_DOOR, ISSUER_DOOR, ANSWER_ANY] {
+    for table in [
+        AGENT_DOOR,
+        ROOT_DOOR,
+        ISSUER_DOOR,
+        ANSWER_ANY,
+        v2::AGENT_DOOR,
+        v2::ROOT_DOOR,
+        v2::ANSWER_ANY,
+    ] {
         check(data, &table)?;
     }
-    for verb in 0..=0x15u8 {
-        for table in [answers(verb), issuer_answers(verb)].into_iter().flatten() {
+    for verb in 0..=0x19u8 {
+        for table in [answers(verb), issuer_answers(verb), v2::answers(verb)]
+            .into_iter()
+            .flatten()
+        {
             check(data, &table)?;
         }
     }

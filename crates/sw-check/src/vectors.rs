@@ -339,6 +339,9 @@ fn local_frame(files: &Files) -> String {
         "root" => sw_frame::ROOT_DOOR,
         "answer" => sw_frame::ANSWER_ANY,
         "issuer" => sw_frame::ISSUER_DOOR,
+        "agent-2" => sw_frame::v2::AGENT_DOOR,
+        "root-2" => sw_frame::v2::ROOT_DOOR,
+        "answer-2" => sw_frame::v2::ANSWER_ANY,
         _ => return refused(Refusal::Internal),
     };
     packed(sw_frame::parse(file(files, "in"), &table))

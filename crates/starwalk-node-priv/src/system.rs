@@ -24,6 +24,14 @@ pub struct NodeFacts {
     pub memory_percent: u32,
     /// 0 to 100.
     pub disk_percent: u32,
+    /// How many processors the kernel can use, at least 1.
+    pub cores: u32,
+    /// The memory.
+    pub memory_mb: u32,
+    /// What the helper's disk has free.
+    pub disk_free_mb: u32,
+    /// Docker is there.
+    pub docker: bool,
 }
 
 /// What the helper asks of the system it runs on.
@@ -176,7 +184,8 @@ mod linux {
             .unwrap_or_default()
     }
 
-    fn memory_percent() -> u32 {
+    /// How much of the memory is in use, in percent, and how much there is, in MB.
+    fn memory() -> (u32, u32) {
         let info = read("/proc/meminfo");
         let value = |key: &str| {
             info.lines()
@@ -186,14 +195,39 @@ mod linux {
                 .unwrap_or(0)
         };
         let total = value("MemTotal:");
-        percent(total.saturating_sub(value("MemAvailable:")), total)
+        let used = total.saturating_sub(value("MemAvailable:"));
+        (percent(used, total), mb(total.saturating_mul(1024)))
+    }
+
+    fn mb(bytes: u64) -> u32 {
+        u32::try_from(bytes / (1024 * 1024)).unwrap_or(u32::MAX)
+    }
+
+    /// The processors that the kernel can use, whatever part of them this process may have.
+    fn cores() -> u32 {
+        let processor = |line: &&str| {
+            line.strip_prefix("cpu")
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        let count = read("/proc/stat").lines().filter(processor).count();
+        u32::try_from(count).unwrap_or(1).max(1)
+    }
+
+    /// Docker's socket is there. Nobody connects to it for this.
+    fn docker() -> bool {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::metadata("/run/docker.sock").is_ok_and(|found| found.file_type().is_socket())
     }
 
     /// As `df` counts: the used blocks against the used and the ones a user could still take.
-    fn disk_percent() -> u32 {
-        rustix::fs::statvfs("/var/lib").map_or(0, |s| {
+    /// The second number is what is free for them, in MB.
+    fn disk() -> (u32, u32) {
+        rustix::fs::statvfs("/var/lib").map_or((0, 0), |s| {
             let used = s.f_blocks.saturating_sub(s.f_bfree);
-            percent(used, used.saturating_add(s.f_bavail))
+            (
+                percent(used, used.saturating_add(s.f_bavail)),
+                mb(s.f_bavail.saturating_mul(s.f_frsize)),
+            )
         })
     }
 
@@ -225,6 +259,8 @@ mod linux {
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0);
             let runtime = self.runtime();
+            let (memory_percent, memory_mb) = memory();
+            let (disk_percent, disk_free_mb) = disk();
             NodeFacts {
                 uptime,
                 os: clean_text(&os_name()),
@@ -232,8 +268,12 @@ mod linux {
                 arch: std::env::consts::ARCH.to_owned(),
                 runtime: clean_text(&runtime),
                 cpu_percent: self.cpu_percent(),
-                memory_percent: memory_percent(),
-                disk_percent: disk_percent(),
+                memory_percent,
+                disk_percent,
+                cores: cores(),
+                memory_mb,
+                disk_free_mb,
+                docker: docker(),
             }
         }
 

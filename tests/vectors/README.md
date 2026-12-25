@@ -49,7 +49,7 @@ More than one input.
 | `intent-signed` | C2 5 steps 1 to 4 | `.in` the intent, `.keys` the signer keys of the policy, `.sig1` to `.sig9` | The same. The signatures are checked before the intent is read |
 | `sshsig` | C1 6.4 | `.msg` the signed bytes, `.sig` the signature file, `.keys` one public key on each line in OpenSSH text, `.ns` the namespace, with no LF added | `accept`, or for a hardware key `accept flags=<n> counter=<n>`, or `refuse <code>` |
 | `frame` | C5 4 | `.in` one frame, `.sender` is `node` or `horizon` and an LF | `accept sha256:` of the frame packed again, or the refusal |
-| `lframe` | C10 3.2 | `.in` one frame, `.table` is `agent`, `root`, `answer` or `issuer` and an LF. For `agent` the verbs of the root door are `wrong_door`, and the other way round | The same |
+| `lframe` | C10 3.2 | `.in` one frame, `.table` is `agent`, `root`, `answer` or `issuer`, or one of the first three with `-2` at its end for version 2, and an LF. For `agent` the verbs of the root door are `wrong_door`, and the other way round | The same |
 | `sshsig-file` | C1 6.2 | `.in` a signature file | `accept sha256:` of the blob inside it, or the refusal |
 | `sshsig-blob` | C1 6.3 | `.in` the blob, as the file decodes | `accept sha256:` of the blob, or the refusal. Only the shape of the blob is read here, so a non empty reserved string still parses |
 | `receipt-position` | C10 9.3 | `.in` a receipt | `accept epoch=<n> rseq=<n>`, or `refuse bad_format` |

@@ -3,32 +3,30 @@
 //! and never waits for a container, a network or a person.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{File, OpenOptions};
-use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::fs::File;
+use std::io;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sw_docs::wire::WorkKind;
 use sw_docs::{
-    Action, Enrol, Hcall, Intent, Logs, NodeConf, NodeKey, NodeState, OwnerFile, Policy, Receipt,
-    ReceiptKind, ReceiptSignature, Report, ReportApp,
+    Action, Hcall, Intent, Logs, NodeState, Policy, Receipt, ReceiptKind, ReceiptSignature, Report,
+    ReportApp,
 };
-use sw_journal::journal::{self, Entry, Index, Unreadable};
 use sw_journal::logs::Cleaned;
-use sw_journal::position;
-use sw_policy::files::{self, InForce, Opened, PolicyFiles, usable};
+use sw_policy::files::{self, InForce, PolicyFiles};
 use sw_policy::state::{self as rules, Journal, Owed, Start};
 use sw_policy::v2::state::Ended;
 use sw_policy::{Code, Reading, Signature, Weight, bundle, intent};
-use sw_sig::{Namespace, Signer, new_seed, private_key_pem, sha256};
-use zeroize::Zeroizing;
+use sw_sig::{Namespace, sha256};
 
 use crate::actions::{Actions, Job, Outcome, Running};
+use crate::chain::{Chain, JournalView, Pair};
 use crate::disk;
-use crate::layout::{Layout, Owner};
+use crate::enrol::{self, Key, read_key, read_node};
+use crate::layout::Layout;
+use crate::rules::{Files, Installing, read_owner};
 use crate::system::{NodeFacts, System};
 
 /// The longest an action runs before it is stopped (C10 5 rule 4).
@@ -36,12 +34,6 @@ pub const ACTION_LIMIT: Duration = Duration::from_secs(1800);
 
 /// The commands that may wait for the writer (C10 5).
 pub const QUEUE: usize = 16;
-
-/// The most bytes in a report key file (C10 6).
-const MAX_KEY_BYTES: u64 = 512;
-
-/// The most bytes in a certificate that enrolment brings (C10 4.2).
-const MAX_PEM_BYTES: usize = 8192;
 
 /// What the writer answers: the parts of an `OK`, or the code of an `ERROR`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,104 +147,6 @@ pub struct Table {
     pub known: Vec<(String, String)>,
 }
 
-/// The journal as the readers see it: the index, and the file they read records from.
-#[derive(Debug)]
-pub struct JournalView {
-    path: PathBuf,
-    index: RwLock<Index>,
-}
-
-/// A receipt and its signature.
-pub type Pair = (Vec<u8>, Vec<u8>);
-
-impl JournalView {
-    fn record(&self, entry: &Entry) -> io::Result<Pair> {
-        let mut file = disk::open(&self.path)?.ok_or_else(|| io::Error::other("no journal"))?;
-        file.seek(SeekFrom::Start(entry.offset))?;
-        let mut bytes = vec![0; usize::try_from(entry.length).map_err(io::Error::other)?];
-        file.read_exact(&mut bytes)?;
-        let frame = sw_frame::parse(&bytes, &journal::TABLE)
-            .map_err(|_| io::Error::other("a damaged record"))?;
-        match <[Vec<u8>; 2]>::try_from(frame.parts) {
-            Ok([receipt, signature]) => Ok((receipt, signature)),
-            Err(_) => Err(io::Error::other("a damaged record")),
-        }
-    }
-
-    /// The receipt of the item with this digest.
-    ///
-    /// # Errors
-    /// The journal could not be read.
-    pub fn find(&self, digest: &[u8; 32]) -> io::Result<Option<Pair>> {
-        let entry = self
-            .index
-            .read()
-            .map_err(|_| io::Error::other("lock"))?
-            .find(digest)
-            .copied();
-        entry.map(|e| self.record(&e)).transpose()
-    }
-
-    /// The newest epoch and number, 0 and 0 if there is none, and up to 15 receipts after the
-    /// position given (C10 4.2).
-    ///
-    /// # Errors
-    /// The journal could not be read.
-    pub fn after(&self, epoch: u32, rseq: u32) -> io::Result<(u32, u32, Vec<Pair>)> {
-        let (last, entries) = {
-            let index = self.index.read().map_err(|_| io::Error::other("lock"))?;
-            (index.last().copied(), index.after(epoch, rseq).to_vec())
-        };
-        let pairs = entries
-            .iter()
-            .map(|e| self.record(e))
-            .collect::<io::Result<Vec<Pair>>>()?;
-        let (epoch, rseq) = last.map_or((0, 0), |e| (e.epoch, e.rseq));
-        Ok((epoch, rseq, pairs))
-    }
-
-    /// How each action of 0.1.0 ended, by the `ref` of its receipt, in every epoch. Refusals are left out: a refused
-    /// second delivery of an item carries the same `ref` and is not what the action ended with (C10 6.4).
-    ///
-    /// # Errors
-    /// The journal could not be read.
-    pub fn endings(&self) -> io::Result<HashMap<String, Ended>> {
-        let entries = self
-            .index
-            .read()
-            .map_err(|_| io::Error::other("lock"))?
-            .entries()
-            .to_vec();
-        let mut found = HashMap::new();
-        for entry in entries {
-            let (receipt, _) = self.record(&entry)?;
-            if let Ok(receipt) = Receipt::parse(&receipt)
-                && receipt.result != "refused"
-                && let Some(reference) = receipt.reference
-            {
-                let ended = Ended {
-                    applied: receipt.result == "applied",
-                    time: receipt.time,
-                };
-                found.insert(reference, ended);
-            }
-        }
-        Ok(found)
-    }
-
-    /// The newest receipt.
-    #[must_use]
-    pub fn last(&self) -> Option<Entry> {
-        self.index.read().ok().and_then(|i| i.last().copied())
-    }
-}
-
-enum Key {
-    Missing,
-    Damaged,
-    Ready(Signer),
-}
-
 /// An accepted intent whose action is running.
 struct Pending {
     /// The port its first check uses, while it runs.
@@ -320,9 +214,7 @@ impl std::fmt::Debug for Parts {
 /// The writer and everything only it may change.
 pub struct Writer {
     parts: Parts,
-    journal: Arc<JournalView>,
-    journal_file: File,
-    journal_len: u64,
+    chain: Chain,
     node: Option<String>,
     key: Key,
     state: Option<NodeState>,
@@ -378,58 +270,6 @@ fn recorded(signatures: &[Signature]) -> Vec<ReceiptSignature> {
         .collect()
 }
 
-/// The private key block of a PEM file, without what may follow it.
-fn private_key_block(pem: &[u8]) -> Option<&[u8]> {
-    // In two parts, so that the source never holds the line that opens a key block.
-    let open = [&b"-----BEGIN "[..], b"PRIVATE KEY-----\n"].concat();
-    let close = b"-----END PRIVATE KEY-----\n";
-    let at =
-        |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).position(|w| w == needle);
-    let start = at(pem, &open)?;
-    let end = start + at(pem.get(start..)?, close)? + close.len();
-    pem.get(start..end)
-}
-
-/// PEM armor of one certificate, at most 8192 bytes. No X.509 is read.
-fn is_certificate_pem(bytes: &[u8]) -> bool {
-    bytes.len() <= MAX_PEM_BYTES
-        && std::str::from_utf8(bytes).ok().is_some_and(|text| {
-            text.strip_prefix("-----BEGIN CERTIFICATE-----\n")
-                .and_then(|rest| rest.strip_suffix("-----END CERTIFICATE-----\n"))
-                .is_some_and(|body| {
-                    !body.is_empty()
-                        && body.lines().all(|line| {
-                            !line.is_empty()
-                                && line.len() <= 76
-                                && line
-                                    .bytes()
-                                    .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
-                        })
-                })
-        })
-}
-
-fn read_key(layout: &Layout) -> Key {
-    let bytes = match disk::read(&layout.report_key(), MAX_KEY_BYTES) {
-        Ok(Some(bytes)) => Zeroizing::new(bytes),
-        Ok(None) => return Key::Missing,
-        Err(_) => return Key::Damaged,
-    };
-    signer_of(&bytes).map_or(Key::Damaged, Key::Ready)
-}
-
-fn signer_of(bytes: &[u8]) -> Option<Signer> {
-    let key = NodeKey::parse(bytes).ok()?;
-    let seed: Zeroizing<[u8; 32]> = Zeroizing::new(key.seed().expose().try_into().ok()?);
-    let signer = Signer::from_seed(&seed).ok()?;
-    (signer.public() == &key.public).then_some(signer)
-}
-
-fn read_node(layout: &Layout) -> Option<String> {
-    let bytes = disk::read(&layout.node_conf(), 4096).ok()??;
-    NodeConf::parse(&bytes).ok().map(|c| c.node)
-}
-
 fn read_state(layout: &Layout) -> Option<NodeState> {
     let bytes = disk::read(&layout.state_file(), 65_536).ok()??;
     let state = NodeState::parse(&bytes).ok()?;
@@ -439,91 +279,10 @@ fn read_state(layout: &Layout) -> Option<NodeState> {
     Some(state)
 }
 
-/// Opens the journal to append, after reading it. A torn end is cut off, and a damaged file is
-/// put aside, never used in part. The last value says that the journal was lost.
-fn open_journal(layout: &Layout, log: fn(&str)) -> io::Result<(File, Vec<Entry>, u64, bool)> {
-    let path = layout.journal();
-    let mut entries = Vec::new();
-    let mut length = 0;
-    let mut lost = true;
-    if let Some(file) = disk::open(&path)? {
-        match journal::scan(BufReader::new(file)) {
-            Ok(found) => {
-                if found.torn {
-                    log("the journal ended in the middle of a record, which is cut off");
-                    OpenOptions::new()
-                        .write(true)
-                        .open(&path)?
-                        .set_len(found.kept)?;
-                }
-                lost = found.entries.is_empty();
-                length = found.kept;
-                entries = found.entries;
-            }
-            Err(Unreadable::Damaged(damage)) => {
-                log(&format!(
-                    "the journal is damaged ({damage}) and is put aside"
-                ));
-                disk::rename(&path, &layout.state_dir.join("journal.damaged"))?;
-            }
-            Err(Unreadable::Io(error)) => return Err(error),
-        }
-    }
-    let file = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .open(&path)?;
-    disk::set_owner(&file, layout.root)?;
-    Ok((file, entries, length, lost))
-}
-
-/// The policy file and the last good copy, as C3 4 and 5 read them.
-struct Files<'a>(&'a Layout);
-
-impl PolicyFiles for Files<'_> {
-    fn policy(&self) -> Option<Opened> {
-        let path = self.0.policy();
-        let (facts, folders) = disk::facts(self.0, &path).ok()??;
-        // A file that breaks a rule is not read, and `usable` will say so.
-        let bytes = if usable(&facts, &folders, files::MAX_POLICY_BYTES).is_ok() {
-            disk::read(&path, files::MAX_POLICY_BYTES).ok()??
-        } else {
-            Vec::new()
-        };
-        Some(Opened {
-            facts,
-            folders,
-            bytes,
-        })
-    }
-
-    fn last_good(&self) -> Option<Vec<u8>> {
-        disk::read(&self.0.last_good(), files::MAX_POLICY_BYTES)
-            .ok()
-            .flatten()
-    }
-}
-
-/// The owner file, or one with no key when there is none or it cannot be used: then no
-/// signature is by an owner.
-fn read_owner(layout: &Layout) -> OwnerFile {
-    let none = OwnerFile {
-        required: 1,
-        keys: Vec::new(),
-    };
-    let path = layout.owner_file();
-    let Ok(Some((facts, folders))) = disk::facts(layout, &path) else {
-        return none;
-    };
-    if usable(&facts, &folders, files::MAX_OWNER_BYTES).is_err() {
-        return none;
-    }
-    disk::read(&path, files::MAX_OWNER_BYTES)
-        .ok()
-        .flatten()
-        .and_then(|bytes| OwnerFile::parse(&bytes).ok())
-        .unwrap_or(none)
+fn write_state(layout: &Layout, state: &NodeState) -> io::Result<()> {
+    let bytes = state.to_bytes().map_err(io::Error::other)?;
+    let tmp = layout.tmp();
+    disk::replace(&layout.state_file(), Some(&tmp), &bytes, 0o600, layout.root)
 }
 
 /// The journal that a start looks at (C10 6.4).
@@ -552,99 +311,6 @@ impl Journal for Held {
     }
 }
 
-/// The steps of C4 5 step 7 on the node's files.
-struct Install<'a> {
-    layout: &'a Layout,
-    temporary: Option<PathBuf>,
-}
-
-impl bundle::Installer for Install<'_> {
-    type Error = io::Error;
-
-    fn save_state(&mut self, state: &NodeState) -> io::Result<()> {
-        let bytes = state.to_bytes().map_err(io::Error::other)?;
-        let tmp = self.layout.tmp();
-        disk::replace(
-            &self.layout.state_file(),
-            Some(&tmp),
-            &bytes,
-            0o600,
-            self.layout.root,
-        )
-    }
-
-    fn write_temporary(&mut self, policy: &[u8]) -> io::Result<()> {
-        let path = self.layout.policy();
-        self.temporary = Some(disk::write_temporary(
-            &path,
-            None,
-            policy,
-            0o644,
-            self.layout.root,
-        )?);
-        Ok(())
-    }
-
-    fn flush_temporary(&mut self) -> io::Result<()> {
-        // `write_temporary` flushes what it wrote.
-        Ok(())
-    }
-
-    fn keep_previous(&mut self) -> io::Result<()> {
-        let Some(old) = disk::read(&self.layout.policy(), files::MAX_POLICY_BYTES)? else {
-            return Ok(());
-        };
-        let tmp = self.layout.tmp();
-        disk::replace(
-            &self.layout.previous_policy(),
-            Some(&tmp),
-            &old,
-            0o600,
-            self.layout.root,
-        )
-    }
-
-    fn rename_into_place(&mut self) -> io::Result<()> {
-        let temporary = self
-            .temporary
-            .take()
-            .ok_or_else(|| io::Error::other("nothing written"))?;
-        disk::rename(&temporary, &self.layout.policy())
-    }
-
-    fn write_last_good(&mut self, policy: &[u8]) -> io::Result<()> {
-        let tmp = self.layout.tmp();
-        disk::replace(
-            &self.layout.last_good(),
-            Some(&tmp),
-            policy,
-            0o600,
-            self.layout.root,
-        )
-    }
-}
-
-/// Takes the lock that stops a second helper (C10 6).
-fn take_lock(layout: &Layout) -> io::Result<File> {
-    let file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(layout.lock())?;
-    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-        .map_err(|_| io::Error::other("another helper holds the lock"))?;
-    Ok(file)
-}
-
-fn empty_folder(path: &std::path::Path) -> io::Result<()> {
-    std::fs::create_dir_all(path)?;
-    for entry in std::fs::read_dir(path)? {
-        std::fs::remove_file(entry?.path())?;
-    }
-    Ok(())
-}
-
 impl Writer {
     /// Takes the lock, loads the policy, reads the state and the journal and reconciles them
     /// (C10 5 rule 6). The sockets are served only after this.
@@ -654,24 +320,12 @@ impl Writer {
     pub fn start(parts: Parts) -> io::Result<(Writer, Arc<JournalView>)> {
         let layout = parts.layout.clone();
         let log = parts.log;
-        std::fs::create_dir_all(&layout.state_dir)?;
-        // Its files are trusted only in a folder that is root's alone (C10 3.3 and 6).
-        let folder = std::fs::symlink_metadata(&layout.state_dir)?;
-        if !folder.is_dir() || folder.uid() != layout.root.uid || folder.mode() & 0o077 != 0 {
-            return Err(io::Error::other("the helper's folder is not root's alone"));
-        }
-        let lock = take_lock(&layout)?;
-        empty_folder(&layout.tmp())?;
+        let lock = disk::claim(&layout)?;
         let key = read_key(&layout);
-        let (journal_file, entries, journal_len, lost) = open_journal(&layout, log)?;
-        let view = Arc::new(JournalView {
-            path: layout.journal(),
-            index: RwLock::new(Index::new(entries)),
-        });
+        let (chain, lost) = Chain::open(&layout, log)?;
+        let view = chain.view.clone();
         let mut writer = Writer {
-            journal: view.clone(),
-            journal_file,
-            journal_len,
+            chain,
             node: read_node(&layout),
             state: read_state(&layout),
             key,
@@ -717,21 +371,15 @@ impl Writer {
         self.policy.as_ref().and_then(|p| sha256(&p.bytes).ok())
     }
 
-    fn file_digest(&self) -> Option<[u8; 32]> {
-        disk::read(&self.parts.layout.policy(), files::MAX_POLICY_BYTES)
-            .ok()
-            .flatten()
-            .and_then(|bytes| sha256(&bytes).ok())
+    fn files(&self) -> Files<'_> {
+        Files {
+            layout: &self.parts.layout,
+            max: files::MAX_POLICY_BYTES,
+        }
     }
 
     fn keep_last_good(&self, bytes: &[u8]) {
-        let layout = &self.parts.layout;
-        let tmp = layout.tmp();
-        if let Err(error) =
-            disk::replace(&layout.last_good(), Some(&tmp), bytes, 0o600, layout.root)
-        {
-            self.log(&format!("cannot keep the last good policy: {error}"));
-        }
+        self.files().keep_last_good(bytes, self.parts.log);
     }
 
     /// Loads the policy and says whether the file was edited by hand while the helper was down.
@@ -739,11 +387,11 @@ impl Writer {
         let Some(node) = self.node.clone() else {
             return false;
         };
-        let before = Files(&self.parts.layout).last_good();
-        let loaded = files::load(&node, &Files(&self.parts.layout));
+        let before = self.files().last_good();
+        let loaded = files::load(&node, &self.files());
         self.invalid = loaded.invalid;
         self.policy = loaded.in_force;
-        self.seen_file = Some(self.file_digest());
+        self.seen_file = Some(self.files().digest());
         let mut edited = false;
         if loaded.keep_as_last_good
             && let Some(in_force) = &self.policy
@@ -760,12 +408,12 @@ impl Writer {
     /// receipt of the change, if one was written.
     fn check_policy(&mut self) -> Option<Pair> {
         let node = self.node.clone()?;
-        let digest = self.file_digest();
+        let digest = self.files().digest();
         if self.seen_file == Some(digest) {
             return None;
         }
         self.seen_file = Some(digest);
-        let loaded = files::load(&node, &Files(&self.parts.layout));
+        let loaded = files::load(&node, &self.files());
         self.invalid = loaded.invalid;
         if loaded.keep_as_last_good
             && let Some(in_force) = &loaded.in_force
@@ -788,9 +436,9 @@ impl Writer {
         if self.invalid
             && let Some(node) = &self.node
         {
-            let file = Files(&self.parts.layout).policy();
+            let file = self.files().policy();
             // The reason is ASCII and short. If it did not fit, the answer still has to say that there is one.
-            let why = files::explain(node, file.as_ref())
+            let why = files::explain::<Policy>(node, file.as_ref())
                 .unwrap_or_else(|| "it cannot be read".to_owned());
             let answer = Hcall {
                 invalid: Some(why.chars().take(200).collect()),
@@ -827,14 +475,14 @@ impl Writer {
                 .is_some_and(|s| s.apps.iter().any(|a| a.open.is_some()));
             // Only then are the receipts read whole, for their `ref`.
             let refs = if open {
-                self.journal.endings().unwrap_or_default()
+                self.chain.view.endings().unwrap_or_default()
             } else {
                 HashMap::new()
             };
             Held {
-                epoch: self.journal.last().map_or(0, |e| e.epoch),
+                epoch: self.chain.view.last().map_or(0, |e| e.epoch),
                 refs,
-                view: self.journal.clone(),
+                view: self.chain.view.clone(),
             }
         });
         let start = Start {
@@ -842,7 +490,7 @@ impl Writer {
             journal: held.as_ref(),
             state: self.state.take(),
             policy: self.policy.as_ref().map(|p| &p.policy),
-            policy_digest: self.file_digest(),
+            policy_digest: self.files().digest(),
         };
         let recovered = rules::recover(start, &self.clock());
         self.next_seq = recovered.state.seq.max(1);
@@ -912,12 +560,7 @@ impl Writer {
                 .map(|a| (a.name.clone(), a.user.clone()))
                 .collect();
         }
-        let bytes = state
-            .to_bytes()
-            .map_err(internal(self.parts.log, "the state cannot be written"))?;
-        let layout = &self.parts.layout;
-        let tmp = layout.tmp();
-        disk::replace(&layout.state_file(), Some(&tmp), &bytes, 0o600, layout.root)
+        write_state(&self.parts.layout, state)
             .map_err(internal(self.parts.log, "cannot save the state"))
     }
 
@@ -928,12 +571,7 @@ impl Writer {
             return Err("internal");
         };
         let state = self.state.as_ref().ok_or("internal")?;
-        let next = self
-            .journal
-            .index
-            .read()
-            .map_err(|_| "internal")?
-            .next(state.epoch);
+        let next = self.chain.next(state.epoch)?;
         let receipt = Receipt {
             node: state.node.clone(),
             epoch: next.epoch,
@@ -956,34 +594,7 @@ impl Writer {
         let signature = signer
             .sign(Namespace::Report, &bytes)
             .map_err(internal(log, "cannot sign"))?;
-        let record = journal::record(&bytes, &signature)
-            .map_err(internal(log, "a receipt does not fit a record"))?;
-        if let Err(error) = self
-            .journal_file
-            .write_all(&record)
-            .and_then(|()| self.journal_file.sync_data())
-        {
-            // Half a record would spoil every one after it.
-            let _ = self.journal_file.set_len(self.journal_len);
-            log(&format!("cannot append to the journal: {error}"));
-            return Err("internal");
-        }
-        let length = u32::try_from(record.len()).map_err(|_| "internal")?;
-        let entry = Entry {
-            epoch: next.epoch,
-            rseq: next.rseq,
-            digest: sha256(&bytes).map_err(|_| "internal")?,
-            // One rule for what answers for an item, here and when the journal is read.
-            item: position::item(&bytes).map_err(|_| "internal")?,
-            offset: self.journal_len,
-            length,
-        };
-        self.journal_len += u64::from(length);
-        self.journal
-            .index
-            .write()
-            .map_err(|_| "internal")?
-            .push(entry);
+        self.chain.append(&next, &bytes, &signature, log)?;
         Ok((bytes, signature))
     }
 
@@ -1311,7 +922,7 @@ impl Writer {
             return Answer::Error("internal");
         };
         match decision {
-            bundle::Decision::Duplicate { digest } => match self.journal.find(&digest) {
+            bundle::Decision::Duplicate { digest } => match self.chain.view.find(&digest) {
                 Ok(Some((receipt, signature))) => Answer::Ok(vec![call(), receipt, signature]),
                 Ok(None) => {
                     let draft = Draft::new(ReceiptKind::Bundle, digest, "installed", "ok");
@@ -1328,11 +939,15 @@ impl Writer {
                 self.answer_receipt(draft)
             }
             bundle::Decision::Install(install) => {
-                let mut installer = Install {
-                    layout: &self.parts.layout,
-                    temporary: None,
-                };
-                let done = bundle::install(&mut installer, &install, policy);
+                let layout = self.parts.layout.clone();
+                let mut installer = Installing::new(
+                    Files {
+                        layout: &layout,
+                        max: files::MAX_POLICY_BYTES,
+                    },
+                    |state: &NodeState| write_state(&layout, state),
+                );
+                let done = bundle::install(&mut installer, &install.state, policy);
                 // The state was saved first, whatever happened after it.
                 if let Some(saved) = read_state(&self.parts.layout) {
                     self.state = Some(saved);
@@ -1389,7 +1004,7 @@ impl Writer {
         let log = self.parts.log;
         let now = self.now();
         let state = self.state.as_ref().ok_or("not_enrolled")?;
-        let last = self.journal.last().filter(|e| e.epoch == state.epoch);
+        let last = self.chain.view.last().filter(|e| e.epoch == state.epoch);
         let digest = self.policy_digest();
         let source = match digest {
             None => "none",
@@ -1506,43 +1121,7 @@ impl Writer {
         if !matches!(self.key, Key::Missing) && !replace {
             return Err("already_enrolled");
         }
-        let layout = self.parts.layout.clone();
-        let report_seed = Zeroizing::new(new_seed().map_err(|_| "internal")?);
-        let report = Signer::from_seed(&report_seed).map_err(|_| "internal")?;
-        let key = NodeKey::new(report.public().clone(), *report_seed)
-            .and_then(|k| k.to_bytes())
-            .map_err(|_| "internal")?;
-        let tmp = layout.tmp();
-        disk::replace(
-            &layout.report_key_new(),
-            Some(&tmp),
-            key.expose(),
-            0o600,
-            layout.root,
-        )
-        .map_err(internal(log, "cannot write the new report key"))?;
-
-        let tls_seed = Zeroizing::new(new_seed().map_err(|_| "internal")?);
-        let tls = Signer::from_seed(&tls_seed).map_err(|_| "internal")?;
-        std::fs::create_dir_all(&layout.agent_dir)
-            .map_err(internal(log, "cannot make the agent's folder"))?;
-        disk::replace(
-            &layout.agent_dir.join("pending.pem"),
-            None,
-            &Zeroizing::new(private_key_pem(&tls_seed)),
-            0o600,
-            layout.agent,
-        )
-        .map_err(internal(log, "cannot write the new TLS key"))?;
-
-        let enrol = Enrol {
-            node: node.to_owned(),
-            public_key: tls.public().clone(),
-            report_key: report.public().clone(),
-            time: self.now(),
-        };
-        let bytes = enrol.to_bytes().map_err(|_| "internal")?;
-        let signature = tls.sign(Namespace::Csr, &bytes).map_err(|_| "internal")?;
+        let (bytes, signature) = enrol::begin(&self.parts.layout, node, self.now(), log)?;
         self.pending_node = Some(node.to_owned());
         Ok(Answer::Ok(vec![call(), bytes, signature]))
     }
@@ -1551,94 +1130,28 @@ impl Writer {
     fn enrol_finish(&mut self, owner: bool, parts: Vec<Vec<u8>>) -> Result<Answer, &'static str> {
         let log = self.parts.log;
         let layout = self.parts.layout.clone();
-        let new_key = disk::read(&layout.report_key_new(), MAX_KEY_BYTES)
-            .map_err(internal(log, "cannot read the new report key"))?;
-        let Some(new_key) = new_key.map(Zeroizing::new) else {
-            return Err("not_enrolled");
-        };
-        let signer = signer_of(&new_key).ok_or("internal")?;
-
-        let mut parts = parts.into_iter();
-        let (Some(conf), Some(certificate), Some(root)) =
-            (parts.next(), parts.next(), parts.next())
-        else {
-            return Err("bad_format");
-        };
-        let owner_bytes = if owner {
-            Some(parts.next().ok_or("bad_format")?)
-        } else {
-            None
-        };
-        let (Some(policy_bytes), None) = (parts.next(), parts.next()) else {
-            return Err("bad_format");
-        };
-
-        let conf_read = NodeConf::parse(&conf).map_err(|r| Code::from(r).as_str())?;
-        if self
-            .pending_node
-            .as_ref()
-            .is_some_and(|node| *node != conf_read.node)
-        {
-            return Err("bad_format");
-        }
-        if !is_certificate_pem(&certificate) || !is_certificate_pem(&root) {
-            return Err("bad_format");
-        }
-        if let Some(bytes) = &owner_bytes {
-            OwnerFile::parse(bytes).map_err(|r| Code::from(r).as_str())?;
-        }
-        let policy = Policy::parse(&policy_bytes).map_err(|r| Code::from(r).as_str())?;
-        if !policy.applies_to.contains(&conf_read.node) {
+        let read = enrol::read(&layout, self.pending_node.as_deref(), owner, parts, log)?;
+        let policy = Policy::parse(&read.policy).map_err(|r| Code::from(r).as_str())?;
+        if !policy.applies_to.contains(&read.node) {
             return Err("wrong_node");
         }
-        let pending = layout.agent_dir.join("pending.pem");
-        let held = Zeroizing::new(
-            disk::read(&pending, 2 * MAX_PEM_BYTES as u64)
-                .map_err(internal(log, "cannot read the new TLS key"))?
-                .ok_or("not_enrolled")?,
-        );
-        // The key alone, so that running this again after a crash adds no second certificate.
-        let mut identity = Zeroizing::new(private_key_block(&held).ok_or("internal")?.to_vec());
-        identity.extend_from_slice(&certificate);
-
         // Checked. Now the files.
-        std::fs::create_dir_all(&layout.etc_dir)
-            .map_err(internal(log, "cannot make the config folder"))?;
-        let write = |path: PathBuf, bytes: &[u8], mode: u32, owner: Owner| {
-            disk::replace(&path, None, bytes, mode, owner)
-                .map_err(internal(log, "cannot write an enrolment file"))
-        };
-        write(layout.policy(), &policy_bytes, 0o644, layout.root)?;
-        if let Some(bytes) = &owner_bytes {
-            write(layout.owner_file(), bytes, 0o644, layout.root)?;
-        }
-        write(layout.node_conf(), &conf, 0o644, layout.root)?;
-        write(pending, &identity, 0o600, layout.agent)?;
-        write(
-            layout.agent_dir.join("root.pem"),
-            &root,
-            0o600,
-            layout.agent,
-        )?;
+        read.write_files(&layout, log)?;
 
         // A new report key starts a new epoch (C10 6.3). App records stay.
         let now = self.now();
-        let epoch = journal::new_epoch(
-            now,
-            self.journal
-                .last()
-                .map(|e| e.epoch)
-                .max(self.state.as_ref().map(|s| s.epoch)),
-        );
+        let epoch = self
+            .chain
+            .new_epoch(now, self.state.as_ref().map(|s| s.epoch));
         let state = match self.state.take() {
             Some(state) => NodeState {
-                node: conf_read.node.clone(),
+                node: read.node.clone(),
                 epoch,
                 ..state
             },
             // A new epoch, so its reports are numbered from 1 (C6 6).
             None => NodeState {
-                node: conf_read.node.clone(),
+                node: read.node.clone(),
                 epoch,
                 seq: 1,
                 bundle: None,
@@ -1653,17 +1166,17 @@ impl Writer {
         self.save_state()?;
         // The new key is kept, and `report-key.new` is removed only when everything else is
         // done, so that `enrol-finish` can be run again after a crash (C10 4.2).
-        write(layout.report_key(), &new_key, 0o600, layout.root)?;
-        self.key = Key::Ready(signer);
-        self.node = Some(conf_read.node);
+        read.write_key(&layout, log)?;
+        self.key = Key::Ready(read.signer);
+        self.node = Some(read.node);
         self.pending_node = None;
-        self.keep_last_good(&policy_bytes);
+        self.keep_last_good(&read.policy);
         self.policy = Some(InForce {
             policy,
-            bytes: policy_bytes.clone(),
+            bytes: read.policy,
         });
         self.invalid = false;
-        self.seen_file = Some(self.file_digest());
+        self.seen_file = Some(self.files().digest());
         let digest = zero_if_none(self.policy_digest());
         let draft = Draft::new(ReceiptKind::Local, digest, "changed", "policy_changed");
         self.write_receipt(draft)?;
@@ -1693,7 +1206,7 @@ fn spread_port(first: u16, last: u16, seed: u16, free: impl Fn(u16) -> bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{is_certificate_pem, spread_port};
+    use super::spread_port;
 
     #[test]
     fn a_check_port_of_any_range() {
@@ -1712,16 +1225,5 @@ mod tests {
         }
         assert_eq!(spread_port(7_000, 7_000, 3, |_| true), Some(7_000));
         assert_eq!(spread_port(2, 1, 3, |_| true), None);
-    }
-
-    #[test]
-    fn a_certificate_is_checked_as_armor_only() {
-        let good = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
-        assert!(is_certificate_pem(good));
-        assert!(!is_certificate_pem(
-            b"-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"
-        ));
-        assert!(!is_certificate_pem(&good[..good.len() - 1]));
-        assert!(!is_certificate_pem(&[good.as_slice(), good].concat()));
     }
 }

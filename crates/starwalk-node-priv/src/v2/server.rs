@@ -1,0 +1,338 @@
+//! The two sockets in version 2 (contract C10 3, 4 and 5): the call document, the limits and the rates. The readers
+//! answer what only reads, and hand everything else to the writer.
+
+use std::io;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use sw_docs::hcall::Direction;
+use sw_docs::v2::hcall::{Hcall, Verb};
+use sw_docs::wire::WorkKind;
+use sw_frame::Frame;
+use sw_policy::Code;
+
+use super::runs::Runs;
+use super::writer::{ACTION_LIMIT, Answer, Command, Parts, QUEUE, Table, Writer, empty_call};
+use crate::chain::JournalView;
+use crate::doors::{self, Handle, Rates, Socket, Timing};
+use crate::layout::Layout;
+use crate::system::System;
+
+/// The limits of C10 4.5.
+mod limits {
+    use std::time::Duration;
+
+    pub(super) const AGENT_CONNECTIONS: usize = 8;
+    pub(super) const ROOT_CONNECTIONS: usize = 2;
+    pub(super) const REPORT: Duration = Duration::from_secs(3);
+    pub(super) const CLICK: Duration = Duration::from_secs(2);
+    pub(super) const OTHER: Duration = Duration::from_secs(10);
+    pub(super) const DECIDE_A_MINUTE: usize = 60;
+    pub(super) const REPORT_A_MINUTE: usize = 40;
+    pub(super) const LOOK_A_MINUTE: usize = 60;
+    pub(super) const ROOT_A_MINUTE: usize = 30;
+}
+
+/// How long between two looks of the monitor (C10 5).
+const MONITOR: Duration = Duration::from_secs(10);
+
+/// What the helper is served with.
+pub struct Options {
+    /// Where the files are.
+    pub layout: Layout,
+    /// Where the units of 0.1.0 are: `/etc/systemd/user`.
+    pub units: PathBuf,
+    /// The system.
+    pub system: Arc<dyn System>,
+    /// What runs.
+    pub runs: Arc<dyn Runs>,
+    /// The version of this build.
+    pub version: (u16, u16, u16),
+    /// Where log lines go.
+    pub log: fn(&str),
+    /// How long a connection may be quiet, and a body may take.
+    pub timing: Timing,
+}
+
+impl std::fmt::Debug for Options {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Options")
+            .field("layout", &self.layout)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What every connection shares.
+struct Shared {
+    journal: Arc<JournalView>,
+    commands: SyncSender<Command>,
+    rates: Mutex<Rates>,
+    log: fn(&str),
+}
+
+/// One look of the monitor. Says whether it counts for the apps: not when an action ended in the meantime.
+fn look(system: &dyn System, runs: &dyn Runs, table: &Mutex<Table>) -> bool {
+    let clock = system.clock_synced();
+    let facts = system.facts();
+    let (known, ended) = table
+        .lock()
+        .map(|t| (t.known.clone(), t.ended))
+        .unwrap_or_default();
+    let apps = known
+        .into_iter()
+        .map(|(name, user)| {
+            let now = runs.look(&name, &user);
+            (name, now)
+        })
+        .collect();
+    let Ok(mut table) = table.lock() else {
+        return true;
+    };
+    table.clock_synced = clock;
+    table.facts = Some(facts);
+    let counts = table.ended == ended;
+    if counts {
+        table.apps = apps;
+    }
+    counts
+}
+
+/// Starts the writer, the monitor and the two sockets. The state is read and reconciled, and every app was looked at
+/// once, before either socket is served.
+///
+/// # Errors
+/// The writer could not start, or a thread could not.
+pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::Result<Handle> {
+    let (commands, receiver) = mpsc::sync_channel(QUEUE);
+    let table = Arc::new(Mutex::new(Table::default()));
+    let (writer, journal) = Writer::start(Parts {
+        layout: options.layout.clone(),
+        units: options.units,
+        system: options.system.clone(),
+        runs: options.runs.clone(),
+        table: table.clone(),
+        version: options.version,
+        commands: commands.clone(),
+        log: options.log,
+    })?;
+    look(options.system.as_ref(), options.runs.as_ref(), &table);
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer = thread::Builder::new()
+        .name("starwalk-writer".to_owned())
+        .spawn(move || writer.run(&receiver))?;
+    let shared = Arc::new(Shared {
+        journal,
+        commands: commands.clone(),
+        rates: Mutex::new(Rates::default()),
+        log: options.log,
+    });
+    let mut others = Vec::new();
+    for (listener, table, allowed, most) in [
+        (
+            agent,
+            sw_frame::v2::AGENT_DOOR,
+            options.layout.agent.uid,
+            limits::AGENT_CONNECTIONS,
+        ),
+        (
+            root,
+            sw_frame::v2::ROOT_DOOR,
+            options.layout.root.uid,
+            limits::ROOT_CONNECTIONS,
+        ),
+    ] {
+        let shared = shared.clone();
+        let socket = Socket {
+            allowed,
+            most,
+            table,
+            timing: options.timing,
+            system: options.system.clone(),
+            log: options.log,
+            answer: Box::new(move |frame| request(frame, &shared)),
+        };
+        others.push(doors::open(listener, socket, stop.clone())?);
+    }
+    let (system, runs, monitor_stop) = (options.system, options.runs, stop.clone());
+    others.push(
+        thread::Builder::new()
+            .name("starwalk-monitor".to_owned())
+            .spawn(move || {
+                let mut next = Instant::now() + MONITOR;
+                while !monitor_stop.load(Ordering::SeqCst) {
+                    if Instant::now() >= next && look(system.as_ref(), runs.as_ref(), &table) {
+                        next = Instant::now() + MONITOR;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            })?,
+    );
+    Ok(Handle {
+        stop,
+        end: Box::new(move || {
+            let _ = commands.send(Command::Stop);
+        }),
+        writer,
+        others,
+    })
+}
+
+fn counted(shared: &Shared, verb: Verb) -> Result<(), &'static str> {
+    let (what, most) = match verb {
+        Verb::Decide => ("decide", limits::DECIDE_A_MINUTE),
+        Verb::Report => ("report", limits::REPORT_A_MINUTE),
+        Verb::Find | Verb::Receipts => ("look", limits::LOOK_A_MINUTE),
+        // The limits of clicks are a part of the decision (C2 9.4), so that stopping an app is never held back.
+        Verb::Click | Verb::Logs | Verb::Facts | Verb::Look => return Ok(()),
+        _ => ("root", limits::ROOT_A_MINUTE),
+    };
+    let mut rates = shared.rates.lock().map_err(|_| "internal")?;
+    rates
+        .take(what, most, Instant::now())
+        .then_some(())
+        .ok_or("busy")
+}
+
+/// Hands a command to the writer without waiting for room in its queue, and waits for its answer.
+fn ask(
+    shared: &Shared,
+    within: Duration,
+    command: impl FnOnce(mpsc::Sender<Answer>) -> Command,
+) -> Answer {
+    let (reply, answer): (_, Receiver<Answer>) = mpsc::channel();
+    shared
+        .commands
+        .try_send(command(reply))
+        .map_err(|error| match error {
+            TrySendError::Full(_) => "busy",
+            TrySendError::Disconnected(_) => "internal",
+        })?;
+    answer.recv_timeout(within).map_err(|error| match error {
+        mpsc::RecvTimeoutError::Timeout => "busy",
+        mpsc::RecvTimeoutError::Disconnected => "internal",
+    })?
+}
+
+/// Reads the call document, checks it against the verb, counts it and answers.
+fn request(frame: Frame, shared: &Shared) -> Answer {
+    let verb = Verb::from_type(frame.ftype).ok_or("bad_format")?;
+    let mut parts = frame.parts.into_iter();
+    let first = parts.next().ok_or("bad_format")?;
+    let call =
+        Hcall::parse(&first, verb, Direction::Request).map_err(|r| Code::from(r).as_str())?;
+    counted(shared, verb)?;
+    let mut rest: Vec<Vec<u8>> = parts.collect();
+    let other = limits::OTHER;
+    match verb {
+        Verb::Find => {
+            let digest = call.digest.ok_or("bad_format")?;
+            let found = shared.journal.find(&digest).map_err(|_| "internal")?;
+            let (receipt, signature) = found.ok_or("not_found")?;
+            Ok(vec![empty_call(), receipt, signature])
+        }
+        Verb::Receipts => receipts(&call, shared),
+        Verb::Decide => {
+            let kind = call.kind.as_deref().and_then(WorkKind::from_word);
+            let kind = kind.ok_or("bad_format")?;
+            let with = call.parts.ok_or("bad_format")?;
+            let over_list = with.list.map_or(0, |(_, signatures)| signatures);
+            // The item, its files, the list, the signatures over the item, and those over the list (C5 5).
+            let (files, list) = (
+                usize::from(with.files.is_some()),
+                usize::from(with.list.is_some()),
+            );
+            let own = usize::try_from(with.signatures).map_err(|_| "bad_format")?;
+            let more = usize::try_from(over_list).map_err(|_| "bad_format")?;
+            if rest.len() != 1 + files + list + own + more {
+                return Err("bad_format");
+            }
+            let mut signatures = rest.split_off(1 + files + list);
+            signatures.truncate(own);
+            let item = rest.swap_remove(0);
+            ask(shared, other, |reply| Command::Decide {
+                kind,
+                item,
+                signatures,
+                list: with.list.is_some(),
+                reply,
+            })
+        }
+        Verb::Click => {
+            let click = rest.pop().ok_or("bad_format")?;
+            ask(shared, limits::CLICK, |reply| Command::Click {
+                click,
+                reply,
+            })
+        }
+        Verb::Report => {
+            let cert_expires = call.cert_expires.ok_or("bad_format")?;
+            ask(shared, limits::REPORT, |reply| Command::Report {
+                cert_expires,
+                reply,
+            })
+        }
+        Verb::InstallBundle => {
+            let signatures = rest.split_off(1);
+            let policy = rest.pop().ok_or("bad_format")?;
+            ask(shared, other, |reply| Command::InstallBundle {
+                policy,
+                signatures,
+                reply,
+            })
+        }
+        Verb::Act => {
+            let verb = call.verb.ok_or("bad_format")?;
+            // The writer ends every action in this time, so this waits for the end and not for the clock.
+            ask(shared, ACTION_LIMIT + other, |reply| Command::Act {
+                verb,
+                target: call.target,
+                reply,
+            })
+        }
+        Verb::Reload => ask(shared, other, |reply| Command::Reload { reply }),
+        Verb::EnrolBegin => {
+            let node = call.node.ok_or("bad_format")?;
+            let replace = call.replace.unwrap_or(false);
+            ask(shared, other, |reply| Command::EnrolBegin {
+                node,
+                replace,
+                reply,
+            })
+        }
+        Verb::EnrolFinish => {
+            let owner = call.owner.ok_or("bad_format")?;
+            ask(shared, other, |reply| Command::EnrolFinish {
+                owner,
+                parts: rest,
+                reply,
+            })
+        }
+        Verb::Key => ask(shared, other, |reply| Command::Key { reply }),
+        Verb::Logs | Verb::Facts | Verb::Look | Verb::Apps | Verb::Export | Verb::Rules => {
+            (shared.log)(&format!("{} is not built yet", verb.name()));
+            Err("internal")
+        }
+    }
+}
+
+fn receipts(call: &Hcall, shared: &Shared) -> Answer {
+    let epoch = call.epoch.ok_or("bad_format")?;
+    let rseq = call.rseq.ok_or("bad_format")?;
+    let (epoch, rseq, pairs) = shared.journal.after(epoch, rseq).map_err(|_| "internal")?;
+    let position = Hcall {
+        epoch: Some(epoch),
+        rseq: Some(rseq),
+        ..Hcall::default()
+    };
+    let position = position.to_bytes(Verb::Receipts, Direction::Answer);
+    let mut answer = vec![position.map_err(|_| "internal")?];
+    for (receipt, signature) in pairs {
+        answer.extend([receipt, signature]);
+    }
+    Ok(answer)
+}
