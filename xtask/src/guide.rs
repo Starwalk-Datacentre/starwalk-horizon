@@ -27,6 +27,20 @@ const BESIDE: [&str; 5] = [
 /// Codes that a receipt or an answer has and that no person can meet as a reason for a refused change.
 const NOT_REASONS: [&str; 1] = ["ok"];
 
+/// The codes of a click (C2 9.3). No program gives them yet, and the guide is about the release that people have. This
+/// list goes when the buttons come, and the page explains them then.
+const NOT_IN_USE_YET: [&str; 9] = [
+    "busy",
+    "click_denied",
+    "copies_full",
+    "locked",
+    "nothing_ready",
+    "nothing_to_do",
+    "nothing_to_undo",
+    "rate",
+    "unknown_app",
+];
+
 pub(crate) fn run() -> u8 {
     match problems() {
         Ok((pages, found)) => {
@@ -119,7 +133,7 @@ fn entries() -> Result<Vec<String>, String> {
     codes.extend(explained_by(&read(
         "crates/starwalk-horizon-web/src/views/proposals.rs",
     )?));
-    for code in NOT_REASONS {
+    for code in NOT_REASONS.into_iter().chain(NOT_IN_USE_YET) {
         codes.remove(code);
     }
     let refusals = page("refusals.md")?;

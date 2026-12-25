@@ -53,6 +53,24 @@ pub enum Code {
     OldVersion,
     /// The bundle turns a power on.
     PowerWidened,
+    /// The server takes no click.
+    Locked,
+    /// Too many clicks.
+    Rate,
+    /// There is no such app here.
+    UnknownApp,
+    /// A click may not do this here.
+    ClickDenied,
+    /// No version is ready.
+    NothingReady,
+    /// There is no step to go back.
+    NothingToUndo,
+    /// It is so already.
+    NothingToDo,
+    /// There are as many copies as there may be.
+    CopiesFull,
+    /// Another action runs, or there is no room to remember one more.
+    Busy,
     /// A fault on the node's side.
     Internal,
 }
@@ -96,6 +114,28 @@ impl Code {
         Code::PowerWidened,
     ];
 
+    /// The refusals of a click that this crate decides, in the order of C2 9.3. `no_filter` and `no_space` are found
+    /// out by the helper.
+    pub const CLICK: [Code; 17] = [
+        Code::TooLarge,
+        Code::BadFormat,
+        Code::BadVersion,
+        Code::WrongNode,
+        Code::Expired,
+        Code::NotYet,
+        Code::Replayed,
+        Code::Locked,
+        Code::Rate,
+        Code::UnknownApp,
+        Code::ClickDenied,
+        Code::PolicyDenied,
+        Code::NothingReady,
+        Code::NothingToUndo,
+        Code::NothingToDo,
+        Code::CopiesFull,
+        Code::Busy,
+    ];
+
     /// The code as receipts and the contracts write it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -123,6 +163,15 @@ impl Code {
             Code::PolicyDenied => "policy_denied",
             Code::OldVersion => "old_version",
             Code::PowerWidened => "power_widened",
+            Code::Locked => "locked",
+            Code::Rate => "rate",
+            Code::UnknownApp => "unknown_app",
+            Code::ClickDenied => "click_denied",
+            Code::NothingReady => "nothing_ready",
+            Code::NothingToUndo => "nothing_to_undo",
+            Code::NothingToDo => "nothing_to_do",
+            Code::CopiesFull => "copies_full",
+            Code::Busy => "busy",
             Code::Internal => "internal",
         }
     }
