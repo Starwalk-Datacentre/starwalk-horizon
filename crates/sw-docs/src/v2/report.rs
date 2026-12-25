@@ -952,4 +952,81 @@ impl Report {
         }
         sw_text::write(&doc, &SCHEMA)
     }
+
+    /// Writes the report, and leaves out what does not fit (C6 6): the sizes of folders first, then copies, the oldest
+    /// first, then Docker's containers, from the end of the list. It leaves out no more than it has to, and says so.
+    ///
+    /// # Errors
+    /// As [`Report::to_bytes`]. It is `too_large` only when the apps alone do not fit.
+    pub fn to_bytes_that_fit(mut self) -> Result<Vec<u8>, Refusal> {
+        let docker = self.docker_containers.len().saturating_sub(MAX_CONTAINERS);
+        if docker > 0 {
+            self.leave_out_docker(docker);
+        }
+        match self.to_bytes() {
+            Err(Refusal::TooLarge) => {}
+            other => return other,
+        }
+        let mut copies: Vec<u64> = self
+            .apps
+            .iter()
+            .flat_map(|app| app.copies.iter().map(|copy| copy.time))
+            .collect();
+        copies.sort_unstable();
+        let folders: usize = self.apps.iter().map(|app| app.data.len()).sum();
+        // Leaving out one thing more never makes the report larger, so the fewest that are enough are searched for by
+        // halves. The last number is everything that may be left out.
+        let (mut few, mut enough) = (0, folders + copies.len() + self.docker_containers.len());
+        let mut best = self.without(enough, folders, &copies).to_bytes()?;
+        while enough - few > 1 {
+            let middle = few + (enough - few) / 2;
+            match self.without(middle, folders, &copies).to_bytes() {
+                Ok(bytes) => (enough, best) = (middle, bytes),
+                Err(Refusal::TooLarge) => few = middle,
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(best)
+    }
+
+    /// The report without the first `count` things in the order of C6 6. `copies` are the times of all copies, sorted.
+    fn without(&self, count: usize, folders: usize, copies: &[u64]) -> Report {
+        let mut report = self.clone();
+        report.cut = true;
+        let mut left = count.min(folders);
+        // From the end of the list, as with Docker's containers.
+        for app in report.apps.iter_mut().rev() {
+            let here = left.min(app.data.len());
+            app.data.truncate(app.data.len() - here);
+            left -= here;
+        }
+        let old = count.saturating_sub(folders).min(copies.len());
+        if let Some(newest) = old.checked_sub(1).and_then(|last| copies.get(last)) {
+            // Everything before this moment goes, and of those at the same moment as many as it takes.
+            let mut same = old - copies.partition_point(|time| time < newest);
+            for app in &mut report.apps {
+                app.copies.retain(|copy| {
+                    let goes = copy.time < *newest || (copy.time == *newest && same > 0);
+                    if goes && copy.time == *newest {
+                        same -= 1;
+                    }
+                    !goes
+                });
+            }
+        }
+        let docker = count.saturating_sub(folders + copies.len());
+        if docker > 0 {
+            report.leave_out_docker(docker);
+        }
+        report
+    }
+
+    fn leave_out_docker(&mut self, count: usize) {
+        let stay = self.docker_containers.len().saturating_sub(count);
+        let gone = self.docker_containers.len() - stay;
+        self.docker_containers.truncate(stay);
+        let gone = u32::try_from(gone).unwrap_or(u32::MAX);
+        self.docker_left_out = Some(self.docker_left_out.unwrap_or(0).saturating_add(gone));
+        self.cut = true;
+    }
 }

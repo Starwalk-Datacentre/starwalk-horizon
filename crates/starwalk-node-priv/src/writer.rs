@@ -33,6 +33,7 @@ use crate::chain::{Chain, JournalView, Pair};
 use crate::disk;
 use crate::enrol::{self, Key, read_key, read_node};
 use crate::layout::Layout;
+use crate::load::{self, Reading};
 use crate::rules::{Files, Installing, read_owner};
 use crate::runs::{Job, Runs};
 use crate::store::{self, Old};
@@ -258,6 +259,8 @@ pub struct Writer {
     /// The apps whose file cannot be used. Nothing writes to it.
     damaged: BTreeSet<String>,
     next_seq: u32,
+    /// The counters of each app's container at the last report.
+    readings: BTreeMap<String, Reading>,
     policy: Option<InForce<Policy>>,
     invalid: bool,
     seen_file: Option<Option<[u8; 32]>>,
@@ -360,6 +363,7 @@ impl Writer {
             apps: loaded.apps,
             damaged: loaded.damaged,
             next_seq: 1,
+            readings: BTreeMap::new(),
             policy: None,
             invalid: false,
             seen_file: None,
@@ -1283,15 +1287,37 @@ impl Writer {
             self.save_node()?;
         }
         self.next_seq = next.saturating_add(1);
+        let loads = self.loads();
         let bytes = self
-            .build_report(next, cert_expires)?
-            .to_bytes()
+            .build_report(next, cert_expires, &loads)?
+            .to_bytes_that_fit()
             .map_err(internal(self.parts.log, "a report cannot be written"))?;
         let signature = self.sign(&bytes)?;
         Ok(vec![empty_call(), bytes, signature])
     }
 
-    fn build_report(&self, seq: u32, cert_expires: u64) -> Result<Report, &'static str> {
+    /// The load and the memory of each app's container since the report before (C6 6).
+    fn loads(&mut self) -> BTreeMap<String, (u32, u32)> {
+        let here = self.apps.values().filter(|app| app.removed.is_none());
+        let now: BTreeMap<String, Reading> = here
+            .filter_map(|app| {
+                let reading = self.parts.runs.load(&app.app, &app.user)?;
+                Some((app.app.clone(), reading))
+            })
+            .collect();
+        let before = std::mem::replace(&mut self.readings, now);
+        self.readings
+            .iter()
+            .map(|(name, reading)| (name.clone(), reading.since(before.get(name))))
+            .collect()
+    }
+
+    fn build_report(
+        &self,
+        seq: u32,
+        cert_expires: u64,
+        loads: &BTreeMap<String, (u32, u32)>,
+    ) -> Result<Report, &'static str> {
         let now = self.now();
         let state = self.state.as_ref().ok_or("internal")?;
         let policy = self.policy.as_ref().map(|p| &p.policy);
@@ -1320,7 +1346,10 @@ impl Writer {
             .apps
             .values()
             .filter(|app| app.removed.is_none())
-            .filter_map(|app| report_app(app, table.apps.get(&app.app)?.as_ref(), now))
+            .filter_map(|app| {
+                let load = loads.get(&app.app).copied().unwrap_or(load::NOTHING);
+                report_app(app, table.apps.get(&app.app)?.as_ref(), load, now)
+            })
             .collect();
         let cut = apps.len() > MAX_APPS;
         apps.truncate(MAX_APPS);
@@ -1471,7 +1500,12 @@ fn files_of(layout: &Layout) -> Files<'_> {
 
 /// One app as the report says it (C6 6). An app of 0.1.0 has one container with its own name. One that has never run
 /// has none, and is left out, as 0.1.0 did.
-fn report_app(app: &AppState, now: Option<&Running>, at: u64) -> Option<App> {
+fn report_app(
+    app: &AppState,
+    now: Option<&Running>,
+    (cpu_millis, memory_mb): (u32, u32),
+    at: u64,
+) -> Option<App> {
     let runs = app.runs.first()?;
     // systemd calls an app that was told to stop `failed` when its program says so on the way out.
     let state = match now.map(|now| now.state) {
@@ -1486,8 +1520,8 @@ fn report_app(app: &AppState, now: Option<&Running>, at: u64) -> Option<App> {
         state,
         since,
         restarts: now.map_or(0, |now| now.restarts),
-        cpu_millis: 0,
-        memory_mb: 0,
+        cpu_millis,
+        memory_mb,
         source: runs.source.clone(),
         tag: runs.tag.clone(),
         digest: runs.digest,

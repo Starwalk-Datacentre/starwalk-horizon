@@ -31,6 +31,7 @@ pub mod health;
 pub mod install;
 pub mod layout;
 mod lists;
+pub mod load;
 mod rules;
 pub mod runs;
 pub mod server;

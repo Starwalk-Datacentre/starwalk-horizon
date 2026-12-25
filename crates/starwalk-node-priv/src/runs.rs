@@ -10,6 +10,7 @@ use sw_docs::v2::{Action, Step};
 use crate::actions::{Actions, Outcome, Running};
 use crate::apps::{Apps, SHORT, START, Stop, brief, internal, is_app_user};
 use crate::commands::{Commands, Failed};
+use crate::load::Reading;
 use crate::unit;
 
 /// The longest that one of these actions takes. It is well under the limit of the writer, so the writer never gives up
@@ -41,6 +42,8 @@ pub trait Runs: Send + Sync + 'static {
     fn back(&self, app: &str, user: &str, stopped: bool) -> bool;
     /// How an app is, or `None` when it has no unit.
     fn look(&self, app: &str, user: &str) -> Option<Running>;
+    /// The counters of an app's container now, or `None` when it does not run.
+    fn load(&self, app: &str, user: &str) -> Option<Reading>;
     /// After an action of 0.1.0 that was interrupted: sets root's bound back to what the unit runs. It starts and
     /// stops nothing.
     fn settle(&self, app: &str, user: &str);
@@ -224,6 +227,11 @@ impl<C: Commands> Runs for Apps<C> {
 
     fn look(&self, app: &str, user: &str) -> Option<Running> {
         Actions::observe(self, app, user)
+    }
+
+    fn load(&self, app: &str, user: &str) -> Option<Reading> {
+        let (uid, _) = self.account(user).filter(|_| is_app_user(user))?;
+        Reading::of(&self.group(app, uid))
     }
 
     fn settle(&self, app: &str, user: &str) {

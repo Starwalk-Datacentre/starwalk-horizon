@@ -341,6 +341,7 @@ impl Node {
             lib: base.join("lib"),
             homes: base.join("homes"),
             etc: base.join("etc"),
+            groups: base.join("groups"),
         };
         for folder in [
             &folders.units,
@@ -945,4 +946,64 @@ fn an_app_of_0_1_0_is_started_and_stopped() {
         assert!(!node.apps.back(app, &job.user, false));
     }
     assert_eq!(node.ran(), Vec::<String>::new());
+}
+
+/// C6 6: a container that is held to half a core, and one that stands still, from files as the kernel writes them. The
+/// helper finds them by the user's own number and the unit's name, and asks nobody.
+#[test]
+fn load_matches_the_kernel() {
+    let node = Node::new();
+    for (port, app) in (20_000..).zip(["busy", "idle", "off"]) {
+        assert_eq!(node.deploy(app, port, 1), Outcome::APPLIED);
+    }
+    let passwd = read(node.base.join("etc/passwd"));
+    let group = |app: &str| {
+        let user = user_of(app);
+        let line = passwd.lines().find(|l| l.starts_with(&user)).unwrap();
+        let uid = line.split(':').nth(2).unwrap();
+        node.base.join(format!(
+            "groups/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/starwalk-{app}.service"
+        ))
+    };
+    let counts = |app: &str, cpu: u64| {
+        // What Podman's own programs use beside the container is not the app's.
+        for (name, cpu) in [("libpod-payload-0a", cpu), ("runtime", 60_000_000)] {
+            let folder = group(app).join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            for (file, text) in [
+                (
+                    "cpu.stat",
+                    format!("usage_usec {cpu}\nuser_usec 0\nsystem_usec 0\n"),
+                ),
+                ("memory.current", "314572800\n".to_owned()),
+                (
+                    "memory.stat",
+                    "anon 1\nfile 104857600\ninactive_file 104857600\n".to_owned(),
+                ),
+            ] {
+                std::fs::write(folder.join(file), text).unwrap();
+            }
+        }
+    };
+    let look = |app: &str| Runs::load(&node.apps, app, &user_of(app));
+    counts("busy", 7_000_000);
+    counts("idle", 7_000_000);
+    let before = ["busy", "idle"].map(|app| look(app).unwrap());
+    counts("busy", 12_000_000);
+    let after = ["busy", "idle"].map(|app| {
+        let mut now = look(app).unwrap();
+        now.at = before[0].at + Duration::from_secs(10);
+        now
+    });
+    let mut idle = before[1].clone();
+    idle.at = before[0].at;
+    assert_eq!(after[0].since(Some(&before[0])), (500, 200));
+    assert_eq!(after[1].since(Some(&idle)), (0, 200));
+
+    // One that does not run, one that is not here, and a name that is no app's user.
+    node.ran();
+    assert_eq!(look("off"), None);
+    assert_eq!(look("shop"), None);
+    assert_eq!(Runs::load(&node.apps, "busy", "root"), None);
+    assert!(node.ran().is_empty(), "no program is run for it");
 }

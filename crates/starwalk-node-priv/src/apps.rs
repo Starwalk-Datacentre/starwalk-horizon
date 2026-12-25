@@ -48,6 +48,8 @@ pub struct Folders {
     pub homes: PathBuf,
     /// `/etc`, for the lists of users and subordinate ids.
     pub etc: PathBuf,
+    /// The kernel's groups of programs: `/sys/fs/cgroup`.
+    pub groups: PathBuf,
 }
 
 impl Folders {
@@ -59,6 +61,7 @@ impl Folders {
             lib: PathBuf::from("/usr/lib/starwalk-node"),
             homes: PathBuf::from("/var/lib/starwalk-apps"),
             etc: PathBuf::from("/etc"),
+            groups: PathBuf::from("/sys/fs/cgroup"),
         }
     }
 }
@@ -274,6 +277,14 @@ impl<C: Commands> Apps<C> {
             let gid = fields.next()?.parse().ok()?;
             Some((uid, gid))
         })
+    }
+
+    /// The kernel's group of an app's unit, in the manager of the app's user. It is worked out here and not asked from
+    /// that manager, which belongs to the user.
+    pub(crate) fn group(&self, app: &str, uid: u32) -> PathBuf {
+        self.folders.groups.join(format!(
+            "user.slice/user-{uid}.slice/user@{uid}.service/app.slice/starwalk-{app}.service"
+        ))
     }
 
     /// Every uid and gid of an account or a group.

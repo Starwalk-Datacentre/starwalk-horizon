@@ -152,6 +152,10 @@ impl Runs for Ground {
         Some(self.see(app))
     }
 
+    fn load(&self, _: &str, _: &str) -> Option<starwalk_node_priv::load::Reading> {
+        None
+    }
+
     fn settle(&self, _app: &str, _user: &str) {}
 }
 

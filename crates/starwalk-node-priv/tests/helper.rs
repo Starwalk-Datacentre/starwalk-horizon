@@ -21,6 +21,7 @@ use common::{
     NODE, START, World, enrol_parts, lead, old_policy, owner_key, policy, says, until, user,
 };
 use starwalk_node_priv::client::{AGENT_SOCKET, ROOT_SOCKET};
+use starwalk_node_priv::load::Reading;
 use starwalk_node_priv::server::{self, Timing};
 use sw_docs::hcall::Direction;
 use sw_docs::policy::Star;
@@ -987,4 +988,48 @@ fn the_made_up_server_of_0_1_0_is_like_the_real_one() {
     };
     assert_eq!(one(&real[1]), one(&made[1]));
     assert_eq!(old_policy().policy_version, 1);
+}
+
+/// C6 6: the load in a report is the average since the report before, and 0 where there is nothing to compare with.
+#[test]
+fn the_load_in_a_report() {
+    let mut world = World::updated();
+    let [app, other, _] = common::APPS;
+    let start = Instant::now();
+    let count = |world: &World, group: &str, cpu_usec: u64, seconds: u64| {
+        let reading = Reading {
+            group: group.to_owned(),
+            cpu_usec,
+            memory: 300 << 20,
+            at: start + Duration::from_secs(seconds),
+        };
+        let mut loads = world.ground.loads.lock().unwrap();
+        loads.insert(app.to_owned(), reading);
+    };
+    let said = |world: &World, app: &str| {
+        let container = world.reported(app).containers[0].clone();
+        (container.cpu_millis, container.memory_mb)
+    };
+    count(&world, "a", 5_000_000, 0);
+    assert_eq!(said(&world, app), (0, 300), "the first report");
+    count(&world, "a", 6_000_000, 2);
+    assert_eq!(said(&world, app), (500, 300));
+    // From that report on, and not from the first one.
+    count(&world, "a", 26_000_000, 12);
+    assert_eq!(said(&world, app), (2000, 300));
+    assert_eq!(said(&world, other), (0, 0));
+    // Another run of the container counts from zero again.
+    count(&world, "b", 90_000_000, 22);
+    assert_eq!(said(&world, app), (0, 300));
+    world
+        .act(Action::Stop, Target::App(app.to_owned()))
+        .unwrap();
+    assert_eq!(said(&world, app), (0, 0));
+    // A helper that starts has no report before to compare with.
+    world
+        .act(Action::Start, Target::App(app.to_owned()))
+        .unwrap();
+    count(&world, "b", 95_000_000, 32);
+    world.restart();
+    assert_eq!(said(&world, app), (0, 300));
 }

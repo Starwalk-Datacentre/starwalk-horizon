@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use starwalk_node_priv::actions::{Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
 use starwalk_node_priv::layout::{Layout, Owner};
+use starwalk_node_priv::load::Reading;
 use starwalk_node_priv::runs::{Job, Runs};
 use starwalk_node_priv::server::{self, Handle, Options, Timing};
 use starwalk_node_priv::system::{NodeFacts, System};
@@ -104,6 +105,8 @@ pub struct Ground {
     pub waiting: AtomicUsize,
     /// Apps that do not start.
     pub broken: Mutex<BTreeSet<String>>,
+    /// What the kernel has counted for the container of an app.
+    pub loads: Mutex<BTreeMap<String, Reading>>,
 }
 
 impl Ground {
@@ -190,6 +193,11 @@ impl Runs for Ground {
 
     fn look(&self, app: &str, _user: &str) -> Option<Running> {
         self.see(app)
+    }
+
+    fn load(&self, app: &str, _user: &str) -> Option<Reading> {
+        let loads = self.loads.lock().unwrap();
+        loads.get(app).filter(|_| self.is_up(app)).cloned()
     }
 
     fn settle(&self, app: &str, _user: &str) {

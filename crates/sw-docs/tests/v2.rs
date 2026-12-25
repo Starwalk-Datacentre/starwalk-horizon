@@ -9,8 +9,10 @@ use sw_docs::v2::click::{Click, Target};
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{self, Access, Environment, Policy, Rights, Set};
 use sw_docs::v2::receipt::Receipt;
-use sw_docs::v2::report::{MAX_APPS, MAX_BYTES, MAX_CONTAINERS, MAX_LINES, Report};
-use sw_docs::v2::{Action, Step};
+use sw_docs::v2::report::{
+    DataFolder, DockerContainer, MAX_APPS, MAX_BYTES, MAX_CONTAINERS, MAX_LINES, Report,
+};
+use sw_docs::v2::{Action, CopyReason, DataCopy, State, Step};
 use sw_text::Refusal;
 
 fn environments(policy: &Policy) -> Vec<&str> {
@@ -298,6 +300,106 @@ fn largest_report_fits() {
     assert_eq!(more.to_bytes(), Err(Refusal::TooLarge));
     let many = largest(MAX_APPS + 1, 1, 0, 0);
     assert_eq!(Report::parse(many.as_bytes()), Err(Refusal::TooLarge));
+}
+
+/// C6 6: the sizes of folders go first, then the oldest copies, then Docker's containers, and no more than it takes.
+#[test]
+fn cut_report_says_so() {
+    let whole = |folders: usize, copies: usize, docker: usize| {
+        let text = largest(MAX_APPS, MAX_CONTAINERS / MAX_APPS, 4, MAX_APPS);
+        let mut report = Report::parse(text.as_bytes()).unwrap();
+        (report.cut, report.docker_left_out) = (false, None);
+        for (i, app) in (0..).zip(&mut report.apps) {
+            app.data = (0..folders)
+                .map(|n| DataFolder {
+                    name: format!("{n:03}{}", "d".repeat(37)),
+                    mb: u32::MAX,
+                    counted: 99_999_999_999,
+                })
+                .collect();
+            // The first copy of each app is older than the second copy of any.
+            app.copies = (0..copies)
+                .map(|n| DataCopy {
+                    time: 10_000_000_000 + u64::try_from(n * 1000).unwrap() + i,
+                    why: CopyReason::Restore,
+                    mb: u32::MAX,
+                    approval: [255; 32],
+                })
+                .collect();
+        }
+        report.docker_containers = (0..docker)
+            .map(|n| {
+                let mut id = [7; 32];
+                id[..8].copy_from_slice(&n.to_be_bytes());
+                DockerContainer {
+                    id,
+                    name: "n".repeat(128),
+                    image: "i".repeat(200),
+                    state: State::Unhealthy,
+                    since: 99_999_999_999,
+                    project: None,
+                    moved_to: None,
+                    cpu_millis: u32::MAX,
+                    memory_mb: u32::MAX,
+                    ports: Vec::new(),
+                }
+            })
+            .collect();
+        report
+    };
+    let count = |r: &Report| {
+        let folders: usize = r.apps.iter().map(|a| a.data.len()).sum();
+        let copies: usize = r.apps.iter().map(|a| a.copies.len()).sum();
+        (folders, copies, r.docker_containers.len())
+    };
+    let cut = |report: Report| {
+        let bytes = report.to_bytes_that_fit().unwrap();
+        (bytes.len(), Report::parse(&bytes).unwrap())
+    };
+
+    // What fits stays whole, byte for byte.
+    let small = whole(1, 1, 0);
+    assert_eq!(small.clone().to_bytes_that_fit(), small.to_bytes());
+    assert!(!cut(small).1.cut);
+
+    // Some sizes of folders are enough. One more of them would not fit.
+    let (len, read) = cut(whole(6, 0, 10));
+    let (folders, _, docker) = count(&read);
+    assert!(read.cut && folders > 0 && folders < 3000 && docker == 10);
+    assert_eq!(read.docker_left_out, None);
+    let line = "data =  4294967295 99999999999\n".len() + 40;
+    assert!(len <= MAX_BYTES && len + line > MAX_BYTES, "{len}");
+
+    // Then the oldest copies: every one that is left is younger than every one that went.
+    let (_, read) = cut(whole(1, 4, 10));
+    let (folders, copies, docker) = count(&read);
+    assert!(folders == 0 && copies > 0 && copies < 2000 && docker == 10);
+    let mut times: Vec<u64> = read
+        .apps
+        .iter()
+        .flat_map(|a| a.copies.iter().map(|c| c.time))
+        .collect();
+    times.sort_unstable();
+    let all = (0..4).flat_map(|n| (0..500).map(move |i| 10_000_000_000 + n * 1000 + i));
+    assert_eq!(times, all.skip(2000 - copies).collect::<Vec<u64>>());
+
+    // Then Docker's containers, with their number.
+    let (_, read) = cut(whole(1, 1, 1000));
+    let (folders, copies, docker) = count(&read);
+    assert!(folders == 0 && copies == 0 && docker > 0 && docker < 1000);
+    assert_eq!(read.docker_left_out, u32::try_from(1000 - docker).ok());
+    assert!(read.cut && read.apps.len() == MAX_APPS);
+
+    // More of Docker's than a report may hold, though the bytes would do.
+    let mut many = whole(0, 0, 1003);
+    many.apps.truncate(1);
+    let (_, read) = cut(many);
+    assert_eq!((count(&read).2, read.docker_left_out), (1000, Some(3)));
+
+    // The apps are never left out here, and a wrong value is not cut away.
+    let mut wrong = whole(6, 0, 0);
+    wrong.cpu_percent = 101;
+    assert_eq!(wrong.to_bytes_that_fit(), Err(Refusal::BadFormat));
 }
 
 /// C6 6: the five words, a sixth, and numbers beside the wrong step.
