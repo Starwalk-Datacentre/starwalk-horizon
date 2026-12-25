@@ -4,4 +4,5 @@
 pub mod approval;
 pub mod bundle;
 pub mod click;
+pub mod rules;
 pub mod state;

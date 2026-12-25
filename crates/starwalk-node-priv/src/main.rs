@@ -1,12 +1,13 @@
 //! `starwalk-node-priv`: the node helper, and the command line that asks it.
 
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
 use starwalk_node_priv::health;
+use starwalk_node_priv::swn::{self, Server};
 use sw_docs::hcall::Direction;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::Policy;
@@ -42,6 +43,22 @@ fn print_rest(parts: &[Vec<u8>]) -> Result<(), String> {
         out(part)?;
     }
     Ok(())
+}
+
+/// `swn`, root's command on a server (C10 4.6).
+fn swn(args: &[String]) -> Result<(), String> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let server = Server {
+        policy: Path::new(POLICY),
+        socket: &root_socket(),
+    };
+    let mut confirm = |question: &str| -> io::Result<bool> {
+        let mut answer = String::new();
+        write!(io::stderr(), "{question}")?;
+        io::stdin().lock().take(64).read_line(&mut answer)?;
+        Ok(answer.trim() == "yes")
+    };
+    swn::run(&words, &server, &mut confirm, &mut io::stdout())
 }
 
 /// What `reload` prints: the rules in force and who may sign, or why the file cannot be used (C10 5 rule 5).
@@ -280,12 +297,22 @@ mod install {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    let mut args = std::env::args();
+    let name = args.next().unwrap_or_default();
+    let args: Vec<String> = args.collect();
+    let done = match Path::new(&name).file_name() {
+        Some(name) if name == "swn" => swn(&args),
+        _ => run(&args),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             say(&why);
-            ExitCode::from(if why == USAGE { 64 } else { 1 })
+            ExitCode::from(if why == USAGE || why == swn::USAGE {
+                64
+            } else {
+                1
+            })
         }
     }
 }

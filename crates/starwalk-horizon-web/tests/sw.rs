@@ -30,8 +30,9 @@ use sw_cli::{bundle, journal};
 use sw_docs::hcall::Direction;
 use sw_docs::policy::Star;
 use sw_docs::v2::hcall::{Hcall, Verb};
+use sw_docs::v2::policy::Policy;
 use sw_docs::{
-    Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Policy, Receipt, ReceiptKind,
+    Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Receipt, ReceiptKind,
     ReceiptSignature, Report, ReportApp, SwNode,
 };
 use sw_horizon::{outbox, registry};

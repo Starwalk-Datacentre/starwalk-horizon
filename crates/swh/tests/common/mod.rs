@@ -583,7 +583,8 @@ pub(crate) fn helper(paths: &Paths) -> (Held, PublicKey) {
             }
             let answer = if verb == Verb::Reload {
                 // A file it cannot use, or any file while a test has it refuse.
-                let good = sw_docs::Policy::parse(&std::fs::read(&rules).unwrap()).is_ok();
+                let good =
+                    sw_docs::v2::policy::Policy::read(&std::fs::read(&rules).unwrap()).is_ok();
                 let refused = !good || std::fs::remove_file(&refuses).is_ok();
                 let call = Hcall {
                     invalid: refused.then(|| "line 5: a comment".to_owned()),

@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use sw_api::Fail;
-use sw_docs::{Policy, Star};
+use sw_docs::Star;
+use sw_docs::v2::policy::Policy;
 use sw_sig::{Namespace, Require, claimed_key, new_id, sha256, verify};
 use sw_store::Bundle;
 
@@ -37,7 +38,7 @@ pub(super) async fn submit(app: &Arc<App>, client: &Client, body: &[u8]) -> Answ
     if !(1..=MOST_SIGNATURES).contains(&signatures.len()) {
         return Err(Fail::BadFormat);
     }
-    let read = Policy::parse(policy).map_err(from_refusal)?;
+    let read = Policy::read(policy).map_err(from_refusal)?;
     for signature in signatures {
         well_formed(signature, policy)?;
     }

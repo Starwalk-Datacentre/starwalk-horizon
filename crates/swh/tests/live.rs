@@ -13,7 +13,8 @@ use common::{Base, Issuer, Machine, folders, helper, installed, now, printed};
 use sw_docs::config::Mode;
 use sw_docs::hcall::Direction;
 use sw_docs::v2::hcall::{Hcall, Verb};
-use sw_docs::{Config, Icall, NodeConf, Op, OwnerFile, Policy};
+use sw_docs::v2::policy::{Policy, Set};
+use sw_docs::{Config, Icall, NodeConf, Op, OwnerFile};
 use sw_horizon::registry::{self, Lookup};
 use sw_sig::Signer;
 use sw_store::{First, People, Role, State};
@@ -320,7 +321,13 @@ fn enrol_local() {
         assert_eq!(parts[3], std::fs::read(paths.layout.agent_ca()).unwrap());
         let policy = Policy::parse(parts.last().unwrap()).unwrap();
         assert!(policy.applies_to.contains("this-machine"));
-        assert_eq!(policy.registries, ["docker.io"]);
+        assert_eq!(policy.environments.len(), 2);
+        assert!(
+            policy
+                .environments
+                .iter()
+                .all(|e| e.set() == Some(Set::Normal))
+        );
         assert_eq!(policy.signers.len(), usize::from(hardware), "{name}");
         if hardware {
             let owner = OwnerFile::parse(&parts[4]).unwrap();
@@ -786,6 +793,24 @@ fn software_keys() {
         let why = off().0.unwrap_err().to_string();
         assert!(why.contains("may still take software keys"), "{why}");
         assert!(!config().software_keys);
+        off().0.unwrap();
+
+        // Rules of 0.1.0 that already say so stay as they are, and a change keeps what they do not open closed.
+        let key = &first.signers[0].keys[0];
+        let old = format!(
+            "format = starwalk-policy\nversion = 1\npolicy_version = 4\napplies_to = this-machine\n\
+             max_validity = 3600\nregistries = docker.io\nmemory_mb_per_app = 512\napps_max = 20\n\
+             power_config = no\npower_self_update = no\npower_software_keys = no\n\n\
+             [environment production]\nsigners = 1\n\n\
+             [signer admin-ops]\nkey_1 = {key}\napps = *\nactions = deploy,remove\n"
+        );
+        std::fs::write(&paths.policy, &old).unwrap();
+        off().0.unwrap();
+        assert_eq!(std::fs::read_to_string(&paths.policy).unwrap(), old);
+        on("admin-ops", &pasted, "yes").0.unwrap();
+        assert_eq!(rules().policy_version, 5);
+        assert!(rules().environments[0].clicks.is_empty());
+        assert_eq!(rules().registries, ["docker.io"]);
         off().0.unwrap();
 
         // Rules that somebody broke by hand are not touched, and it says how to see why.

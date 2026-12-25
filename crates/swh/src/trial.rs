@@ -5,11 +5,12 @@
 use std::io;
 use std::time::Duration;
 
+use sw_docs::Config;
 use sw_docs::config::Mode;
 use sw_docs::hcall::Direction;
 use sw_docs::policy::{Signer, Star};
 use sw_docs::v2::hcall::{Hcall, Verb};
-use sw_docs::{Config, Policy};
+use sw_docs::v2::policy::Policy;
 use sw_sig::fingerprint;
 use sw_store::{People, State};
 use sw_text::{KeyKind, PublicKey, Type, Value};
@@ -25,7 +26,7 @@ use crate::{Fail, confirm, files};
 const WEB: &str = "starwalk-horizon-web.service";
 const UP_WITHIN: Duration = Duration::from_secs(30);
 /// The largest policy the node reads (C3 3).
-const POLICY_MOST: u64 = 65_536;
+const POLICY_MOST: u64 = 131_072;
 
 fn failed(what: &str) -> impl Fn(io::Error) -> Fail {
     let what = what.to_owned();
@@ -64,7 +65,7 @@ fn rules(paths: &Paths) -> Result<Option<(Vec<u8>, Policy)>, Fail> {
     else {
         return Ok(None);
     };
-    let policy = Policy::parse(&bytes).map_err(|_| {
+    let policy = Policy::read(&bytes).map_err(|_| {
         Fail::Failed(format!(
             "{} cannot be used as it is. To see why: sudo /usr/lib/starwalk-node/starwalk-node-priv reload",
             paths.policy.display()
@@ -132,9 +133,13 @@ fn reload(paths: &Paths) -> Result<Option<String>, Fail> {
 
 /// Writes the rules and has them taken, or puts the old ones back.
 fn take(paths: &Paths, old: &[u8], new: &Policy) -> Result<(), Fail> {
-    let bytes = new
-        .to_bytes()
-        .map_err(|r| Fail::Failed(format!("the rules are refused: {}", r.code())))?;
+    // Rules that say what the old ones say stay as they are, also in the older version of the format.
+    let bytes = match Policy::read(old) {
+        Ok(same) if same == *new => old.to_vec(),
+        _ => new
+            .to_bytes()
+            .map_err(|r| Fail::Failed(format!("the rules are refused: {}", r.code())))?,
+    };
     if bytes != old {
         files::write(&paths.policy, &bytes, 0o644).map_err(failed("the rules"))?;
     }

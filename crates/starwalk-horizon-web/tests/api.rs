@@ -19,9 +19,10 @@ use rustls::ClientConfig;
 use starwalk_horizon_web::{Clock, Timing};
 use sw_api::reply::{self, Response};
 use sw_api::{Fail, PARTS, TEXT};
+use sw_docs::v2::policy::Policy;
 use sw_docs::{
-    Action, Challenge, Deploy, Intent, Keys, Logs, NodeRecord, Policy, Proposals, Read,
-    RecordState, Report, ReportApp, SessionDoc, Star, WorkKind,
+    Action, Challenge, Deploy, Intent, Keys, Logs, NodeRecord, Proposals, Read, RecordState,
+    Report, ReportApp, SessionDoc, Star, WorkKind,
 };
 use sw_horizon::outbox::{self, Asks};
 use sw_horizon::registry;

@@ -272,6 +272,29 @@ fn read_apps(layout: &Layout, loaded: &mut Loaded, log: fn(&str)) -> io::Result<
     Ok(())
 }
 
+/// The apps as they are on disk now, and the names of those whose file cannot be used. Each file is replaced whole, so
+/// a reader finds the one from before a change or the one after it.
+///
+/// # Errors
+/// The folder could not be read.
+pub fn apps(
+    layout: &Layout,
+    log: fn(&str),
+) -> io::Result<(BTreeMap<String, AppState>, BTreeSet<String>)> {
+    let mut loaded = Loaded::default();
+    read_apps(layout, &mut loaded, log)?;
+    Ok((loaded.apps, loaded.damaged))
+}
+
+/// The limits that the unit of an app of 0.1.0 has.
+#[must_use]
+pub fn limits(units: &std::path::Path, app: &AppState) -> Option<unit::Limits> {
+    let path = units.join(format!("starwalk-{}.service", app.app));
+    let unit = disk::read(&path, MAX_UNIT).ok().flatten()?;
+    let unit = String::from_utf8(unit).ok()?;
+    unit::limits_of(&unit).filter(|_| unit::belongs_to(&unit, &app.user))
+}
+
 fn read_app(layout: &Layout, name: &str) -> Result<AppState, String> {
     let bytes = disk::read(&layout.app(name), MAX_BYTES)
         .map_err(|error| error.to_string())?

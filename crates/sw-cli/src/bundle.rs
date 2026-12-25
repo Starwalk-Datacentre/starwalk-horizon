@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use sw_api::{PARTS, parts};
-use sw_docs::{Policy, Star};
+use sw_docs::Star;
+use sw_docs::v2::policy::Policy;
 use sw_sig::{Namespace, Require, claimed_key, verify};
 use sw_text::KeyKind;
 
@@ -13,7 +14,7 @@ use crate::commands::{Cx, call, ensure};
 use crate::{net, node};
 
 /// The most bytes of a policy (C3).
-const MOST_POLICY: u64 = 65_536;
+const MOST_POLICY: u64 = 131_072;
 /// The most bytes of a signature file.
 const MOST_SIGNATURE: u64 = 4096;
 /// The most signatures of a bundle (C4).
@@ -36,7 +37,7 @@ pub fn submit(cx: &mut Cx<'_>, policy: &Path, signatures: &[PathBuf]) -> Result<
         ));
     }
     let bytes = read(policy, MOST_POLICY)?;
-    let said = Policy::parse(&bytes).map_err(|why| {
+    let said = Policy::read(&bytes).map_err(|why| {
         Fail::Refused(format!(
             "{} does not read as a policy ({}). Nothing was sent.",
             policy.display(),

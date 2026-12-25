@@ -5,8 +5,8 @@
 //! which stays valid for good. What version 1 does not say is closed (C3 3.5).
 
 use sw_text::{
-    Cell, Document, Field, Fields, Order, Refusal, Scalar, Schema, Section, SectionKind, Type,
-    Value,
+    Cell, Document, Field, Fields, Order, PublicKey, Refusal, Scalar, Schema, Section, SectionKind,
+    Type, Value,
 };
 
 use super::{Add, Row, Word, all_differ, part_text, rows, word, word_set, words, words_value};
@@ -371,7 +371,64 @@ pub struct Policy {
     pub signers: Vec<Signer>,
 }
 
+/// The registries of a new server (C3 8): the well known public ones, in their order.
+pub const FIRST_REGISTRIES: [&str; 12] = [
+    "codeberg.org",
+    "data.forgejo.org",
+    "docker.elastic.co",
+    "docker.io",
+    "gcr.io",
+    "ghcr.io",
+    "lscr.io",
+    "mcr.microsoft.com",
+    "public.ecr.aws",
+    "quay.io",
+    "registry.gitlab.com",
+    "registry.k8s.io",
+];
+
 impl Policy {
+    /// The first policy of a server (C3 8), as `swh enrol-local` writes it for a single machine and `sw node add` for
+    /// another server. With no key there is no signer, and nobody can sign until root adds one.
+    #[must_use]
+    pub fn first(node: &str, person: &str, key: Option<&PublicKey>) -> Policy {
+        Policy {
+            policy_version: 1,
+            applies_to: Star::Only(vec![node.to_owned()]),
+            max_validity: 3600,
+            registries: FIRST_REGISTRIES.map(str::to_owned).to_vec(),
+            mirrors: Vec::new(),
+            memory_mb_per_app: None,
+            cpu_millis_per_app: None,
+            apps_max: None,
+            log_mb: None,
+            app_ports_first: None,
+            app_ports_last: None,
+            docker: None,
+            devices: DeviceKind::ALL.to_vec(),
+            more_devices: Vec::new(),
+            home_card: None,
+            power_config: false,
+            power_self_update: false,
+            power_server_docker: false,
+            power_server_network: false,
+            power_software_keys: false,
+            environments: ["production", "staging"]
+                .map(|name| Environment::new(name, Set::Normal))
+                .to_vec(),
+            apps: Vec::new(),
+            signers: key
+                .map(|key| Signer {
+                    person: person.to_owned(),
+                    keys: vec![key.clone()],
+                    apps: Star::All,
+                    actions: Star::Only(vec!["deploy".to_owned(), "remove".to_owned()]),
+                })
+                .into_iter()
+                .collect(),
+        }
+    }
+
     /// Reads a policy of version 2, with the rules of C3 3.1 to 3.3 that its bytes decide.
     ///
     /// # Errors

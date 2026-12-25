@@ -23,6 +23,7 @@ use sw_docs::v2::{Action, State, Step};
 use sw_docs::wire::WorkKind;
 use sw_policy::files::{self, Form, InForce, PolicyFiles};
 use sw_policy::v2::click::{self, Decision, Look, Minute, Server};
+use sw_policy::v2::rules::Change;
 use sw_policy::v2::{approval, bundle, state as rules};
 use sw_policy::{Code, Signature, Weight, bundle as install};
 use sw_sig::{Namespace, sha256};
@@ -121,6 +122,13 @@ pub enum Command {
     },
     /// Look at the policy file again (C3 7).
     Reload {
+        /// The answer.
+        reply: Reply,
+    },
+    /// Root changes the rules (C10 4.6).
+    Rules {
+        /// The words after `swn rules`.
+        rule: String,
         /// The answer.
         reply: Reply,
     },
@@ -469,6 +477,27 @@ impl Writer {
         Ok(parts)
     }
 
+    /// `rules` (C10 4.6): makes one change and writes the policy file anew. The file is then taken as one that was
+    /// edited by hand is, so there is one way in and one kind of receipt. A file that cannot be used is never written
+    /// over: whoever broke it by hand still has the rest of their work in it.
+    fn rules(&mut self, rule: &str) -> Answer {
+        self.enrolled()?;
+        self.check_policy();
+        let change = Change::parse(rule).ok_or("bad_format")?;
+        let in_force = self.policy.as_ref().filter(|_| !self.invalid);
+        let policy = &in_force.ok_or("bad_format")?.policy;
+        let new = change.apply(policy).map_err(|no| no.code().as_str())?;
+        let log = self.parts.log;
+        let bytes = new
+            .to_bytes()
+            .map_err(internal(log, "the new rules cannot be written"))?;
+        let layout = &self.parts.layout;
+        disk::replace(&layout.policy(), None, &bytes, 0o644, layout.root)
+            .map_err(internal(log, "cannot write the policy"))?;
+        let (receipt, signature) = self.check_policy().ok_or("internal")?;
+        Ok(vec![empty_call(), receipt, signature])
+    }
+
     /// The loss table and reconcile of C10 6.4.
     fn recover(&mut self, journal_lost: bool) -> io::Result<()> {
         let Some(node) = self.node.clone() else {
@@ -803,6 +832,7 @@ impl Writer {
                 reply,
             } => (reply, self.report(cert_expires)),
             Command::Reload { reply } => (reply, self.reload()),
+            Command::Rules { rule, reply } => (reply, self.rules(&rule)),
             Command::EnrolBegin {
                 node,
                 replace,

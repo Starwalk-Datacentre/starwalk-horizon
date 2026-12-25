@@ -2,6 +2,8 @@
 //! the programs and the units. It runs as root from a folder that holds a checked release, and it
 //! installs no package: for each thing that is missing, it names the package.
 
+use std::path::Path;
+
 use crate::unit;
 
 /// The units of a node, as `packaging/node/` holds them.
@@ -26,6 +28,9 @@ pub const UNITS: [(&str, &str); 4] = [
 
 /// The programs of a node.
 pub const PROGRAMS: [&str; 2] = ["starwalk-node-priv", "starwalk-node"];
+
+/// Root's command on a server: the helper's program under a shorter name (C10 4.6).
+pub const SWN: &str = "/usr/bin/swn";
 
 /// The folders of a node and their modes. All are root's, but the agent's own.
 pub const FOLDERS: [(&str, u32); 6] = [
@@ -116,6 +121,31 @@ pub fn missing(host: &Host) -> Vec<String> {
     lines
 }
 
+/// Puts `link` to `target` in place of an earlier link, never of a file that somebody else put there.
+///
+/// # Errors
+/// There is a file that is no link, or the file system failed.
+pub fn link(target: &Path, link: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", link.display());
+    match std::fs::symlink_metadata(link) {
+        Ok(found) if !found.file_type().is_symlink() => {
+            return Err(format!(
+                "{} is there and is not a link: move it away first",
+                link.display()
+            ));
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(failed(error)),
+        _ => {}
+    }
+    let next = link.with_extension("new");
+    match std::fs::remove_file(&next) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(failed(error)),
+        _ => {}
+    }
+    std::os::unix::fs::symlink(target, &next).map_err(failed)?;
+    std::fs::rename(&next, link).map_err(failed)
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::{install, look};
 
@@ -126,7 +156,7 @@ mod linux {
 
     use sw_files::Owner;
 
-    use super::{AGENT_FOLDER, FOLDERS, Host, PROGRAMS, UNITS, missing, settings};
+    use super::{AGENT_FOLDER, FOLDERS, Host, PROGRAMS, SWN, UNITS, link, missing, settings};
 
     const MAX_PROGRAM: u64 = 64 * 1024 * 1024;
 
@@ -267,7 +297,11 @@ mod linux {
             sw_files::replace(&to, None, &bytes, 0o755, root)
                 .map_err(|e| format!("{}: {e}", to.display()))?;
         }
-        say("installed the programs in /usr/lib/starwalk-node");
+        link(
+            &Path::new("/usr/lib/starwalk-node").join(PROGRAMS[0]),
+            Path::new(SWN),
+        )?;
+        say("installed the programs in /usr/lib/starwalk-node, and the command swn");
         for (name, text) in settings() {
             let to = Path::new("/usr/lib/starwalk-node").join(name);
             sw_files::replace(&to, None, text.as_bytes(), 0o644, root)
@@ -309,7 +343,7 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
-    use super::{Host, UNITS, missing};
+    use super::{Host, UNITS, link, missing};
 
     fn good() -> Host {
         Host {
@@ -350,6 +384,25 @@ mod tests {
             ..good()
         };
         assert_eq!(missing(&part).len(), 1);
+    }
+
+    /// The command `swn` is a link, put in place of an earlier link and never of somebody's file (C9 9.1).
+    #[test]
+    fn the_short_name_is_a_link() {
+        let folder = std::env::temp_dir().join(format!("swn-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (program, name) = (folder.join("starwalk-node-priv"), folder.join("swn"));
+        std::os::unix::fs::symlink("/nowhere", &name).unwrap();
+        for _ in 0..2 {
+            link(&program, &name).unwrap();
+            assert_eq!(std::fs::read_link(&name).unwrap(), program);
+        }
+        std::fs::remove_file(&name).unwrap();
+        std::fs::write(&name, "theirs").unwrap();
+        assert!(link(&program, &name).unwrap_err().contains("not a link"));
+        assert_eq!(std::fs::read(&name).unwrap(), b"theirs");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Every unit names what the installer puts there.

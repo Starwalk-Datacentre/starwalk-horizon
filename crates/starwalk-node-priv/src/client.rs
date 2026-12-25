@@ -1,13 +1,14 @@
 //! The command line as a client of the root socket (C10 4.1). It opens no state file itself, so that the helper stays
 //! the only writer.
 
+use std::io;
 use std::path::Path;
 use std::time::Duration;
 
 use sw_docs::ErrorDoc;
 use sw_docs::hcall::Direction;
 use sw_docs::v2::hcall::{Hcall, Verb};
-use sw_frame::{ERROR_TYPE, Frame, OK_TYPE};
+use sw_frame::{ERROR_TYPE, Frame, OK_TYPE, ReadError};
 
 use crate::writer::ACTION_LIMIT;
 
@@ -16,6 +17,9 @@ pub const ROOT_SOCKET: &str = "root.sock";
 
 /// The agent's socket in a run folder.
 pub const AGENT_SOCKET: &str = "priv.sock";
+
+/// What a person reads whom the root socket does not let in: `sudo` is what is missing most often.
+pub const NOT_ROOT: &str = "Only root may do this. Run it again with sudo.";
 
 /// The longest the helper takes to answer (C10 4.5), with room.
 const WITHIN: Duration = Duration::from_secs(20);
@@ -51,8 +55,10 @@ pub fn finish(socket: &Path, request: &Frame) -> Result<(), String> {
 }
 
 fn send(socket: &Path, request: &Frame, within: Duration) -> Result<Vec<Vec<u8>>, String> {
-    let answer = sw_frame::ask_v2(socket, request, within)
-        .map_err(|e| format!("the helper at {}: {e}", socket.display()))?;
+    let answer = sw_frame::ask_v2(socket, request, within).map_err(|error| match error {
+        ReadError::Io(why) if why.kind() == io::ErrorKind::PermissionDenied => NOT_ROOT.to_owned(),
+        _ => format!("the helper at {}: {error}", socket.display()),
+    })?;
     match answer.ftype {
         OK_TYPE => Ok(answer.parts),
         ERROR_TYPE => Err(answer

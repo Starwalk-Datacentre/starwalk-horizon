@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use sw_api::{PARTS, parts};
 use sw_docs::hcall::Direction;
 use sw_docs::v2::hcall::{Hcall, Verb};
-use sw_docs::v2::policy::Policy as Kept;
-use sw_docs::{Enrol, NodeConf, OwnerFile, Policy, Report, SwNode};
+use sw_docs::v2::policy::Policy;
+use sw_docs::{Enrol, NodeConf, OwnerFile, Report, SwNode};
 use sw_release::Signature;
 use sw_sig::{Namespace, Require, claimed_key, verify};
 use sw_text::{KeyKind, PublicKey, Scalar};
@@ -341,8 +341,8 @@ fn keys(cx: &Cx<'_>, live: &Live, args: &AddArgs) -> Result<Keys, Fail> {
 
 /// The policy that a server has, when it reads and is for this server. `sw` keeps it (C8 6): what root set
 /// on a server is changed by root there, and never by adding the server again.
-fn kept_policy(bytes: &[u8], node: &str) -> Result<Kept, Fail> {
-    let policy = Kept::read(bytes).map_err(|why| {
+fn kept_policy(bytes: &[u8], node: &str) -> Result<Policy, Fail> {
+    let policy = Policy::read(bytes).map_err(|why| {
         Fail::Refused(format!(
             "The server's policy does not read ({}). Fix /etc/starwalk-node/policy there, or remove it, and run this again. Nothing was changed on the server.",
             why.code()

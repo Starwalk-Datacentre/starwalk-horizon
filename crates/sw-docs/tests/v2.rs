@@ -125,6 +125,17 @@ fn the_policy_of_a_new_server() {
     }
     assert_eq!(policy.ports(), (20000, 20999));
     assert_eq!(policy.broken_rule(), None);
+
+    // What the installers write is the same, but for its people and for Docker, which wants a yes (C3 8).
+    let mut first = Policy::first("app-1", "admin-ops", None);
+    assert_eq!((first.docker.take(), first.signers.len()), (None, 0));
+    first.docker.clone_from(&policy.docker);
+    first.signers.clone_from(&policy.signers);
+    assert_eq!(first, policy);
+    let key = policy.signers[0].keys[0].clone();
+    let with_key = Policy::first("app-1", "admin-ops", Some(&key));
+    assert_eq!(with_key.signers[0].keys, [key]);
+    assert_eq!(Policy::parse(&with_key.to_bytes().unwrap()), Ok(with_key));
 }
 
 /// C3 6.1: a program that writes a policy cannot write one that lends what is never lent.
