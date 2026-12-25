@@ -271,24 +271,26 @@ pub fn receipt_position(receipt: &[u8]) -> Result<(u64, u64), Refuse> {
         return Err(Refuse::bad("not a receipt: size or the final LF"));
     }
     let head = receipt.get(..receipt.len().min(512)).unwrap_or(receipt);
-    let text = std::str::from_utf8(head).map_err(|_| Refuse::bad("not ASCII"))?;
-    let mut lines = text.split('\n');
+    // Bytes and not text: nothing else of the receipt is read, so what it holds does not matter here.
+    let mut lines = head.split(|c| *c == b'\n');
     let mut next = || lines.next().ok_or(Refuse::bad("fewer than five lines"));
     let (first, second, third, fourth, fifth) = (next()?, next()?, next()?, next()?, next()?);
     // the fifth line must be complete: there is an LF after it inside the first 512 bytes
-    if text.matches('\n').count() < 5 {
+    if head.iter().filter(|c| **c == b'\n').count() < 5 {
         return Err(Refuse::bad(
             "the five lines do not end in the first 512 bytes",
         ));
     }
-    if first != "format = starwalk-receipt"
-        || second != "version = 1"
-        || !third.starts_with("node = ")
+    if first != b"format = starwalk-receipt"
+        || second != b"version = 1"
+        || !third.starts_with(b"node = ")
     {
         return Err(Refuse::bad("the first three lines are not the fixed ones"));
     }
-    let number = |line: &str, key: &str| {
-        line.strip_prefix(key)
+    let number = |line: &[u8], key: &str| {
+        std::str::from_utf8(line)
+            .ok()
+            .and_then(|line| line.strip_prefix(key))
             .and_then(|rest| rest.strip_prefix(" = "))
             .and_then(types::uint_value)
             .ok_or(Refuse::bad("epoch or rseq is not a uint"))

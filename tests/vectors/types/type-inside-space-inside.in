@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+inside = /data/my files
+mark = 1

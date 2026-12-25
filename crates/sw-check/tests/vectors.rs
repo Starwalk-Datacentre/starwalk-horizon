@@ -47,8 +47,30 @@ fn product_agrees_with_vectors() {
 
     // Every group that is read has cases, so that an emptied folder cannot pass.
     assert!(report.checked.values().all(|n| *n > 0));
-    assert_eq!(report.checked.len(), 41);
-    assert!(report.total() > 1600, "{} cases", report.total());
+    assert_eq!(report.checked.len(), 43);
+    assert!(report.total() > 2400, "{} cases", report.total());
     // And every group that waits for a later step is still on disk.
     assert_eq!(report.later.len(), LATER.len());
+}
+
+/// The cases of `sw-ref more` come as lines, and a verdict that is not the product's is shown.
+#[test]
+fn a_line_with_another_verdict_is_a_difference() {
+    let hex = |text: &str| -> String { text.bytes().map(|b| format!("{b:02x}")).collect() };
+    let order = hex("1.*\n1.10\n1.9\n");
+    let line = |verdict: &str| format!("line-order in:{order} verdict:{}\n", hex(verdict));
+    let lines = line("accept first\n") + &line("accept second\n");
+    let report = vectors::run_lines(lines.as_bytes()).unwrap();
+    assert_eq!(report.total(), 2);
+    let differs: Vec<&str> = report.mismatches.iter().map(|m| m.case.as_str()).collect();
+    assert_eq!(differs, ["line-2"]);
+    let unknown = vectors::run_lines("another in:00 verdict:00\n".as_bytes()).unwrap();
+    assert_eq!(unknown.unknown, ["another"]);
+    for bad in [
+        "line-order in:0",
+        "line-order in:zz verdict:00",
+        "line-order",
+    ] {
+        assert!(vectors::run_lines(bad.as_bytes()).is_err(), "{bad}");
+    }
 }

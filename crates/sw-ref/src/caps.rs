@@ -1,7 +1,8 @@
 //! The caps on the number of sections that C6 and C7 state for their documents: at most 200
 //! apps in a report, at most 8 signature sections in a receipt and at most 300 entries in the
-//! denylist. A cap that is passed is `too_large`: a limit was passed (C1 7). And two rules of the
-//! receipt: `rseq` is at least 1, and `ref`, `app` and `generation` belong to an intent only.
+//! denylist. A cap that is passed is `too_large`: a limit was passed (C1 7). And the rules of the
+//! receipt: `rseq` is at least 1, `ref`, `app` and `generation` belong to an intent only, `code` and
+//! the `result` of a signature are words of closed lists, and the signatures are numbered from 1.
 
 use crate::schemas::{DENYLIST, RECEIPT, REPORT};
 use crate::text::{self, Doc, Refuse};
@@ -22,8 +23,7 @@ pub fn check_report(raw: &[u8]) -> Result<Doc, Refuse> {
     text::check(raw, &REPORT)
 }
 
-/// A receipt: parses under C6 5, with at most 8 signature sections, `rseq` at least 1, and `ref`,
-/// `app` and `generation` only for an intent.
+/// A receipt: parses under C6 5, with at most 8 signature sections and the rules above.
 ///
 /// # Errors
 ///
@@ -44,8 +44,76 @@ pub fn check_receipt(raw: &[u8]) -> Result<Doc, Refuse> {
             "ref, app and generation are for an intent only",
         ));
     }
+    let refusal = |code: &str| REFUSALS.iter().any(|(_, codes)| codes.contains(&code));
+    if !doc
+        .get("code")
+        .is_some_and(|code| code == "ok" || refusal(code) || ENDINGS.contains(&code))
+    {
+        return Err(Refuse::bad("a code that no receipt has"));
+    }
+    for (n, signature) in (1..).zip(doc.sections_of("signature")) {
+        if signature.name != format!("{n}") {
+            return Err(Refuse::bad("the signatures are numbered from 1"));
+        }
+        if !signature
+            .get("result")
+            .is_some_and(|r| r == "counted" || r == "verified" || refusal(r))
+        {
+            return Err(Refuse::bad("a result that no signature has"));
+        }
+    }
     Ok(doc)
 }
+
+/// The refusal codes, by the contract that names them.
+const REFUSALS: [(&str, &[&str]); 3] = [
+    (
+        "C1 7",
+        &[
+            "too_large",
+            "bad_format",
+            "bad_version",
+            "bad_signature",
+            "unknown_signer",
+            "expired",
+            "not_yet",
+            "clock",
+            "busy",
+            "internal",
+        ],
+    ),
+    (
+        "C2 5",
+        &[
+            "key_type_denied",
+            "wrong_node",
+            "unknown_environment",
+            "wrong_environment",
+            "touch_required",
+            "verify_required",
+            "scope_denied",
+            "not_enough_signers",
+            "replayed",
+            "old_generation",
+            "generation_gap",
+            "state_lost",
+            "policy_denied",
+        ],
+    ),
+    ("C4 5", &["old_version", "power_widened"]),
+];
+
+/// The codes of a receipt of version 1 for something that was not refused and did not go well, or that
+/// happened on the node itself (C6 5 and 5.1).
+const ENDINGS: [&str; 7] = [
+    "health_failed",
+    "pull_failed",
+    "digest_mismatch",
+    "start_failed",
+    "journal_reset",
+    "policy_changed",
+    "interrupted",
+];
 
 /// The denylist: parses under C7 10, with at most 300 entries, each serial 32 lowercase hex characters, and no
 /// serial twice.

@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+source = docker.io/a___b
+mark = 1

@@ -5,23 +5,27 @@
 //! is the file fuzz/fuzz_targets/<name>.rs. A test is a `#[test]` function with that name somewhere
 //! under crates/, except in the second reader (crates/sw-ref): its tests do not count for the product.
 //!
-//! `--step 1.N` requires only the names of step 1.N or earlier. `--report` lists nothing and
-//! exits 0 whatever is missing.
+//! A step is `1.N`, a step of docs/phase1-plan.md, or `2.N`, part N of docs/plan-0.2.0.md. `--step 2.1` requires
+//! only the names of that part and of everything before it. `--report` lists nothing and exits 0 whatever is
+//! missing.
 
 use crate::out::{after, before, say, warn};
 use std::fs;
 use std::path::Path;
 
+/// The version of the work and the step in it. All steps of 1 come before those of 2.
+type Step = (u32, u32);
+
 struct Row {
     contract: String,
     name: String,
-    step: u32,
+    step: Step,
     step_text: String,
     fuzz: bool,
 }
 
 pub(crate) fn run(args: &[String]) -> u8 {
-    let mut upto = u32::MAX;
+    let mut upto = (u32::MAX, u32::MAX);
     let mut report = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -83,13 +87,15 @@ pub(crate) fn run(args: &[String]) -> u8 {
 }
 
 fn usage() -> u8 {
-    warn("usage: cargo xtask names [--step 1.N] [--report]");
+    warn("usage: cargo xtask names [--step 1.N|2.N] [--report]");
     64
 }
 
-/// `1.4` is 4. Anything else is not a step.
-fn step_number(text: &str) -> Option<u32> {
-    text.strip_prefix("1.")?.parse().ok()
+/// `1.4` is step 4 of the first plan, and `2.1` part 1 of the second. Anything else is not a step.
+fn step_number(text: &str) -> Option<Step> {
+    let (plan, step) = text.split_once('.')?;
+    let plan = plan.parse().ok().filter(|plan| matches!(plan, 1 | 2))?;
+    Some((plan, step.parse().ok()?))
 }
 
 fn parse_table(table: &str) -> Result<Vec<Row>, String> {
@@ -199,9 +205,12 @@ mod tests {
 
     #[test]
     fn steps() {
-        assert_eq!(step_number("1.4"), Some(4));
-        assert_eq!(step_number("2.1"), None);
-        assert_eq!(step_number("1."), None);
+        assert_eq!(step_number("1.4"), Some((1, 4)));
+        assert_eq!(step_number("2.1"), Some((2, 1)));
+        assert!(step_number("1.10") < step_number("2.1"));
+        for bad in ["1.", ".1", "1", "3.1", "0.1", "1.1.1", "", "2"] {
+            assert_eq!(step_number(bad), None, "{bad}");
+        }
     }
 
     #[test]

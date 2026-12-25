@@ -1,14 +1,50 @@
-//! A format as data: its keys in order, its section kinds in order, and its own lower limits.
+//! A format as data: its keys in order, its section kinds in order, and its own limits.
 //!
 //! The order of keys is part of the format (C1 3.3), so the reader and the writer are driven by
-//! a `Schema`. A later crate describes each document of C2 to C9 as one `Schema`.
+//! a `Schema`. A later crate describes each document of C2 to C10 as one `Schema`.
 
-use crate::limits::{MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LINES, MAX_LINE_BYTES};
+use crate::limits::{
+    HIGHEST_DOCUMENT_LINES, HIGHEST_LINE_BYTES, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LINES,
+    MAX_LINE_BYTES,
+};
 use crate::refusal::Refusal;
 use crate::rules;
 use crate::types::Type;
 
-/// One key of a format: its name, its type and whether it may be left out.
+/// The order in which the lines of a key that repeats stand (C1 3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// By the bytes of the value, as it is written. No two are equal.
+    Sorted,
+    /// By the bytes of one part of the value, counted from 0: a part of a row, or the name before an equals sign.
+    /// No two lines have the same part.
+    SortedBy(usize),
+    /// The order has a meaning, as in the words of a command. Two lines may be equal.
+    Given,
+}
+
+/// How a key repeats: the order of its lines, and the most there may be. More is `too_large`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Repeat {
+    /// The order.
+    pub order: Order,
+    /// The most lines of this key in one place.
+    pub max: usize,
+}
+
+impl Repeat {
+    /// The part of a value that decides its place among the lines of its key, or `None` when the order is given.
+    pub(crate) fn part(self, ty: Type, text: &str) -> Result<Option<&str>, Refusal> {
+        let part = match self.order {
+            Order::Given => return Ok(None),
+            Order::Sorted => None,
+            Order::SortedBy(part) => Some(part),
+        };
+        ty.part(text, part).map(Some).ok_or(Refusal::Internal)
+    }
+}
+
+/// One key of a format: its name, its type, whether it may be left out, and how it repeats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Field<'a> {
     /// The key, `[a-z][a-z0-9_]{0,31}`.
@@ -17,6 +53,8 @@ pub struct Field<'a> {
     pub ty: Type,
     /// An optional key appears only when it is set.
     pub optional: bool,
+    /// How the key repeats. `None` for a key that stands once.
+    pub repeat: Option<Repeat>,
 }
 
 impl<'a> Field<'a> {
@@ -27,6 +65,7 @@ impl<'a> Field<'a> {
             name,
             ty,
             optional: false,
+            repeat: None,
         }
     }
 
@@ -37,7 +76,27 @@ impl<'a> Field<'a> {
             name,
             ty,
             optional: true,
+            repeat: None,
         }
+    }
+
+    /// The same key, but it repeats, with at most `max` lines in this order. A key that is required then has at least
+    /// one line.
+    #[must_use]
+    pub const fn repeated(mut self, order: Order, max: usize) -> Self {
+        self.repeat = Some(Repeat { order, max });
+        self
+    }
+
+    /// Whether the key repeats in a way that its type allows.
+    fn repeats_well(&self) -> bool {
+        self.repeat.is_none_or(|repeat| {
+            repeat.max >= 1
+                && match repeat.order {
+                    Order::Sorted | Order::Given => true,
+                    Order::SortedBy(part) => self.ty.has_part(part),
+                }
+        })
     }
 }
 
@@ -62,7 +121,8 @@ impl<'a> SectionKind<'a> {
 
 /// A format: everything the reader and the writer need to know about one version of a document.
 ///
-/// The limits start at the ones of C1 section 3.6. A format may only lower them.
+/// The limits start at the ones of C1 section 3.6. A contract sets its own: it may lower them, and it may raise the
+/// lines and the bytes of a line. No format is over 1 MiB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schema<'a> {
     /// The `format` line, a `name` such as `starwalk-intent`.
@@ -101,36 +161,37 @@ impl<'a> Schema<'a> {
         }
     }
 
-    /// The same format with a lower limit on the size of a document.
+    /// The same format with the size of a document that its contract sets.
     #[must_use]
     pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes;
         self
     }
 
-    /// The same format with a lower limit on the number of lines.
+    /// The same format with the number of lines that its contract sets.
     #[must_use]
     pub const fn with_max_lines(mut self, max_lines: usize) -> Self {
         self.max_lines = max_lines;
         self
     }
 
-    /// The same format with a lower limit on the length of a line.
+    /// The same format with the length of a line that its contract sets.
     #[must_use]
     pub const fn with_max_line(mut self, max_line: usize) -> Self {
         self.max_line = max_line;
         self
     }
 
-    /// Checks that the schema itself can be used: names of the right form with no repeats, and
-    /// limits that are not above those of C1. The reader and the writer call this first.
+    /// Checks that the schema itself can be used: names of the right form with none twice, types and orders that
+    /// fit together, and limits that are not above the highest that a contract sets. The reader and the writer call
+    /// this first.
     ///
     /// # Errors
     /// `internal`: a broken schema is a fault of the program that holds it, not of any input.
     pub fn check(&self) -> Result<(), Refusal> {
         let limits_ok = (1..=MAX_DOCUMENT_BYTES).contains(&self.max_bytes)
-            && (2..=MAX_DOCUMENT_LINES).contains(&self.max_lines)
-            && (1..=MAX_LINE_BYTES).contains(&self.max_line);
+            && (2..=HIGHEST_DOCUMENT_LINES).contains(&self.max_lines)
+            && (1..=HIGHEST_LINE_BYTES).contains(&self.max_line);
         let top_ok = rules::is_name(self.format) && fields_ok(self.fields, &["format", "version"]);
         let kinds_ok = self.sections.iter().enumerate().all(|(i, kind)| {
             rules::is_key(kind.kind)
@@ -150,20 +211,22 @@ impl<'a> Schema<'a> {
     }
 }
 
-/// Every name has the form of a key, appears once, and is not one of `reserved`.
+/// Every name has the form of a key, is there once, and is not one of `reserved`. Every type can be used.
 fn fields_ok(fields: &[Field<'_>], reserved: &[&str]) -> bool {
     fields.iter().enumerate().all(|(i, field)| {
         rules::is_key(field.name)
             && !reserved.contains(&field.name)
+            && field.ty.is_sound()
+            && field.repeats_well()
             && !fields.iter().take(i).any(|other| other.name == field.name)
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Field, Schema, SectionKind};
+    use super::{Field, Order, Schema, SectionKind};
     use crate::refusal::Refusal;
-    use crate::types::Type;
+    use crate::types::{Cell, Scalar, Type};
 
     const FIELDS: [Field<'static>; 2] = [
         Field::required("id", Type::ID),
@@ -175,6 +238,71 @@ mod tests {
         let sections = [SectionKind::new("item", 3, &FIELDS)];
         assert_eq!(
             Schema::new("starwalk-test", 1, &FIELDS, &sections).check(),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_key_may_repeat_and_a_contract_may_set_higher_limits() {
+        const ROW: Type = Type::Row(&[
+            Cell::Is(Scalar::Name),
+            Cell::OrDash(Scalar::Tag),
+            Cell::Either(Scalar::Registry, Scalar::Source),
+            Cell::Is(Scalar::Inside),
+        ]);
+        let fields = [
+            Field::required("a", Type::ID).repeated(Order::Sorted, 1),
+            Field::optional("b", ROW).repeated(Order::SortedBy(3), 64),
+            Field::optional("c", Type::Named(Scalar::Setting)).repeated(Order::SortedBy(0), 512),
+            Field::optional("d", Type::STRING).repeated(Order::Given, 512),
+        ];
+        let schema = Schema::new("starwalk-test", 1, &fields, &[])
+            .with_max_lines(32768)
+            .with_max_line(16640);
+        assert_eq!(schema.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_broken_shape_or_order_is_an_internal_fault() {
+        const DASH: Type = Type::Row(&[Cell::Is(Scalar::Name), Cell::OrDash(Scalar::Text)]);
+        const SPACE: Type = Type::Row(&[Cell::Is(Scalar::Folder), Cell::Is(Scalar::Name)]);
+        const TEXT: Type = Type::Row(&[Cell::Is(Scalar::Name), Cell::Is(Scalar::Text)]);
+        const EITHER: Type = Type::Row(&[
+            Cell::Is(Scalar::Name),
+            Cell::Either(Scalar::Name, Scalar::Folder),
+        ]);
+        const ONE: Type = Type::Row(&[Cell::Is(Scalar::Name)]);
+        const PAIR: Type = Type::Row(&[Cell::Is(Scalar::Name), Cell::Is(Scalar::Time)]);
+        let one = |field: Field<'static>| Schema::new("starwalk-test", 1, &[field], &[]).check();
+        for ty in [DASH, SPACE, TEXT, EITHER, ONE, Type::Row(&[])] {
+            assert_eq!(
+                one(Field::required("a", ty)),
+                Err(Refusal::Internal),
+                "{ty}"
+            );
+        }
+        // `*` means everything in a star, so it cannot be a value too.
+        for item in [Scalar::Line, Scalar::Text, Scalar::String] {
+            let field = Field::required("a", Type::Star(item));
+            assert_eq!(one(field), Err(Refusal::Internal), "{item}");
+        }
+        // Any type whose values could hold the equals sign itself.
+        assert_eq!(
+            one(Field::required("a", Type::Named(Scalar::Text))),
+            Err(Refusal::Internal)
+        );
+        for (ty, order, max) in [
+            (Type::ID, Order::Sorted, 0),
+            (Type::ID, Order::Given, 0),
+            (Type::ID, Order::SortedBy(0), 1),
+            (PAIR, Order::SortedBy(2), 1),
+            (Type::Named(Scalar::Setting), Order::SortedBy(1), 1),
+        ] {
+            let field = Field::required("a", ty).repeated(order, max);
+            assert_eq!(one(field), Err(Refusal::Internal), "{ty} {order:?} {max}");
+        }
+        assert_eq!(
+            one(Field::required("a", PAIR).repeated(Order::SortedBy(1), 1)),
             Ok(())
         );
     }
@@ -204,9 +332,9 @@ mod tests {
             Schema::new("starwalk-test", 1, &[], &[]).with_max_bytes(0),
             Schema::new("starwalk-test", 1, &[], &[]).with_max_bytes(1024 * 1024 + 1),
             Schema::new("starwalk-test", 1, &[], &[]).with_max_lines(1),
-            Schema::new("starwalk-test", 1, &[], &[]).with_max_lines(2049),
+            Schema::new("starwalk-test", 1, &[], &[]).with_max_lines(32769),
             Schema::new("starwalk-test", 1, &[], &[]).with_max_line(0),
-            Schema::new("starwalk-test", 1, &[], &[]).with_max_line(1101),
+            Schema::new("starwalk-test", 1, &[], &[]).with_max_line(16641),
         ];
         for (i, schema) in cases.iter().enumerate() {
             assert_eq!(schema.check(), Err(Refusal::Internal), "case {i}");

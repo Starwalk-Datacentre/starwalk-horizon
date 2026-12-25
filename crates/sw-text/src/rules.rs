@@ -3,7 +3,7 @@
 //! Everything here is ASCII only. A byte above 0x7E fails every rule.
 
 use crate::base64;
-use crate::types::{Health, Image};
+use crate::types::{Health, Image, InnerPort, Source};
 
 /// A key or a section kind: `[a-z][a-z0-9_]{0,31}`.
 pub(crate) fn is_key(s: &str) -> bool {
@@ -80,6 +80,15 @@ pub(crate) fn parse_time(s: &str) -> Option<u64> {
     s.parse::<u64>().ok()
 }
 
+/// `moment`: a `time`, a dot and three digits.
+pub(crate) fn parse_moment(s: &str) -> Option<(u64, u16)> {
+    let (seconds, thousandths) = s.split_once('.')?;
+    if thousandths.len() != 3 || !thousandths.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((parse_time(seconds)?, thousandths.parse().ok()?))
+}
+
 /// `port`: a `uint` from 1 to 65535.
 pub(crate) fn parse_port(s: &str) -> Option<u16> {
     let n = u16::try_from(parse_uint(s)?).ok()?;
@@ -116,6 +125,11 @@ pub(crate) fn hex(bytes: &[u8; 32]) -> String {
         let _ = write!(out, "{byte:02x}");
     }
     out
+}
+
+/// `dockerid`: 64 lowercase hex characters.
+pub(crate) fn parse_dockerid(s: &str) -> Option<[u8; 32]> {
+    parse_hex32(s)
 }
 
 /// `digest`: `sha256:` and 64 lowercase hex characters.
@@ -203,13 +217,22 @@ pub(crate) fn is_registry(s: &str) -> bool {
     }
 }
 
-/// One segment of an image path: runs of letters and digits, joined by a single `.`, `_` or `-`.
+/// One segment of an image path: runs of letters and digits, joined by one `.`, one or two `_`, or any number
+/// of `-`, as registries allow it.
 ///
-/// C1 3.4: so a segment such as `.`, `-a`, `a..b` or `a__b` is refused.
+/// C1 3.4: so a segment such as `.`, `-a`, `a..b`, `a___b` or `a-_b` is refused.
 fn is_path_segment(s: &str) -> bool {
-    let alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-    s.split(['.', '_', '-'])
-        .all(|run| !run.is_empty() && run.bytes().all(alnum))
+    // What stands before, between and after the letters and digits. Between two that touch it is nothing.
+    let mut joins = s.split(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let ends = joins.next() == Some("") && joins.next_back() == Some("");
+    ends && joins
+        .all(|join| matches!(join, "" | "." | "_" | "__") || join.bytes().all(|c| c == b'-'))
+}
+
+/// `<registry>/<path>`, with no limit on the whole. The path has at least one segment.
+fn split_source(s: &str) -> Option<(&str, &str)> {
+    let (registry, path) = s.split_once('/')?;
+    (is_registry(registry) && path.split('/').all(is_path_segment)).then_some((registry, path))
 }
 
 /// `image`: `<registry>/<path>@sha256:<64 hex>`, at most 255 characters, with no tag.
@@ -217,19 +240,126 @@ pub(crate) fn parse_image(s: &str) -> Option<Image> {
     if s.len() > 255 {
         return None;
     }
-    let (registry, rest) = s.split_once('/')?;
-    if !is_registry(registry) {
-        return None;
-    }
-    let (path, digest) = rest.split_once('@')?;
-    let digest = parse_digest(digest)?;
-    if path.is_empty() || !path.split('/').all(is_path_segment) {
-        return None;
-    }
+    let (source, digest) = s.split_once('@')?;
+    let (registry, path) = split_source(source)?;
     Some(Image {
         registry: registry.to_owned(),
         path: path.to_owned(),
-        digest,
+        digest: parse_digest(digest)?,
+    })
+}
+
+/// `source`: an `image` without a digest and without a tag, at most 183 characters. That is what an `image` leaves
+/// when its digest takes 72 of 255.
+pub(crate) fn parse_source(s: &str) -> Option<Source> {
+    if s.len() > 183 {
+        return None;
+    }
+    let (registry, path) = split_source(s)?;
+    Some(Source {
+        registry: registry.to_owned(),
+        path: path.to_owned(),
+    })
+}
+
+/// One of `first` and then up to `more` of `A-Za-z0-9._-`: the shape of the four names below.
+fn is_open_name(s: &str, first: fn(&u8) -> bool, more: usize) -> bool {
+    s.as_bytes().split_first().is_some_and(|(head, rest)| {
+        first(head) && rest.len() <= more && rest.iter().all(is_open_character)
+    })
+}
+
+/// A character of `A-Za-z0-9._-`.
+fn is_open_character(c: &u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-')
+}
+
+/// `tag`: `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`.
+pub(crate) fn is_tag(s: &str) -> bool {
+    is_open_name(s, |c| c.is_ascii_alphanumeric() || *c == b'_', 127)
+}
+
+/// `alias`: `[A-Za-z0-9][A-Za-z0-9_.-]{0,62}`.
+pub(crate) fn is_alias(s: &str) -> bool {
+    is_open_name(s, u8::is_ascii_alphanumeric, 62)
+}
+
+/// `setting`: `[A-Za-z_][A-Za-z0-9_.-]{0,127}`.
+pub(crate) fn is_setting(s: &str) -> bool {
+    is_open_name(s, |c| c.is_ascii_alphabetic() || *c == b'_', 127)
+}
+
+/// `who`: `<user>` or `<user>:<group>`, each a `uint`, or a name of 1 to 32 characters from `A-Za-z0-9_.-` that
+/// starts with a letter, a digit or `_`. Digits alone are always a number.
+pub(crate) fn is_who(s: &str) -> bool {
+    let first = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
+    let one = |part: &str| {
+        if part.bytes().all(|c| c.is_ascii_digit()) {
+            parse_uint(part).is_some()
+        } else {
+            is_open_name(part, first, 31)
+        }
+    };
+    match s.split_once(':') {
+        None => one(s),
+        Some((user, group)) => one(user) && one(group),
+    }
+}
+
+/// `link`: `https://<host>/<path>`, at most 200 characters. The path is from `A-Za-z0-9._~/-` and may be empty,
+/// because the front page of a site is a link too. No port, no query and no user.
+pub(crate) fn is_link(s: &str) -> bool {
+    let Some((host, path)) = s
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    s.len() <= 200
+        && is_host(host)
+        && path
+            .bytes()
+            .all(|c| is_open_character(&c) || matches!(c, b'~' | b'/'))
+}
+
+/// The shape that both kinds of path have: it starts with `/`, does not end with one, and has no empty part, no `.`
+/// and no `..`. So `/` alone is not one.
+fn path_parts(path: &str) -> Option<std::str::Split<'_, char>> {
+    let parts = path.strip_prefix('/')?.split('/');
+    parts
+        .clone()
+        .all(|part| !matches!(part, "" | "." | ".."))
+        .then_some(parts)
+}
+
+/// `folder`, once it is turned back into its characters: a path on the server.
+pub(crate) fn is_folder(path: &str) -> bool {
+    path_parts(path).is_some()
+}
+
+/// A device of the server, once it is turned back into its characters: a `folder` that starts with `/dev/`.
+pub(crate) fn is_device(path: &str) -> bool {
+    path.starts_with("/dev/") && is_folder(path)
+}
+
+/// `inside`, once it is turned back into its characters: a path in a container, with no `:` and no `,`, and not
+/// `/proc`, `/sys`, `/dev` or anything in them.
+pub(crate) fn is_inside(path: &str) -> bool {
+    !path.contains([':', ','])
+        && path_parts(path)
+            .and_then(|mut parts| parts.next())
+            .is_some_and(|first| !matches!(first, "proc" | "sys" | "dev"))
+}
+
+/// A port inside a container (C2 3.3): `<port>`, or `<port>/udp`.
+pub(crate) fn parse_inner_port(s: &str) -> Option<InnerPort> {
+    let (port, udp) = match s.strip_suffix("/udp") {
+        Some(port) => (port, true),
+        None => (s, false),
+    };
+    Some(InnerPort {
+        port: parse_port(port)?,
+        udp,
     })
 }
 

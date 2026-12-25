@@ -1,0 +1,5 @@
+format = starwalk-receipt
+version = 1
+node = é
+epoch = 7
+rseq = 3

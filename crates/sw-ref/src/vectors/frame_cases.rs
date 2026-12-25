@@ -523,6 +523,32 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
         format!("{head5}garbage that is not a document\n").into_bytes(),
         Some((7, 3)),
     )?;
+    position_case(
+        set,
+        "valid-the-rest-is-not-text",
+        [head5.as_bytes(), b"\xff\x00\xc3\n"].concat(),
+        Some((7, 3)),
+    )?;
+    position_case(
+        set,
+        "valid-the-node-is-not-read",
+        [
+            b"format = starwalk-receipt\nversion = 1\nnode = \xe9".as_slice(),
+            b"\nepoch = 7\nrseq = 3\n",
+        ]
+        .concat(),
+        Some((7, 3)),
+    )?;
+    position_case(
+        set,
+        "epoch-is-not-text",
+        [
+            b"format = starwalk-receipt\nversion = 1\nnode = app-1\nepoch = 7\xe9".as_slice(),
+            b"\nrseq = 3\n",
+        ]
+        .concat(),
+        None,
+    )?;
     for (name, doc) in [
         (
             "epoch-over-a-uint",

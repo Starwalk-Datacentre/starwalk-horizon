@@ -286,3 +286,19 @@ path = "fuzz_targets/backup_parse.rs"
 test = false
 doc = false
 bench = false
+
+# Version 0.2.0, contracts revision 23. Part 1.
+
+[[bin]]
+name = "string"
+path = "fuzz_targets/string.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "line"
+path = "fuzz_targets/line.rs"
+test = false
+doc = false
+bench = false

@@ -1,8 +1,8 @@
 # C8 Proposal API
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 14 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 14 with those answers?", he answered "Apply it (Recommended)". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 16 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 16 to C8?", he answered "Apply it (Recommended)". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 14 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 14 with those answers?", he answered "Apply it (Recommended)". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 16 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 16 to C8?", he answered "Apply it (Recommended)". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
 
-**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/proposal-api.md).
+**Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/proposal-api.md).
 
 Uses `conventions.md` (C1), `intent.md` (C2), `agent-protocol.md` (C5), `reports-and-receipts.md` (C6) and `access.md` (C7).
 
@@ -121,7 +121,7 @@ A button on a page opens `starwalk:<Horizon's host>/<code>`. The system hands it
 
 - `sw` compares the host with `horizon` in its own `sw.conf`. Another host: it says so and connects to nothing.
 - The code is an `id`. Horizon makes it for one person and one request. It works once, for 5 minutes, on a connection with that person's certificate.
-- `sw` sends it with `POST /api/v1/open` and gets a session of 15 minutes. With it `sw` can read this request, reports and approvals, ask a server for facts, and send one approval or one list. It cannot click, read logs, add a server or remove one.
+- `sw` sends it with `POST /api/v1/open` and gets a session of 15 minutes. With it `sw` can read this request, the list of changes that the link is about (section 5), reports and approvals, ask a server for facts, and send one approval or one list. It cannot click, read logs, add a server or remove one.
 
 So the page and the window need one touch together, not two. A link from a stranger's page opens at most a window with a request that this person asked for in Horizon.
 
@@ -137,6 +137,7 @@ So the page and the window need one touch together, not two. A link from a stran
 | `<action> <node> <app>` | The same for this app. `deploy` is a change to it |
 | `<action> <node> <dockerid>` | The same for a container in Docker. `deploy` is a move |
 | `approve <id>` | An approval that waits for this person's signature |
+| `change <node> <app>` | What this person chose for this app on a page (section 5). Without an app of that name on the server it is a new one |
 
 ## 5. The calls
 
@@ -157,8 +158,8 @@ Roles are those of C7 section 8.
 | `GET /api/v1/nodes/<name>/receipts?epoch=E&after=N` | Viewer and above | | parts: receipt, signature, receipt, signature, up to 15 receipts, which is 30 parts |
 | `POST /api/v1/nodes/<name>/facts` | Operator and Admin | `starwalk-read` (C5 5) | parts: `starwalk-facts`, its signature |
 | `POST /api/v1/nodes/<name>/clicks` | Operator and Admin | `starwalk-ask` | `starwalk-answer` |
-| `GET /api/v1/nodes/<name>/apps/<app>/logs?container=C&lines=N&since=T` | Operator and Admin | | parts: `starwalk-logs`, its signature, the body |
-| `GET /api/v1/nodes/<name>/docker/<id>/logs?lines=N&since=T` | Operator and Admin | | the same, for a container in Docker |
+| `POST /api/v1/nodes/<name>/logs` | Operator and Admin | `starwalk-read` of the kind `logs` (C5 5) | parts: `starwalk-logs`, its signature, the body |
+| `GET /api/v1/nodes/<name>/apps/<app>/changes` | Operator and Admin | | `starwalk-changes`, the caller's own list |
 | `GET` and `PUT /api/v1/nodes/<name>/apps/<app>/draft` | Operator and Admin | for `PUT`, a list of one part: the draft | for `GET`, the same |
 | `POST /api/v1/nodes/<name>/revoke` | Admin | nothing | nothing, status 200 |
 | `POST /api/v1/nodes` | Admin | parts: `starwalk-enrol`, its signature | parts: `starwalk-nodeconf`, the node certificate (PEM), the agent CA root (PEM) |
@@ -184,7 +185,11 @@ Roles are those of C7 section 8.
 
 **The draft** is the person's compose file without the values that look like passwords, at most 262144 bytes. Horizon keeps it as text and never reads it. A person can change it in the browser. The window reads it again and shows what is new.
 
-**Logs.** The call is for Operators and Admins, because an app may print a secret into its log (C6 7). `lines` is 1 to 1000 and defaults to 200. `since` is as in C5 8. `container` may be left out when the app has one only. With `failed=yes` in the place of `lines` and `since` it asks for the lines of the try that failed. Horizon sends one `READ` with `logs` to the node and waits up to 15 seconds for the `LOGS` frame (C5 8). It answers the frame's three parts as they came. `sw` checks the signature against the node's pinned key and the digest of the body (C6 7 and 9) before it prints anything. A second call for the same node within 2 seconds is `rate`. A node with no session is `node_offline`, and a node that does not answer in time is `timeout`. A node that has not reported for 100 seconds counts as having no session. A node that Horizon does not know or has revoked, and an app that the node's newest report does not name, are `not_found`.
+**Logs.** The call is for Operators and Admins, because an app may print a secret into its log (C6 7). What it asks for stands in the document and never in the address, so a word that somebody looks for is in no address either. Horizon puts a fresh `id` in it, sends one `READ` with `logs` to the node and waits up to 15 seconds for the `LOGS` frame (C5 8). It answers the frame's three parts as they came. `sw` checks the signature against the node's pinned key and the digest of the body (C6 7 and 9) before it prints anything. A second call for the same node within 2 seconds is `rate`. A node with no session is `node_offline`, and a node that does not answer in time is `timeout`. A node that has not reported for 100 seconds counts as having no session. A node that Horizon does not know or has revoked, and an app that the node's newest report does not name, are `not_found`.
+
+**Changes from a page.** A person chooses them in the browser, on any device, and allows them later in the window. Horizon keeps one list for each person and app, and shows it to nobody else. A list does nothing by itself, and no server ever gets one.
+
+**How long Horizon keeps an approval.** As long as a server's report names it, as the one in force or beside a copy, and 30 days longer, with its files and its signatures. So `GET /api/v1/approvals/<digest>` and the app's page can always say what an app may do, and who allowed it. Any other request goes 30 days after it has ended.
 
 **Revoking a node.** The call is for Admins. Horizon asks the issuer to revoke the node by name. The issuer puts the serials of the node's current and previous certificates on the denylist with the reason `revoked` (C7 10, C10 8), and Horizon ends the node's session with `BYE` and `denied` (C5 6), and marks the node `revoked`. The name stays taken: enrolling it again needs `--replace` (section 6). Revoking cuts the node off from Horizon only. The node keeps running its apps, and it still refuses anything that was not signed (C2). Root on the Horizon host can do the same with `swh node revoke <name>` (C9 10).
 
@@ -205,6 +210,37 @@ Roles are those of C7 section 8.
 | `list` | `yes` | The list (C2 4.2). There with two approvals or more, and absent with one |
 | `signature` | `yes` | Over the list when there is one, else over the one approval |
 | `draft` | `yes` | The draft of the app. Only with one approval |
+| `changes` | `digest` | The digest of the list of changes that the approval carries out. Only with one approval |
+
+**`starwalk-changes`**, version 1, at most 65536 bytes and 512 lines:
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `node`, `app` | `name` | yes | |
+| `approval` | `digest` | no | The approval that was in force when the person began. Absent for a new app |
+| `by` | `name` | yes | The person. `sw` refuses a list of somebody else |
+| `time` | `time` | yes | The last change |
+| `change` | `<set or drop> <container or -> <key> <value>`, repeated, given, 1 to 256 | yes | `-` is the app as a whole. `<value>` is absent with `drop`, except where the table below says so. Each thing stands there once, because a later choice takes the place of an earlier one |
+
+These keys and no others. Another one is `bad_format`:
+
+| Key | Of | Value |
+|---|---|---|
+| `updates`, `wait_days` | the app | As in C2 3 |
+| `memory_mb`, `cpu_millis` | the app | As in C2 3. `drop` means no limit of its own |
+| `setting` | a container | `<setting>=<string>`. `drop` names the setting |
+| `access` | a container | One word: `all-rights`, `containers`, `docker`, `graphics`, `home`, `serial`, `server-docker`, `server-network`, `tuner` or `vpn`. `drop` names it too. The window asks for the rest, such as which card |
+| `image` | a container of a new app | `text`: what the person typed, such as `nginx` |
+| `port` | a container of a new app | `<port>` or `<port>/udp` |
+| `data` | a container of a new app | `inside`: the path that keeps its data. The window gives the folder a name |
+
+Everything else is chosen in the window: secrets, commands, users, rights, lent folders, files and versions. A page takes no `setting` that looks like a password (5.4). It says that passwords are typed in the window.
+
+**What the window does with a list.** It takes the approval that the server's signed report names, and puts each change into it. It shows each one beside the value that holds now, an `access` first, as with every change (C2 7). When another approval is in force than the one that the list names, it says so, and who made it. A change whose container is gone is named and left out. What gets signed is the approval that the window shows, and never the list.
+
+A list goes when its approval is sent: `changes` in `starwalk-sending` names the list, and Horizon deletes it if it is still the same. Otherwise it goes 30 days after its last change. A person has at most 100.
+
+The draft stays what it is, the person's compose file. A change from a page does not touch it. When the window reads the file again, it shows the difference, as with any other.
 
 **`starwalk-ask`**, version 1: `verb` (C2 9.2), then `app` or `docker`, or neither with `lock`.
 
@@ -274,7 +310,7 @@ A taken Horizon can skip all of this. The node checks everything again (C2 5).
 | `sw node pin <node>` | Pins a node that another Admin added. It shows the fingerprint of the report key that Horizon holds, and the command that prints it on the node, and pins only when you say that they match (C6 9) |
 | `sw node revoke <node>` | Cuts a node off (section 5), after you type its name |
 | `sw receipts <node> [--all]` | Checks the server's report and receipts against the key you pinned (C6 9), and prints the receipts it has not shown before. With `--all`, every receipt of the journal. It ends with `ok`, or with one or more of `gap`, `restart`, `stale`, `behind` and `forged`. Only `ok` exits 0. On `restart` it asks you to type the server's name to accept the new journal |
-| `sw logs <node> <app> [--container <name>] [--lines <N>] [--since <age>] [--failed]` | Fetches the newest lines of an app's log, or with `--failed` those of the try that failed, and prints them only after they check out against the pinned key. A byte that is neither printable ASCII nor a line end is written as `?`. `N` is 1 to 1000, 200 by default. `<age>` is such as `15m`, `2h` or `3d`, at most 7 days. If the server signed them more than 10 minutes ago or ahead, it says `stale` and exits 1 |
+| `sw logs <node> <app> [--container <name>] [--lines <N>] [--since <age>] [--before <age>] [--find <text>] [--failed]` | Fetches the newest lines of an app's log, of all its containers without `--container`, or with `--failed` those of the try that failed, and prints them only after they check out against the pinned key. A byte that is neither printable ASCII nor a line end is written as `?`. `N` is 1 to 1000, 200 by default. `<age>` is such as `15m`, `2h` or `3d`, at most 7 days. Each line has its time in UTC and the name of its container. If the server signed them more than 10 minutes ago or ahead, it says `stale` and exits 1 |
 | `sw bundle submit <policy> <signature>...` | Checks that the policy reads (C3) and that each of 1 to 3 signatures is over it, then sends them. Admins only. The owner signs beforehand with `ssh-keygen -Y sign -n starwalk-policy` |
 | `sw version` | Prints the version |
 
@@ -492,6 +528,8 @@ key = /Users/admin-ops/.ssh/id_ed25519_sk
 
 With revision 23. Each name is a test that must exist before the part it names is done: `link_to_another_horizon`, `code_works_once_for_one_person`, `session_of_a_link_cannot_click`, `window_says_what_the_bytes_say`, `reader_has_no_network_and_no_keys`, `real_files_read_or_say_why` over 496 published files. Fuzz targets: `compose_file`, `run_line`, `link`.
 
+With revision 24, in the same way: `changes_take_the_closed_list_only`, `changes_stand_beside_what_holds_now`, also after somebody else has changed the app, `changes_belong_to_one_person`, `page_takes_no_password`, `approval_in_force_is_kept`. Fuzz target: `changes`.
+
 ## 11. What an attacker gets
 
 | If this happens | They get |
@@ -502,6 +540,9 @@ With revision 23. Each name is a test that must exist before the part it names i
 | A copy of `identity.pem` | A connection to Horizon, until the certificate ends or is revoked. No login: that needs the password or a touch |
 | A link on a stranger's page | At most a window that says that the code is not valid. No signature and no session |
 | The session of a link | 15 minutes to read, to ask for facts and to send one approval or one list. No click, no log and no server added |
+| A taken Horizon that changes a list of changes, or makes one up | A window that shows these changes, each beside the value that holds now, and an access first. Who reads it sees it, and who does not read it signs it. That is so with any request |
+| Somebody types a password into a variable on a page | Horizon refuses it when its name or its form gives it away. When neither does, Horizon has it in plain text, as every variable |
+| A taken Horizon that changes the approval that it keeps | A page that is wrong. What an app may do is decided on the server, which has its own copy |
 | A bad compose file, or a `docker run` line from somewhere | A child without keys and network that reads it, and a window that says what it would allow. If the person allows it, it runs with that (C2 12) |
 | A replayed login answer | A refusal: a challenge is used once, lasts 60 seconds, and names the certificate of its connection |
 | A login answer used as an approval, or the reverse | A refusal: the namespaces differ |

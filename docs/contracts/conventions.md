@@ -1,8 +1,8 @@
 # C1 Conventions
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
 
-**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/conventions.md).
+**Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/conventions.md).
 
 The rules that every other contract uses. A rule stated here is not repeated there.
 
@@ -53,14 +53,14 @@ No key appears twice in one place, except one that repeats. No section appears t
 | `port` | a `uint` from 1 to 65535 | |
 | `text` | 1 to 200 characters from 0x20 to 0x7E | No space at either end |
 | `registry` | a lowercase host name with an optional `:port` | At most 255 characters. The name is a DNS name: labels of 1 to 63 characters, the last one not all digits, at most 253 characters. An address is not a name. The port is 1 to 65535 |
-| `image` | `<registry>/<path>@sha256:<64 hex>` | At most 255 characters. The path is lowercase letters, digits and `.` `_` `-` in segments separated by `/`. There is no tag: a digest is required. A path segment is runs of letters and digits joined by single `.`, `_` or `-` |
+| `image` | `<registry>/<path>@sha256:<64 hex>` | At most 255 characters. The path is lowercase letters, digits and `.` `_` `-` in segments separated by `/`. There is no tag: a digest is required. A path segment is runs of letters and digits joined by one `.`, one or two `_`, or any number of `-` |
 | `keyfp` | `SHA256:` and 43 characters from `A-Za-z0-9+/` | An OpenSSH key fingerprint, as `ssh-keygen -l` prints it. Added in revision 1. It is the base64 of 32 bytes with no stray bits, so its last character is one of `AEIMQUYcgkosw048` |
 | `code` | `[a-z][a-z_]{0,31}` | A fixed token from a list a contract names: a refusal code, a result, a state. Added in revision 1 |
 | `version` | three numbers of 1 to 4 digits joined by `.` | A program version such as `0.1.0`. Added in revision 1. No number has a leading zero |
 | `host` | a lowercase DNS name, or an IPv4 address with no leading zeros | At most 253 characters. The last label of a DNS name is not all digits. No IPv6 in version 1. Added in revision 2 |
 | `pubkey` | `ssh-ed25519 <base64>`, `sk-ssh-ed25519@openssh.com <base64>` or `sk-ecdsa-sha2-nistp256@openssh.com <base64>` | Exactly as OpenSSH writes it, with no comment. The base64 must decode to a key blob of that type and encode back to the same text. A hardware key's application is 1 to 64 printable ASCII characters. The third kind was added in revision 23 |
 | `health` | `tcp`, or `http:` and a path | The path is `/` and up to 127 characters from `A-Za-z0-9._~/-`. No query |
-| `list(T)` | items of type T joined by `,` | No spaces, sorted by byte value, no repeats, 1 to 64 items |
+| `list(T)` | items of type T joined by `,` | No spaces, sorted by byte value, no repeats, 1 to 64 items. So a folder with a space in its name cannot stand in a list |
 | `star(T)` | `*`, or a `list(T)` | Only where a format says so |
 
 Added in revision 23:
@@ -75,10 +75,16 @@ Added in revision 23:
 | `dockerid` | 64 lowercase hex characters | A container in Docker |
 | `alias` | `[A-Za-z0-9][A-Za-z0-9_.-]{0,62}` | A name in an app's own network |
 | `setting` | `[A-Za-z_][A-Za-z0-9_.-]{0,127}` | The name of a setting |
-| `inside` | a `string` | A path in a container, at most 1024 characters. It starts with `/`, does not end with one, and has no empty part, no `.` or `..`, no `:` and no `,`. It is not in `/proc`, `/sys` or `/dev` |
+| `inside` | a `string` | A path in a container, at most 1024 characters as it is written. It starts with `/`, does not end with one, and has no empty part, no `.` or `..`, no `:` and no `,`. It is not in `/proc`, `/sys` or `/dev` |
 | `folder` | a `string` | A path on the server, with the same shape. It may hold `:` and `,` |
-| `who` | `<user>`, or `<user>:<group>` | Each a number, or a name of 1 to 32 characters from `A-Za-z0-9_.-` |
-| `link` | `https://<host>/<path>` | At most 200 characters. The path is from `A-Za-z0-9._~/-`. No port, no query, no user |
+| `who` | `<user>`, or `<user>:<group>` | Each a `uint`, or a name of 1 to 32 characters from `A-Za-z0-9_.-` that starts with a letter, a digit or `_`. Digits alone are always a `uint` |
+| `link` | `https://<host>/<path>` | At most 200 characters. The path is from `A-Za-z0-9._~/-`, and may be empty. No port, no query, no user |
+
+Added in revision 24:
+
+| Type | Written as | Notes |
+|---|---|---|
+| `moment` | a `time`, a dot and three digits | A time with thousandths, for a line of a log. For example `1798100060.123` |
 
 #### 3.4.1 Any text: the type `string`
 
@@ -93,7 +99,7 @@ What a person signs stays plain ASCII, and each text has one written form.
 | Every other character | `\u{h}`, with its number in 1 to 6 lowercase hex digits and no zero in front |
 | No text at all | `\e` where the text is a value by itself. Nothing where it follows a name and an equals sign |
 
-A zero character and a half of a surrogate pair have no form. Anything else after a backslash is `bad_format`. A text is at most 16384 characters as it is written. A reader turns it back, writes it again and compares, as 3.5 says.
+A zero character and a half of a surrogate pair have no form. Anything else after a backslash is `bad_format`. A text is at most 16384 characters as it is written. In `<setting>=<string>` that counts the string alone. What stands before it has at most 1024, and so has a value without an equals sign. A path in a `string` may hold a line break. Where a unit is written from it (C9 9.1), the server refuses such a path as `bad_format`. A reader turns it back, writes it again and compares, as 3.5 says.
 
 Tried with a throwaway model: 496 real compose files, and more than 2.7 million random changes to them. No two different lines had the same meaning.
 
@@ -122,7 +128,7 @@ A document is valid only if writing its parsed content back with the format's wr
 | A signature file | 4096 bytes |
 | Signatures on one document | 8 |
 
-Passing any of these is `too_large`. A line is measured with its LF. A list's items are counted before they are read.
+Passing any of these is `too_large`. A value is measured whole, as it is written, also when it has several parts. A line is measured with its LF. A list's items are counted before they are read.
 
 Each contract sets the limits of its own documents. A contract may set higher limits for a format, and names them there. No document is larger than 1 MiB. Every other limit in this table stays. A reader reads at most the limit plus one byte, and refuses at once if there is more.
 
@@ -145,7 +151,7 @@ A reader refuses at the first of these that fails.
 2. The last line ends with LF: `bad_format`.
 3. Line 1 is `format = <name>`. A value that is not a `name` is `bad_format`. A name the reader does not know is `bad_version`.
 4. Line 2 is `version = <number>`. A value that is not a `uint` is `bad_format`. A version the reader does not support is `bad_version`.
-5. Each further line in order: its bytes, its shape, its place, its value. A value or a list over its limit is `too_large`. A section past the number its contract allows is `too_large` at its header, and what is in it is not read.
+5. Each further line in order: its bytes, its shape, its place, its value, and then its order among the lines of a repeated key. A value or a list over its limit is `too_large`, also when its form is wrong too: every limit is looked at before any form. One line more than a repeated key may have is `too_large` at that line, and its value is not looked at. A section past the number its contract allows is `too_large` at its header, and what is in it is not read.
 6. The rules of the contract's fields, such as a fixed set of words or a range (section 5, step 4).
 
 ## 4. Time
@@ -289,7 +295,7 @@ A new version arrives this way: the contract is changed first, and it says how l
 | `starwalk-nodestate` | 2 | Read once, when the server is updated |
 | `starwalk-session`, `starwalk-proposals`, `starwalk-hcall` | 2 | Not read. Horizon is updated before `sw`, and the agent and the helper come from one release |
 
-New, each in version 1: `starwalk-list`, `starwalk-click`, `starwalk-facts`, `starwalk-appstate`, `starwalk-versions`, `starwalk-copy`, `starwalk-allowed`, `starwalk-open`, `starwalk-sending`, `starwalk-ask`, `starwalk-answer` and `starwalk-dockercount`.
+New, each in version 1: `starwalk-list`, `starwalk-click`, `starwalk-facts`, `starwalk-appstate`, `starwalk-versions`, `starwalk-copy`, `starwalk-allowed`, `starwalk-open`, `starwalk-sending`, `starwalk-ask`, `starwalk-answer` and `starwalk-dockercount`. Revision 24 adds `starwalk-changes`, and changes version 2 of the formats above before any release has it.
 
 ## 9. Open points
 
@@ -309,7 +315,7 @@ Names only. No code yet.
 - `sshsig_blob`: arbitrary blobs into the blob parser. Fuzz.
 - `sshsig_vectors`: the signatures in `examples/` and signatures made by OpenSSH, and these refusals: wrong namespace, one flipped bit in the message, one flipped bit in the signature, a signature whose second half is not below the group order, a truncated blob, trailing bytes, an unknown key, a software key where a hardware key is required.
 
-With revision 23. Each name is a test that must exist before the part it names is done: `string_has_one_form`, `string_refuses_what_has_no_form`, `line_compares_numbers_not_text`, `line_refuses_two_ways_to_read`, `set_none_is_not_a_name`, `ecdsa_key_known_answers`, `ecdsa_refuses_long_numbers_and_trailing_bytes`, `repeated_keys_keep_their_order`. Fuzz targets: `string`, `line`, `ecdsa_signature`. The second reader of the contracts, which is Rust like the first, gets all new formats too.
+With revision 23. Each name is a test that must exist before the part it names is done: `string_has_one_form`, `string_refuses_what_has_no_form`, `line_compares_numbers_not_text`, `line_refuses_two_ways_to_read`, `set_none_is_not_a_name`, `ecdsa_key_known_answers`, `ecdsa_refuses_long_numbers_and_trailing_bytes`, `repeated_keys_keep_their_order`. Fuzz targets: `string`, `line`, `ecdsa_signature`. The second reader of the contracts, which is Rust like the first, gets all new formats too. With revision 24, `moment` joins the types in `text_types` and in the vectors.
 
 ## 11. Revisions
 
@@ -345,6 +351,12 @@ A change to a frozen contract is a dated revision here, and only additive change
   - C10: the keys of the helper's calls and files. How the helper knows after a crash whether an update by itself had ended (`open_rseq`). A server whose state was lost counts as locked. The time that an app takes to get healthy comes on top of the 1800 seconds.
 
   Changed: C1 3, 4, 6, 7, 8, 9, 10, 12; C2 all, new 3.3 to 3.14, 4.2, 9 and 12; C3 all, new 3.4, 3.5 and 6.1; C4 1, 3 to 6, 11 to 14; C5 1 to 8, 10 to 15, new 7.1; C6 1 to 7, 9 to 13, new 5.1, 6.1, 7.1 and 7.2; C7 1, 8, 12, 14, 15; C8 all, new 4.1 and 5.4; C9 2 to 6, 8 to 10, 12 to 14, new 9.1 to 9.6 and 10.5; C10 1 to 6, 9 to 12, 14, new 4.6 and 5.1 to 5.3.
+
+- **Revision 24, 25 Dec 2026. Approved by Rohan on 25 Dec 2026**: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". It is what the pages of `docs/ui-plan.md` need. Version 2 of the formats is in no release, so it changes in place, and no document that exists becomes invalid.
+  - A and E: a report says at which step an action is, and how far. B: 40 reports a minute. C and K: a page that looks again by itself is no use of a session, and an Admin can make sessions shorter. D: load and memory of each container, and the number of cores. F: a log of 10 MB for each container that outlives a restart, with the time of each line, a search and counts. G: the size of each data folder. H: changes chosen on a page (`starwalk-changes`). I: how long Horizon keeps an approval. J is charts over time, and needs nothing in a contract.
+  - Thirteen places where revision 23 left a choice, found by writing two readers from its text. Four of them are new rules: `who`, the path of `device`, a port of Docker with `/udp`, and `__` or `--` in the path of an image.
+
+  Changed: C1 3.4, 3.4.1, 3.6, 3.8, 8, 10; C3 3.1, 3.2; C5 5, 15; C6 6, 7.1, 12, 13; C7 7.2, 14, 15; C8 4.1, 5, 7, 10, 11; C9 9.1, 9.2, 13, 14; C10 4.1, 4.3, 4.5, 4.6, 5.
 
 ## 12. What an attacker gets
 

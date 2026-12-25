@@ -3,6 +3,8 @@
 //! `sw-check vectors [folder]` compares the product with the second reader's cases. The folder is
 //! `tests/vectors` of this repository when none is given. Exit status 0 when every case agrees.
 //!
+//! `sw-check lines <file>` does the same with the cases of `sw-ref more`, one on each line.
+//!
 //! `sw-check refusals` shows the example intent accepted, and then refused once for each of the 21
 //! reasons of C2 5. Exit status 0 when each gives its own code.
 //!
@@ -13,13 +15,15 @@
 //! as a node with an empty state would. `sw-check bundle [--in-force <policy>] <node> <owner>
 //! <policy> [<signature>]...` decides one bundle. Exit status 0 when accepted, 1 when not.
 
-use std::io::{Write, stderr, stdout};
+use std::fs::File;
+use std::io::{BufReader, Write, stderr, stdout};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use sw_check::{apply, chain, refusals, vectors};
 
 const USAGE: &str = "usage: sw-check vectors [folder]
+       sw-check lines <file>
        sw-check refusals
        sw-check chain <node> <key file> <journal>
        sw-check intent [--now <seconds>] <node> <policy> <intent> [<signature>]...
@@ -31,6 +35,7 @@ fn main() -> ExitCode {
     match args.as_slice() {
         ["vectors"] => run_vectors(None),
         ["vectors", folder] => run_vectors(Some(folder)),
+        ["lines", file] => run_lines(file),
         ["refusals"] => run_refusals(),
         ["chain", node, key, journal] => run_chain(node, key, journal),
         ["intent", rest @ ..] => report(apply::intent_from_files(rest)),
@@ -121,10 +126,20 @@ fn run_vectors(folder: Option<&str>) -> ExitCode {
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors"),
         PathBuf::from,
     );
-    let report = match vectors::run(&folder) {
+    show(&folder.display().to_string(), vectors::run(&folder))
+}
+
+fn run_lines(file: &str) -> ExitCode {
+    let report = File::open(file).and_then(|f| vectors::run_lines(BufReader::new(f)));
+    show(file, report)
+}
+
+/// Prints what a run found. 0 when the two readers agree, 1 when not, 2 when `from` cannot be read.
+fn show(from: &str, report: std::io::Result<vectors::Report>) -> ExitCode {
+    let report = match report {
         Ok(report) => report,
         Err(error) => {
-            let _ = writeln!(stderr(), "{}: {error}", folder.display());
+            let _ = writeln!(stderr(), "{from}: {error}");
             return ExitCode::from(2);
         }
     };

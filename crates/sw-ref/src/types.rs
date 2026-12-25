@@ -1,8 +1,20 @@
 //! The types of C1 section 3.4, one plain checker for each. A value that is not exactly one of
 //! these is refused. Nothing is repaired.
+//!
+//! The product turns a written text back, writes it again and compares. This reader never turns one
+//! back: it looks at each written character and at its place. The two methods must agree.
+
+use std::cmp::Ordering;
 
 use crate::b64;
 use crate::wire::Reader;
+
+/// The longest value (C1 3.2 and 3.6). A text has a limit of its own.
+pub const MAX_VALUE_BYTES: usize = 1024;
+/// The longest text, as it is written (C1 3.4.1).
+pub const MAX_STRING_BYTES: usize = 16384;
+/// The most items of a list (C1 3.6).
+pub const MAX_ITEMS: usize = 64;
 
 /// What a list holds. A list is items joined by `,`, sorted by byte value, with no repeats, 1 to
 /// 64 of them.
@@ -14,6 +26,21 @@ pub enum Item {
     Registry,
     /// A `uint`.
     Uint,
+    /// An `alias`.
+    Alias,
+    /// A `folder`. One with a comma or a space in it cannot be in a list.
+    Folder,
+}
+
+/// One part of a row: parts with one space between them, as in `<name> <tag> <digest>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// A value of this type.
+    Is(Ty),
+    /// A value of this type, or `-`.
+    Dash(Ty),
+    /// A value of one of two types.
+    Or(Ty, Ty),
 }
 
 /// A type of C1 3.4, or one of the small types a single format adds.
@@ -63,6 +90,42 @@ pub enum Ty {
     Range(u64, u64),
     /// A list of items. `true` also allows the single character `*` (`star(T)`).
     List(Item, bool),
+    /// `none`, or a list of items (`set(T)`).
+    Set(Item),
+    /// A set of names that a contract limits to these words.
+    Words(&'static [&'static str]),
+    /// Any text, in the form of C1 3.4.1.
+    Str,
+    /// `<registry>/<path>`, at most 183 characters.
+    Source,
+    /// `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`.
+    Tag,
+    /// A `tag` with stars (C1 3.4.2).
+    Line,
+    /// 64 lowercase hex characters: a container in Docker.
+    Dockerid,
+    /// `[A-Za-z0-9][A-Za-z0-9_.-]{0,62}`.
+    Alias,
+    /// `[A-Za-z_][A-Za-z0-9_.-]{0,127}`.
+    Setting,
+    /// A path in a container.
+    Inside,
+    /// A path on the server.
+    Folder,
+    /// `<user>` or `<user>:<group>`.
+    Who,
+    /// `https://<host>/<path>`, at most 200 characters.
+    Link,
+    /// `<port>` or `<port>/udp` (C2 3.3).
+    InnerPort,
+    /// A `time`, a dot and three digits.
+    Moment,
+    /// A `folder` that starts with `/dev/` (C3 3.1).
+    Device,
+    /// `<setting>=<string>` (C2 3.3).
+    Assigned,
+    /// Parts with one space between them. Only the last one may be a path, which can hold a space.
+    Row(&'static [Part]),
 }
 
 /// Does `value` have the type `ty`?
@@ -71,19 +134,84 @@ pub fn check(ty: Ty, value: &str) -> bool {
     check_type(ty, value)
 }
 
-/// The type of C1 3.4 that a value is read as. What a contract asks beyond it (a fixed set of
-/// words, a range, a form of its own) is a rule of the document, checked after the whole
-/// document is read (C1 5 step 4).
+/// Does `value` read as the type of C1 3.4 that is under `ty`? What a contract asks beyond it (a
+/// fixed set of words, a range, a form of its own) is a rule of the document, checked after the
+/// whole document is read (C1 5 step 4).
 #[must_use]
-pub fn base(ty: Ty) -> Ty {
+pub fn reads(ty: Ty, value: &str) -> bool {
+    match ty {
+        Ty::Row(parts) => row(parts, value, reads),
+        plain => check_type(base(plain), value),
+    }
+}
+
+fn base(ty: Ty) -> Ty {
     match ty {
         Ty::PubkeySw => Ty::Pubkey,
         Ty::Serial => Ty::Name,
         Ty::Hex64 => Ty::Text,
         Ty::Enum(_) => Ty::Code,
         Ty::Range(..) => Ty::Uint,
+        Ty::Words(_) => Ty::Set(Item::Name),
         other => other,
     }
+}
+
+/// Which limit of C1 3.6 a value passes, in fixed words, or `None`. It is asked before the form
+/// of the value is looked at. A text counts for itself. What stands before one counts as any
+/// value does.
+#[must_use]
+pub fn over_a_limit(ty: Ty, value: &str) -> Option<&'static str> {
+    let (plain, text) = match ty {
+        Ty::Str => ("", value),
+        Ty::Assigned => value.split_once('=').unwrap_or((value, "")),
+        _ => (value, ""),
+    };
+    let listed = matches!(ty, Ty::List(..) | Ty::Set(_) | Ty::Words(_));
+    if plain.len() > MAX_VALUE_BYTES {
+        Some("value over 1024 characters")
+    } else if text.len() > MAX_STRING_BYTES {
+        Some("a text over 16384 characters")
+    } else if listed && value.split(',').count() > MAX_ITEMS {
+        Some("a list over 64 items")
+    } else {
+        None
+    }
+}
+
+/// The part of a value by which the lines of its key are sorted (C1 3.3): the word at `at` of a
+/// row, or the name before an equals sign.
+#[must_use]
+pub fn part_of(ty: Ty, value: &str, at: usize) -> &str {
+    match ty {
+        Ty::Assigned => value.split('=').next().unwrap_or(""),
+        Ty::Row(parts) => cut(parts.len(), value).get(at).copied().unwrap_or(""),
+        _ => value,
+    }
+}
+
+/// Cuts a row into `n` words. The last one is all that is left.
+fn cut(n: usize, value: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut rest = value;
+    while words.len() + 1 < n
+        && let Some((word, after)) = rest.split_once(' ')
+    {
+        words.push(word);
+        rest = after;
+    }
+    words.push(rest);
+    words
+}
+
+fn row(parts: &[Part], value: &str, good: fn(Ty, &str) -> bool) -> bool {
+    let words = cut(parts.len(), value);
+    words.len() == parts.len()
+        && parts.iter().zip(words).all(|(part, word)| match *part {
+            Part::Is(ty) => good(ty, word),
+            Part::Dash(ty) => word == "-" || good(ty, word),
+            Part::Or(one, other) => good(one, word) || good(other, word),
+        })
 }
 
 fn check_type(ty: Ty, value: &str) -> bool {
@@ -109,7 +237,30 @@ fn check_type(ty: Ty, value: &str) -> bool {
         Ty::Hex64 => is_hex(value, 64),
         Ty::Enum(words) => words.contains(&value),
         Ty::Range(low, high) => uint_value(value).is_some_and(|n| (low..=high).contains(&n)),
-        Ty::List(item, star) => is_list(item, star, value),
+        Ty::List(item, star) => (star && value == "*") || is_list(item, value),
+        Ty::Set(item) => is_set(item, value),
+        Ty::Words(words) => {
+            is_set(Item::Name, value)
+                && (value == "none" || value.split(',').all(|word| words.contains(&word)))
+        }
+        Ty::Str => is_string(value, true),
+        Ty::Source => is_source(value),
+        Ty::Tag => is_tag(value),
+        Ty::Line => is_line(value),
+        Ty::Dockerid => is_hex(value, 64),
+        Ty::Alias => starts_and_goes_on(value, 63, |c| c.is_ascii_alphanumeric(), is_name_mark),
+        Ty::Setting => is_setting(value),
+        Ty::Inside => is_inside(value),
+        Ty::Folder => is_folder(value),
+        Ty::Who => is_who(value),
+        Ty::Link => is_link(value),
+        Ty::InnerPort => check_type(Ty::Port, value.strip_suffix("/udp").unwrap_or(value)),
+        Ty::Moment => is_moment(value),
+        Ty::Device => is_folder(value) && value.starts_with("/dev/"),
+        Ty::Assigned => value
+            .split_once('=')
+            .is_some_and(|(name, text)| is_setting(name) && is_string(text, false)),
+        Ty::Row(parts) => row(parts, value, check_type),
     }
 }
 
@@ -187,6 +338,15 @@ pub fn is_time(v: &str) -> bool {
     (1..=11).contains(&b.len()) && b.iter().all(u8::is_ascii_digit) && b.first() != Some(&b'0')
 }
 
+/// A `moment`: the last four characters are a dot and three digits, and a `time` is before them.
+#[must_use]
+pub fn is_moment(v: &str) -> bool {
+    let Some((time, after)) = v.len().checked_sub(4).and_then(|at| v.split_at_checked(at)) else {
+        return false;
+    };
+    is_time(time) && after.starts_with('.') && after.bytes().skip(1).all(|c| c.is_ascii_digit())
+}
+
 /// A `text`.
 #[must_use]
 pub fn is_text(v: &str) -> bool {
@@ -218,18 +378,31 @@ pub fn is_registry(v: &str) -> bool {
     host_ok && port_ok
 }
 
-/// One segment of an image path: runs of lowercase letters and digits, joined by single `.`,
-/// `_` or `-`.
+/// One segment of an image path: runs of lowercase letters and digits, joined by one `.`, one or
+/// two `_`, or any number of `-`. It counts how many of one mark stand together.
 fn is_path_segment(s: &str) -> bool {
     let b = s.as_bytes();
-    b.first().copied().is_some_and(is_lower_digit)
+    let mut mark = None;
+    let mut together = 0;
+    let joined = b.iter().all(|c| {
+        if is_lower_digit(*c) {
+            mark = None;
+            together = 0;
+            return true;
+        }
+        let same = mark.is_none_or(|m| m == *c);
+        mark = Some(*c);
+        together += 1;
+        same && match c {
+            b'.' => together == 1,
+            b'_' => together <= 2,
+            b'-' => true,
+            _ => false,
+        }
+    });
+    joined
+        && b.first().copied().is_some_and(is_lower_digit)
         && b.last().copied().is_some_and(is_lower_digit)
-        && b.iter()
-            .all(|c| is_lower_digit(*c) || matches!(*c, b'.' | b'_' | b'-'))
-        && b.windows(2).all(|w| {
-            !(matches!(w.first(), Some(b'.' | b'_' | b'-'))
-                && matches!(w.get(1), Some(b'.' | b'_' | b'-')))
-        })
 }
 
 /// An `image`: `<registry>/<path>@sha256:<64 hex>`.
@@ -330,18 +503,9 @@ pub fn is_host(v: &str) -> bool {
     groups.iter().all(|g| is_dns_label(g)) && !last_is_number
 }
 
-/// Whether a list type has more items than a list may hold (C1 3.6).
-#[must_use]
-pub fn too_many_items(ty: Ty, value: &str) -> bool {
-    matches!(ty, Ty::List(..)) && value.split(',').count() > 64
-}
-
-fn is_list(item: Item, star: bool, v: &str) -> bool {
-    if star && v == "*" {
-        return true;
-    }
+fn is_list(item: Item, v: &str) -> bool {
     let parts: Vec<&str> = v.split(',').collect();
-    if !(1..=64).contains(&parts.len()) {
+    if !(1..=MAX_ITEMS).contains(&parts.len()) || v.contains(' ') {
         return false;
     }
     let ascending = parts.windows(2).all(|w| matches!(w, [a, b] if a < b));
@@ -350,7 +514,230 @@ fn is_list(item: Item, star: bool, v: &str) -> bool {
             Item::Name => is_name(p),
             Item::Registry => is_registry(p),
             Item::Uint => uint_value(p).is_some(),
+            Item::Alias => check_type(Ty::Alias, p),
+            Item::Folder => is_folder(p),
         })
+}
+
+/// A `set`: `none`, or a list in which no item is that word.
+fn is_set(item: Item, v: &str) -> bool {
+    v == "none" || (is_list(item, v) && v.split(',').all(|part| part != "none"))
+}
+
+/// 1 to `most` characters: the first one good for `first`, and all of them good for `any`.
+fn starts_and_goes_on(v: &str, most: usize, first: fn(u8) -> bool, any: fn(u8) -> bool) -> bool {
+    (1..=most).contains(&v.len()) && v.bytes().next().is_some_and(first) && v.bytes().all(any)
+}
+
+/// A character of the names that people outside give: letters, digits, `.`, `_` and `-`.
+fn is_name_mark(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-')
+}
+
+/// A `source`: a registry and a path, with no digest and no tag.
+#[must_use]
+pub fn is_source(v: &str) -> bool {
+    v.len() <= 183
+        && v.split_once('/').is_some_and(|(registry, path)| {
+            is_registry(registry) && path.split('/').all(is_path_segment)
+        })
+}
+
+/// A `tag`.
+#[must_use]
+pub fn is_tag(v: &str) -> bool {
+    let first = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    starts_and_goes_on(v, 128, first, is_name_mark)
+}
+
+/// A `setting`.
+#[must_use]
+pub fn is_setting(v: &str) -> bool {
+    let first = |c: u8| c.is_ascii_alphabetic() || c == b'_';
+    starts_and_goes_on(v, 128, first, is_name_mark)
+}
+
+/// A `who`: a user, or a user and a group. One of digits alone must also be a `uint`.
+#[must_use]
+pub fn is_who(v: &str) -> bool {
+    let first = |c: u8| is_name_mark(c) && c != b'.' && c != b'-';
+    let one = |part: &str| {
+        let named = part.contains(|c: char| !c.is_ascii_digit());
+        starts_and_goes_on(part, 32, first, is_name_mark) && (named || uint_value(part).is_some())
+    };
+    match v.split_once(':') {
+        Some((user, group)) => one(user) && one(group),
+        None => one(v),
+    }
+}
+
+/// A `link`: `https://`, a host, and a path from the first `/`.
+#[must_use]
+pub fn is_link(v: &str) -> bool {
+    let in_path = |c: u8| is_name_mark(c) || matches!(c, b'~' | b'/');
+    v.len() <= 200
+        && v.strip_prefix("https://")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(host, path)| is_host(host) && path.bytes().all(in_path))
+}
+
+/// One character of a text, as C1 3.4.1 writes it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// One that may stand at every place.
+    Any,
+    /// A space that is written as itself: never the first or the last character.
+    Space,
+    /// A space that is written `\s`: always the first or the last character.
+    EdgeSpace,
+    /// `\e`: no text at all.
+    Nothing,
+}
+
+/// The characters of a written text, one after the other, or `None` when something in it has no
+/// meaning or is not the way to write that character.
+fn marks(written: &str) -> Option<Vec<Mark>> {
+    let mut out = Vec::new();
+    let mut chars = written.chars();
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            ' ' => Mark::Space,
+            '\\' => match chars.next()? {
+                '\\' | 'n' | 't' => Mark::Any,
+                's' => Mark::EdgeSpace,
+                'e' => Mark::Nothing,
+                'u' => {
+                    let (hex, rest) = chars.as_str().strip_prefix('{')?.split_once('}')?;
+                    if !needs_its_number(hex) {
+                        return None;
+                    }
+                    chars = rest.chars();
+                    Mark::Any
+                }
+                _ => return None,
+            },
+            '!'..='~' => Mark::Any,
+            _ => return None,
+        });
+    }
+    Some(out)
+}
+
+/// Whether these digits are how a character is written: 1 to 6 lowercase hex digits with no zero
+/// in front, for a character that does not stand as itself and has no letter.
+fn needs_its_number(hex: &str) -> bool {
+    let digits = (1..=6).contains(&hex.len())
+        && hex
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        && !hex.starts_with('0');
+    let character = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
+    digits && character.is_some_and(|c| !matches!(c, ' '..='~' | '\n' | '\t'))
+}
+
+/// A `string`. `alone` says whether it is a value by itself: no text at all is then `\e`. After a
+/// name and an equals sign it is nothing.
+#[must_use]
+pub fn is_string(v: &str, alone: bool) -> bool {
+    let Some(marks) = marks(v) else {
+        return false;
+    };
+    let last = marks.len().saturating_sub(1);
+    match marks.as_slice() {
+        [] => !alone,
+        [Mark::Nothing] => alone,
+        marks => marks.iter().enumerate().all(|(at, mark)| match mark {
+            Mark::Any => true,
+            Mark::Space => at != 0 && at != last,
+            Mark::EdgeSpace => at == 0 || at == last,
+            Mark::Nothing => false,
+        }),
+    }
+}
+
+/// A `folder`. Every character that means something in a path is written as itself, so the shape
+/// is there to see in the written form.
+#[must_use]
+pub fn is_folder(v: &str) -> bool {
+    is_string(v, true)
+        && v.strip_prefix('/')
+            .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")))
+}
+
+/// An `inside`: the shape of a `folder`, with no `:` and no `,`, and not in the three folders that
+/// the system makes in a container.
+#[must_use]
+pub fn is_inside(v: &str) -> bool {
+    let top = v.split('/').nth(1).unwrap_or("");
+    is_folder(v) && !v.contains([':', ',']) && !matches!(top, "proc" | "sys" | "dev")
+}
+
+/// A `line`: a tag when a digit stands in the place of each star. A star has no digit and no other
+/// star beside it, and there are at most 8.
+#[must_use]
+pub fn is_line(v: &str) -> bool {
+    let between: Vec<&str> = v.split('*').collect();
+    let clear = between.windows(2).all(|two| match two {
+        [before, after] => {
+            !before.ends_with(|c: char| c.is_ascii_digit())
+                && !after.starts_with(|c: char| c.is_ascii_digit())
+        }
+        _ => false,
+    });
+    is_tag(&v.replace('*', "0")) && between.len() <= 9 && clear && !v.contains("**")
+}
+
+/// The pieces of a line or of a tag: each run of digits, each star, and each run of anything else.
+fn pieces(v: &str) -> Vec<&str> {
+    let kind = |c: char| match c {
+        '0'..='9' => 0,
+        '*' => 1,
+        _ => 2,
+    };
+    let mut out = Vec::new();
+    let mut rest = v;
+    while let Some(first) = rest.chars().next() {
+        let end = rest.find(|c| kind(c) != kind(first)).unwrap_or(rest.len());
+        let (piece, after) = rest.split_at(end);
+        out.push(piece);
+        rest = after;
+    }
+    out
+}
+
+/// The numbers that a tag has in the places of the stars, with their zeros in front taken off, or
+/// `None` when the tag is not in the line.
+fn numbers_in<'a>(line: &str, tag: &'a str) -> Option<Vec<&'a str>> {
+    let (line, tag) = (pieces(line), pieces(tag));
+    if line.len() != tag.len() {
+        return None;
+    }
+    let mut numbers = Vec::new();
+    for (wanted, piece) in line.into_iter().zip(tag) {
+        let digits = piece.bytes().all(|c| c.is_ascii_digit());
+        match wanted {
+            "*" if digits && piece.len() <= 18 => numbers.push(piece.trim_start_matches('0')),
+            _ if wanted == piece => {}
+            _ => return None,
+        }
+    }
+    Some(numbers)
+}
+
+/// Which of two tags of a line is the higher one (C1 3.4.2): `Greater` when it is `a`, and `Equal`
+/// for the same tag. `None` when one of them is not in the line.
+#[must_use]
+pub fn higher_in_line(line: &str, a: &str, b: &str) -> Option<Ordering> {
+    let (of_a, of_b) = (numbers_in(line, a)?, numbers_in(line, b)?);
+    // Of two numbers without zeros in front the longer is the larger, and with equal lengths the
+    // one that sorts last.
+    let size = |n: &&str| (n.len(), (*n).to_owned());
+    let by_number = of_a.iter().map(size).cmp(of_b.iter().map(size));
+    Some(
+        by_number
+            .then_with(|| b.len().cmp(&a.len()))
+            .then_with(|| b.cmp(a)),
+    )
 }
 
 /// The key blob of a `pubkey` (C1 3.4): the text must be `ssh-ed25519` or
@@ -702,6 +1089,154 @@ mod tests {
         let registries = Ty::List(Item::Registry, false);
         accepts(registries, &["a.io,b.io:5000", "docker.io"]);
         refuses(registries, &["b.io,a.io", "a.io,a.io"]);
+    }
+
+    #[test]
+    fn image_path_marks() {
+        accepts(
+            Ty::Source,
+            &[
+                "r.io/a__b",
+                "r.io/a---b",
+                "r.io/a.b_c-d",
+                "r.io/a__b--c.d/e",
+            ],
+        );
+        refuses(
+            Ty::Source,
+            &[
+                "r.io/a___b",
+                "r.io/a..b",
+                "r.io/a-_b",
+                "r.io/a__",
+                "r.io/--a",
+                "r.io/_",
+                "r.io/A",
+            ],
+        );
+    }
+
+    #[test]
+    fn any_text_and_paths() {
+        accepts(
+            Ty::Str,
+            &["a", "a b", r"\e", r"\s", r"\sa", r"\u{e9}", r"\\"],
+        );
+        refuses(
+            Ty::Str,
+            &[
+                "",
+                " a",
+                r"a\sb",
+                r"\u{41}",
+                r"\u{0}",
+                r"\u{d800}",
+                r"\x",
+                r"a\e",
+                "\u{e9}",
+            ],
+        );
+        accepts(Ty::Assigned, &["A=", "A=b=c", r"_a=\sb"]);
+        refuses(Ty::Assigned, &["A", "=b", "1A=b", r"A=\e", "A= b"]);
+        accepts(Ty::Folder, &["/a", "/a b/c", "/a:b,c", "/dev/a"]);
+        refuses(Ty::Folder, &["/", "a", "/a/", "/a//b", "/a/..", "/./a"]);
+        accepts(Ty::Inside, &["/a", "/process", "/a/dev"]);
+        refuses(Ty::Inside, &["/a:b", "/a,b", "/proc", "/sys/a", "/dev/a"]);
+        accepts(Ty::Device, &["/dev/a", "/dev/serial/by-id/a"]);
+        refuses(
+            Ty::Device,
+            &["/dev", "/dev/", "/device/a", "/dev/../a", "/a"],
+        );
+    }
+
+    #[test]
+    fn names_from_outside() {
+        accepts(Ty::Tag, &["1.0", "_a", "latest", &"a".repeat(128)]);
+        refuses(Ty::Tag, &["", ".a", "-a", "a/b", &"a".repeat(129)]);
+        accepts(Ty::Alias, &["db", "DB", "a.b_c-d", &"a".repeat(63)]);
+        refuses(Ty::Alias, &["", "_a", &"a".repeat(64)]);
+        accepts(Ty::Setting, &["TZ", "_a", "a.b-c"]);
+        refuses(Ty::Setting, &["", "1a", "-a", "a b"]);
+        accepts(Ty::Dockerid, &[&"0".repeat(64)]);
+        refuses(Ty::Dockerid, &[&"0".repeat(63), &"F".repeat(64)]);
+        accepts(
+            Ty::Who,
+            &["0", "1000:1000", "node", "_apt:0", "0a", &"a".repeat(32)],
+        );
+        refuses(
+            Ty::Who,
+            &[
+                "",
+                "00",
+                "-x",
+                ".x",
+                "a:",
+                ":a",
+                "a:b:c",
+                "4294967296",
+                &"a".repeat(33),
+            ],
+        );
+        accepts(Ty::Link, &["https://a.b/", "https://10.0.0.5/a~b"]);
+        refuses(
+            Ty::Link,
+            &[
+                "https://a.b",
+                "http://a.b/",
+                "https://a.b:1/",
+                "https://a.b/?c",
+            ],
+        );
+        accepts(Ty::InnerPort, &["80", "53/udp"]);
+        refuses(Ty::InnerPort, &["0", "53/tcp", "/udp"]);
+        accepts(Ty::Moment, &["1.000", "99999999999.999"]);
+        refuses(
+            Ty::Moment,
+            &[
+                "",
+                "1",
+                "1.00",
+                "1.0000",
+                "0.000",
+                "01.000",
+                ".000",
+                "1.0a0",
+                "1.+00",
+                "\u{e9}.000",
+                "1.\u{e9}0",
+            ],
+        );
+    }
+
+    #[test]
+    fn sets_and_rows() {
+        let names = Ty::Set(Item::Name);
+        accepts(names, &["none", "a", "a,b", "none-a"]);
+        refuses(names, &["", "a,none", "b,a", "a,a", "*"]);
+        let words = Ty::Words(&["start", "stop"]);
+        accepts(words, &["none", "start", "start,stop"]);
+        refuses(words, &["pause", "stop,start"]);
+        let mount = Ty::Row(&[
+            Part::Is(Ty::Name),
+            Part::Dash(Ty::Tag),
+            Part::Is(Ty::Folder),
+        ]);
+        accepts(mount, &["a 1.0 /b", "a - /b c  d"]);
+        refuses(mount, &["a 1.0", "a  /b", "a - b", "- - /b"]);
+        assert_eq!(part_of(mount, "a - /b c", 2), "/b c");
+        assert_eq!(part_of(Ty::Assigned, "A=b=c", 0), "A");
+    }
+
+    #[test]
+    fn version_lines() {
+        accepts(Ty::Line, &["1.*.*", "nightly", "*", "*.*.*.*.*.*.*.*"]);
+        refuses(Ty::Line, &["", "**", "1*", "*1", ".*", "*.*.*.*.*.*.*.*.*"]);
+        let higher = |a, b| higher_in_line("1.*-*", a, b);
+        assert_eq!(higher("1.10-a", "1.9-1"), None);
+        assert_eq!(higher("1.10-1", "1.9-1"), Some(Ordering::Greater));
+        assert_eq!(higher("1.9-1", "1.9-2"), Some(Ordering::Less));
+        assert_eq!(higher("1.9-1", "1.09-1"), Some(Ordering::Greater));
+        assert_eq!(higher("1.9-1", "1.9-1"), Some(Ordering::Equal));
     }
 
     #[test]

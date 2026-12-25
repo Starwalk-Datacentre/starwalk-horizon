@@ -351,8 +351,9 @@ fn every_value_in_every_example_has_a_type() {
     example_documents(&root, &mut files);
     assert!(files.len() >= 20, "{} documents found", files.len());
 
+    // Without the type that holds any text: with it this test would say nothing.
     let mut types = Vec::new();
-    for scalar in Scalar::ALL {
+    for scalar in Scalar::ALL.into_iter().filter(|s| *s != Scalar::String) {
         types.extend([Type::Scalar(scalar), Type::List(scalar), Type::Star(scalar)]);
     }
     let mut problems = Vec::new();

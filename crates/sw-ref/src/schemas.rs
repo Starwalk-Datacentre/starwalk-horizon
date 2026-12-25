@@ -4,7 +4,7 @@
 //! contract calls a `code` and then limits to a list of words is an `Enum` here. The limits on
 //! bytes and lines are the ones each contract states, and the default of C1 where it says none.
 
-use crate::text::{Key, Kind, MAX_DOC_BYTES, MAX_LINES, Schema, opt, req};
+use crate::text::{Key, Kind, MAX_DOC_BYTES, MAX_LINE_BYTES, MAX_LINES, Schema, opt, req};
 use crate::types::{Item, Ty};
 
 const NAMES_STAR: Ty = Ty::List(Item::Name, true);
@@ -17,6 +17,7 @@ const fn flat(format: &'static str, max_bytes: usize, top: &'static [Key]) -> Sc
         versions: &[1],
         max_bytes,
         max_lines: MAX_LINES,
+        max_line: MAX_LINE_BYTES,
         top,
         tails: &[],
         sections: &[],
@@ -35,6 +36,7 @@ const fn with_sections(
         versions: &[1],
         max_bytes,
         max_lines: MAX_LINES,
+        max_line: MAX_LINE_BYTES,
         top,
         tails: &[],
         sections,
@@ -70,6 +72,7 @@ pub static INTENT: Schema = Schema {
     versions: &[1],
     max_bytes: 4096,
     max_lines: MAX_LINES,
+    max_line: MAX_LINE_BYTES,
     top: INTENT_TOP,
     tails: &[("deploy", INTENT_DEPLOY), ("remove", &[])],
     sections: &[],
@@ -329,8 +332,9 @@ pub static LOGS: Schema = flat(
         req("id", Ty::Id),
         req("app", Ty::Name),
         req("time", Ty::Time),
-        req("lines", Ty::Uint),
-        req("bytes", Ty::Uint),
+        req("lines", Ty::Range(0, 1000)),
+        // An empty log is a body of one LF, so there is always a byte.
+        req("bytes", Ty::Range(1, 131_072)),
         req("truncated", Ty::Bool),
         req("body", Ty::Digest),
     ],
@@ -522,6 +526,7 @@ pub static HCALL: Schema = Schema {
     versions: &[1],
     max_bytes: 2048,
     max_lines: 16,
+    max_line: MAX_LINE_BYTES,
     top: &[
         opt("kind", Ty::Enum(&["intent", "bundle"])),
         opt("id", Ty::Id),
@@ -548,6 +553,7 @@ pub static ICALL: Schema = Schema {
     versions: &[1],
     max_bytes: 2048,
     max_lines: 16,
+    max_line: MAX_LINE_BYTES,
     top: &[
         opt("org", Ty::Text),
         opt("address", Ty::Host),

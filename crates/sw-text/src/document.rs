@@ -4,10 +4,18 @@ use crate::types::Value;
 
 /// Reads the keys of a document or of one section.
 pub trait Fields {
-    /// The keys and values that are set, in the order of the format.
+    /// The keys and values that are set, in the order of the format. A key that repeats has one entry for each line.
     fn entries(&self) -> &[(String, Value)];
 
-    /// The value of a key, or `None` if the key is not set.
+    /// The values of a key that repeats, in the order of its lines.
+    fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
+        self.entries()
+            .iter()
+            .filter(move |(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    /// The value of a key, or `None` if the key is not set. Of a key that repeats it is the first.
     fn get(&self, key: &str) -> Option<&Value> {
         self.entries()
             .iter()
@@ -15,7 +23,7 @@ pub trait Fields {
             .map(|(_, v)| v)
     }
 
-    /// The text of a `name`, `id`, `text`, `registry`, `code` or `host` key.
+    /// The text of a key whose type is plain ASCII, such as a `name`, a `code` or a `tag` ([`Value::as_str`]).
     fn string(&self, key: &str) -> Option<&str> {
         self.get(key)?.as_str()
     }
@@ -81,6 +89,11 @@ impl Section {
         set_entry(&mut self.entries, key, value);
     }
 
+    /// Adds one line of a key that repeats. The writer puts sorted lines in order.
+    pub fn add(&mut self, key: &str, value: Value) {
+        self.push_entry(key, value);
+    }
+
     /// Adds an entry the reader has already checked. Crate only.
     pub(crate) fn push_entry(&mut self, key: &str, value: Value) {
         self.entries.push((key.to_owned(), value));
@@ -113,6 +126,11 @@ impl Document {
     /// Sets a top level key. An existing value is replaced.
     pub fn set(&mut self, key: &str, value: Value) {
         set_entry(&mut self.entries, key, value);
+    }
+
+    /// Adds one line of a top level key that repeats. The writer puts sorted lines in order.
+    pub fn add(&mut self, key: &str, value: Value) {
+        self.push_entry(key, value);
     }
 
     /// Adds a section. A section of the same kind and name that is already there is replaced.

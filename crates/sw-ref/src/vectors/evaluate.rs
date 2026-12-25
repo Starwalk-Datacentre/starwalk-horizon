@@ -112,6 +112,7 @@ pub fn evaluate(group: &str, files: &Files) -> String {
             };
             frame_verdict(unpack_local(get("in"), table, other))
         }
+        "line-order" => super::text_cases::line_order(get("in")),
         "receipt-position" => match receipt_position(get("in")) {
             Ok((epoch, rseq)) => format!("accept epoch={epoch} rseq={rseq}"),
             Err(e) => refused(e),

@@ -1,0 +1,8 @@
+format = starwalk-types
+version = 1
+mark = 1
+
+[part a]
+word = x
+word = x
+word = x

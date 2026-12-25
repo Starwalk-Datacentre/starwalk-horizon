@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 use std::io::Write;
 
 use sw_text::{
-    Document, Field, Fields, Health, Image, PublicKey, Refusal, Scalar, Schema, Section,
-    SectionKind, Type, Value, parse, write,
+    Cell, Document, Field, Fields, Health, Image, InnerPort, Order, PublicKey, Refusal, Repeat,
+    Scalar, Schema, Section, SectionKind, Source, Type, Value, VersionLine, parse, write,
 };
 
 /// splitmix64: a few lines, good enough to drive a test, and the same on every machine.
@@ -69,6 +69,25 @@ const NAME_REST: &str = "abcdefghijklmnopqrstuvwxyz0123456789-";
 const CROCKFORD: &str = "0123456789abcdefghjkmnpqrstvwxyz";
 const PATH_CHARS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~/-";
 const SEGMENT_REST: &str = "abcdefghijklmnopqrstuvwxyz0123456789._-";
+const LETTERS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const OPEN: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+
+/// Rows of the shapes that the contracts use: a time at the end, a choice, a dash, and a path with spaces.
+const ROWS: [&[Cell]; 4] = [
+    &[Cell::Is(Scalar::Name), Cell::Is(Scalar::Time)],
+    &[
+        Cell::Is(Scalar::Name),
+        Cell::Either(Scalar::Registry, Scalar::Source),
+        Cell::OrDash(Scalar::Digest),
+        Cell::OrDash(Scalar::Tag),
+    ],
+    &[Cell::Is(Scalar::Code), Cell::Is(Scalar::Inside)],
+    &[
+        Cell::Is(Scalar::Alias),
+        Cell::Is(Scalar::InnerPort),
+        Cell::Is(Scalar::Folder),
+    ],
+];
 
 fn gen_name(r: &mut Rng) -> String {
     let len = if r.chance(4) {
@@ -141,6 +160,102 @@ fn gen_text(r: &mut Rng) -> String {
     s
 }
 
+/// Any text: plain characters most of the time, and now and then one that needs an escape.
+fn gen_any_text(r: &mut Rng) -> String {
+    let len = r.range(0, 25);
+    let mut out = String::new();
+    while out.chars().count() < len {
+        out.push(match r.below(8) {
+            0 => *r.pick(&['\\', '\n', '\t', ' ', '\r', '"', '{', '\u{7f}', '\u{1}']),
+            1 => match char::from_u32(u32::try_from(r.below(0x11_0000)).unwrap_or(0)) {
+                Some('\0') | None => '\u{e9}',
+                Some(c) => c,
+            },
+            _ => char::from(u8::try_from(r.range(0x20, 0x7e)).unwrap_or(b'a')),
+        });
+    }
+    out
+}
+
+/// A path of one to four parts, each any text without a slash. `banned` is what else it cannot hold.
+fn gen_path(r: &mut Rng, banned: &[char]) -> String {
+    let parts: Vec<String> = (0..r.range(1, 4))
+        .map(|_| {
+            let mut part = gen_any_text(r);
+            part.retain(|c| c != '/' && !banned.contains(&c));
+            if matches!(part.as_str(), "" | "." | ".." | "proc" | "sys" | "dev") {
+                part.push('x');
+            }
+            part
+        })
+        .collect();
+    format!("/{}", parts.join("/"))
+}
+
+/// A line with at most eight stars: a star or some plain text, then a separator, and so on.
+fn gen_line(r: &mut Rng) -> VersionLine {
+    let parts: Vec<String> = (0..r.range(1, 5))
+        .map(|_| match r.below(4) {
+            0 => {
+                let len = r.range(1, 6);
+                r.string(len, LETTERS)
+            }
+            1 => r.range(0, 2026).to_string(),
+            2 => "v*".to_owned(),
+            _ => "*".to_owned(),
+        })
+        .collect();
+    VersionLine::parse(&parts.join(if r.chance(3) { "-" } else { "." })).unwrap()
+}
+
+/// One character of `first`, and up to `more` of the open set.
+fn gen_open(r: &mut Rng, first: &str, more: usize) -> String {
+    let len = if r.chance(8) {
+        more
+    } else {
+        r.range(0, more.min(12))
+    };
+    let mut s = r.string(1, first);
+    s.push_str(&r.string(len, OPEN));
+    s
+}
+
+fn gen_source(r: &mut Rng) -> Source {
+    let segments = r.range(1, 3);
+    let path: Vec<String> = (0..segments)
+        .map(|_| {
+            let len = r.range(1, 30);
+            let mut seg = r.string(1, NAME_FIRST);
+            if len > 2 {
+                seg.push_str(&r.string(len - 2, SEGMENT_REST));
+            }
+            if len > 1 {
+                seg.push_str(&r.string(1, NAME_FIRST));
+            }
+            // One separator, two `_`, or any number of `-`: another run of them is refused.
+            let mut run = String::new();
+            seg.retain(|c| {
+                if !matches!(c, '.' | '_' | '-') {
+                    run.clear();
+                    return true;
+                }
+                run.push(c);
+                let keep =
+                    matches!(run.as_str(), "." | "_" | "__") || run.chars().all(|c| c == '-');
+                if !keep {
+                    run.pop();
+                }
+                keep
+            });
+            seg
+        })
+        .collect();
+    Source {
+        registry: gen_registry(r),
+        path: path.join("/"),
+    }
+}
+
 fn gen_scalar(r: &mut Rng, scalar: Scalar) -> Value {
     match scalar {
         Scalar::Name => Value::Name(gen_name(r)),
@@ -161,34 +276,55 @@ fn gen_scalar(r: &mut Rng, scalar: Scalar) -> Value {
         Scalar::Text => Value::Text(gen_text(r)),
         Scalar::Registry => Value::Registry(gen_registry(r)),
         Scalar::Image => {
-            let segments = r.range(1, 3);
-            let path: Vec<String> = (0..segments)
-                .map(|_| {
-                    let len = r.range(1, 30);
-                    let mut seg = r.string(1, NAME_FIRST);
-                    if len > 2 {
-                        seg.push_str(&r.string(len - 2, SEGMENT_REST));
-                    }
-                    if len > 1 {
-                        seg.push_str(&r.string(1, NAME_FIRST));
-                    }
-                    // One separator at a time: a run of them is refused.
-                    let mut after_separator = false;
-                    seg.retain(|c| {
-                        let separator = matches!(c, '.' | '_' | '-');
-                        let keep = !(separator && after_separator);
-                        after_separator = separator;
-                        keep
-                    });
-                    seg
-                })
-                .collect();
+            let Source { registry, path } = gen_source(r);
             Value::Image(Image {
-                registry: gen_registry(r),
-                path: path.join("/"),
+                registry,
+                path,
                 digest: gen_digest(r),
             })
         }
+        Scalar::Source => Value::Source(gen_source(r)),
+        Scalar::String => Value::String(gen_any_text(r)),
+        Scalar::Tag => Value::Tag(gen_open(r, &format!("{LETTERS}0123456789_"), 127)),
+        Scalar::Line => Value::Line(gen_line(r)),
+        Scalar::Dockerid => Value::Dockerid(gen_digest(r)),
+        Scalar::Alias => Value::Alias(gen_open(r, &format!("{LETTERS}0123456789"), 62)),
+        Scalar::Setting => Value::Setting(gen_open(r, &format!("{LETTERS}_"), 127)),
+        Scalar::Inside => Value::Inside(gen_path(r, &[':', ','])),
+        Scalar::Folder => Value::Folder(gen_path(r, &[])),
+        Scalar::Who => {
+            let one = |r: &mut Rng| {
+                if r.chance(2) {
+                    return gen_uint(r).to_string();
+                }
+                let mut name = gen_open(r, &format!("{LETTERS}0123456789_"), 31);
+                // Digits alone are a number, and that has a form of its own.
+                if name.bytes().all(|c| c.is_ascii_digit()) {
+                    name.replace_range(..1, "u");
+                }
+                name
+            };
+            let user = one(r);
+            Value::Who(if r.chance(2) {
+                format!("{user}:{}", one(r))
+            } else {
+                user
+            })
+        }
+        Scalar::Link => {
+            let len = r.range(0, 40);
+            let (host, path) = (gen_dns(r), r.string(len, PATH_CHARS));
+            Value::Link(format!("https://{host}/{path}"))
+        }
+        Scalar::Moment => Value::Moment(
+            r.next() % 99_999_999_999 + 1,
+            u16::try_from(r.range(0, 999)).unwrap_or(0),
+        ),
+        Scalar::Device => Value::Device(format!("/dev{}", gen_path(r, &[]))),
+        Scalar::InnerPort => Value::InnerPort(InnerPort {
+            port: u16::try_from(r.range(1, 65535)).unwrap_or(1),
+            udp: r.chance(2),
+        }),
         Scalar::Keyfp => Value::Keyfp(gen_digest(r)),
         Scalar::Code => {
             let len = r.range(1, 32);
@@ -235,8 +371,8 @@ fn gen_scalar(r: &mut Rng, scalar: Scalar) -> Value {
     }
 }
 
-/// A list of one to a few items, sorted by their text with no repeats, inside 1024 characters.
-fn gen_list(r: &mut Rng, scalar: Scalar) -> Value {
+/// The items of a list: one to a few, sorted by their text with no repeats, inside 1024 characters.
+fn gen_list(r: &mut Rng, scalar: Scalar) -> Vec<Value> {
     let wanted = if r.chance(8) {
         r.range(1, 64)
     } else {
@@ -245,15 +381,20 @@ fn gen_list(r: &mut Rng, scalar: Scalar) -> Value {
     let mut items: Vec<(String, Value)> = Vec::new();
     for _ in 0..wanted {
         // An item cannot hold a comma or a space: they would split it.
-        let value = if scalar == Scalar::Text {
-            let len = r.range(1, 30);
-            let set: String = (0x21u8..=0x7e)
-                .filter(|b| *b != b',')
-                .map(char::from)
-                .collect();
-            Value::Text(r.string(len, &set))
-        } else {
-            gen_scalar(r, scalar)
+        let value = match scalar {
+            Scalar::Text => {
+                let len = r.range(1, 30);
+                let set: String = (0x21u8..=0x7e)
+                    .filter(|b| *b != b',')
+                    .map(char::from)
+                    .collect();
+                Value::Text(r.string(len, &set))
+            }
+            Scalar::String => Value::String(gen_any_text(r).replace([' ', ','], "\u{e9}")),
+            Scalar::Inside => Value::Inside(gen_path(r, &[' ', ',', ':'])),
+            Scalar::Folder => Value::Folder(gen_path(r, &[' ', ','])),
+            Scalar::Device => Value::Device(format!("/dev{}", gen_path(r, &[' ', ',']))),
+            _ => gen_scalar(r, scalar),
         };
         items.push((value.to_string(), value));
     }
@@ -262,21 +403,64 @@ fn gen_list(r: &mut Rng, scalar: Scalar) -> Value {
     while items.len() > 1 && items.iter().map(|i| i.0.len() + 1).sum::<usize>() > 1024 {
         items.pop();
     }
-    Value::List(items.into_iter().map(|i| i.1).collect())
+    items.into_iter().map(|i| i.1).collect()
+}
+
+fn gen_cell(r: &mut Rng, cell: Cell) -> Value {
+    match cell {
+        Cell::Is(scalar) => gen_scalar(r, scalar),
+        Cell::OrDash(_) if r.chance(3) => Value::Dash,
+        Cell::OrDash(scalar) => gen_scalar(r, scalar),
+        Cell::Either(a, b) => {
+            let scalar = if r.chance(2) { a } else { b };
+            gen_scalar(r, scalar)
+        }
+    }
 }
 
 fn gen_value(r: &mut Rng, ty: Type) -> Value {
     match ty {
         Type::Scalar(s) => gen_scalar(r, s),
-        Type::List(s) => gen_list(r, s),
-        Type::Star(s) => {
-            if r.chance(4) {
-                Value::All
-            } else {
-                gen_list(r, s)
-            }
+        Type::List(s) => Value::List(gen_list(r, s)),
+        Type::Star(_) if r.chance(4) => Value::All,
+        Type::Star(s) => Value::List(gen_list(r, s)),
+        Type::Set(_) if r.chance(4) => Value::Set(Vec::new()),
+        Type::Set(s) => {
+            let mut items = gen_list(r, s);
+            // `none` is the word for no item at all, so no item is called that.
+            items.retain(|item| item.to_string() != "none");
+            Value::Set(items)
         }
+        Type::Named(name) => {
+            let name = gen_scalar(r, name).to_string();
+            Value::Named(name, gen_any_text(r))
+        }
+        Type::Row(cells) => Value::Row(cells.iter().map(|cell| gen_cell(r, *cell)).collect()),
     }
+}
+
+/// The values of one key, in the order in which they stand.
+fn gen_values(r: &mut Rng, field: &Field<'_>) -> Vec<Value> {
+    let Some(repeat) = field.repeat else {
+        return vec![gen_value(r, field.ty)];
+    };
+    let count = r.range(1, repeat.max.min(5));
+    let mut values: Vec<Value> = (0..count).map(|_| gen_value(r, field.ty)).collect();
+    if repeat.order != Order::Given {
+        values.sort_by_key(|value| place(value, repeat.order));
+        values.dedup_by_key(|value| place(value, repeat.order));
+    }
+    values
+}
+
+/// What decides the place of a value among the lines of its key.
+fn place(value: &Value, order: Order) -> Vec<u8> {
+    let text = match (value, order) {
+        (Value::Named(name, _), Order::SortedBy(0)) => name.clone(),
+        (Value::Row(parts), Order::SortedBy(part)) => parts[part].to_string(),
+        _ => value.to_string(),
+    };
+    text.into_bytes()
 }
 
 /// Owned parts of a random format, so that a `Schema` can borrow them.
@@ -284,7 +468,7 @@ struct Parts {
     format: String,
     version: u32,
     names: Vec<String>,
-    types: Vec<(Type, bool)>,
+    types: Vec<(Type, bool, Option<Repeat>)>,
     kinds: Vec<KindParts>,
 }
 
@@ -293,7 +477,7 @@ struct KindParts {
     kind: String,
     max: usize,
     names: Vec<String>,
-    types: Vec<(Type, bool)>,
+    types: Vec<(Type, bool, Option<Repeat>)>,
 }
 
 fn gen_type(r: &mut Rng) -> Type {
@@ -302,11 +486,34 @@ fn gen_type(r: &mut Rng) -> Type {
     if scalar == Scalar::Pubkey {
         return Type::Scalar(scalar);
     }
-    match r.below(10) {
+    match r.below(14) {
         0..=6 => Type::Scalar(scalar),
         7..=8 => Type::List(scalar),
-        _ => Type::Star(scalar),
+        // `*` means everything in a star, so it is not a star of a type that has `*` as a value.
+        9 if scalar.parse("*").is_err() => Type::Star(scalar),
+        9 => Type::List(scalar),
+        10 => Type::Set(scalar),
+        11 => Type::Named(Scalar::Setting),
+        _ => Type::Row(r.pick(&ROWS)),
     }
+}
+
+/// What a key of a random format is: its type, whether it is optional, and in one of three whether it repeats.
+fn gen_field(r: &mut Rng) -> (Type, bool, Option<Repeat>) {
+    let ty = gen_type(r);
+    let part = match ty {
+        Type::Named(_) => Some(0),
+        Type::Row(cells) => Some(r.below(cells.len())),
+        _ => None,
+    };
+    let order = match (r.below(3), part) {
+        (0, Some(part)) => Order::SortedBy(part),
+        (1, _) => Order::Given,
+        _ => Order::Sorted,
+    };
+    let max = r.range(1, 6);
+    let repeat = r.chance(3).then_some(Repeat { order, max });
+    (ty, r.chance(2), repeat)
 }
 
 fn gen_parts(r: &mut Rng, n: usize) -> Parts {
@@ -320,7 +527,7 @@ fn gen_parts(r: &mut Rng, n: usize) -> Parts {
         format: format!("starwalk-gen{n}"),
         version: u32::try_from(r.range(1, 3)).unwrap_or(1),
         names: (0..fields).map(|i| key(r, i)).collect(),
-        types: (0..fields).map(|_| (gen_type(r), r.chance(2))).collect(),
+        types: (0..fields).map(|_| gen_field(r)).collect(),
         kinds: (0..kinds)
             .map(|k| {
                 let count = r.range(0, 5);
@@ -328,22 +535,26 @@ fn gen_parts(r: &mut Rng, n: usize) -> Parts {
                     kind: kind_name(r, k),
                     max: r.range(1, 4),
                     names: (0..count).map(|i| key(r, i)).collect(),
-                    types: (0..count).map(|_| (gen_type(r), r.chance(2))).collect(),
+                    types: (0..count).map(|_| gen_field(r)).collect(),
                 }
             })
             .collect(),
     }
 }
 
-fn fields_of<'a>(names: &'a [String], types: &[(Type, bool)]) -> Vec<Field<'a>> {
+fn fields_of<'a>(names: &'a [String], types: &[(Type, bool, Option<Repeat>)]) -> Vec<Field<'a>> {
     names
         .iter()
         .zip(types)
-        .map(|(name, (ty, optional))| {
-            if *optional {
+        .map(|(name, (ty, optional, repeat))| {
+            let field = if *optional {
                 Field::optional(name, *ty)
             } else {
                 Field::required(name, *ty)
+            };
+            match repeat {
+                Some(Repeat { order, max }) => field.repeated(*order, *max),
+                None => field,
             }
         })
         .collect()
@@ -355,7 +566,9 @@ fn gen_document(r: &mut Rng, schema: &Schema<'_>) -> Document {
     let mut doc = Document::new();
     for field in schema.fields {
         if !field.optional || r.chance(2) {
-            doc.set(field.name, gen_value(r, field.ty));
+            for value in gen_values(r, field) {
+                doc.add(field.name, value);
+            }
         }
     }
     for kind in schema.sections {
@@ -365,7 +578,9 @@ fn gen_document(r: &mut Rng, schema: &Schema<'_>) -> Document {
             let mut section = Section::new(kind.kind, &name);
             for field in kind.fields {
                 if !field.optional || r.chance(2) {
-                    section.set(field.name, gen_value(r, field.ty));
+                    for value in gen_values(r, field) {
+                        section.add(field.name, value);
+                    }
                 }
             }
             doc.add_section(section);
@@ -374,16 +589,36 @@ fn gen_document(r: &mut Rng, schema: &Schema<'_>) -> Document {
     doc
 }
 
+/// The lines of one place, set in the opposite order, except those of a key whose order is given: that order is
+/// part of the content.
+fn reversed_entries(entries: &[(String, Value)], fields: &[Field<'_>]) -> Vec<(String, Value)> {
+    let given = |key: &str| {
+        let repeat = fields.iter().find(|f| f.name == key).and_then(|f| f.repeat);
+        repeat.is_some_and(|repeat| repeat.order == Order::Given)
+    };
+    let mut kept = entries.iter().filter(|(key, _)| given(key));
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for entry in entries.iter().rev() {
+        out.push(if given(&entry.0) {
+            kept.next().unwrap().clone()
+        } else {
+            entry.clone()
+        });
+    }
+    out
+}
+
 /// The same content, set in the opposite order. The writer must give the same bytes.
-fn reversed(doc: &Document) -> Document {
+fn reversed(doc: &Document, schema: &Schema<'_>) -> Document {
     let mut out = Document::new();
-    for (key, value) in doc.entries().iter().rev() {
-        out.set(key, value.clone());
+    for (key, value) in reversed_entries(doc.entries(), schema.fields) {
+        out.add(&key, value);
     }
     for section in doc.all_sections().iter().rev() {
+        let kind = schema.sections.iter().find(|k| k.kind == section.kind());
         let mut copy = Section::new(section.kind(), section.name());
-        for (key, value) in section.entries().iter().rev() {
-            copy.set(key, value.clone());
+        for (key, value) in reversed_entries(section.entries(), kind.unwrap().fields) {
+            copy.add(&key, value);
         }
         out.add_section(copy);
     }
@@ -453,7 +688,7 @@ fn mutate(r: &mut Rng, bytes: &[u8]) -> Vec<u8> {
 /// Says which value of a document does not survive its type, in a few words.
 fn first_bad_value(doc: &Document, schema: &Schema<'_>) -> String {
     for field in schema.fields {
-        if let Some(value) = doc.get(field.name) {
+        for value in doc.all(field.name) {
             let text = value.to_string();
             if field.ty.parse(&text).as_ref() != Ok(value) {
                 let shown: String = text.chars().take(100).collect();
@@ -469,6 +704,37 @@ struct Tally {
     documents: usize,
     accepted: usize,
     refused: usize,
+}
+
+/// Runs `job` for each seed, on four threads. Each seed gives the same documents on every machine.
+fn for_each_seed<F: Fn(u64, &mut Tally) + Sync>(
+    seeds: std::ops::RangeInclusive<u64>,
+    job: F,
+) -> Tally {
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4)
+            .map(|part| {
+                let (seeds, job) = (seeds.clone(), &job);
+                scope.spawn(move || {
+                    let mut tally = Tally::default();
+                    for seed in seeds.filter(|seed| seed % 4 == part) {
+                        job(seed, &mut tally);
+                    }
+                    tally
+                })
+            })
+            .collect();
+        let mut sum = Tally::default();
+        for thread in threads {
+            let part = thread
+                .join()
+                .unwrap_or_else(|cause| std::panic::resume_unwind(cause));
+            sum.documents += part.documents;
+            sum.accepted += part.accepted;
+            sum.refused += part.refused;
+        }
+        sum
+    })
 }
 
 fn check_format(r: &mut Rng, schema: &Schema<'_>, documents: usize, mutants: usize, t: &mut Tally) {
@@ -488,7 +754,7 @@ fn check_format(r: &mut Rng, schema: &Schema<'_>, documents: usize, mutants: usi
         assert_eq!(back, doc, "{}", String::from_utf8_lossy(&bytes));
         assert_eq!(write(&back, schema), Ok(bytes.clone()));
         assert_eq!(
-            write(&reversed(&doc), schema),
+            write(&reversed(&doc, schema), schema),
             Ok(bytes.clone()),
             "order of setting"
         );
@@ -522,8 +788,6 @@ fn check_format(r: &mut Rng, schema: &Schema<'_>, documents: usize, mutants: usi
 
 #[test]
 fn text_roundtrip() {
-    let mut tally = Tally::default();
-
     // A rich fixed format: every type, a list and a star of several, optional keys, and two kinds
     // of section.
     let names: Vec<String> = Scalar::ALL
@@ -560,9 +824,30 @@ fn text_roundtrip() {
         Scalar::ALL
             .iter()
             .zip(&star_names)
-            .filter(|(s, _)| **s != Scalar::Pubkey)
+            .filter(|(s, _)| **s != Scalar::Pubkey && s.parse("*").is_err())
             .map(|(s, n)| Field::optional(n, Type::Star(*s))),
     );
+    let set_names: Vec<String> = Scalar::ALL
+        .iter()
+        .map(|s| format!("n_{}", s.token()))
+        .collect();
+    fields.extend(
+        Scalar::ALL
+            .iter()
+            .zip(&set_names)
+            .filter(|(s, _)| **s != Scalar::Pubkey)
+            .map(|(s, n)| Field::optional(n, Type::Set(*s))),
+    );
+    let row_names: Vec<String> = (0..ROWS.len()).map(|i| format!("row_{i}")).collect();
+    for (row, name) in ROWS.iter().zip(&row_names) {
+        let last = row.len() - 1;
+        fields.push(Field::optional(name, Type::Row(row)).repeated(Order::SortedBy(last), 5));
+    }
+    fields.extend([
+        Field::optional("named", Type::Named(Scalar::Setting)).repeated(Order::SortedBy(0), 5),
+        Field::optional("words", Type::STRING).repeated(Order::Given, 5),
+        Field::optional("tags", Type::TAG).repeated(Order::Sorted, 5),
+    ]);
     let item = [
         Field::required("first", Type::NAME),
         Field::optional("second", Type::UINT),
@@ -574,13 +859,12 @@ fn text_roundtrip() {
         SectionKind::new("tail", 2, &item),
     ];
     let rich = Schema::new("starwalk-rich", 1, &fields, &kinds);
-    for seed in 1..=40u64 {
-        let mut r = Rng(seed);
-        check_format(&mut r, &rich, 10, 40, &mut tally);
-    }
+    let one = for_each_seed(1..=40, |seed, tally| {
+        check_format(&mut Rng(seed), &rich, 10, 40, tally);
+    });
 
     // Random formats.
-    for seed in 1..=250u64 {
+    let many = for_each_seed(1..=250, |seed, tally| {
         let mut r = Rng(0x5eed_0000 + seed);
         let parts = gen_parts(&mut r, usize::try_from(seed).unwrap_or(0));
         let top = fields_of(&parts.names, &parts.types);
@@ -596,8 +880,13 @@ fn text_roundtrip() {
             .map(|(k, f)| SectionKind::new(&k.kind, k.max, f))
             .collect();
         let schema = Schema::new(&parts.format, parts.version, &top, &kinds);
-        check_format(&mut r, &schema, 4, 25, &mut tally);
-    }
+        check_format(&mut r, &schema, 4, 25, tally);
+    });
+    let tally = Tally {
+        documents: one.documents + many.documents,
+        accepted: one.accepted + many.accepted,
+        refused: one.refused + many.refused,
+    };
 
     let _ = writeln!(
         std::io::stderr(),

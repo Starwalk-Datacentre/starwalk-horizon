@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+folder = /a\u{2f}b
+mark = 1

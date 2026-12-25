@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+choice = pause,start
+mark = 1

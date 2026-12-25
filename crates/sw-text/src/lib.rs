@@ -7,19 +7,21 @@
 //! A document is ASCII lines of `key = value`, then sections `[kind name]` that follow an empty
 //! line. The first two lines are `format` and `version`. The keys of a format come in a fixed
 //! order, so a format is data: a [`Schema`] lists its keys with their types, its section kinds
-//! and its own lower limits. [`parse`] reads a document under a schema and refuses anything that
-//! is not in the one canonical form. [`write`](fn@write) gives that form.
+//! and its own limits. A key may repeat, in an order that its [`Field`] names. [`parse`] reads a
+//! document under a schema and refuses anything that is not in the one canonical form.
+//! [`write`](fn@write) gives that form.
 //!
 //! # What is here
 //!
 //! * [`Refusal`]: the codes of C1 section 7. A refusal never holds text from the sender.
 //! * [`Type`], [`Scalar`] and [`Value`]: every type of C1 3.4, each checked on its own by
-//!   [`Type::parse`], and held in typed form.
-//! * [`Schema`], [`Field`] and [`SectionKind`]: a format as data.
+//!   [`Type::parse`], and held in typed form. [`Cell`] is one part of a value that is a row.
+//! * [`VersionLine`]: which versions an app may take, and which of two is the higher one (C1 3.4.2).
+//! * [`Schema`], [`Field`], [`Repeat`], [`Order`] and [`SectionKind`]: a format as data.
 //! * [`Document`], [`Section`] and [`Fields`]: a document in memory, with typed reading.
 //! * [`parse`], [`write`](fn@write), [`read_limited`] and [`read_document`]: the reader and the writer.
 //! * [`base64`]: the canonical base64 that the `pubkey` and `keyfp` types use, and [`fuzz`]: the entry
-//!   point of the `text_parse` fuzz target.
+//!   points of the fuzz targets `text_parse`, `string` and `line`.
 //! * The limits of C1 3.6 as constants.
 //!
 //! # Example
@@ -51,17 +53,21 @@ mod pubkey;
 mod refusal;
 mod rules;
 mod schema;
+mod string;
 mod types;
+mod version_line;
 mod write;
 
 pub use document::{Document, Fields, Section};
 pub use limits::{
-    MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LINES, MAX_LINE_BYTES, MAX_LIST_ITEMS,
-    MAX_SIGNATURE_FILE_BYTES, MAX_SIGNATURES, MAX_VALUE_CHARS,
+    HIGHEST_DOCUMENT_LINES, HIGHEST_LINE_BYTES, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LINES,
+    MAX_LINE_BYTES, MAX_LIST_ITEMS, MAX_SIGNATURE_FILE_BYTES, MAX_SIGNATURES, MAX_STRING_CHARS,
+    MAX_VALUE_CHARS,
 };
 pub use parse::{parse, read_document, read_limited, refused_at};
 pub use pubkey::{KeyKind, PublicKey};
 pub use refusal::Refusal;
-pub use schema::{Field, Schema, SectionKind};
-pub use types::{Health, Image, Scalar, Type, Value};
+pub use schema::{Field, Order, Repeat, Schema, SectionKind};
+pub use types::{Cell, Health, Image, InnerPort, Scalar, Source, Type, Value};
+pub use version_line::VersionLine;
 pub use write::write;

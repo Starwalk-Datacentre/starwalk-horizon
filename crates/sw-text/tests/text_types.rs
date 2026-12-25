@@ -5,7 +5,7 @@
 //! Each accepted text is also checked to be the type's own writing of its value, so a type cannot
 //! accept a second spelling of a value.
 
-use sw_text::{Health, Refusal, Scalar, Type, Value};
+use sw_text::{Cell, Health, InnerPort, Refusal, Scalar, Type, Value};
 
 struct Cases {
     failures: Vec<String>,
@@ -134,6 +134,392 @@ fn wire(parts: &[&[u8]]) -> Vec<u8> {
 
 fn key_text(kind: &str, blob: &[u8]) -> String {
     format!("{kind} {}", b64(blob))
+}
+
+/// The types of revision 23.
+fn new_types(c: &mut Cases) {
+    let digest = DIGEST;
+
+    // source: an image without its digest, at most 183 characters: 255 without the 72 of a digest
+    c.accept_all(
+        Type::SOURCE,
+        &[
+            "docker.io/library/postgres",
+            "a/b",
+            "registry.example.com:5000/a/b/c",
+            "ghcr.io/a.b_c-d/0",
+            "docker.io/a__b",
+            "docker.io/a--b---c",
+        ],
+    );
+    c.refuse_all(
+        Type::SOURCE,
+        &[
+            "docker.io/a..b",
+            "docker.io/a___b",
+            "docker.io/a_-b",
+            "docker.io/a-.b",
+            "docker.io/__a",
+            "docker.io/a--",
+            "docker.io/-",
+        ],
+    );
+    let at_most = format!("docker.io/{}", "a".repeat(173));
+    c.accept(Type::SOURCE, &at_most);
+    c.refuse(Type::SOURCE, &format!("{at_most}a"));
+    c.accept(Type::IMAGE, &format!("{at_most}@sha256:{digest}"));
+    c.refuse(Type::IMAGE, &format!("{at_most}a@sha256:{digest}"));
+    c.refuse(
+        Type::SOURCE,
+        &format!("docker.io/library/postgres@sha256:{digest}"),
+    );
+    c.refuse_all(
+        Type::SOURCE,
+        &[
+            "",
+            "postgres",
+            "docker.io",
+            "docker.io/",
+            "/postgres",
+            "docker.io/library/postgres:16",
+            "docker.io/library/postgres@",
+            "docker.io/Library/postgres",
+            "docker.io//postgres",
+            "docker.io/postgres/",
+            "docker.io/a..b",
+            "docker.io/a b",
+            "docker.io:0/a",
+            "10.0.0.1/a",
+        ],
+    );
+
+    // tag: [A-Za-z0-9_][A-Za-z0-9._-]{0,127}
+    c.accept_all(
+        Type::TAG,
+        &[
+            "a",
+            "_",
+            "16-alpine",
+            "2026.11.1",
+            "RELEASE.x_y",
+            "0",
+            "none",
+        ],
+    );
+    c.accept(Type::TAG, &"a".repeat(128));
+    c.refuse(Type::TAG, &"a".repeat(129));
+    c.refuse_all(
+        Type::TAG,
+        &[
+            "", ".a", "-a", "a b", "a:b", "a/b", "a*", "*", "a+b", "\u{e9}", "a\n",
+        ],
+    );
+
+    // line: a tag with stars. Its own rules are in `version_lines.rs`.
+    c.accept_all(Type::LINE, &["*", "16.*-alpine", "nightly"]);
+    c.refuse_all(Type::LINE, &["", "**", "1*", "a *"]);
+
+    // dockerid: 64 lowercase hex characters, with nothing in front
+    c.accept(Type::DOCKERID, digest);
+    c.refuse(Type::DOCKERID, &format!("sha256:{digest}"));
+    c.refuse(Type::DOCKERID, &digest.to_uppercase());
+    c.refuse(Type::DOCKERID, &format!("{digest}0"));
+    c.refuse(Type::DOCKERID, digest.get(1..).unwrap_or(""));
+    c.refuse(Type::DOCKERID, "");
+
+    // alias: [A-Za-z0-9][A-Za-z0-9_.-]{0,62}, and setting: [A-Za-z_][A-Za-z0-9_.-]{0,127}
+    c.accept_all(Type::ALIAS, &["db", "My_db.1-a", "0"]);
+    c.accept(Type::ALIAS, &"a".repeat(63));
+    c.refuse(Type::ALIAS, &"a".repeat(64));
+    c.refuse_all(Type::ALIAS, &["", "_a", "-a", ".a", "a b", "a:b", "a*"]);
+    c.accept_all(Type::SETTING, &["PATH", "_x", "spring.db-url", "a"]);
+    c.accept(Type::SETTING, &"A".repeat(128));
+    c.refuse(Type::SETTING, &"A".repeat(129));
+    c.refuse_all(Type::SETTING, &["", "1A", "-A", ".A", "A=b", "A B", "A:"]);
+
+    // inside and folder: any text that is a path. The first may not be a place that the system gives a container.
+    c.accept_all(
+        Type::INSIDE,
+        &[
+            "/data",
+            "/var/lib/a b",
+            r"/a/\u{fc}",
+            "/...",
+            "/..a",
+            "/a.",
+            "/process",
+            "/a/proc",
+            "/device",
+            "/a\\\\b",
+            r"/a\s",
+        ],
+    );
+    c.refuse_all(
+        Type::INSIDE,
+        &[
+            "",
+            "/",
+            "data",
+            "a/b",
+            "/a/",
+            "//a",
+            "/a//b",
+            "/./a",
+            "/a/.",
+            "/..",
+            "/a/../b",
+            "/a:b",
+            "/a,b",
+            "/proc",
+            "/proc/1",
+            "/sys",
+            "/sys/fs",
+            "/dev",
+            "/dev/shm",
+            "/a ",
+            r"\s/a",
+            r"\e",
+            r"/\u{2f}a",
+            "/a\\b",
+        ],
+    );
+    c.accept_all(
+        Type::FOLDER,
+        &[
+            "/srv/a:b",
+            "/srv/a,b",
+            "/proc",
+            "/dev/sda",
+            r"/mnt/two\nlines",
+        ],
+    );
+    c.refuse_all(
+        Type::FOLDER,
+        &["", "/", "srv", "/srv/", "/srv//a", "/srv/../a", "~/a"],
+    );
+    for ty in [Type::INSIDE, Type::FOLDER] {
+        c.accept(ty, &format!("/{}", "a".repeat(1023)));
+        c.too_large(ty, &format!("/{}", "a".repeat(1024)));
+    }
+
+    // a device: a folder that starts with /dev/
+    c.accept_all(
+        Type::DEVICE,
+        &[
+            "/dev/a",
+            "/dev/serial/by-id/usb-a:1",
+            "/dev/a b",
+            r"/dev/\u{e9}",
+        ],
+    );
+    c.refuse_all(
+        Type::DEVICE,
+        &[
+            "",
+            "/dev",
+            "/dev/",
+            "/device/a",
+            "/dev/../a",
+            "/dev//a",
+            "dev/a",
+            "/srv/dev/a",
+        ],
+    );
+    c.accept(Type::DEVICE, &format!("/dev/{}", "a".repeat(1019)));
+    c.too_large(Type::DEVICE, &format!("/dev/{}", "a".repeat(1020)));
+
+    // moment: a time, a dot and three digits
+    c.accept_all(
+        Type::MOMENT,
+        &["1.000", "1798100060.123", "99999999999.999"],
+    );
+    c.refuse_all(
+        Type::MOMENT,
+        &[
+            "",
+            ".",
+            "0.000",
+            "01.000",
+            "1.0",
+            "1.00",
+            "1.0000",
+            "1",
+            "1.",
+            ".000",
+            "1.+00",
+            "1.0a0",
+            "1,000",
+            "1.000.000",
+            "100000000000.000",
+            " 1.000",
+            "1. 00",
+        ],
+    );
+    let moment = Type::MOMENT.parse("1798100060.007");
+    assert_eq!(
+        moment.ok().and_then(|m| m.as_moment()),
+        Some((1_798_100_060, 7))
+    );
+
+    // who: one or two of a number, or a name of 1 to 32 characters that starts with a letter, a digit or `_`
+    c.accept_all(
+        Type::WHO,
+        &[
+            "0",
+            "1000",
+            "1000:1000",
+            "node",
+            "www-data:www-data",
+            "a.b_c:1",
+            "_apt",
+            "0a",
+            "4294967295",
+        ],
+    );
+    c.refuse_all(
+        Type::WHO,
+        &[
+            "-",
+            "-x",
+            ".x",
+            "00",
+            "01:0",
+            "0:00",
+            "a:-x",
+            "4294967296",
+            "a:.x",
+        ],
+    );
+    c.accept(Type::WHO, &format!("{}:{}", "a".repeat(32), "b".repeat(32)));
+    c.refuse(Type::WHO, &"a".repeat(33));
+    c.refuse(Type::WHO, &format!("a:{}", "b".repeat(33)));
+    c.refuse_all(
+        Type::WHO,
+        &["", ":", "a:", ":a", "a:b:c", "a b", "a/b", "\u{e9}"],
+    );
+
+    // link: https, a host with no port, and a path. At most 200 characters.
+    c.accept_all(
+        Type::LINK,
+        &[
+            "https://web.example.com/",
+            "https://web.example.com/setup/first~run_1.html",
+            "https://10.0.0.1/a//b",
+        ],
+    );
+    let link = format!("https://a.example/{}", "a".repeat(182));
+    c.accept(Type::LINK, &link);
+    c.refuse(Type::LINK, &format!("{link}a"));
+    c.refuse_all(
+        Type::LINK,
+        &[
+            "",
+            "https://web.example.com",
+            "http://web.example.com/",
+            "https:///a",
+            "https://web.example.com:8443/",
+            "https://me@web.example.com/",
+            "https://web.example.com/?a",
+            "https://web.example.com/#a",
+            "https://web.example.com/a b",
+            "https://web.example.com/%20",
+            "https://Web.example.com/",
+            "HTTPS://web.example.com/",
+            "https://[::1]/",
+            "javascript:alert/",
+        ],
+    );
+
+    // A port inside a container: a port, and /udp after it for the other protocol
+    c.accept_all(
+        Type::INNER_PORT,
+        &["1", "80", "65535", "53/udp", "65535/udp"],
+    );
+    c.refuse_all(
+        Type::INNER_PORT,
+        &[
+            "",
+            "0",
+            "65536",
+            "080",
+            "80/tcp",
+            "53/UDP",
+            "53/",
+            "/udp",
+            "udp",
+            "53/udp/udp",
+            "0/udp",
+            "53 /udp",
+        ],
+    );
+}
+
+/// Values of several parts, with one space between them.
+fn rows(c: &mut Cases) {
+    const FOUND: Type = Type::Row(&[
+        Cell::Is(Scalar::Alias),
+        Cell::Is(Scalar::Tag),
+        Cell::Is(Scalar::Digest),
+        Cell::OrDash(Scalar::Tag),
+    ]);
+    const PLACE: Type = Type::Row(&[Cell::Is(Scalar::Alias), Cell::Is(Scalar::Folder)]);
+    const FROM: Type = Type::Row(&[
+        Cell::Is(Scalar::Registry),
+        Cell::Either(Scalar::Registry, Scalar::Source),
+    ]);
+    let digest = format!("sha256:{DIGEST}");
+    let found = |tag: &str, last: &str| format!("db {tag} {digest} {last}");
+    let value = c.accept(FOUND, &found("16.9", "16.10"));
+    let parts = value.as_ref().and_then(Value::as_row).map(<[Value]>::len);
+    assert_eq!(parts, Some(4));
+    let value = c.accept(FOUND, &found("16.9", "-"));
+    let parts = value.as_ref().and_then(Value::as_row);
+    assert_eq!(parts.and_then(<[Value]>::last), Some(&Value::Dash));
+    for text in [
+        String::new(),
+        "db 16.9".to_owned(),
+        found("16.9", ""),
+        found("16.9", "16.10 "),
+        found("16.9", "16.10 x"),
+        found("16.9 ", "16.10"),
+        found("", "16.10"),
+        // Only the last part may be missing here.
+        format!("db - {digest} -"),
+        format!("- 16.9 {digest} -"),
+        found("16.9", "--"),
+        found("16.9", "16.*"),
+    ] {
+        c.refuse(FOUND, &text);
+    }
+    c.too_large(FOUND, &found("16.9", &"a".repeat(1024)));
+    c.too_large(FOUND, &"a ".repeat(513));
+
+    // A path may be the last part, and holds spaces. The limit of a value is for the whole row.
+    c.accept_all(PLACE, &["db /a", "db /a b  c", r"db /a\s"]);
+    c.refuse_all(
+        PLACE,
+        &["db", "db ", "db  /a", " /a", "db a", "db /a ", "/a"],
+    );
+    c.accept(PLACE, &format!("db /{}", "a".repeat(1020)));
+    c.too_large(PLACE, &format!("db /{}", "a".repeat(1021)));
+
+    // One of two types. No text is a value of both.
+    c.accept_all(
+        FROM,
+        &[
+            "docker.io mirror.example.com",
+            "docker.io mirror.example.com/hub",
+        ],
+    );
+    c.refuse_all(
+        FROM,
+        &[
+            "docker.io",
+            "docker.io mirror.example.com/",
+            "docker.io -",
+            "docker.io a b",
+        ],
+    );
 }
 
 #[test]
@@ -727,11 +1113,28 @@ fn text_types() {
     );
     c.accept_all(Type::Star(Scalar::Uint), &["*", "3", "10,9"]);
 
+    new_types(&mut c);
+    rows(&mut c);
+
     // Every type: 1024 characters pass the value limit and then meet the rule of the type. 1025
-    // characters are over the limit of C1 3.6 and are `too_large`.
+    // characters are over the limit of C1 3.6 and are `too_large`. Only a `string` is longer.
     for scalar in Scalar::ALL {
-        for ty in [Type::Scalar(scalar), Type::List(scalar), Type::Star(scalar)] {
-            c.refuse(ty, &"a".repeat(1024));
+        for ty in [
+            Type::Scalar(scalar),
+            Type::List(scalar),
+            Type::Star(scalar),
+            Type::Set(scalar),
+        ] {
+            if ty == Type::STRING {
+                c.accept(ty, &"a".repeat(16384));
+                c.too_large(ty, &"a".repeat(16385));
+                continue;
+            }
+            if scalar == Scalar::String {
+                c.accept(ty, &"a".repeat(1024));
+            } else {
+                c.refuse(ty, &"a".repeat(1024));
+            }
             c.too_large(ty, &"a".repeat(1025));
             c.too_large(ty, &"0".repeat(5000));
         }
@@ -818,6 +1221,43 @@ fn text_types() {
             == Some(2),
     );
     check("star", typed(star, "*").is_some_and(|v| v.is_all()));
+    // What a person sees is the written form. The text itself is asked for by its own name.
+    let path = typed(Type::FOLDER, r"/srv/gr\u{fc}n");
+    check(
+        "folder",
+        path.as_ref().and_then(Value::as_any_text) == Some("/srv/gr\u{fc}n"),
+    );
+    check(
+        "folder is any text",
+        path.is_some_and(|v| v.as_str().is_none()),
+    );
+    check(
+        "source",
+        typed(Type::SOURCE, "docker.io/library/postgres")
+            .as_ref()
+            .and_then(Value::as_source)
+            .is_some_and(|s| s.registry == "docker.io" && s.path == "library/postgres"),
+    );
+    check(
+        "line",
+        typed(Type::LINE, "16.*")
+            .as_ref()
+            .and_then(Value::as_line)
+            .is_some_and(|line| line.holds("16.9") && !line.holds("17.0")),
+    );
+    check(
+        "dockerid",
+        typed(Type::DOCKERID, &"ab".repeat(32)).and_then(|v| v.as_dockerid().copied())
+            == Some([0xab; 32]),
+    );
+    check(
+        "port inside",
+        typed(Type::INNER_PORT, "53/udp").and_then(|v| v.as_inner_port())
+            == Some(InnerPort {
+                port: 53,
+                udp: true,
+            }),
+    );
     check(
         "pubkey",
         typed(Type::PUBKEY, HARDWARE_KEY)

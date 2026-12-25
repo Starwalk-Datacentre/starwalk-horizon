@@ -4,9 +4,10 @@
 //!
 //! Nothing here reads the second reader's code. The verdict files are plain text.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, BufRead};
 use std::path::Path;
 
 use sw_docs::hcall::{Direction, Hcall, Verb};
@@ -18,7 +19,10 @@ use sw_docs::{
 };
 use sw_policy::{bundle, intent};
 use sw_sig::{Namespace, Require, armor, check_blob, sha256, verify};
-use sw_text::{PublicKey, Refusal};
+use sw_text::{
+    Cell, Field, Fields, Order, PublicKey, Refusal, Scalar, Schema, SectionKind, Type, Value,
+    VersionLine,
+};
 
 /// The groups that no product code reads yet, each with the step of the plan that adds it. None is left:
 /// the four of step 1.5 are read now.
@@ -63,6 +67,27 @@ impl Report {
     pub fn total(&self) -> usize {
         self.checked.values().sum()
     }
+
+    /// Reads one case and compares.
+    fn read(&mut self, group: &str, case: &str, files: &Files) {
+        let Some(got) = verdict(group, files) else {
+            self.not_expressible.push(format!("{group}/{case}"));
+            return;
+        };
+        let expected = files
+            .get("verdict")
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default();
+        *self.checked.entry(group.to_owned()).or_default() += 1;
+        if expected != format!("{got}\n") {
+            self.mismatches.push(Mismatch {
+                group: group.to_owned(),
+                case: case.to_owned(),
+                expected: expected.trim_end().to_owned(),
+                got,
+            });
+        }
+    }
 }
 
 /// Reads every case below `dir`.
@@ -91,26 +116,57 @@ pub fn run(dir: &Path) -> io::Result<Report> {
             continue;
         }
         for (case, files) in &cases {
-            let Some(got) = verdict(&group, files) else {
-                report.not_expressible.push(format!("{group}/{case}"));
-                continue;
-            };
-            let expected = files
-                .get("verdict")
-                .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-                .unwrap_or_default();
-            *report.checked.entry(group.clone()).or_default() += 1;
-            if expected != format!("{got}\n") {
-                report.mismatches.push(Mismatch {
-                    group: group.clone(),
-                    case: case.clone(),
-                    expected: expected.trim_end().to_owned(),
-                    got,
-                });
-            }
+            report.read(&group, case, files);
         }
     }
     Ok(report)
+}
+
+/// Reads the cases of `sw-ref more`: one on each line, as the group and then each file as `<ending>:<hex>`. A
+/// case is called by the number of its line.
+///
+/// # Errors
+/// An error of the reader, or `InvalidData` for a line that is not such a case.
+pub fn run_lines(lines: impl BufRead) -> io::Result<Report> {
+    let mut report = Report::default();
+    for (n, line) in lines.lines().enumerate() {
+        let line = line?;
+        let mut words = line.split(' ');
+        let group = words.next().unwrap_or_default();
+        let files: Option<Files> = words
+            .map(|word| {
+                let (ending, hex) = word.split_once(':')?;
+                Some((ending.to_owned(), unhex(hex)?))
+            })
+            .collect();
+        let Some(files) = files.filter(|files| files.contains_key("verdict")) else {
+            let why = format!("line {} is not a case", n + 1);
+            return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+        };
+        if is_covered(group) {
+            report.read(group, &format!("line-{}", n + 1), &files);
+        } else if !report.unknown.iter().any(|known| known == group) {
+            report.unknown.push(group.to_owned());
+        }
+    }
+    Ok(report)
+}
+
+/// The bytes that lowercase hex stands for.
+fn unhex(hex: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| {
+        char::from(c)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    };
+    let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|&[high, low]| Some((digit(high)? << 4) | digit(low)?))
+        .collect()
 }
 
 /// The groups that the product reads today.
@@ -158,6 +214,8 @@ fn is_covered(group: &str) -> bool {
             | "frame"
             | "lframe"
             | "receipt-position"
+            | "types"
+            | "line-order"
     )
 }
 
@@ -210,6 +268,10 @@ pub fn verdict(group: &str, files: &Files) -> Option<String> {
         "intent-signed" => signed_intent(files),
         "frame" => wire_frame(files),
         "lframe" => local_frame(files),
+        "line-order" => match line_order(input) {
+            Ok(word) => format!("accept {word}"),
+            Err(code) => refused(code),
+        },
         "receipt-position" => match sw_journal::position::read(input) {
             Ok(at) => format!("accept epoch={} rseq={}", at.epoch, at.rseq),
             Err(code) => refused(code),
@@ -354,9 +416,81 @@ fn signature(files: &Files) -> Option<String> {
     })
 }
 
+/// Reads a document of the group `types`: a small format with one key for each type that revisions 23 and 24 added
+/// to C1 3.4. No contract has it. `tests/vectors/README.md` lists its keys.
+fn every_type(input: &[u8]) -> Result<Vec<u8>, Refusal> {
+    const IMAGE: Type = Type::Row(&[
+        Cell::Is(Scalar::Name),
+        Cell::Is(Scalar::Tag),
+        Cell::OrDash(Scalar::Digest),
+    ]);
+    const MOUNT: Type = Type::Row(&[Cell::Is(Scalar::Name), Cell::Is(Scalar::Folder)]);
+    const MIRROR: Type = Type::Row(&[
+        Cell::Is(Scalar::Registry),
+        Cell::Either(Scalar::Registry, Scalar::Source),
+    ]);
+    let fields = [
+        Field::optional("names", Type::Set(Scalar::Name)),
+        Field::optional("folders", Type::Set(Scalar::Folder)),
+        Field::optional("choice", Type::Set(Scalar::Name)),
+        Field::optional("source", Type::SOURCE),
+        Field::optional("tag", Type::TAG),
+        Field::optional("line", Type::LINE),
+        Field::optional("docker", Type::DOCKERID),
+        Field::optional("alias", Type::ALIAS).repeated(Order::Sorted, 3),
+        Field::optional("user", Type::WHO),
+        Field::optional("inside", Type::INSIDE),
+        Field::optional("folder", Type::FOLDER),
+        Field::optional("link", Type::LINK),
+        Field::optional("text", Type::STRING),
+        Field::optional("word", Type::STRING).repeated(Order::Given, 3),
+        Field::optional("setting", Type::Named(Scalar::Setting)).repeated(Order::SortedBy(0), 3),
+        Field::optional("port", Type::INNER_PORT),
+        Field::optional("image", IMAGE).repeated(Order::SortedBy(0), 3),
+        Field::optional("mount", MOUNT).repeated(Order::SortedBy(1), 3),
+        Field::optional("mirror", MIRROR),
+        Field::optional("moment", Type::MOMENT),
+        Field::optional("device", Type::DEVICE),
+        Field::required("mark", Type::UINT),
+    ];
+    let words = [Field::optional("word", Type::STRING).repeated(Order::Given, 2)];
+    let sections = [SectionKind::new("part", 2100, &words)];
+    let schema = Schema::new("starwalk-types", 1, &fields, &sections)
+        .with_max_bytes(131_072)
+        .with_max_lines(4096)
+        .with_max_line(16640);
+    let document = sw_text::parse(input, &schema)?;
+    // The rule of a field, after the whole document is read (C1 3.8, step 6).
+    let known = |item: &Value| matches!(item.as_str(), Some("restart" | "start" | "stop"));
+    let chosen = document.get("choice").and_then(Value::as_list);
+    if chosen.is_some_and(|items| !items.iter().all(known)) {
+        return Err(Refusal::BadFormat);
+    }
+    sw_text::write(&document, &schema)
+}
+
+/// Which of two tags is the higher one in a line (C1 3.4.2): three lines, a `line` and two tags.
+fn line_order(input: &[u8]) -> Result<&'static str, Refusal> {
+    let text = std::str::from_utf8(input).map_err(|_| Refusal::BadFormat)?;
+    let text = text.strip_suffix('\n').ok_or(Refusal::BadFormat)?;
+    let [line, first, second] = text.split('\n').collect::<Vec<_>>()[..] else {
+        return Err(Refusal::BadFormat);
+    };
+    let line = VersionLine::parse(line).ok_or(Refusal::BadFormat)?;
+    Type::TAG.check(first)?;
+    Type::TAG.check(second)?;
+    Ok(match line.compare(first, second) {
+        None => "outside",
+        Some(Ordering::Greater) => "first",
+        Some(Ordering::Less) => "second",
+        Some(Ordering::Equal) => "same",
+    })
+}
+
 /// Reads a document with the product's parser and writes it again: the canonical bytes.
 fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> {
     match group {
+        "types" => every_type(input),
         "intent" => Intent::parse(input)?.to_bytes(),
         "policy" => Policy::parse(input)?.to_bytes(),
         "owner" => OwnerFile::parse(input)?.to_bytes(),

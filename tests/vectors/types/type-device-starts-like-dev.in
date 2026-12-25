@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+device = /device/a
+mark = 1

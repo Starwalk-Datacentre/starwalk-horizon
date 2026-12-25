@@ -1,8 +1,8 @@
 # C6 Reports and receipts
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
 
-**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/reports-and-receipts.md).
+**Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/reports-and-receipts.md).
 
 Uses `conventions.md` (C1), `intent.md` (C2), `node-policy.md` (C3), `policy-bundle.md` (C4) and `agent-protocol.md` (C5).
 
@@ -107,7 +107,7 @@ A server with 0.1.0 writes version 1, and a journal keeps what it wrote. Horizon
 
 ## 6. The report
 
-Format name `starwalk-report`, version 2. At most 1048576 bytes and 32768 lines. Signed. One every 30 seconds, or when asked (C5 8). It holds up to 500 apps and 1,000 containers. At that size, with every name as long as it may be, it is 854,921 bytes (measured with a throwaway model). When something does not fit, the server leaves out copies first, the oldest first, then Docker's containers, and says `cut = yes`.
+Format name `starwalk-report`, version 2. At most 1048576 bytes and 32768 lines. Signed. One every 30 seconds, or when asked (C5 8). It holds up to 500 apps and 1,000 containers. At that size, with every name as long as it may be, it is 877,514 bytes and 11,325 lines (measured with a throwaway model). When something does not fit, the server leaves out the sizes of folders first, then copies, the oldest first, then Docker's containers, and says `cut = yes`.
 
 The keys at the top, in this order:
 
@@ -135,7 +135,7 @@ The keys at the top, in this order:
 | `cpu_percent` | `uint` | yes | 0 to 100 |
 | `memory_percent` | `uint` | yes | 0 to 100 |
 | `disk_percent` | `uint` | yes | 0 to 100 |
-| `memory_mb`, `disk_free_mb` | `uint` | yes | |
+| `cores`, `memory_mb`, `disk_free_mb` | `uint` | yes | `cores` is how many processors the kernel can use, at least 1 |
 | `can` | `set` of `home`, `lend`, `lock` | yes | What this system is able to do: an address at home and lending (C9 9.5, 9.6), and whether the lock around apps is in place (C9 9.4) |
 | `locked` | `time` | no | Since when no click works (C2 9.6). Absent when it is not locked |
 | `clicks_refused` | `uint` | yes | Since the server started |
@@ -161,10 +161,11 @@ Then one `[app <name>]` for each app:
 | `state` | `done`, `failed`, `running`, `starting`, `stopped` or `unhealthy` | yes | |
 | `since` | `time` | yes | Since when it has been in this state |
 | `action` | `name` | no | What is going on right now |
+| `step` | `code` | no | The step it is at: `fetch`, `copy`, `start`, `check` or `back`, as in C10 6.1. Only beside `action`. Absent when the action has no such steps, as `stop` has none |
+| `step_mb` | `<done> <all>`, each a `uint` | no | How much of the step is done, in MB. Only beside `step = fetch` and `step = copy`, and only when the server knows both. The first is not more than the second |
 | `updates`, `wait_days` | as in the approval | no | |
 | `undo_until`, `docker_until` | `time` | no | Until when one can go back: one step, or to Docker |
-| `memory_mb`, `data_mb` | `uint` | yes | |
-| `container` | `<name> <state> <since> <restarts> <source> <tag or -> <digest>`, repeated, sorted | no | With `form = 1` there is one, with the name of the app and `-` for the tag |
+| `container` | `<name> <state> <since> <restarts> <cpu_millis> <memory_mb> <source> <tag or -> <digest>`, repeated, sorted | no | `<cpu_millis>` is its load in thousandths of one core: 2000 is two cores. With `form = 1` there is one, with the name of the app and `-` for the tag |
 | `port` | `<container> <port> <port on 127.0.0.1>`, repeated, sorted | no | The port inside may end with `/udp` (C2 3.3) |
 | `ready` | `<container> <tag> <digest> <first seen>`, repeated, sorted | no | A click takes it (C2 3.8) |
 | `waiting` | the same | no | It is too young |
@@ -172,6 +173,7 @@ Then one `[app <name>]` for each app:
 | `next` | `<container> <line> <tag>`, repeated, sorted | no | The next line |
 | `not_again` | `<container> <tag> <digest>`, repeated, sorted | no | It failed here, or somebody went back from it |
 | `gone` | `<container> <tag>`, repeated, sorted | no | The registry no longer has what runs |
+| `data` | `<name> <MB> <time>`, repeated, sorted | no | A data folder of the app, its size, and when it was counted. One that has not been counted yet has no line. A lent folder has none either |
 | `copy` | `<time> <why> <MB> <approval>`, repeated, sorted | no | `<why>` is `backup`, `deploy`, `move`, `restore`, `undo` or `update` |
 
 Then one `[docker <n>]` for each container that Docker has, when the policy shows them. `<n>` counts from 1:
@@ -185,10 +187,16 @@ Then one `[docker <n>]` for each container that Docker has, when the policy show
 | `since` | `time` | yes | |
 | `project` | `text` | no | The compose project it belongs to |
 | `moved_to` | `name` | no | The app that took over from it (C2 3.12) |
-| `memory_mb` | `uint` | yes | |
-| `port` | `<port> open` or `<port> local`, repeated, sorted | no | On the server. `open`: others can reach it. `local`: only the server itself |
+| `cpu_millis`, `memory_mb` | `uint` | yes | |
+| `port` | `<port> open` or `<port> local`, repeated, sorted | no | On the server. `<port>` may end with `/udp`, as for an app. `open`: others can reach it. `local`: only the server itself |
 
 The report has no line `image` for an app, because `container` says it.
+
+**The step.** While it fetches, the server adds up the files in the folder that Podman fetches into, and it takes the sizes from the image's own list. What it has from before is in neither number. While it copies, it counts what it has written. It never guesses: when it does not know, the step has no numbers.
+
+**Load and memory** of a container come from its own group in the kernel's counters. The load is the average since the report before, and 0 when there is nothing to compare with yet. The memory leaves out what the kernel only keeps from files and can drop at any time, as Docker leaves it out too. Both are 0 for a container that stands still. What an app uses is the sum of its containers, so the app has no number of its own. The containers of a first check are not in it.
+
+**The size of a folder.** The server counts the folders of one app after the other, at the lowest priority for processor and disk. It follows no link and stays on the folder's own disk. It counts them when the app has changed, and otherwise again after an hour, and after a hundred times as long as the last count for this app took, whichever is later. A count that takes more than 30 minutes ends, and a folder that it did not finish has no line.
 
 The helper reads the numbers itself, from the kernel's own counters, so that a taken agent cannot put false ones in a signed report.
 
@@ -217,19 +225,31 @@ Format name `starwalk-logs`, version 2, the header of a `LOGS` frame (C5). Signe
 | `node` | `name` | yes | |
 | `id` | `id` | yes | The id of the `READ` it answers |
 | `app` | `name` | no | Absent for a container in Docker |
-| `container` or `docker` | `name` or `dockerid` | yes | Which one of the app's, or which one in Docker |
+| `container` or `docker` | `name` or `dockerid` | no | Which one of the app's, or which one in Docker. With `app` and without `container` the answer is from all containers of the app |
 | `failed` | `bool` | yes | `yes`: the lines of the try that failed (C2 3.9) |
 | `time` | `time` | yes | |
 | `lines` | `uint` | yes | Lines in the body |
 | `bytes` | `uint` | yes | Bytes in the body, at most 131072 |
-| `truncated` | `bool` | yes | `yes` if there was more than the limit |
+| `truncated` | `bool` | yes | `yes` when older lines were asked for that are not in the answer |
+| `next` | `<moment> <count>` | no | Where the next older answer begins. With `truncated = yes`, and only then |
+| `oldest` | `moment` | no | The oldest line that the server still has of these containers. Absent when it has none |
+| `counted` | `moment` | no | How far back the counts go, when the time was too short for all of them |
+| `slot` | `<lines> <marked>`, repeated, given | no | With `slots`, and then exactly so many, the oldest part first: how many lines, and how many of them have a `mark` |
 | `body` | `digest` | yes | SHA-256 of the body. The signature covers the header, so it binds the body through this |
 
-The body is bounded and cleaned by the helper before it is signed. Every byte outside 0x20 to 0x7E and LF becomes `?`. A line longer than 1000 bytes is cut at 1000. At most 1000 lines. A log with no lines is a body of one LF byte, with `lines = 0` and `bytes = 1`, because a frame part is never empty. The helper reads the log with `podman logs --tail 1000` as the app's user, from a log file of at most 64 KiB in the app's home folder, which is deleted with the app (C9 9). For a container in Docker it asks Docker (C10 5.2). Horizon stores the body as it came and shows it as text, escaped, never as markup.
+The largest header has 3,232 bytes.
+
+The body is bounded and cleaned by the helper before it is signed. Every byte outside 0x20 to 0x7E and LF becomes `?`. A line longer than 1000 bytes is cut at 1000. At most 1000 lines. A log with no lines is a body of one LF byte, with `lines = 0` and `bytes = 1`, because a frame part is never empty.
+
+Each line of the body is `<moment> <container> <text>`, with one space between them. The server puts the moment and the name there, so text that looks like a line of another container is still only text. `<container>` is `-` for a container in Docker. `<text>` is at most 1000 bytes, and may be empty. The lines are in the order of their moments, the oldest first, and those of one moment by container and then as they were written. An answer has the newest lines that fit.
+
+The files (C9 9.2) are read by a part of the helper's own program that runs as the app's user, at the lowest priority for processor and disk. It goes back from the newest line, for at most 4 seconds. The helper checks the form of every line, the names and the counts before it signs. For a container in Docker it asks Docker (C10 5.2).
+
+Horizon stores the body as it came and shows it as text, escaped, never as markup. It deletes the lines one hour after they came.
 
 Logs are what the app printed. If an app prints a secret into its log, anyone who may read the app's logs can read it. This contract does not stop that.
 
-**Version 1,** from a server with 0.1.0, has no `container`, no `docker` and no `failed`, and always `app`.
+**Version 1,** from a server with 0.1.0, has no `container`, no `docker`, no `failed` and none of the four keys after `truncated`, and always `app`. Its lines have no time and no name. The page shows them without search and without a chart.
 
 ### 7.2 Facts
 
@@ -447,6 +467,19 @@ If Horizon hid receipt 2, `sw` would still hold receipt 1, and the report names 
 
 With revision 23. Each name is a test that must exist before the part it names is done: `largest_report_fits`, `cut_report_says_so`, `chain_across_two_versions`, `facts_never_hold_a_value`, `facts_hold_no_words_of_an_image`. Fuzz targets: `receipt_2`, `report_2`, `facts`.
 
+With revision 24, in the same way:
+
+- `step_only_beside_an_action`: the five words, a sixth, and numbers beside the wrong step.
+- `load_matches_the_kernel`: a container that is held to half a core, and one that stands still.
+- `folder_sizes_say_when`: a link that leads out, a second disk inside, and a folder that never ends.
+- `log_line_cannot_pose_as_another`.
+- `log_goes_back_to_its_first_line`: each line once, also when a thousand have the same moment.
+- `log_counts_are_right`: against a count by hand.
+- `log_search_ends_in_time`: files that are too large for 4 seconds.
+- `log_file`: the reader of the files that apps write. Fuzz.
+
+`largest_report_fits` and `cut_report_says_so` hold the new lines and the new order.
+
 ## 13. What an attacker gets
 
 | If this happens | They get |
@@ -461,7 +494,12 @@ With revision 23. Each name is a test that must exist before the part it names i
 | Root on the node | The report key. It can sign anything as this node, including a false history. This is a taken node, and it cannot speak for another node |
 | A journal wiped on the node | A higher `epoch`. `sw` shows `restart` and asks for confirmation |
 | A log line that tries to look like markup or a terminal command | Nothing: only printable ASCII is kept, lines are cut, and the page shows it as escaped text |
-| A log request for secrets | What the app printed. Logs are the app's own output. An app that prints a secret shows it to everyone who may read its logs |
+| A log request for secrets, from a taken Horizon too | All that the app printed, back to the oldest line that is kept, and any password in it. That can be days. An app that prints a secret shows it to everyone who may read its logs. Root makes the log shorter with `swn rules log 1`, or a signed bundle does |
+| An app that prints a line which looks like one of another container | Text. The moment and the name before it come from the server |
+| An app that broke out of its container | It is the app's user, so it can change its own log, and what is read from it. It reaches no other app's, and the helper reads none of these files itself |
+| A taken Horizon that watches the load of an app | When somebody uses it, to within about two seconds |
+| A taken server that sends a wrong step, load or size | A page that is not true, for its own apps only |
+| An app with millions of files | A size that comes late, or none. Counting for one app never takes more than a hundredth of the time |
 | A flood of work to make the journal grow | A slow growth: at most 60 signed items a minute are decided, and a refusal is small. A refused click leaves no receipt |
 | A taken Horizon that names somebody else in a click | A receipt with that name in `by`, which says that it is Horizon's word. `kind = click` says that nobody signed it |
 | An image, or a container in Docker, that says something false about itself | Facts that repeat it, shown as a claim. The content of an image is checked against its digest when it is fetched (C2 3.8) |

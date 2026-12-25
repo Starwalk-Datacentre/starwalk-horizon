@@ -1,8 +1,8 @@
 # C3 Node policy
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
 
-**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/node-policy.md).
+**Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/node-policy.md).
 
 Uses the rules in `conventions.md` (C1), and the approval and the click in `intent.md` (C2).
 
@@ -37,11 +37,12 @@ In this order:
 | `memory_mb_per_app` | `uint`, 16 to 65536 | no | The most that one app may have. An approval without a number gets this one. No limit if absent |
 | `cpu_millis_per_app` | `uint`, 50 to 64000 | no | The same |
 | `apps_max` | `uint`, 1 to 500 | no | 500 if absent |
+| `log_mb` | `uint`, 1 to 1024 | no | How much of the log of one container the server keeps, in MB. 10 if absent. It holds from the container's next start |
 | `app_ports_first` | `port` | no | The first host port an app may be published on, 1024 or more. Default 20000 |
 | `app_ports_last` | `port` | no | The last. Default 20999. The range has at least 64 ports. No free one is `no_port` |
 | `docker` | `none`, or an environment | yes | Whether this server shows what runs in Docker, and whose rules hold for it |
 | `devices` | `set` of `graphics`, `serial`, `tuner` | yes | The kinds that may be lent (6.1) |
-| `device` | `<name> <path in /dev>`, repeated, sorted | no | One more device, by root |
+| `device` | `<name> <path in /dev>`, repeated, sorted | no | One more device, by root. The path has the form of `folder` (C1 3.4) and starts with `/dev/` |
 | `home_card` | a name of a network card, 1 to 15 characters from `A-Za-z0-9_.-` | no | For `home`. Absent: the one that leads to the internet |
 | `power_config`, `power_self_update` | `no` | yes | They have no actions yet (section 6) |
 | `power_server_docker`, `power_server_network` | `bool` | yes | Root's switch for the two accesses that give away the server |
@@ -60,7 +61,7 @@ Every power is written out. A file with a missing power is refused: there are no
 | `clicks` | `set` of `backup, restart, start, stop, undo, update` | What a click may do. `self-off` and `lock` are always allowed |
 | `accesses` | `set` of `all-rights, containers, device, docker, home, server-docker, server-network, vpn` | What a person may allow here. The two of the server need the power too, else the file is refused |
 | `rights` | `usual` or `none` | With `none`, each container says `rights = none` |
-| `lend` | `set` of folders | What may be lent: these folders and all inside. No `,` in a path |
+| `lend` | `set` of folders | What may be lent: these folders and all inside. No `,` and no space in a path. A folder with a space in its name can be lent by naming the one above it |
 | `wait_days_min` | 0 to 30 | The least that `wait_days` may be. A person can still take a version with `take` |
 | `memory_named` | `bool` | With `yes`, the app says `memory_mb` |
 

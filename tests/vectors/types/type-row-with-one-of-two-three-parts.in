@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+mirror = docker.io a.io b.io
+mark = 1

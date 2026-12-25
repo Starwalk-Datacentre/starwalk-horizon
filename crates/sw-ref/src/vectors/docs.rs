@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Set, verdict};
+use super::{Set, text_cases, verdict};
 use crate::caps;
 use crate::examples::{Built, Fixed};
 use crate::internal;
@@ -21,6 +21,9 @@ use crate::wire::put_string;
 ///
 /// The refusal.
 pub fn read(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Vec<u8>, Refuse> {
+    if group == "types" {
+        return text_cases::read(raw).map(|doc| text::write(&doc, &text_cases::TYPES));
+    }
     let name = group.strip_suffix("-answer").unwrap_or(group);
     let schema = schemas::by_name(name).ok_or(Refuse::new(Code::Internal, "no such group"))?;
     let doc = match (group, verb) {
@@ -930,7 +933,11 @@ fn first_section(lines: &[String]) -> Option<(usize, usize)> {
 
 /// The ways a document can fail to be canonical (C1 3.5), made from a good one. `key` is a key
 /// of the top level. Each is refused with the code that comes with it.
-fn form_variants(doc: &str, key: &str, with_sections: bool) -> Vec<(&'static str, String, Code)> {
+pub(super) fn form_variants(
+    doc: &str,
+    key: &str,
+    with_sections: bool,
+) -> Vec<(&'static str, String, Code)> {
     let bad = Code::BadFormat;
     let value_of = |f: fn(&mut String)| edit_key(doc, key, f);
     let mut out: Vec<(&'static str, String, Code)> = vec![
@@ -2266,6 +2273,20 @@ fn c5_c6_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     ok_or_bad(&mut g, "rule-rate-with-retry", &with_rate, None, true)?;
     let with_busy = error("busy", "retry = 5\n");
     ok_or_bad(&mut g, "rule-busy-with-retry", &with_busy, None, false)?;
+    let logs = ex.text("wire/logs");
+    let mut g = Group::new(set, "logs");
+    for (name, key, value, accepted) in [
+        ("lines-0", "lines", "0", true),
+        ("lines-1000", "lines", "1000", true),
+        ("lines-1001", "lines", "1001", false),
+        ("bytes-0", "bytes", "0", false),
+        ("bytes-1", "bytes", "1", true),
+        ("bytes-131072", "bytes", "131072", true),
+        ("bytes-131073", "bytes", "131073", false),
+    ] {
+        let raw = set_value(&logs, key, value);
+        ok_or_bad(&mut g, &rule_name(name), &raw, None, accepted)?;
+    }
     let receipt = ex.text("wire/receipt2");
     let bundle = ex.text("wire/receipt1");
     let mut g = Group::new(set, "receipt");
@@ -2322,6 +2343,68 @@ fn c5_c6_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
                 "counter = 12\nresult = verified\n",
             ),
             true,
+        ),
+        (
+            "code-of-an-ending",
+            set_value(&receipt, "code", "health_failed"),
+            true,
+        ),
+        (
+            "code-of-a-refusal",
+            set_value(&receipt, "code", "power_widened"),
+            true,
+        ),
+        (
+            "code-that-no-receipt-has",
+            set_value(&receipt, "code", "o"),
+            false,
+        ),
+        (
+            "code-of-a-signature",
+            set_value(&receipt, "code", "counted"),
+            false,
+        ),
+        (
+            "signatures-numbered-from-2",
+            sub(&receipt, "[signature 1]", "[signature 3]"),
+            false,
+        ),
+        (
+            "signatures-with-a-gap",
+            sub(&receipt, "[signature 2]", "[signature 3]"),
+            false,
+        ),
+        (
+            "signature-with-no-number",
+            sub(&receipt, "[signature 1]", "[signature a]"),
+            false,
+        ),
+        (
+            "signature-refused",
+            sub(
+                &receipt,
+                "counter = 12\nresult = counted\n",
+                "counter = 12\nresult = scope_denied\n",
+            ),
+            true,
+        ),
+        (
+            "signature-with-ok",
+            sub(
+                &receipt,
+                "counter = 12\nresult = counted\n",
+                "counter = 12\nresult = ok\n",
+            ),
+            false,
+        ),
+        (
+            "signature-with-an-ending",
+            sub(
+                &receipt,
+                "counter = 12\nresult = counted\n",
+                "counter = 12\nresult = start_failed\n",
+            ),
+            false,
         ),
         ("intent-with-all-three", receipt, true),
     ] {

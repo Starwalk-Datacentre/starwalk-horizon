@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+source = docker.io/library/postgres:16
+mark = 1

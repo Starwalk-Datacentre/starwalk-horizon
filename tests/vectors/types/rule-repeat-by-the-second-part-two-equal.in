@@ -1,0 +1,5 @@
+format = starwalk-types
+version = 1
+mount = a /a
+mount = b /a
+mark = 1

@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+setting = A B=c
+mark = 1

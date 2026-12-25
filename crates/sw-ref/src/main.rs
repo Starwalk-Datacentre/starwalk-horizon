@@ -7,6 +7,8 @@
 //! sw-ref checks [--from <dir>]               the checks of the phase 0 scripts, with their counts
 //! sw-ref vectors --check [--dir <dir>]       compare tests/vectors/ with what this reader makes
 //! sw-ref vectors --write [--dir <dir>]       make tests/vectors/ match it
+//! sw-ref more <seed> <count>                 changed copies of the vectors, one line each, for
+//!                                            `sw-check lines`
 //! ```
 //!
 //! The exit status is 0 on success, 1 on any difference, and 2 for a command that is not understood.
@@ -25,6 +27,7 @@ const USAGE: &str = "usage:
   sw-ref checks [--from <dir>]
   sw-ref vectors --check [--dir <dir>] [--from <dir>]
   sw-ref vectors --write [--dir <dir>] [--from <dir>]
+  sw-ref more <seed> <count> [--from <dir>]
   --from <dir> names the committed examples (default: docs/contracts/examples, found from here)
   --dir <dir> names the vectors folder (default: tests/vectors, found from here)
 ";
@@ -157,7 +160,38 @@ fn run() -> ExitCode {
             ExitCode::from(u8::from(!report.is_ok()))
         }
         ["vectors", mode @ ("--check" | "--write")] => run_vectors(&args, *mode == "--write"),
+        ["more", seed, count] => match (seed.parse(), count.parse()) {
+            (Ok(seed), Ok(count)) => run_more(&args, seed, count),
+            _ => usage(),
+        },
         _ => usage(),
+    }
+}
+
+fn run_more(args: &Args, seed: u64, count: usize) -> ExitCode {
+    let Some(from) = examples_dir(args) else {
+        return ExitCode::from(2);
+    };
+    let set = match vectors::generate(&from) {
+        Ok(set) => set,
+        Err(why) => {
+            warn(&format!("the vectors could not be made: {why}"));
+            return ExitCode::from(1);
+        }
+    };
+    let mut out = std::io::BufWriter::new(out().lock());
+    let mut written = Ok(());
+    vectors::more::lines(&set, seed, count, |line| {
+        if written.is_ok() {
+            written = writeln!(out, "{line}");
+        }
+    });
+    match written.and_then(|()| out.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            warn(&format!("the lines could not be written: {}", e.kind()));
+            ExitCode::from(1)
+        }
     }
 }
 

@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+folder = /dev/sda
+mark = 1

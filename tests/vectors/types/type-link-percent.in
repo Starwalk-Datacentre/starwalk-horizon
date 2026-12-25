@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+link = https://example.com/a%20b
+mark = 1

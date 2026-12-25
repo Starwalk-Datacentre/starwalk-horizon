@@ -1,8 +1,8 @@
 # C7 Access
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". See `conventions.md` section 11.
 
-**Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/access.md).
+**Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/access.md).
 
 Uses `conventions.md` (C1) and `agent-protocol.md` (C5). The screens for this contract are in the design canvas: Setup 2, 5 and 6, Sign in, People and access, Add person.
 
@@ -193,7 +193,8 @@ With no session, the web process shows the login page. The form shows the userna
 - **Password.** At least 12 and at most 128 characters. Not on the shipped list of the 10000 most common passwords. Not equal to the username.
 - **Hash.** argon2id, memory 64 MiB, 3 passes, 1 lane, a 16 byte random salt, a 32 byte result, stored as a PHC string. At most 2 hashes run at the same time.
 - **Tries.** 5 wrong passwords for one person in 15 minutes lock the login for 15 minutes. More than 20 wrong passwords a minute across the listener answers `rate`. The message is always the same. A hash is computed even for a name that does not exist, so the time does not tell.
-- **Session.** 256 random bits, kept on the server. The cookie is `__Host-swh_session` with `Secure`, `HttpOnly`, `SameSite=Strict` and `Path=/`. Idle for 30 minutes ends it, and so do 12 hours in all.
+- **Session.** 256 random bits, kept on the server. The cookie is `__Host-swh_session` with `Secure`, `HttpOnly`, `SameSite=Strict` and `Path=/`. Idle for 30 minutes ends it, and so do 12 hours in all. An Admin may choose shorter times for everybody: 5 to 30 minutes, and 1 to 12 hours. Longer ones do not exist. A new choice holds for the sessions that are open, from their next request.
+- **Looking again.** A page that looks again by itself is no use of the session, and does not lengthen it. Horizon knows it by the request: a `GET` with `Cache-Control: max-age=0` and without `Sec-Fetch-User: ?1`. A page that somebody loads again by hand looks the same in some browsers, and then it does not count either.
 - **Bound to the certificate.** A session belongs to the serial and the fingerprint of the certificate that opened it. Every request must come in on the same certificate, or the session is cleared. The person's role and state are read again on every request.
 - **CSRF.** Every form carries a token tied to the session, and a request without it is refused. There is no script.
 
@@ -319,6 +320,11 @@ A taken web process can ask the issuer for a person certificate for any name. Ho
 
 With revision 23: the test `roles` of C8 covers the new row, every role, allowed and refused.
 
+With revision 24. Each name is a test that must exist before the part it names is done:
+
+- `looking_again_is_no_use`: a session with nothing but such requests ends in time, and one with a press in between does not.
+- `shorter_sessions_hold_at_once`: and a longer one is refused.
+
 ## 15. What an attacker gets
 
 | If this happens | They get |
@@ -336,4 +342,7 @@ With revision 23: the test `roles` of C8 covers the new row, every role, allowed
 | A taken web process | Horizon: sessions, the database, and the power to ask the issuer for person certificates. On the servers, the clicks (C2 12). Nothing new there: it has no signing key, and no key to a node |
 | A taken host, root included | Both CA keys, so any person's or node's certificate, and the whole of Horizon, with the clicks (C2 12). No approval or bundle can be signed, and no report forged (C2, C4, C6) |
 | A person who leaves and is only revoked here | No Horizon access. Their hardware key still signs for any node whose policy lists it, until the owner removes it with a bundle |
+| A browser that does not mark a page that looks again | A session that stays open as long as that page does, and 12 hours at most |
+| A program that marks every request as looking again | Its own session ends in time |
+| A taken Horizon that ignores the shorter session | A longer session. What an app may do is decided on the server |
 | A flood of login attempts | `rate` and a lock on the person, after a handshake only a valid certificate can finish |

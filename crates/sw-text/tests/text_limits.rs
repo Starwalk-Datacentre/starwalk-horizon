@@ -8,9 +8,10 @@
 use std::io::{self, Cursor, Read};
 
 use sw_text::{
-    Document, Field, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LINES, MAX_LINE_BYTES, MAX_LIST_ITEMS,
-    MAX_SIGNATURE_FILE_BYTES, MAX_SIGNATURES, MAX_VALUE_CHARS, Refusal, Scalar, Schema,
-    SectionKind, Type, Value, parse, read_document, read_limited, write,
+    Document, Field, Fields, HIGHEST_DOCUMENT_LINES, HIGHEST_LINE_BYTES, MAX_DOCUMENT_BYTES,
+    MAX_DOCUMENT_LINES, MAX_LINE_BYTES, MAX_LIST_ITEMS, MAX_SIGNATURE_FILE_BYTES, MAX_SIGNATURES,
+    MAX_STRING_CHARS, MAX_VALUE_CHARS, Order, Refusal, Scalar, Schema, SectionKind, Type, Value,
+    parse, read_document, read_limited, write,
 };
 
 const HEADER: &str = "format = starwalk-limits\nversion = 1\n";
@@ -283,4 +284,61 @@ fn text_limits() {
         sections.add_section(sw_text::Section::new("item", &format!("n{i}")));
     }
     assert_eq!(write(&sections, &capped), Err(Refusal::TooLarge));
+}
+
+/// A contract sets higher limits for its own format: C2 a longer line, C6 more lines. They hold for that format only.
+#[test]
+fn a_contract_may_set_higher_limits() {
+    assert_eq!(MAX_STRING_CHARS, 16384);
+    assert_eq!(HIGHEST_LINE_BYTES, 16640);
+    assert_eq!(HIGHEST_DOCUMENT_LINES, 32768);
+
+    let setting = Type::Named(Scalar::Setting);
+    let fields = [
+        Field::optional("setting", setting).repeated(Order::SortedBy(0), 512),
+        Field::optional("word", Type::STRING).repeated(Order::Given, 512),
+    ];
+    let long = Schema::new("starwalk-limits", 1, &fields, &[])
+        .with_max_bytes(131_072)
+        .with_max_lines(4096)
+        .with_max_line(16640);
+    // The longest line that this format can hold: a name of 128 characters and a text of 16384.
+    let line = |name: usize, text: usize| {
+        let (name, text) = ("N".repeat(name), "t".repeat(text));
+        format!("{HEADER}setting = {name}={text}\n").into_bytes()
+    };
+    let longest = line(128, MAX_STRING_CHARS);
+    let doc = parse(&longest, &long);
+    assert!(doc.is_ok(), "{doc:?}");
+    assert_eq!(
+        write(&doc.unwrap_or_default(), &long).as_deref(),
+        Ok(longest.as_slice())
+    );
+    assert_eq!(
+        parse(&line(128, MAX_STRING_CHARS + 1), &long),
+        Err(Refusal::TooLarge)
+    );
+    // Without a word from a contract the line has its usual limit, and then the text has no room.
+    let usual = Schema::new("starwalk-limits", 1, &fields, &[]);
+    assert!(parse(&line(1, 1000), &usual).is_ok());
+    assert_eq!(parse(&line(1, 1100), &usual), Err(Refusal::TooLarge));
+
+    // The lines are counted before anything else, at the limit of the format.
+    let words = |n: usize| format!("{HEADER}{}", "word = a\n".repeat(n)).into_bytes();
+    let counted = [Field::optional("word", Type::STRING).repeated(Order::Given, 40_000)];
+    let many = Schema::new("starwalk-limits", 1, &counted, &[]).with_max_lines(32768);
+    let doc = parse(&words(32766), &many).unwrap_or_default();
+    assert_eq!(doc.all("word").count(), 32766);
+    assert_eq!(parse(&words(32767), &many), Err(Refusal::TooLarge));
+    assert_eq!(
+        parse(
+            &words(2047),
+            &Schema::new("starwalk-limits", 1, &counted, &[])
+        ),
+        Err(Refusal::TooLarge)
+    );
+
+    // The most lines of one key: at the limit, and one more.
+    assert!(parse(&words(512), &long).is_ok());
+    assert_eq!(parse(&words(513), &long), Err(Refusal::TooLarge));
 }

@@ -33,6 +33,7 @@ Documents. The input is `<case>.in`, and the verdict is `accept sha256:...` or `
 | `nodestate`, `nodekey`, `issuerstate`, `noderecord`, `nodeserials` | C10 | With the caps and the rules of C10 6.1 and 8 |
 | `hcall`, `icall` | C10 4.3 and 8 | A call, for the verb in `<case>.verb`: it must have exactly the keys of that verb |
 | `hcall-answer`, `icall-answer` | C10 4.2 and 8 | The call document of an `OK` answer, for the verb in `<case>.verb` |
+| `types` | C1 3.3, 3.4 and 3.6 | A small format that no contract has, with one key for each type that revision 23 added. Its keys are below |
 
 More than one input.
 
@@ -46,6 +47,34 @@ More than one input.
 | `sshsig-file` | C1 6.2 | `.in` a signature file | `accept sha256:` of the blob inside it, or the refusal |
 | `sshsig-blob` | C1 6.3 | `.in` the blob, as the file decodes | `accept sha256:` of the blob, or the refusal. Only the shape of the blob is read here, so a non empty reserved string still parses |
 | `receipt-position` | C10 9.3 | `.in` a receipt | `accept epoch=<n> rseq=<n>`, or `refuse bad_format` |
+| `line-order` | C1 3.4.2 | `.in` three lines: a `line`, a `tag` and a second `tag` | `accept first` or `accept second` for the tag that is higher, `accept same` for one tag twice, `accept outside` when one of them is not in the line. `refuse bad_format` when the first is no `line` or another is no `tag` |
+
+## The format of the group `types`
+
+`starwalk-types`, version 1, at most 131072 bytes, 4096 lines, and 16640 bytes a line. These are the limits of an approval (C2 3). The keys stand in this order, and only `mark` is required.
+
+| Key | Type | Repeats |
+|---|---|---|
+| `names` | `set(name)` | |
+| `folders` | `set(folder)` | |
+| `choice` | a `set` of `restart`, `start` and `stop`. Another `name` in it breaks a rule of the document (C1 3.8, step 6) | |
+| `source`, `tag`, `line` | the types of these names | |
+| `docker` | `dockerid` | |
+| `alias` | `alias` | up to 3, sorted |
+| `user` | `who` | |
+| `inside`, `folder`, `link` | the types of these names | |
+| `text` | `string` | |
+| `word` | `string` | up to 3, given |
+| `setting` | `<setting>=<string>` | up to 3, by the setting |
+| `port` | `<port>` or `<port>/udp` | |
+| `image` | `<name> <tag> <digest or ->` | up to 3, by the name |
+| `mount` | `<name> <folder>` | up to 3, by the folder |
+| `mirror` | `<registry> <registry or source>` | |
+| `moment` | `moment` | |
+| `device` | a `folder` that starts with `/dev/` (C3 3.1) | |
+| `mark` | `uint` | |
+
+Then up to 2100 sections `[part <name>]`, each with up to 2 lines `word`, given.
 
 ## OpenSSH
 
@@ -59,6 +88,17 @@ The group `sshsig` was also run through `ssh-keygen -Y verify`, and `crates/sw-r
 
 `crates/sw-ref/tests/vectors_on_disk.rs` does this for every case, and is a short example. A verdict of one reader is not a proof. If your answer differs, find out which of the two readings the contract supports, and change the contract first if neither does.
 
+## More cases than these
+
+`sw-ref more <seed> <count>` makes changed copies of these cases, one on each line, with the verdict of the second reader. `sw-check lines <file>` reads them with the product and shows every case where the two differ.
+
+```
+cargo build --locked --release -p sw-ref -p sw-check
+target/release/sw-ref more 1 1000000 | target/release/sw-check lines /dev/stdin
+```
+
+A difference is settled by the contract, and then becomes a case of its own here.
+
 ## The names of the cases
 
 | Start of the name | What it is |
@@ -66,7 +106,7 @@ The group `sshsig` was also run through `ssh-keygen -Y verify`, and `crates/sw-r
 | `valid-` | One of the worked examples of `docs/contracts/examples/`, or a variation that must still be good |
 | `type-` | A type of C1 3.4 at a boundary, just inside or just outside |
 | `form-` | One way a document fails to be canonical: a space, a tab, CRLF, keys in another order, no final LF, an empty line in the wrong place, a repeated or unknown key or section, a byte above 0x7E, a wrong version |
-| `rule-` | One field rule of C2, C3, C4 or C10, at its boundary |
+| `rule-` | One field rule of C2, C3, C4 or C10, at its boundary. In `types`: how a key repeats, and which fault decides when there are two |
 | `limit-` | A limit of C1 3.6 or of a contract, at the limit and one over |
 | `verb-` | One verb of a call, with a key missing, an extra key, or a reason that is not allowed |
 | `armor-`, `blob-`, `bit-flipped-`, `key-not-trusted-`, `wrong-namespace-` | The refusals of C1 section 10 |
@@ -95,7 +135,7 @@ cargo run --locked -p sw-ref -- vectors --check    # exit 0 if the folder is wha
 cargo run --locked -p sw-ref -- vectors --write    # make the folder match, and remove files it no longer makes
 ```
 
-Both name every file that differs, is missing or is extra. `--write` removes only files below a group folder. This file is not one. Keep the files byte for byte: in git they are marked `-text`. The whole set stays under 2 MiB, and the program refuses to write a larger one.
+Both name every file that differs, is missing or is extra. `--write` removes only files below a group folder. This file is not one. Keep the files byte for byte: in git they are marked `-text`. The whole set stays under 4 MiB, and the program refuses to write a larger one.
 
 ## What an attacker gets
 

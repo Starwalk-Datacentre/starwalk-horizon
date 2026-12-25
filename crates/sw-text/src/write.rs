@@ -7,9 +7,9 @@ use crate::rules;
 use crate::schema::{Field, Schema};
 use crate::types::Value;
 
-/// Writes the keys of one place in the order of the format. Each value is written, read back
-/// under its type and compared, so a value that is not the canonical form of its type is refused
-/// here and not written.
+/// Writes the keys of one place in the order of the format, and the lines of a key that repeats in
+/// theirs. Each value is written, read back under its type and compared, so a value that is not the
+/// canonical form of its type is refused here and not written.
 fn write_fields(
     out: &mut String,
     fields: &[Field<'_>],
@@ -22,19 +22,30 @@ fn write_fields(
         return Err(Refusal::BadFormat);
     }
     for field in fields {
-        match entries.iter().find(|(key, _)| key == field.name) {
-            Some((_, value)) => {
-                let text = value.to_string();
-                if field.ty.parse(&text)? != *value {
-                    return Err(Refusal::BadFormat);
-                }
-                out.push_str(field.name);
-                out.push_str(" = ");
-                out.push_str(&text);
-                out.push('\n');
+        let mut texts: Vec<String> = Vec::new();
+        for (_, value) in entries.iter().filter(|(key, _)| key == field.name) {
+            let text = value.to_string();
+            if field.ty.parse(&text)? != *value {
+                return Err(Refusal::BadFormat);
             }
-            None if field.optional => {}
-            None => return Err(Refusal::BadFormat),
+            texts.push(text);
+        }
+        let missing = texts.is_empty() && !field.optional;
+        if missing || (texts.len() > 1 && field.repeat.is_none()) {
+            return Err(Refusal::BadFormat);
+        }
+        if let Some(repeat) = field.repeat {
+            // Two lines with the same place stay beside each other, and the reader refuses them below.
+            texts.sort_by_cached_key(|text| {
+                let part = repeat.part(field.ty, text).ok().flatten();
+                part.map(|part| part.as_bytes().to_vec())
+            });
+        }
+        for text in texts {
+            out.push_str(field.name);
+            out.push_str(" = ");
+            out.push_str(&text);
+            out.push('\n');
         }
     }
     Ok(())
@@ -42,8 +53,9 @@ fn write_fields(
 
 /// Writes a document in the canonical form of a format.
 ///
-/// The keys come out in the order of the format whatever order they were set in, and the sections
-/// come out by kind and then by name. A document that cannot be written in that form is refused:
+/// The keys come out in the order of the format whatever order they were set in, and so do the lines
+/// of a key that is sorted. The lines of a key whose order is given keep the order they were added
+/// in. The sections come out by kind and then by name. A document that cannot be written in that form is refused:
 /// a missing required key, a key the format does not list, a value that is not the canonical form
 /// of its type, a section twice, or a limit passed. The output is read back under the same schema
 /// before it is returned, so the writer never gives out what the reader would refuse.

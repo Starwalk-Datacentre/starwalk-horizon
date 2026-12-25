@@ -15,7 +15,7 @@ use std::sync::mpsc;
 /// What seeds each target. A plain name is the `.in` files of that folder of `tests/vectors`,
 /// `folder.ext` its files with that extension, and a path with a slash one file (the seeds that are made by
 /// an example of the crate, see `tests/fuzz-seeds/README.md`).
-const SEEDS: [(&str, &[&str]); 36] = [
+const SEEDS: [(&str, &[&str]); 38] = [
     (
         "api_docs",
         &[
@@ -85,6 +85,14 @@ const SEEDS: [(&str, &[&str]); 36] = [
         &["docs/contracts/examples/internal/journal.bin"],
     ),
     ("lframe_parse", &["lframe"]),
+    (
+        "line",
+        &[
+            "tests/fuzz-seeds/line/every-version",
+            "tests/fuzz-seeds/line/one-tag",
+            "tests/fuzz-seeds/line/version-16",
+        ],
+    ),
     ("logs_parse", &["logs"]),
     ("nodestate_parse", &["nodestate"]),
     ("owner_parse", &["owner", "bundle.owner"]),
@@ -113,6 +121,13 @@ const SEEDS: [(&str, &[&str]); 36] = [
     ("sshsig_armor", &["sshsig-file", "sshsig.sig"]),
     ("sshsig_blob", &["sshsig-blob"]),
     ("stored_parse", &["stored"]),
+    (
+        "string",
+        &[
+            "tests/fuzz-seeds/string/any-text",
+            "tests/fuzz-seeds/string/written",
+        ],
+    ),
     ("sums_parse", &["tests/fuzz-seeds/sums_parse/SHA256SUMS"]),
     (
         "text_parse",

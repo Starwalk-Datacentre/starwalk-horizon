@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+inside = /var/proc
+mark = 1

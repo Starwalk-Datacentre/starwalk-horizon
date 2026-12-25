@@ -11,6 +11,7 @@ the text format start from `tests/vectors/`. The two targets that read DER start
 The two targets of C8 that read the API's bytes start from the files made by hand in `http_parse/` (a request as a
 method, a target and header lines, and three responses) and `parts_parse/` (lists of one, two and four parts).
 `sums_parse/` holds a `SHA256SUMS` of made up files, for the parser of a release's list (C9 4).
+`string/` and `line/` hold a text, its written form, and version lines with a few tags below them (C1 3.4.1, 3.4.2).
 `backup_parse/` holds the two headers of C9 10.2 and a body of made up entries. Its keys are single letters.
 
 The certificates are public data: one of each kind that Horizon makes, for a made up organisation and address.

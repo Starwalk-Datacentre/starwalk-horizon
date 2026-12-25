@@ -16,11 +16,13 @@ use crate::text::Refuse;
 pub mod docs;
 pub mod evaluate;
 pub mod frame_cases;
+pub mod more;
 pub mod mutations;
 pub mod sig_cases;
+pub mod text_cases;
 
-/// The most bytes the whole set may take (the brief for step 1.1).
-pub const MAX_TOTAL_BYTES: usize = 2 * 1024 * 1024;
+/// The most bytes the whole set may take. It was 2 MiB before revision 23 added a dozen formats.
+pub const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 
 /// One case: the files that make it, by extension, and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +114,7 @@ impl Set {
         }
         if self.total_bytes() > MAX_TOTAL_BYTES {
             bad.push(format!(
-                "the set is {} bytes, over 2 MiB",
+                "the set is {} bytes, over 4 MiB",
                 self.total_bytes()
             ));
         }
@@ -269,6 +271,7 @@ pub fn generate(examples_dir: &Path) -> Result<Set, String> {
     sig_cases::add_all(&mut set, &built, &fixed)?;
     frame_cases::add_all(&mut set, &built, &fixed)?;
     mutations::add_all(&mut set, &built, &fixed)?;
+    text_cases::add_all(&mut set)?;
     let problems = set.problems();
     if problems.is_empty() {
         Ok(set)

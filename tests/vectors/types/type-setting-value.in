@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+setting = TZ=Europe/Berlin
+mark = 1

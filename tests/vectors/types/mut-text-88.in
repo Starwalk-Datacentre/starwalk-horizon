@@ -1,0 +1,4 @@
+format = starwalk-types
+version = 1
+text = \s20\ed800\\10ffff
+mark = 1

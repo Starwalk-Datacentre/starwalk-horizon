@@ -127,7 +127,7 @@ None of this replaces an outside review. These passes were made on paper and aga
 
 ## What was tried so far, and what was not
 
-This is about revision 23. No part of it is in the product yet.
+This is about revisions 23 and 24. No part of them is in the product yet.
 
 **The formats,** with a throwaway model outside this repository:
 
@@ -154,6 +154,8 @@ This is about revision 23. No part of it is in the product yet.
 - Building an app from its source. Horizon does not build yet.
 - `sw` on Windows.
 - One command that updates all servers, set hours for updates, and who asked for what.
+
+**For revision 24,** on a test machine with Debian 13, Podman 5.4.2 and conmon 2.1.12: a log with a file of its own outlives a restart and an update, and with a second name for the full file no line was lost. The load of one container can be read by itself. The size of what has come of an image can be seen. Counting a folder of 60,000 files took 0.16 seconds on a fast disk. Ubuntu 24.04 is not tried yet. If the log behaves differently there, it starts anew when it is full, and the page says from when it goes.
 
 ## Checking the worked examples
 
@@ -194,4 +196,4 @@ The files hold public keys, public certificates and signatures only. The keys th
 |---|---|
 | Someone reads this folder | A description of the platform's formats, which are meant to be public. No key, token or customer data is here |
 | Someone takes a key from the examples | A public key and a signature that mean nothing: the keys are test values, and sign nothing in any real system |
-| A contract and the code disagree | The code is wrong. The test lists in each document are how that is found. While revision 23 is being built the two differ on purpose, and the page says so at the top |
+| A contract and the code disagree | The code is wrong. The test lists in each document are how that is found. While revisions 23 and 24 are being built the two differ on purpose, and the page says so at the top |

@@ -6,7 +6,7 @@
 //! 1. Size, line count and line length (`too_large`), before anything is parsed.
 //! 2. The `format` and `version` lines (`bad_version` for an unknown format or version).
 //! 3. Each line in order: its bytes, its shape, its place in the schema, its value (`bad_format`,
-//!    or `too_large` for a value, a list or a section count over its limit).
+//!    or `too_large` for a value, a list, the lines of a key or a section count over its limit).
 
 use std::io::Read;
 
@@ -16,6 +16,7 @@ use crate::rules;
 use crate::schema::{Field, Schema};
 
 /// One line of a document, checked on its own.
+#[derive(Clone, Copy)]
 enum Line<'a> {
     /// An empty line.
     Empty,
@@ -140,20 +141,43 @@ fn read_header(lines: &mut Lines<'_, '_>, schema: &Schema<'_>) -> Result<(), Ref
 
 /// Reads the keys of one place (the top of the document, or one section), in the order of the
 /// format. A key that is not next is skipped if it is optional and refused if it is required.
-/// What is left over is for the caller to refuse.
+/// What is left over is for the caller to refuse: a second line of a key that stands once is.
 fn read_fields<F: FnMut(&str, crate::types::Value)>(
     lines: &mut Lines<'_, '_>,
     fields: &[Field<'_>],
     mut sink: F,
 ) -> Result<(), Refusal> {
+    let mut line = lines.peek(0)?;
     for field in fields {
-        match lines.peek(0)? {
-            Some(Line::Key { key, value }) if key == field.name => {
-                sink(field.name, field.ty.parse(value)?);
-                lines.advance();
+        let most = field.repeat.map_or(1, |repeat| repeat.max);
+        let mut count = 0usize;
+        let mut previous: Option<&str> = None;
+        while let Some(Line::Key { key, value }) = line
+            && key == field.name
+        {
+            if count == most {
+                if field.repeat.is_some() {
+                    return Err(Refusal::TooLarge);
+                }
+                break;
             }
-            _ if field.optional => {}
-            _ => return Err(Refusal::BadFormat),
+            sink(field.name, field.ty.parse(value)?);
+            // The lines of a key that is sorted go up, and no two have the same place.
+            if let Some(repeat) = field.repeat {
+                let part = repeat.part(field.ty, value)?;
+                if let (Some(previous), Some(part)) = (previous, part)
+                    && previous.as_bytes() >= part.as_bytes()
+                {
+                    return Err(Refusal::BadFormat);
+                }
+                previous = part;
+            }
+            count += 1;
+            lines.advance();
+            line = lines.peek(0)?;
+        }
+        if count == 0 && !field.optional {
+            return Err(Refusal::BadFormat);
         }
     }
     Ok(())

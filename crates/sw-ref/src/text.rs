@@ -9,12 +9,10 @@ use crate::types::{self, Ty};
 
 /// The most a document may hold, whatever its contract says (C1 3.6).
 pub const MAX_DOC_BYTES: usize = 1 << 20;
-/// The most lines a document may have (C1 3.6).
+/// The most lines a document may have when its contract names no other number (C1 3.6).
 pub const MAX_LINES: usize = 2048;
-/// The longest line, in bytes, LF not counted (C1 3.6).
+/// The longest line in bytes, with its LF, when its contract names no other number (C1 3.6).
 pub const MAX_LINE_BYTES: usize = 1100;
-/// The longest value (C1 3.2).
-pub const MAX_VALUE_BYTES: usize = 1024;
 
 /// A refusal code. A code is a fixed word and never holds text from the sender (C1 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -196,7 +194,18 @@ impl Refuse {
     }
 }
 
-/// One key of a format: its name, its type, and whether it must be there.
+/// The order of the lines of a key that repeats (C1 3.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// Sorted by the bytes of the value. No two are equal.
+    Sorted,
+    /// Sorted by the bytes of this part of the value. No two are equal.
+    By(usize),
+    /// As they were given: the order has a meaning.
+    Given,
+}
+
+/// One key of a format: its name, its type, whether it must be there, and whether it repeats.
 #[derive(Debug, Clone, Copy)]
 pub struct Key {
     /// `[a-z][a-z0-9_]{0,31}`.
@@ -205,6 +214,10 @@ pub struct Key {
     pub ty: Ty,
     /// Required keys must appear. Optional ones appear only when set.
     pub required: bool,
+    /// The most lines, and the order in which they stand together. A key that stands once has one.
+    pub most: usize,
+    /// The order of its lines.
+    pub order: Order,
 }
 
 /// A required key.
@@ -214,6 +227,8 @@ pub const fn req(name: &'static str, ty: Ty) -> Key {
         name,
         ty,
         required: true,
+        most: 1,
+        order: Order::Given,
     }
 }
 
@@ -221,9 +236,18 @@ pub const fn req(name: &'static str, ty: Ty) -> Key {
 #[must_use]
 pub const fn opt(name: &'static str, ty: Ty) -> Key {
     Key {
-        name,
-        ty,
         required: false,
+        ..req(name, ty)
+    }
+}
+
+/// An optional key that repeats, up to `most` lines in this order.
+#[must_use]
+pub const fn many(name: &'static str, ty: Ty, order: Order, most: usize) -> Key {
+    Key {
+        most,
+        order,
+        ..opt(name, ty)
     }
 }
 
@@ -249,6 +273,8 @@ pub struct Schema {
     pub max_bytes: usize,
     /// The contract's limit on the lines of the document.
     pub max_lines: usize,
+    /// The contract's limit on the bytes of a line, with its LF.
+    pub max_line: usize,
     /// The keys after `format` and `version`, in order.
     pub top: &'static [Key],
     /// Keys that follow the top keys and depend on the value of the key `action`, in order.
@@ -272,11 +298,19 @@ impl Section {
     /// The value of a key.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.keys
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v.as_str())
+        self.all(key).next()
     }
+
+    /// Every value of a key that repeats, in order.
+    pub fn all(&self, key: &str) -> impl Iterator<Item = &str> {
+        values_of(&self.keys, key)
+    }
+}
+
+fn values_of<'a>(keys: &'a [(&'static str, String)], key: &str) -> impl Iterator<Item = &'a str> {
+    keys.iter()
+        .filter(move |(k, _)| *k == key)
+        .map(|(_, v)| v.as_str())
 }
 
 /// A document as it was read. `format` is not kept: it is the schema's.
@@ -294,10 +328,12 @@ impl Doc {
     /// The value of a top level key.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.top
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v.as_str())
+        self.all(key).next()
+    }
+
+    /// Every value of a top level key that repeats, in order.
+    pub fn all(&self, key: &str) -> impl Iterator<Item = &str> {
+        values_of(&self.top, key)
     }
 
     /// Is the top level key there?
@@ -327,15 +363,15 @@ fn split_lines<'a>(raw: &'a [u8], schema: &Schema) -> Result<Vec<&'a [u8]>, Refu
     let ended = raw.ends_with(b"\n");
     let body = raw.strip_suffix(b"\n").unwrap_or(raw);
     let lines: Vec<&[u8]> = body.split(|b| *b == b'\n').collect();
-    if lines.len() > schema.max_lines.min(MAX_LINES) {
+    if lines.len() > schema.max_lines {
         return Err(Refuse::large("more lines than allowed"));
     }
     let last = lines.len() - 1;
     let long = |(at, line): (usize, &&[u8])| {
-        line.len() + usize::from(ended || at != last) > MAX_LINE_BYTES
+        line.len() + usize::from(ended || at != last) > schema.max_line
     };
     if lines.iter().enumerate().any(long) {
-        return Err(Refuse::large("a line over 1100 bytes"));
+        return Err(Refuse::large("a line over its limit"));
     }
     if !ended {
         return Err(Refuse::bad("no final LF"));
@@ -354,38 +390,57 @@ fn text_at<'a>(lines: &[&'a [u8]], at: usize) -> Result<&'a str, Refuse> {
     std::str::from_utf8(line).map_err(|_| Refuse::bad("not ASCII"))
 }
 
+/// The value in the line at `at`, when it is a line of the key `name`.
+fn value_at<'a>(lines: &[&'a [u8]], at: usize, name: &str) -> Result<Option<&'a str>, Refuse> {
+    let value = text_at(lines, at)?
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix(" = "));
+    if value.is_some_and(|v| v.is_empty() || v.starts_with(' ') || v.ends_with(' ')) {
+        return Err(Refuse::bad("empty value or a space at an end"));
+    }
+    Ok(value)
+}
+
 /// Reads the keys of `specs` from `lines`, from `*pos`, in order. A key that is there must have a
-/// good value. A required key that is not there is refused.
+/// good value. A required key that is not there is refused. The lines of a key that repeats stand
+/// together in the order of that key, and one line more than it may have is over a limit.
 fn take_keys(
     lines: &[&[u8]],
     pos: &mut usize,
     specs: &[Key],
 ) -> Result<Vec<(&'static str, String)>, Refuse> {
-    let mut got = Vec::new();
+    let mut got: Vec<(&'static str, String)> = Vec::new();
     for spec in specs {
-        let line = text_at(lines, *pos)?;
-        let value = line
-            .strip_prefix(spec.name)
-            .and_then(|rest| rest.strip_prefix(" = "));
-        match value {
-            Some(value) => {
-                if value.is_empty() || value.starts_with(' ') || value.ends_with(' ') {
-                    return Err(Refuse::bad("empty value or a space at an end"));
+        let start = got.len();
+        while let Some(value) = value_at(lines, *pos, spec.name)? {
+            if got.len() - start == spec.most {
+                if spec.most > 1 {
+                    return Err(Refuse::large("more lines of a key than it may have"));
                 }
-                if value.len() > MAX_VALUE_BYTES {
-                    return Err(Refuse::large("value over 1024 characters"));
-                }
-                if types::too_many_items(spec.ty, value) {
-                    return Err(Refuse::large("a list over 64 items"));
-                }
-                if !types::check(types::base(spec.ty), value) {
-                    return Err(Refuse::bad("value of the wrong type"));
-                }
-                got.push((spec.name, value.to_string()));
-                *pos += 1;
+                // A key that stands once and is there twice: the line belongs to no place.
+                break;
             }
-            None if spec.required => return Err(Refuse::bad("a required key is missing")),
-            None => {}
+            if let Some(limit) = types::over_a_limit(spec.ty, value) {
+                return Err(Refuse::large(limit));
+            }
+            if !types::reads(spec.ty, value) {
+                return Err(Refuse::bad("value of the wrong type"));
+            }
+            let place = |value| match spec.order {
+                Order::Sorted => Some(value),
+                Order::By(part) => Some(types::part_of(spec.ty, value, part)),
+                Order::Given => None,
+            };
+            let before = got.get(start..).and_then(<[_]>::last);
+            let before = before.and_then(|(_, value)| place(value.as_str()));
+            if before.is_some_and(|before| place(value).is_some_and(|now| before >= now)) {
+                return Err(Refuse::bad("the lines of a key are not sorted"));
+            }
+            got.push((spec.name, value.to_string()));
+            *pos += 1;
+        }
+        if spec.required && got.len() == start {
+            return Err(Refuse::bad("a required key is missing"));
         }
     }
     Ok(got)
@@ -562,6 +617,7 @@ mod tests {
         versions: &[1, 2],
         max_bytes: 270,
         max_lines: 30,
+        max_line: MAX_LINE_BYTES,
         top: &[
             req("name", Ty::Name),
             opt("size", Ty::Uint),
@@ -767,6 +823,7 @@ mod tests {
             versions: &[1],
             max_bytes: MAX_DOC_BYTES,
             max_lines: MAX_LINES,
+            max_line: MAX_LINE_BYTES,
             top: &[req("v", Ty::Enum(&["x"]))],
             tails: &[],
             sections: &[],
