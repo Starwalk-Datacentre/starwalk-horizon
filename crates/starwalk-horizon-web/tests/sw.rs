@@ -18,9 +18,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use common::{World, answer_logs_2, answer_read, config, now, sha256};
+use common::{World, answer_click, answer_logs_2, answer_read, config, now, sha256};
 use starwalk_horizon_web::{Clock, Timing};
 use sw_cli::Fail;
+use sw_cli::click::{self, Order};
 use sw_cli::commands::{self, Cx, LoginArgs, system_now};
 use sw_cli::folder::Folder;
 use sw_cli::journal::LogsArgs;
@@ -30,6 +31,7 @@ use sw_cli::tty::Tty;
 use sw_cli::{bundle, journal};
 use sw_docs::hcall::Direction;
 use sw_docs::policy::Star;
+use sw_docs::v2::Action as Press;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::Policy;
 use sw_docs::v2::wire::Read;
@@ -494,6 +496,11 @@ impl Server for Pretend<'_> {
         let signature = tls.sign_software(Namespace::Csr, &proof).unwrap();
         proof.extend(signature);
         Ok(proof)
+    }
+
+    fn swn(&mut self, _root: Root, words: &[&str]) -> Result<String, Fail> {
+        self.calls.push(format!("swn {}", words.join(" ")));
+        Ok("photos is stopped.\n".to_owned())
     }
 
     fn finish(&mut self, _root: Root, frame: &[u8]) -> Result<(), Fail> {
@@ -985,6 +992,93 @@ impl Signs<'_> {
     }
 }
 
+type Act<'a> = &'a mut dyn FnMut(&mut Cx<'_>) -> Result<(), Fail>;
+
+/// `sw start`, `stop`, `restart` and `lock` through Horizon, and the same over SSH.
+fn clicks(
+    world: &World,
+    server: &mut Pretend<'_>,
+    typist: &mut Typist,
+    run: &dyn Fn(&mut Typist, Act<'_>) -> Result<(), Fail>,
+) {
+    let order = |verb, what: &str| Order::new(verb, what).unwrap();
+    let mut press = |verb, what: &str, code: Option<&'static str>| {
+        let order = order(verb, what);
+        std::thread::scope(|scope| {
+            let node = scope.spawn(|| answer_click(&world.layout, "web-1", code));
+            let result = run(typist, &mut |cx| click::click(cx, &order));
+            let click = node.join().unwrap();
+            assert_eq!((click.verb, click.by.as_str()), (verb, "admin-ops"));
+            (result, typist.said.join("\n"))
+        })
+    };
+    for (verb, what, says) in [
+        (Press::Stop, "web-1/photos", "web-1 is stopping photos."),
+        (Press::Start, "web-1/photos", "web-1 is starting photos."),
+        (
+            Press::Restart,
+            "web-1/photos",
+            "web-1 is restarting photos.",
+        ),
+        (Press::Lock, "web-1", "web-1 is locked."),
+    ] {
+        let (result, said) = press(verb, what, None);
+        result.unwrap();
+        assert!(said.contains(says), "{said}");
+    }
+    for (verb, code, says) in [
+        (Press::Stop, "nothing_to_do", "photos is stopped already"),
+        (Press::Restart, "locked", "sw unlock web-1 --ssh"),
+        (Press::Start, "unknown_app", "no app photos on web-1"),
+    ] {
+        let (result, _) = press(verb, "web-1/photos", Some(code));
+        assert!(
+            matches!(&result, Err(Fail::Failed(why)) if why.contains(says)),
+            "{result:?}"
+        );
+    }
+    // No click ends a lock, and none is sent.
+    let unlock = order(Press::Unlock, "web-1");
+    let refused = run(typist, &mut |cx| click::click(cx, &unlock));
+    assert!(
+        matches!(&refused, Err(Fail::Refused(why)) if why.contains("--ssh")),
+        "{refused:?}"
+    );
+
+    // Over SSH: only after a yes to the host key, and only on the server with that name.
+    let mut over = |order: &Order, answers: &[&str], server: &mut Pretend<'_>| {
+        server.calls.clear();
+        typist.answers = answers.iter().map(|a| (*a).to_owned()).collect();
+        let result = run(typist, &mut |cx| click::on(cx, order, server));
+        (result, server.calls.join(", "), typist.said.join("\n"))
+    };
+    let stop = order(Press::Stop, "web-1/photos");
+    let (result, calls, said) = over(&stop, &["yes"], server);
+    result.unwrap();
+    assert_eq!(calls, "host_key, look, swn stop photos");
+    assert!(said.contains("photos is stopped."), "{said}");
+    let (result, calls, _) = over(&unlock, &["yes"], server);
+    result.unwrap();
+    assert_eq!(calls, "host_key, look, swn unlock");
+    let (result, calls, _) = over(&stop, &["no"], server);
+    assert!(matches!(result, Err(Fail::Ended(_))), "{result:?}");
+    assert_eq!(calls, "host_key");
+    let (result, calls, _) = over(&order(Press::Stop, "web-2/photos"), &["yes"], server);
+    assert!(
+        matches!(&result, Err(Fail::Refused(why)) if why.contains("is not web-2")),
+        "{result:?}"
+    );
+    assert_eq!(calls, "host_key, look");
+    // Damaged rules do not keep an app running that somebody wants to stop.
+    let policy = server.policy.replace(b"damaged".to_vec());
+    let (result, calls, _) = over(&stop, &["yes", "yes"], server);
+    result.unwrap();
+    assert_eq!(calls, "host_key, look, swn stop photos");
+    let (result, _, _) = over(&stop, &["yes", "no"], server);
+    assert!(matches!(result, Err(Fail::Ended(_))), "{result:?}");
+    server.policy = policy;
+}
+
 type Shown = (Result<(), Fail>, String, String);
 type Change<'a> = &'a (dyn Fn(&mut Read, &mut Vec<u8>) + Sync);
 
@@ -1420,6 +1514,13 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
         "{older:?}"
     );
 
+    let order = Order::new(Press::Stop, "web-1/shop").unwrap();
+    let older = run(&mut typist, &mut |cx| click::click(cx, &order));
+    assert!(
+        matches!(&older, Err(Fail::Failed(why)) if why.contains("takes no clicks")),
+        "{older:?}"
+    );
+
     // A report of newer software, which this sw cannot read. It is no forgery when the pinned key signed it.
     let newer = b"format = starwalk-report\nversion = 2\n";
     for (seq, key, expected) in [
@@ -1456,6 +1557,7 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
         });
         (result, typist.said.join("\n"), typist.shown.clone())
     });
+    clicks(&world, &mut server, &mut typist, &run);
     drop(web);
     let _ = std::fs::remove_dir_all(work);
 }

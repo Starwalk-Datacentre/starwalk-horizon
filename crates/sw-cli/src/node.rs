@@ -99,6 +99,13 @@ pub trait Server {
     /// # Errors
     /// A [`Fail`] that says what to do.
     fn finish(&mut self, root: Root, frame: &[u8]) -> Result<(), Fail>;
+
+    /// Runs `swn`, root's command on a server (C10 4.6), with these words. What it said, or nothing when the person
+    /// saw it already.
+    ///
+    /// # Errors
+    /// A [`Fail`] that says what to do.
+    fn swn(&mut self, root: Root, words: &[&str]) -> Result<String, Fail>;
 }
 
 /// What `sw node add` was told.
@@ -382,6 +389,42 @@ fn proof(begun: &[u8], node: &str) -> Result<(Enrol, Vec<u8>, Vec<u8>), Fail> {
     Ok((enrol, document.to_vec(), signature.to_vec()))
 }
 
+/// Reads the server's host key, before any log in, and goes on only when it is the one that the person means.
+pub(crate) fn confirm_host(
+    cx: &mut Cx<'_>,
+    server: &mut dyn Server,
+    wanted: Option<&str>,
+) -> Result<(), Fail> {
+    let host = server.host_key()?;
+    match wanted {
+        Some(wanted) if wanted == host.fingerprint => {
+            note(
+                cx,
+                &format!("Host key {} is the one you gave.", host.fingerprint),
+            );
+        }
+        Some(_) => {
+            return Err(Fail::Refused(format!(
+                "The server's host key is {} ({}), not the one you gave. Nothing was sent to it.",
+                host.fingerprint, host.kind
+            )));
+        }
+        None => {
+            let answer = ask(
+                cx,
+                &format!(
+                    "      Host key {} ({}). Is this the server you mean? [yes/no] ",
+                    host.fingerprint, host.kind
+                ),
+            )?;
+            if answer != "yes" {
+                return Err(Fail::Ended("Nothing was sent to the server.".to_owned()));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `sw node add` on a server.
 ///
 /// # Errors
@@ -417,33 +460,7 @@ pub fn add_on(
     }
 
     step(cx, 1, "Connecting over SSH", &args.destination);
-    let host = server.host_key()?;
-    match &wanted {
-        Some(wanted) if *wanted == host.fingerprint => {
-            note(
-                cx,
-                &format!("Host key {} is the one you gave.", host.fingerprint),
-            );
-        }
-        Some(_) => {
-            return Err(Fail::Refused(format!(
-                "The server's host key is {} ({}), not the one you gave. Nothing was sent to it.",
-                host.fingerprint, host.kind
-            )));
-        }
-        None => {
-            let answer = ask(
-                cx,
-                &format!(
-                    "      Host key {} ({}). Is this the server you mean? [yes/no] ",
-                    host.fingerprint, host.kind
-                ),
-            )?;
-            if answer != "yes" {
-                return Err(Fail::Ended("Nothing was sent to the server.".to_owned()));
-            }
-        }
-    }
+    confirm_host(cx, server, wanted.as_deref())?;
 
     let look = server.look()?;
     step(cx, 2, "Checking the server", &look.system);

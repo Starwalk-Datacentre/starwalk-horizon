@@ -367,6 +367,37 @@ pub(crate) fn kept_out(address: SocketAddr, config: Arc<ClientConfig>) -> bool {
         .is_none()
 }
 
+/// Waits for the click that is on its way to a server, and answers it as the server's `WORKACK` does: taken, or refused
+/// with a code.
+pub(crate) fn answer_click(layout: &Layout, node: &str, code: Option<&str>) -> v2::click::Click {
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    let name = loop {
+        let names = outbox::list(layout, node).unwrap();
+        if let Some(name) = names.into_iter().find(|n| n.asks == outbox::Asks::Click) {
+            break name;
+        }
+        assert!(std::time::Instant::now() < until, "no click came");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let frame = outbox::read(layout, node, &name).unwrap().unwrap();
+    let click = v2::click::Click::parse(&frame.parts[0]).unwrap();
+    assert_eq!(click.id, name.id);
+    let said = sw_store::Answered {
+        status: if code.is_some() {
+            "refused"
+        } else {
+            "received"
+        }
+        .to_owned(),
+        code: code.map(str::to_owned),
+    };
+    sw_store::View::open(&layout.view_db())
+        .unwrap()
+        .put_answer(node, &click.id, now(), &said)
+        .unwrap();
+    click
+}
+
 /// What an updated server answers to a question about a log: the lines of this file that it asks for, read as the server
 /// reads them. `change` may change the question before, and the body after it was signed.
 pub(crate) fn answer_logs_2(

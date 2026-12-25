@@ -51,6 +51,8 @@ pub struct Timing {
     pub handover: Duration,
     /// How long a node has to answer a read of logs (C8 5).
     pub logs: Duration,
+    /// How long a node has to answer a click (C5 7.1).
+    pub click: Duration,
 }
 
 impl Default for Timing {
@@ -65,6 +67,7 @@ impl Default for Timing {
             clean: seconds(5),
             handover: seconds(1),
             logs: seconds(15),
+            click: seconds(2),
         }
     }
 }
@@ -171,6 +174,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
         changing: tokio::sync::Mutex::new(()),
         body_wait: timing.head,
         logs_wait: timing.logs,
+        click_wait: timing.click,
     });
     // What setup left is there before the first connection.
     handover::import(&app);

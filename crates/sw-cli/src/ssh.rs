@@ -25,6 +25,10 @@ const MOST_OUTPUT: u64 = 256 * 1024;
 const LONGEST: Duration = Duration::from_secs(900);
 /// The exit status of the first root command on Horizon's own machine.
 const ON_HORIZON: i32 = 71;
+/// The exit status of a server that has no [`SWN`].
+const NO_SWN: i32 = 72;
+/// Root's command on a server since 0.2.0 (C10 4.6).
+const SWN: &str = "/usr/bin/swn";
 
 /// Options that every connection is made with: nothing is forwarded, and no setting of the person's can add a
 /// host key to the ones that are accepted.
@@ -240,6 +244,15 @@ fn begin_script(token: &str, sent: Option<&Sent<'_>>, node: &str, replace: bool)
          exit $s\n"
     ));
     script
+}
+
+/// Root's command on the server, each word on its own.
+fn swn_script(words: &[&str]) -> String {
+    let words: Vec<String> = words.iter().map(|word| quote(word)).collect();
+    format!(
+        "test -x {SWN} || exit {NO_SWN}\nexec {SWN} {}\n",
+        words.join(" ")
+    )
 }
 
 /// The second command that root runs: the end of the enrolment, from the request frame that was sent.
@@ -608,6 +621,21 @@ impl Server for Ssh {
             )))
         }
     }
+
+    fn swn(&mut self, root: Root, words: &[&str]) -> Result<String, Fail> {
+        let ran = self.root(root, &swn_script(words))?;
+        match ran.status {
+            Some(0) => Ok(clean(&ran.stdout)),
+            Some(NO_SWN) => Err(Fail::Refused(
+                "That server has older software, without this command. Update it first.".to_owned(),
+            )),
+            _ => Err(Fail::Failed(match ran.said() {
+                // Where sudo asked for a password, the person has seen what it said.
+                said if said.is_empty() => "The server did not do it.".to_owned(),
+                said => said,
+            })),
+        }
+    }
 }
 
 impl Drop for Ssh {
@@ -629,7 +657,9 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{Sent, begin_script, capture, destination, finish_script, quote, read_look};
+    use super::{
+        Sent, begin_script, capture, destination, finish_script, quote, read_look, swn_script,
+    };
     use crate::node::Root;
     use crate::release::Release;
 
@@ -709,6 +739,15 @@ mod tests {
             .is_err()
         );
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    /// Nothing that a person types becomes a command of its own on the server.
+    #[test]
+    fn the_words_of_swn_stay_words() {
+        assert_eq!(
+            swn_script(&["stop", "shop; id"]),
+            "test -x /usr/bin/swn || exit 72\nexec /usr/bin/swn 'stop' 'shop; id'\n"
+        );
     }
 
     #[test]

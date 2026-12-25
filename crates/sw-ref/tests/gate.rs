@@ -53,7 +53,7 @@ fn files_below(dir: &Path) -> Vec<String> {
 fn examples_check_succeeds_on_the_committed_examples() {
     let out = run(&["examples", "--check"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
-    assert!(text(&out).contains("65 made again byte for byte, 0 differ, 0 missing, 0 not known"));
+    assert!(text(&out).contains("67 made again byte for byte, 0 differ, 0 missing, 0 not known"));
 }
 
 #[test]

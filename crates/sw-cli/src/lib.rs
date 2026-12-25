@@ -9,12 +9,14 @@
 //! * [`commands`]: `login`, `logout`, `proposals` and `approve`.
 //! * [`node`]: `node add`, `node pin` and `node revoke`.
 //! * [`journal`]: `receipts` and `logs`, checked against the pinned report key.
+//! * [`click`]: `start`, `stop`, `restart`, `lock` and `unlock`.
 //! * [`bundle`]: `bundle submit`.
 //! * [`release`]: the release files that `node add` sends, checked.
 //! * [`ssh`]: the person's own `ssh`, which `node add` works through.
 //! * [`tty`]: what a person types and reads.
 
 pub mod bundle;
+pub mod click;
 pub mod commands;
 pub mod conf;
 pub mod folder;

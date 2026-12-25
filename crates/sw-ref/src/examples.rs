@@ -226,10 +226,12 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 65] = [
+pub const GENERATED: [&str; 67] = [
     "allowed_signers_intent",
     "allowed_signers_owner",
     "api/allowed_signers_request",
+    "api/answer",
+    "api/ask",
     "api/challenge",
     "api/challenge.sig",
     "api/error",
@@ -310,6 +312,8 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         "receipt1" | "receipt2" => "receipt",
         "receipt-click" => return Some("receipt-2"),
         "click" => return Some("click"),
+        "ask" => return Some("ask"),
+        "answer" => return Some("answer"),
         "hello-2" => "hello",
         "workack-2" => return Some("workack-2"),
         "policy-2" => return Some("policy-2"),
@@ -324,7 +328,7 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         .map(|n| n.name)
 }
 
-/// The files of version 2: the policy of a new server (C3 9), a click (C2 9.1), its receipt (C6 10), and three frames
+/// The files of version 2: the policy of a new server (C3 9), a click (C2 9.1), its receipt (C6 10), what `sw` asks and hears (C8 5), and three frames
 /// of the agent protocol (C5 12).
 fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
     let environment = |name: &str| {
@@ -380,6 +384,16 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
     for (path, text, group) in [
         ("policy-2", policy.as_str(), "policy-2"),
         ("wire/click", click, "click"),
+        (
+            "api/ask",
+            "format = starwalk-ask\nversion = 1\nverb = stop\napp = photos\n",
+            "ask",
+        ),
+        (
+            "api/answer",
+            "format = starwalk-answer\nversion = 1\nid = 7a4c2e9g1j5m8p3r6t0v4x7z2b\nstatus = received\n",
+            "answer",
+        ),
         ("wire/receipt-click", receipt.as_str(), "receipt-2"),
         ("wire/workack-2", workack, "workack-2"),
     ] {

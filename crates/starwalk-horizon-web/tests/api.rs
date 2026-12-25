@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use common::{Browser, Person, TLS13, World, config, now, sha256};
+use common::{Browser, Person, TLS13, World, answer_click, config, now, sha256};
 use rustls::ClientConfig;
 use starwalk_horizon_web::{Clock, Timing};
 use sw_api::reply::{self, Response};
@@ -544,6 +544,12 @@ fn roles() {
             logs.status,
             if writes { 404 } else { 403 },
             "{name} reads logs"
+        );
+        let click = ask_click(&api, "stop", "app = photos\n");
+        assert_eq!(
+            click.status,
+            if writes { 404 } else { 403 },
+            "{name} clicks"
         );
         let junk = sw_api::parts::write(&[b"junk", b"junk"]).unwrap();
         let sent = api
@@ -1102,6 +1108,14 @@ fn asked_logs(horizon: &Horizon) -> Read {
     found.unwrap()
 }
 
+/// Asks for a click on `app-1`. `what` is the line of the app or the container.
+fn ask_click(api: &Api, verb: &str, what: &str) -> Response {
+    let ask = format!("format = starwalk-ask\nversion = 1\nverb = {verb}\n{what}");
+    let path = "/api/v1/nodes/app-1/clicks";
+    api.call("POST", path, Some((TEXT, ask.as_bytes())))
+        .unwrap()
+}
+
 /// Asks for lines of the app `shop` on `app-1`.
 fn ask_logs(api: &Api, lines: Lines) -> Response {
     ask_of(api, "app-1", "shop", None, lines)
@@ -1431,4 +1445,90 @@ fn a_question_has_the_version_of_the_server() {
     assert_eq!((new.app.as_deref(), new.lines), (Some("shop"), every));
     // Horizon made the id.
     assert_ne!(new.id, "3q8d5n1w7r2t4y6b9c0e2f4g6h");
+}
+
+/// C8 5 with C5 7.1: Horizon makes the click and names the person, sends it once, and passes on what the server said.
+#[test]
+fn clicks_call() {
+    const PHOTOS: &str = "app = photos\n";
+    let horizon = Horizon::start("clicks", false);
+    let operator = signed_in(&horizon, "admin-dev", Role::Operator, 42);
+    let layout = &horizon.world.layout;
+    let stop = || ask_click(&operator, "stop", PHOTOS);
+
+    // A server that Horizon does not know, one that has sent nothing, and one with 0.1.0, which knows no clicks.
+    expect(&stop(), 404, Fail::NotFound);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    expect(&stop(), 503, Fail::NodeOffline);
+    report(&horizon, 1, &["photos"]);
+    expect(&stop(), 400, Fail::BadVersion);
+    assert!(files(&horizon).is_empty());
+
+    let new = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/vectors/report-2/valid-report.in");
+    let at = horizon.now.load(Ordering::SeqCst);
+    sw_store::View::open(&layout.view_db())
+        .unwrap()
+        .put_report(
+            "app-1",
+            2,
+            1,
+            at,
+            &std::fs::read(new).unwrap(),
+            b"signature",
+        )
+        .unwrap();
+
+    // Taken, refused, and with a fault of the server's own.
+    let clicked = |verb: &str, what: &str, code: Option<&str>| {
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| ask_click(&operator, verb, what));
+            let click = answer_click(layout, "app-1", code);
+            (click, call.join().unwrap())
+        })
+    };
+    let (click, taken) = clicked("stop", PHOTOS, None);
+    assert_eq!(taken.status, 200);
+    let said = v2::click::Answer::parse(&taken.body).unwrap();
+    assert_eq!((said.id.as_str(), said.refused), (click.id.as_str(), None));
+    assert_eq!(
+        (click.node.as_str(), click.by.as_str()),
+        ("app-1", "admin-dev")
+    );
+    assert_eq!(click.verb, v2::Action::Stop);
+    assert_eq!(click.target, v2::click::Target::App("photos".to_owned()));
+    assert!((at..at + 60).contains(&click.created));
+
+    let (lock, refused) = clicked("lock", "", Some("nothing_to_do"));
+    assert_eq!(lock.target, v2::click::Target::Server);
+    assert_ne!(lock.id, click.id);
+    let said = v2::click::Answer::parse(&refused.body).unwrap();
+    assert_eq!(said.refused.as_deref(), Some("nothing_to_do"));
+    let (_, broken) = clicked("start", PHOTOS, Some("internal"));
+    expect(&broken, 500, Fail::Internal);
+    assert!(files(&horizon).is_empty(), "a click stays for later");
+
+    // What is no click, or says more than one may.
+    for (verb, what) in [
+        ("deploy", PHOTOS),
+        ("unlock", ""),
+        ("lock", PHOTOS),
+        ("stop", ""),
+        ("stop", "app = photos\nby = admin-ops\n"),
+    ] {
+        expect(&ask_click(&operator, verb, what), 400, Fail::BadFormat);
+    }
+
+    // No answer. The click goes away, so that the server does not get it later.
+    let started = Instant::now();
+    expect(&stop(), 504, Fail::Timeout);
+    assert!((2..4).contains(&started.elapsed().as_secs()));
+    assert!(files(&horizon).is_empty());
+
+    // A server that has been silent for longer than 100 seconds.
+    horizon.now.fetch_add(101, Ordering::SeqCst);
+    expect(&stop(), 503, Fail::NodeOffline);
+    // And one that was cut off.
+    enrolled(&horizon, "app-1", RecordState::Revoked);
+    expect(&stop(), 404, Fail::NotFound);
 }

@@ -28,7 +28,7 @@ const OLDEST: u64 = 7 * 86_400;
 const SKEW: u64 = 300;
 
 /// The view, if a node has sent anything yet. One that cannot be read is a fault, and not an empty one.
-fn view(app: &App) -> Result<Option<View>, Fail> {
+pub(super) fn view(app: &App) -> Result<Option<View>, Fail> {
     let path = app.layout.view_db();
     if !path.exists() {
         return Ok(None);

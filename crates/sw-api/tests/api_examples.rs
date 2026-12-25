@@ -11,6 +11,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use sw_docs::v2::click::{Answer, Ask};
 use sw_docs::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SessionDoc, SwConf};
 use sw_sig::{Namespace, Require, verify};
 use sw_text::PublicKey;
@@ -78,6 +79,10 @@ fn api_examples() {
     assert_eq!(Proposals::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
     let bytes = file("error");
     assert_eq!(ErrorDoc::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
+    let bytes = file("ask");
+    assert_eq!(Ask::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
+    let bytes = file("answer");
+    assert_eq!(Answer::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
     let bytes = file("enrol");
     assert_eq!(Enrol::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
     let bytes = file("nodeconf");

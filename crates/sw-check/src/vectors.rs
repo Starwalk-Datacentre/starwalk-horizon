@@ -218,6 +218,8 @@ fn is_covered(group: &str) -> bool {
             | "line-order"
             | "policy-2"
             | "click"
+            | "ask"
+            | "answer"
             | "work-2"
             | "workack-2"
             | "read-2"
@@ -581,6 +583,8 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         }
         "policy-2" => v2::policy::Policy::parse(input)?.to_bytes(),
         "click" => v2::click::Click::parse(input)?.to_bytes(),
+        "ask" => v2::click::Ask::parse(input)?.to_bytes(),
+        "answer" => v2::click::Answer::parse(input)?.to_bytes(),
         "work-2" => v2::wire::Work::parse(input)?.to_bytes(),
         "workack-2" => v2::wire::WorkAck::parse(input)?.to_bytes(),
         "read-2" => v2::wire::Read::parse(input)?.to_bytes(),

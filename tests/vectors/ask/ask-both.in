@@ -1,0 +1,5 @@
+format = starwalk-ask
+version = 1
+verb = stop
+app = photos
+docker = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

@@ -414,6 +414,20 @@ pub fn logs_parse(data: &[u8]) -> Result<(), Fault> {
 pub fn api_docs(data: &[u8]) -> Result<(), Fault> {
     both(
         data,
+        "format = starwalk-ask\nversion = 1\n",
+        v2::click::ASK_SCHEMA.max_bytes,
+        v2::click::Ask::parse,
+        v2::click::Ask::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-answer\nversion = 1\n",
+        v2::click::ANSWER_SCHEMA.max_bytes,
+        v2::click::Answer::parse,
+        v2::click::Answer::to_bytes,
+    )?;
+    both(
+        data,
         "format = starwalk-enrol\nversion = 1\n",
         api::ENROL_SCHEMA.max_bytes,
         Enrol::parse,

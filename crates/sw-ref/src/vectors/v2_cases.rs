@@ -464,6 +464,9 @@ fn bases(built: &Built) -> Vec<Base> {
     ] {
         out.push(("hcall-2-answer", Some(verb), verb, call(keys)));
     }
+    // Last, because each base takes its random changes from one row of numbers.
+    out.push(("ask", None, "ask", file("api/ask")));
+    out.push(("answer", None, "answer", file("api/answer")));
     out
 }
 
@@ -1088,6 +1091,98 @@ const CASES: &[Case] = &[
         "click click",
         "with-an-image",
         &[("by = admin-lead", "by = admin-lead\nimage = x")],
+        Bad,
+    ),
+    // C8 5: what sw asks for, and what it hears
+    (
+        "ask ask",
+        "update",
+        &[("verb = stop", "verb = update")],
+        Good,
+    ),
+    (
+        "ask ask",
+        "lock",
+        &[("verb = stop\napp = photos", "verb = lock")],
+        Good,
+    ),
+    (
+        "ask ask",
+        "lock-an-app",
+        &[("verb = stop", "verb = lock")],
+        Bad,
+    ),
+    (
+        "ask ask",
+        "unlock",
+        &[("verb = stop\napp = photos", "verb = unlock")],
+        Bad,
+    ),
+    (
+        "ask ask",
+        "deploy",
+        &[("verb = stop", "verb = deploy")],
+        Bad,
+    ),
+    ("ask ask", "stop-nothing", &[("app = photos\n", "")], Bad),
+    (
+        "ask ask",
+        "stop-docker",
+        &[("app = photos", "docker = {a}")],
+        Good,
+    ),
+    (
+        "ask ask",
+        "undo-docker",
+        &[("verb = stop\napp = photos", "verb = undo\ndocker = {a}")],
+        Bad,
+    ),
+    (
+        "ask ask",
+        "both",
+        &[("app = photos", "app = photos\ndocker = {a}")],
+        Bad,
+    ),
+    (
+        "ask ask",
+        "with-a-person",
+        &[("app = photos", "app = photos\nby = admin-lead")],
+        Bad,
+    ),
+    (
+        "answer answer",
+        "refused",
+        &[("status = received", "status = refused\ncode = locked")],
+        Good,
+    ),
+    (
+        "answer answer",
+        "busy",
+        &[("status = received", "status = refused\ncode = busy")],
+        Good,
+    ),
+    (
+        "answer answer",
+        "refused-without-a-code",
+        &[("status = received", "status = refused")],
+        Bad,
+    ),
+    (
+        "answer answer",
+        "received-with-a-code",
+        &[("status = received", "status = received\ncode = locked")],
+        Bad,
+    ),
+    (
+        "answer answer",
+        "internal",
+        &[("status = received", "status = refused\ncode = internal")],
+        Bad,
+    ),
+    (
+        "answer answer",
+        "duplicate",
+        &[("status = received", "status = duplicate")],
         Bad,
     ),
     // C5 5: work and its answer

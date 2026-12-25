@@ -19,6 +19,8 @@ const SEEDS: [(&str, &[&str]); 47] = [
     (
         "api_docs",
         &[
+            "ask",
+            "answer",
             "enrol",
             "nodeconf",
             "error",

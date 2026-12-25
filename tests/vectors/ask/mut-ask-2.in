@@ -1,0 +1,4 @@
+format = starwalk-ask
+version = 
+verb = stop
+app = photos

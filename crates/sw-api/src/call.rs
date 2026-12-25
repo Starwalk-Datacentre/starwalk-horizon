@@ -38,6 +38,8 @@ pub enum Call<'a> {
     /// `POST /api/v1/nodes/<name>/logs`. What is asked for stands in the body, so that a word that somebody looks for
     /// is in no address.
     Logs(&'a str),
+    /// `POST /api/v1/nodes/<name>/clicks`
+    Click(&'a str),
     /// `POST /api/v1/nodes/<name>/revoke`
     Revoke(&'a str),
     /// `POST /api/v1/nodes`, with `?replace=1` to enrol a name again.
@@ -71,7 +73,7 @@ impl Call<'_> {
             | Call::Report(_)
             | Call::Receipts { .. }
             | Call::Revoke(_) => Body::None,
-            Call::PutKeys | Call::Logs(_) => Body::Text,
+            Call::PutKeys | Call::Logs(_) | Call::Click(_) => Body::Text,
             Call::LoginAnswer | Call::Signature(_) | Call::Enrol { .. } | Call::Bundle => {
                 Body::Parts
             }
@@ -167,6 +169,7 @@ pub fn route<'a>(method: &str, target: &'a str) -> Result<Call<'a>, Fail> {
             });
         }
         ("POST", ["nodes", node, "logs"]) => Call::Logs(name(node)?),
+        ("POST", ["nodes", node, "clicks"]) => Call::Click(name(node)?),
         ("POST", ["nodes", node, "revoke"]) => Call::Revoke(name(node)?),
         ("POST", ["nodes"]) => {
             let pairs = query(search, &["replace"])?;
@@ -220,6 +223,7 @@ mod tests {
             })
         );
         assert_eq!(post("/api/v1/nodes/app-1/logs"), Ok(Call::Logs("app-1")));
+        assert_eq!(post("/api/v1/nodes/app-1/clicks"), Ok(Call::Click("app-1")));
         assert_eq!(
             post("/api/v1/nodes/app-1/revoke"),
             Ok(Call::Revoke("app-1"))

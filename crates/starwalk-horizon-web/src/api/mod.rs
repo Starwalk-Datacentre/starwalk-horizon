@@ -5,6 +5,7 @@
 //! shape of the request (`sw-api`), the limits, the body, the token, the role, and then what it asks for.
 
 mod bundles;
+pub(crate) mod clicks;
 pub(crate) mod journal;
 mod keys;
 mod login;
@@ -79,6 +80,7 @@ async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> A
         Call::Revoke(node) => nodes::revoke(app, client, node).await,
         Call::Receipts { node, epoch, after } => journal::receipts(app, node, epoch, after),
         Call::Logs(node) => journal::logs(app, client, node, &bytes).await,
+        Call::Click(node) => clicks::click(app, client, node, &bytes).await,
         Call::Bundle => bundles::submit(app, client, &bytes).await,
     }
 }
@@ -126,7 +128,7 @@ fn role_may(call: &Call<'_>, role: Role) -> bool {
         // Any person with a registered key signs in and registers their own keys.
         Call::Login | Call::LoginAnswer | Call::PutKeys => true,
         Call::Proposals | Call::Proposal(_) => writer || role == Role::Viewer,
-        Call::Signature(_) | Call::Logs(_) => writer,
+        Call::Signature(_) | Call::Logs(_) | Call::Click(_) => writer,
         // A report and the receipts are the audit log's, which an Auditor reads (C7 8).
         Call::Report(_) | Call::Receipts { .. } => true,
         Call::Revoke(_) | Call::Enrol { .. } | Call::Bundle => role == Role::Admin,

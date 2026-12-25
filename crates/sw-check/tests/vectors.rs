@@ -48,7 +48,7 @@ fn product_agrees_with_vectors() {
 
     // Every group that is read has cases, so that an emptied folder cannot pass.
     assert!(report.checked.values().all(|n| *n > 0));
-    assert_eq!(report.checked.len(), 55);
+    assert_eq!(report.checked.len(), 57);
     assert!(report.total() > 3600, "{} cases", report.total());
     // And every group that waits for a later step is still on disk.
     assert_eq!(report.later.len(), LATER.len());

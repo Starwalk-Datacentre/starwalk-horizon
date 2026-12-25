@@ -332,6 +332,55 @@ fn click_rules(doc: &Doc) -> Result<(), &'static str> {
     must(fits, "a verb and what it is for")
 }
 
+/// C8 5: what `sw` asks Horizon to click.
+pub static ASK: Schema = schema(
+    "starwalk-ask",
+    &[1],
+    (65_536, text::MAX_LINES),
+    &[
+        req("verb", VERB),
+        opt("app", Ty::Name),
+        opt("docker", Ty::Dockerid),
+    ],
+    &[],
+);
+
+/// C8 5: what the server said to the click. The codes are the table of C2 9.3, row by row.
+pub static ANSWER: Schema = schema(
+    "starwalk-answer",
+    &[1],
+    (65_536, text::MAX_LINES),
+    &[
+        req("id", Ty::Id),
+        req("status", Ty::Enum(&["received", "refused"])),
+        opt(
+            "code",
+            Ty::Enum(&[
+                "too_large",
+                "bad_format",
+                "bad_version",
+                "wrong_node",
+                "expired",
+                "not_yet",
+                "replayed",
+                "locked",
+                "rate",
+                "unknown_app",
+                "click_denied",
+                "policy_denied",
+                "no_filter",
+                "nothing_ready",
+                "nothing_to_undo",
+                "nothing_to_do",
+                "no_space",
+                "copies_full",
+                "busy",
+            ]),
+        ),
+    ],
+    &[],
+);
+
 const LIST_SIGNATURES: Key = opt("list_signatures", Ty::Range(1, 8));
 const FILES: Key = opt("files", Ty::Range(1, 524_288));
 
@@ -1086,9 +1135,11 @@ fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
 }
 
 /// The groups of cases, each with its schema. The cases of `hcall-2` and `hcall-2-answer` name a verb.
-pub static GROUPS: [(&str, &Schema); 12] = [
+pub static GROUPS: [(&str, &Schema); 14] = [
     ("policy-2", &POLICY),
     ("click", &CLICK),
+    ("ask", &ASK),
+    ("answer", &ANSWER),
     ("work-2", &WORK),
     ("workack-2", &WORKACK),
     ("read-2", &READ),
@@ -1128,9 +1179,9 @@ pub fn check(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Doc, Refuse>
     let verb = verb.unwrap_or("");
     match group {
         "policy-2" => policy_rules(&doc),
-        "click" => click_rules(&doc),
+        "click" | "ask" => click_rules(&doc),
         "work-2" => work_rules(&doc),
-        "workack-2" => must(
+        "workack-2" | "answer" => must(
             (doc.get("status") == Some("refused")) == doc.has("code"),
             "a code with refused, and only then",
         ),

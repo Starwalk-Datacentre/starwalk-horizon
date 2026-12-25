@@ -6,12 +6,14 @@ use std::process::ExitCode;
 
 use lexopt::prelude::*;
 use sw_cli::Fail;
+use sw_cli::click::{self, Order};
 use sw_cli::commands::{self, Cx, LoginArgs, system_now};
 use sw_cli::folder::{self, Folder};
 use sw_cli::journal::LogsArgs;
 use sw_cli::node::{self, AddArgs};
 use sw_cli::tty::{Terminal, Tty as _};
 use sw_cli::{bundle, journal};
+use sw_docs::v2::Action;
 
 const USAGE: &str = "usage: sw <command>
   login [--horizon HOST[:PORT]] [--package FILE] [--key FILE]   sign in with your security key
@@ -25,6 +27,11 @@ const USAGE: &str = "usage: sw <command>
   receipts NAME [--all]                                         check what a server decided
   logs NAME APP [--container NAME] [--lines N] [--since AGE]    the newest lines of an app's log
            [--before AGE] [--find TEXT] [--failed]
+  start NODE/APP [--ssh USER@HOST]                              start an app
+  stop NODE/APP [--ssh USER@HOST]                               stop an app, until you start it
+  restart NODE/APP [--ssh USER@HOST]                            stop an app and start it again
+  lock NODE [--ssh USER@HOST]                                   a server takes no click any more
+  unlock NODE --ssh USER@HOST                                   and takes them again
   bundle submit POLICY SIGNATURE...                             send an owner's policy to its servers
   version";
 
@@ -54,6 +61,7 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
     let mut reference: Option<String> = None;
     let mut app: Option<String> = None;
     let mut logs = LogsArgs::default();
+    let mut over: Option<String> = None;
     let mut files: Vec<PathBuf> = Vec::new();
     let mut all = false;
     while let Some(arg) = parser.next().map_err(wrong)? {
@@ -71,6 +79,14 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
                 if reference.is_none() =>
             {
                 reference = Some(given.string().map_err(wrong)?)
+            }
+            ("start" | "stop" | "restart" | "lock" | "unlock", Value(given))
+                if reference.is_none() =>
+            {
+                reference = Some(given.string().map_err(wrong)?)
+            }
+            ("start" | "stop" | "restart" | "lock" | "unlock", Long("ssh")) => {
+                over = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?)
             }
             ("receipts", Long("all")) => all = true,
             ("logs", Value(given)) if app.is_none() => app = Some(given.string().map_err(wrong)?),
@@ -147,6 +163,11 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
             },
             None => return Err(usage()),
         },
+        ("start", Some(what)) => Command::Click(Order::new(Action::Start, &what)?, over),
+        ("stop", Some(what)) => Command::Click(Order::new(Action::Stop, &what)?, over),
+        ("restart", Some(what)) => Command::Click(Order::new(Action::Restart, &what)?, over),
+        ("lock", Some(what)) => Command::Click(Order::new(Action::Lock, &what)?, over),
+        ("unlock", Some(what)) => Command::Click(Order::new(Action::Unlock, &what)?, over),
         ("bundle submit", None) if files.len() >= 2 => Command::Bundle(files),
         ("version", None) => Command::Version,
         _ => return Err(usage()),
@@ -170,6 +191,8 @@ enum Command {
         app: String,
         args: LogsArgs,
     },
+    /// Through Horizon, or over SSH to this destination.
+    Click(Order, Option<String>),
     /// The policy, then its signatures.
     Bundle(Vec<PathBuf>),
     Version,
@@ -204,6 +227,8 @@ fn run() -> Result<(), Fail> {
             journal::receipts(&mut cx, &node, all, journal::NEXT_REPORT)
         }
         Command::Logs { node, app, args } => journal::logs(&mut cx, &node, &app, &args),
+        Command::Click(order, None) => click::click(&mut cx, &order),
+        Command::Click(order, Some(to)) => click::over_ssh(&mut cx, &order, &to),
         Command::Bundle(files) => {
             let (policy, signatures) = files.split_first().ok_or_else(usage)?;
             bundle::submit(&mut cx, policy, signatures)

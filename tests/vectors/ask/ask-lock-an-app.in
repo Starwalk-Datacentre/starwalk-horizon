@@ -1,0 +1,4 @@
+format = starwalk-ask
+version = 1
+verb = lock
+app = photos
