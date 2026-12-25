@@ -1,7 +1,7 @@
 //! The programs that the helper's actions run: fixed paths with fixed arguments, each with a time
 //! limit. Both output streams are kept together, in their order, up to a bound.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -25,7 +25,22 @@ pub trait Commands: Send + Sync + 'static {
     ///
     /// # Errors
     /// It could not start, did not end in time, or ended with another status than 0.
-    fn run(&self, program: &str, args: &[&str], within: Duration) -> Result<Vec<u8>, Failed>;
+    fn run(&self, program: &str, args: &[&str], within: Duration) -> Result<Vec<u8>, Failed> {
+        self.run_with(program, args, &[], within)
+    }
+
+    /// As [`Commands::run`], with bytes for its standard input. What somebody asked for goes this way, and never into
+    /// the arguments, which every user of the server can see. It is short: a pipe has to hold it.
+    ///
+    /// # Errors
+    /// As [`Commands::run`].
+    fn run_with(
+        &self,
+        program: &str,
+        args: &[&str],
+        input: &[u8],
+        within: Duration,
+    ) -> Result<Vec<u8>, Failed>;
 }
 
 /// Podman's version, asked as C9 9 says: by the system's manager, as a throwaway user with a
@@ -71,19 +86,33 @@ fn cannot(error: io::Error) -> Failed {
 }
 
 impl Commands for Programs {
-    fn run(&self, program: &str, args: &[&str], within: Duration) -> Result<Vec<u8>, Failed> {
+    fn run_with(
+        &self,
+        program: &str,
+        args: &[&str],
+        input: &[u8],
+        within: Duration,
+    ) -> Result<Vec<u8>, Failed> {
         let (mut reader, writer) = io::pipe().map_err(cannot)?;
         let mut child = {
             let mut command = Command::new(program);
             command
                 .args(args)
                 .current_dir("/")
-                .stdin(Stdio::null())
+                .stdin(if input.is_empty() {
+                    Stdio::null()
+                } else {
+                    Stdio::piped()
+                })
                 .stdout(writer.try_clone().map_err(cannot)?)
                 .stderr(writer);
             // The command is dropped here, so that only the child holds the pipe's ends.
             command.spawn().map_err(cannot)?
         };
+        if let Some(mut pipe) = child.stdin.take() {
+            // A program that ended before it read this says so with its status.
+            let _ = pipe.write_all(input);
+        }
         let kept = Arc::new(Mutex::new(Vec::new()));
         let filling = kept.clone();
         let (ended, done) = mpsc::channel();
@@ -138,6 +167,11 @@ mod tests {
         let soon = Duration::from_secs(5);
         let run = |program, args: &[&str]| Programs.run(program, args, soon);
         assert_eq!(run("/bin/echo", &["one"]).unwrap(), b"one\n");
+        let told = Programs.run_with("/bin/cat", &[], b"said\n", soon);
+        assert_eq!(told.unwrap(), b"said\n");
+        // A program that does not listen is no trouble.
+        let deaf = Programs.run_with("/bin/echo", &["two"], b"said\n", soon);
+        assert_eq!(deaf.unwrap(), b"two\n");
         // What goes to the other stream is kept too.
         let failed = run("/bin/ls", &["/nowhere/at/all"]).unwrap_err();
         assert!(failed.status.is_some_and(|status| status != 0));

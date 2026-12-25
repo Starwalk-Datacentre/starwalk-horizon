@@ -156,6 +156,10 @@ impl Runs for Ground {
         None
     }
 
+    fn read_log(&self, _: &str, _: u32, _: &[&str], _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     fn settle(&self, _app: &str, _user: &str) {}
 }
 

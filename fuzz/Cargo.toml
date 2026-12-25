@@ -214,6 +214,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "log_file"
+path = "fuzz_targets/log_file.rs"
+test = false
+doc = false
+bench = false
+
 # Step 1.4, contract C7 (the certificates, the access package and the denylist).
 
 [[bin]]

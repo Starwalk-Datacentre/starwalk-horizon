@@ -10,5 +10,6 @@
 pub mod chain;
 pub mod fuzz;
 pub mod journal;
+pub mod lines;
 pub mod logs;
 pub mod position;

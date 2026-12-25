@@ -44,6 +44,15 @@ pub trait Runs: Send + Sync + 'static {
     fn look(&self, app: &str, user: &str) -> Option<Running>;
     /// The counters of an app's container now, or `None` when it does not run.
     fn load(&self, app: &str, user: &str) -> Option<Reading>;
+    /// Has the log of these containers of an app read by the app's user, for a `logs` call. What comes back is from
+    /// that user, and is not checked yet. `None` when the reader did not do its work.
+    fn read_log(
+        &self,
+        user: &str,
+        form: u32,
+        containers: &[&str],
+        question: &[u8],
+    ) -> Option<Vec<u8>>;
     /// After an action of 0.1.0 that was interrupted: sets root's bound back to what the unit runs. It starts and
     /// stops nothing.
     fn settle(&self, app: &str, user: &str);
@@ -232,6 +241,21 @@ impl<C: Commands> Runs for Apps<C> {
     fn load(&self, app: &str, user: &str) -> Option<Reading> {
         let (uid, _) = self.account(user).filter(|_| is_app_user(user))?;
         Reading::of(&self.group(app, uid))
+    }
+
+    fn read_log(
+        &self,
+        user: &str,
+        form: u32,
+        containers: &[&str],
+        question: &[u8],
+    ) -> Option<Vec<u8>> {
+        if !is_app_user(user) {
+            return None;
+        }
+        Apps::read_log(self, user, form, containers, question)
+            .map_err(|failed| (self.log)(&brief("read-log", &failed)))
+            .ok()
     }
 
     fn settle(&self, app: &str, user: &str) {

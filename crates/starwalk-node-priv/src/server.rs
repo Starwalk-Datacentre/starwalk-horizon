@@ -37,6 +37,8 @@ mod limits {
     pub(super) const ROOT_CONNECTIONS: usize = 2;
     pub(super) const REPORT: Duration = Duration::from_secs(3);
     pub(super) const CLICK: Duration = Duration::from_secs(2);
+    /// A log is read for at most 5 seconds, and its answer is there within 6 (C10 5).
+    pub(super) const SIGN_LOGS: Duration = Duration::from_secs(1);
     pub(super) const OTHER: Duration = Duration::from_secs(10);
     pub(super) const DECIDE_A_MINUTE: usize = 60;
     pub(super) const REPORT_A_MINUTE: usize = 40;
@@ -81,7 +83,46 @@ struct Shared {
     table: Arc<Mutex<Table>>,
     layout: Layout,
     units: PathBuf,
+    runs: Arc<dyn Runs>,
+    /// The reading of a log that runs now, or when the last one began.
+    reading: Mutex<Reading>,
+    between_logs: Duration,
     log: fn(&str),
+}
+
+/// One log is read at a time (C5 10).
+#[derive(Default)]
+struct Reading {
+    runs: bool,
+    began: Option<Instant>,
+}
+
+/// The turn to read a log. It ends when this is dropped.
+struct Turn<'a>(&'a Shared);
+
+impl Turn<'_> {
+    fn take(shared: &Shared) -> Option<Turn<'_>> {
+        let mut reading = shared.reading.lock().ok()?;
+        let soon = reading
+            .began
+            .is_some_and(|began| began.elapsed() < shared.between_logs);
+        if reading.runs || soon {
+            return None;
+        }
+        *reading = Reading {
+            runs: true,
+            began: Some(Instant::now()),
+        };
+        Some(Turn(shared))
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut reading) = self.0.reading.lock() {
+            reading.runs = false;
+        }
+    }
 }
 
 /// One look of the monitor. Says whether it counts for the apps: not when an action ended in the meantime.
@@ -142,6 +183,9 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
         table: table.clone(),
         layout: options.layout.clone(),
         units,
+        runs: options.runs.clone(),
+        reading: Mutex::default(),
+        between_logs: options.timing.logs,
         log: options.log,
     });
     let mut others = Vec::new();
@@ -347,7 +391,8 @@ fn request(frame: Frame, shared: &Shared) -> Answer {
             let limits = store::limits(&shared.units, app);
             Ok(vec![empty_call(), lists::compose(app, limits).into_bytes()])
         }
-        Verb::Logs | Verb::Facts | Verb::Look => {
+        Verb::Logs => logs(&call, &first, shared),
+        Verb::Facts | Verb::Look => {
             (shared.log)(&format!("{} is not built yet", verb.name()));
             Err("internal")
         }
@@ -360,6 +405,46 @@ fn here(shared: &Shared) -> Result<(BTreeMap<String, AppState>, BTreeSet<String>
         (shared.log)(&format!("cannot read the apps: {error}"));
         "internal"
     })
+}
+
+/// C6 7.1: a part of this program reads the files as the app's user, its answer is checked here, and the writer signs.
+fn logs(call: &Hcall, question: &[u8], shared: &Shared) -> Answer {
+    // What runs in Docker is not known here yet.
+    let Target::App(name) = &call.target else {
+        return Err("not_found");
+    };
+    let (apps, _) = here(shared)?;
+    let app = apps.get(name).filter(|app| app.removed.is_none());
+    let app = app.ok_or("not_found")?;
+    // An app of 0.1.0 has one container with its own name (C6 6).
+    let mut containers: Vec<String> = if app.form == 1 {
+        vec![app.app.clone()]
+    } else {
+        app.runs.iter().map(|runs| runs.container.clone()).collect()
+    };
+    if let Some(only) = &call.container {
+        containers.retain(|container| container == only);
+        if containers.is_empty() {
+            return Err("not_found");
+        }
+    }
+    let turn = Turn::take(shared).ok_or("busy")?;
+    let names: Vec<&str> = containers.iter().map(String::as_str).collect();
+    let raw = shared
+        .runs
+        .read_log(&app.user, app.form, &names, question)
+        .ok_or("internal")?;
+    drop(turn);
+    let (header, body) = crate::logs::checked(&raw, call, &containers).map_err(|code| {
+        (shared.log)(&format!("{name}: the reader of its log said {code}"));
+        "internal"
+    })?;
+    let mut answer = ask(shared, limits::SIGN_LOGS, |reply| Command::Logs {
+        header: Box::new(header),
+        reply,
+    })?;
+    answer.push(body);
+    Ok(answer)
 }
 
 fn receipts(call: &Hcall, shared: &Shared) -> Answer {

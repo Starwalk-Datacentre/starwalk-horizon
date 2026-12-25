@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
 use starwalk_node_priv::health;
+use starwalk_node_priv::logs;
 use starwalk_node_priv::swn::{self, Server};
 use sw_docs::hcall::Direction;
 use sw_docs::v2::hcall::{Hcall, Verb};
@@ -19,7 +20,8 @@ const POLICY: &str = "/etc/starwalk-node/policy";
 
 const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> | \
 enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
-reload | version | health <port> <uid> <check> <seconds>";
+reload | version | health <port> <uid> <check> <seconds> | \
+read-log <form> <home> <container>...";
 
 fn say(line: &str) {
     let _ = writeln!(io::stderr(), "{line}");
@@ -114,12 +116,35 @@ fn healthy(port: &str, uid: &str, check: &str, seconds: &str) -> Result<(), Stri
     )
 }
 
+/// Reads the log of an app, as the app's user: the helper starts this and gives the question (C6 7.1).
+fn read_log(form: &str, home: &str, containers: &[&str]) -> Result<(), String> {
+    let mut question = Vec::new();
+    io::stdin()
+        .take(8192)
+        .read_to_end(&mut question)
+        .map_err(|e| e.to_string())?;
+    let uid = sw_files::Owner::current().uid;
+    let places = logs::Places {
+        home: PathBuf::from(home),
+        runtime: PathBuf::from(format!("/run/user/{uid}")),
+    };
+    let form = form.parse().map_err(|_| USAGE.to_owned())?;
+    out(&logs::answer(
+        &question,
+        &places,
+        form,
+        containers,
+        logs::READING,
+    )?)
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["serve"] => serve(),
         ["check"] => install::check(),
         ["health", port, uid, check, seconds] => healthy(port, uid, check, seconds),
+        ["read-log", form, home, containers @ ..] => read_log(form, home, containers),
         ["install", folder] => install::install(Path::new(folder)),
         ["version"] => {
             out(format!("starwalk-node-priv {}\n", env!("CARGO_PKG_VERSION")).as_bytes())

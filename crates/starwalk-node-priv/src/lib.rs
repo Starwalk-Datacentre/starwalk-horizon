@@ -4,8 +4,8 @@
 //! root through another (C10 4). It verifies every approval, click and bundle itself, decides on the node's own policy,
 //! and signs every report and receipt with the node's report key.
 //!
-//! Not here yet: approvals, which are refused with `bad_version`, the update of an app, the logs, and the verbs `facts`,
-//! `look`, `apps`, `export` and `rules`.
+//! Not here yet: approvals, which are refused with `bad_version`, the update of an app, and the verbs `facts` and
+//! `look`.
 //!
 //! * [`layout`]: where the files are, and who owns them.
 //! * [`disk`]: opening files without following links, and replacing them in one step.
@@ -13,6 +13,8 @@
 //! * [`runs`]: what starts, stops and restarts an app.
 //! * [`actions`] and [`apps`]: how an app of 0.1.0 is deployed and removed, and how it is seen. Nothing asks for a
 //!   deploy or a removal until approvals of version 2 do.
+//! * [`load`]: the load and the memory of a container.
+//! * [`logs`]: the lines of an app's log, read by a part without rights.
 //! * [`store`]: the state with one file for each app, and the move from the state of 0.1.0.
 //! * [`writer`]: the one thread that decides, signs and writes (C10 5).
 //! * [`server`]: the two sockets, their checks, limits and rates (C10 3 and 4).
@@ -32,6 +34,7 @@ pub mod install;
 pub mod layout;
 mod lists;
 pub mod load;
+pub mod logs;
 mod rules;
 pub mod runs;
 pub mod server;

@@ -18,16 +18,20 @@ use crate::system::System;
 
 const QUIET: Duration = Duration::from_secs(30);
 const BODY: Duration = Duration::from_secs(10);
+/// Two seconds (C5 10). The agent holds to them, and what it sends may come a little sooner after the last.
+const BETWEEN_LOGS: Duration = Duration::from_millis(1900);
 const WRITE: Duration = Duration::from_secs(10);
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// The two waits of a connection that C10 4.5 sets. Tests make them short.
+/// The two waits of a connection that C10 4.5 sets, and the one between two logs. Tests make them short.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
     /// A connection that says nothing for this long is closed.
     pub quiet: Duration,
     /// A body must arrive within this after its header.
     pub body: Duration,
+    /// From the beginning of one reading of a log to the next.
+    pub logs: Duration,
 }
 
 impl Default for Timing {
@@ -35,6 +39,7 @@ impl Default for Timing {
         Timing {
             quiet: QUIET,
             body: BODY,
+            logs: BETWEEN_LOGS,
         }
     }
 }

@@ -19,6 +19,7 @@ use sw_text::{Health, Image};
 
 use crate::actions::{Actions, Job, Outcome, Running};
 use crate::commands::{Commands, Failed, podman_version};
+use crate::logs::READING;
 use crate::unit::{self, Limits, Network, Values};
 
 /// The whole of one action. It is under the 1800 seconds of C10 5 rule 4, so that the helper
@@ -277,6 +278,53 @@ impl<C: Commands> Apps<C> {
             let gid = fields.next()?.parse().ok()?;
             Some((uid, gid))
         })
+    }
+
+    /// The program of the helper itself, started as the app's user by that user's manager, to read a log (C6 7.1). It
+    /// has the lowest priority for processor and disk, and no right of the helper.
+    pub(crate) fn read_log(
+        &self,
+        user: &str,
+        form: u32,
+        containers: &[&str],
+        question: &[u8],
+    ) -> Result<Vec<u8>, Failed> {
+        let limit = READING + Duration::from_secs(1);
+        let machine = format!("--machine={user}@.host");
+        let runtime = format!("RuntimeMaxSec={}", limit.as_secs());
+        let program = self.folders.lib.join("starwalk-node-priv");
+        let home = self.folders.homes.join(user);
+        let (program, home) = (program.display().to_string(), home.display().to_string());
+        let form = form.to_string();
+        let mut args = vec![
+            "--user",
+            machine.as_str(),
+            "--quiet",
+            "--wait",
+            "--pipe",
+            "--collect",
+            "--working-directory=/",
+        ];
+        for property in [
+            "Nice=19",
+            "IOSchedulingClass=idle",
+            "CPUWeight=1",
+            "OOMScoreAdjust=1000",
+            "NoNewPrivileges=yes",
+            runtime.as_str(),
+        ] {
+            args.extend(["-p", property]);
+        }
+        args.extend([
+            "--",
+            program.as_str(),
+            "read-log",
+            form.as_str(),
+            home.as_str(),
+        ]);
+        args.extend_from_slice(containers);
+        self.commands
+            .run_with("/usr/bin/systemd-run", &args, question, limit)
     }
 
     /// The kernel's group of an app's unit, in the manager of the app's user. It is worked out here and not asked from
@@ -951,22 +999,6 @@ impl<C: Commands> Actions for Apps<C> {
             since: seconds_of(value(since)).unwrap_or(now),
             restarts: value("NRestarts").parse().unwrap_or(0),
         })
-    }
-
-    fn logs(&self, app: &str, user: &str, lines: u32, since: u64) -> Vec<u8> {
-        if !is_app_user(user) || self.account(user).is_none() {
-            return Vec::new();
-        }
-        let until = Instant::now() + SHORT;
-        let (lines, since) = (lines.to_string(), since.to_string());
-        let container = format!("sw-{app}");
-        self.podman(
-            until,
-            SHORT,
-            user,
-            &["logs", "--tail", &lines, "--since", &since, &container],
-        )
-        .unwrap_or_default()
     }
 }
 

@@ -101,6 +101,4 @@ pub trait Actions: Send + Sync + 'static {
     /// After a restart, for an app whose action was interrupted: brings root's bound back to
     /// what its unit runs (C9 9 item 5). It starts and stops nothing.
     fn settle(&self, _app: &str, _user: &str) {}
-    /// What the app printed since a time, the newest last, at most about `lines` lines.
-    fn logs(&self, app: &str, user: &str, lines: u32, since: u64) -> Vec<u8>;
 }

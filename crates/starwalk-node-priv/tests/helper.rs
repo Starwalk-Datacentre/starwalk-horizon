@@ -626,6 +626,7 @@ fn helper_limits() {
     world.timing = Timing {
         quiet: Duration::from_millis(2000),
         body: Duration::from_millis(500),
+        ..Timing::default()
     };
     world.start();
     world.enrol(&rules(1)).unwrap();

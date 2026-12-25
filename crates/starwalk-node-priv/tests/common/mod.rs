@@ -22,6 +22,7 @@ use starwalk_node_priv::actions::{Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
 use starwalk_node_priv::layout::{Layout, Owner};
 use starwalk_node_priv::load::Reading;
+use starwalk_node_priv::logs::{self, Places};
 use starwalk_node_priv::runs::{Job, Runs};
 use starwalk_node_priv::server::{self, Handle, Options, Timing};
 use starwalk_node_priv::system::{NodeFacts, System};
@@ -107,6 +108,10 @@ pub struct Ground {
     pub broken: Mutex<BTreeSet<String>>,
     /// What the kernel has counted for the container of an app.
     pub loads: Mutex<BTreeMap<String, Reading>>,
+    /// The homes of the apps' users, for their logs.
+    pub homes: Mutex<PathBuf>,
+    /// What the reader of a log says instead of what is in the files.
+    pub said: Mutex<Option<Vec<u8>>>,
 }
 
 impl Ground {
@@ -198,6 +203,26 @@ impl Runs for Ground {
     fn load(&self, app: &str, _user: &str) -> Option<Reading> {
         let loads = self.loads.lock().unwrap();
         loads.get(app).filter(|_| self.is_up(app)).cloned()
+    }
+
+    fn read_log(
+        &self,
+        user: &str,
+        form: u32,
+        containers: &[&str],
+        question: &[u8],
+    ) -> Option<Vec<u8>> {
+        self.note(format!("read-log {user} {form} {}", containers.join(" ")));
+        self.pass(Step::Fetch);
+        if let Some(said) = self.said.lock().unwrap().clone() {
+            return Some(said);
+        }
+        let homes = self.homes.lock().unwrap().clone();
+        let places = Places {
+            home: homes.join(user),
+            runtime: homes.join(format!("{user}.run")),
+        };
+        logs::answer(question, &places, form, containers, logs::READING).ok()
     }
 
     fn settle(&self, app: &str, _user: &str) {

@@ -15,6 +15,7 @@ use sw_docs::nodestate::app_user;
 use sw_docs::v2::appstate::{AppState, Open};
 use sw_docs::v2::click::{Target, VERBS};
 use sw_docs::v2::hcall::{Hcall, Verb};
+use sw_docs::v2::logs::Logs;
 use sw_docs::v2::nodestate::NodeState;
 use sw_docs::v2::policy::Policy;
 use sw_docs::v2::receipt::{self, Kind, Receipt};
@@ -90,6 +91,13 @@ pub enum Command {
         /// The app, or the server.
         target: Target,
         /// The answer. For an app it comes when the action has ended.
+        reply: Reply,
+    },
+    /// The header of a logs answer, checked, to be given the server's name and signed.
+    Logs {
+        /// The header.
+        header: Box<Logs>,
+        /// The answer: the header as it is signed, and its signature.
         reply: Reply,
     },
     /// A worker is about to begin a step.
@@ -835,6 +843,7 @@ impl Writer {
                 cert_expires,
                 reply,
             } => (reply, self.report(cert_expires)),
+            Command::Logs { header, reply } => (reply, self.logs(*header)),
             Command::Reload { reply } => (reply, self.reload()),
             Command::Rules { rule, reply } => (reply, self.rules(&rule)),
             Command::EnrolBegin {
@@ -1292,6 +1301,20 @@ impl Writer {
             .build_report(next, cert_expires, &loads)?
             .to_bytes_that_fit()
             .map_err(internal(self.parts.log, "a report cannot be written"))?;
+        let signature = self.sign(&bytes)?;
+        Ok(vec![empty_call(), bytes, signature])
+    }
+
+    /// C6 7.1: the header of a logs answer gets the name of the server and the time, and is signed.
+    fn logs(&self, header: Logs) -> Answer {
+        let header = Logs {
+            node: self.enrolled()?,
+            time: self.now(),
+            ..header
+        };
+        let bytes = header
+            .to_bytes()
+            .map_err(internal(self.parts.log, "a logs answer cannot be written"))?;
         let signature = self.sign(&bytes)?;
         Ok(vec![empty_call(), bytes, signature])
     }

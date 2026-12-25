@@ -26,6 +26,8 @@ const REGISTRY: &str = "registry.example.com";
 #[derive(Default)]
 struct Ground {
     ran: Vec<String>,
+    /// What the last program got on its standard input.
+    told: Vec<u8>,
     /// The unit a user's manager runs, and the image it was started with.
     running: HashMap<(String, String), Image>,
     images: BTreeSet<(String, [u8; 32])>,
@@ -134,7 +136,6 @@ impl Fake {
                 done()
             }
             ["rm", ..] => done(),
-            ["logs", ..] => Ok(b"started\n".to_vec()),
             other => panic!("podman {other:?}"),
         }
     }
@@ -246,7 +247,14 @@ impl Fake {
 }
 
 impl Commands for Fake {
-    fn run(&self, program: &str, args: &[&str], within: Duration) -> Result<Vec<u8>, Failed> {
+    fn run_with(
+        &self,
+        program: &str,
+        args: &[&str],
+        input: &[u8],
+        within: Duration,
+    ) -> Result<Vec<u8>, Failed> {
+        self.ground.lock().unwrap().told = input.to_vec();
         assert!(!within.is_zero(), "no time left for {program}");
         self.ground
             .lock()
@@ -260,6 +268,9 @@ impl Commands for Fake {
                     .unwrap()
                     .strip_suffix("@.host")
                     .unwrap();
+                if rest.contains(&"read-log") {
+                    return Ok(b"what the reader said".to_vec());
+                }
                 let at = rest.iter().position(|a| *a == "/usr/bin/podman").unwrap();
                 self.podman(user, &rest[at + 1..])
             }
@@ -516,7 +527,6 @@ fn deploy_switch() {
     // What runs is reported with its image.
     let running = node.apps.observe("shop", &user).unwrap();
     assert_eq!((running.image, running.state), (image(2), "running"));
-    assert_eq!(node.apps.logs("shop", &user, 10, 1), b"started\n");
     // An app whose manager does not answer is reported as failed, not left out.
     node.ground().no_manager = true;
     assert_eq!(node.apps.observe("shop", &user).unwrap().state, "failed");
@@ -1006,4 +1016,39 @@ fn load_matches_the_kernel() {
     assert_eq!(look("shop"), None);
     assert_eq!(Runs::load(&node.apps, "busy", "root"), None);
     assert!(node.ran().is_empty(), "no program is run for it");
+}
+
+/// The part that reads a log is started as the app's user, with the lowest priority. What is searched for goes to its
+/// standard input, because every user of the server can see the arguments of a program.
+#[test]
+fn the_reader_of_a_log() {
+    let node = Node::new();
+    let user = user_of("shop");
+    node.ran();
+    let runs: &dyn Runs = &node.apps;
+    let said = runs.read_log(&user, 1, &["shop"], b"find my-secret-word\n");
+    assert_eq!(said.unwrap(), b"what the reader said");
+    let ran = node.ran();
+    assert_eq!(ran.len(), 1);
+    let command = &ran[0];
+    assert!(command.starts_with(&format!(
+        "/usr/bin/systemd-run --user --machine={user}@.host "
+    )));
+    for part in [
+        "-p Nice=19 ",
+        "-p IOSchedulingClass=idle ",
+        "-p NoNewPrivileges=yes ",
+        "-p RuntimeMaxSec=5 ",
+        "/starwalk-node-priv read-log 1 ",
+    ] {
+        assert!(command.contains(part), "{part} in {command}");
+    }
+    assert!(command.ends_with(&format!("/{user} shop")));
+    assert!(!command.contains("secret"));
+    assert_eq!(node.ground().told, b"find my-secret-word\n");
+    // Nobody else's files are read.
+    for other in ["root", "starwalk-node", ""] {
+        assert_eq!(runs.read_log(other, 1, &["shop"], b"x"), None);
+    }
+    assert!(node.ran().is_empty());
 }
