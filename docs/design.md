@@ -29,7 +29,7 @@ The promise: **a taken platform can run nothing on a node that its owners have n
 
 | Machine | Holds | Listens | Connects out to |
 |---|---|---|---|
-| **Horizon host** | Its own TLS key, the database (SQLite), signed intents waiting for nodes, encrypted secrets it cannot open, reports from nodes | Yes: two ports, both mTLS only, one for people and one for node agents (section 2). During first run only, a setup program on loopback (13.3) | Nothing |
+| **Horizon host** | Its own TLS key, its link key once a CA is paired (section 6), the database (SQLite), signed intents waiting for nodes, encrypted secrets it cannot open, reports from nodes | Yes: two ports, both mTLS only, one for people and one for node agents (section 2). A third one, for the CA, only while a CA is paired or being paired (section 6). During first run only, a setup program on loopback (13.3) | Nothing |
 | **CA host** (starwalk-ca, unchanged rules) | CA keys, export key | No. Never | Nodes (as today), and the Horizon host |
 | **Node** | Its apps, its own keys, its policy file, the platform agent | Only what its apps publish | The Horizon host (agent, mTLS) |
 | **Admin's machine** | A hardware key, a client certificate, the `sw` CLI | No | The Horizon host |
@@ -45,16 +45,19 @@ Rules:
 
 ## 2. Everything behind mTLS
 
-Two listeners, two private CAs, and neither trusts the other. No outside party is in the trust path.
+Two listeners, two private CAs, and neither trusts the other. A paired CA has a port of its own, which trusts one key. No outside party is in the trust path.
 
 | Who connects | With | Certificate issued how |
 |---|---|---|
 | A person's browser and `sw` CLI | A client certificate, CN the person's name, then a login (section 13) | The access CA on the Horizon host, as a package the admin hands over. Later, optionally, starwalk-ca |
-| Platform agent on a node | A client certificate, CN `node-<name>` | An ordinary starwalk-ca certificate pushed to the node by `ca-agent`, renewed like any other. Until a CA is connected, Horizon's own agent CA (14.4, agreed) |
+| Platform agent on a node | A client certificate, CN `node-<name>` | An ordinary starwalk-ca certificate pushed to the node by `ca-agent`, renewed like any other. Until agents are moved to a CA, Horizon's own agent CA (14.4, agreed) |
 | Horizon's people facing listener | A server certificate | The access CA |
-| Horizon's agent facing listener | A server certificate | starwalk-ca: the Horizon host is enrolled with the CA like any node. Until a CA is connected, Horizon's own agent CA (14.4, agreed) |
+| Horizon's agent facing listener | A server certificate | starwalk-ca: the Horizon host is enrolled with the CA like any node. Until agents are moved to a CA, Horizon's own agent CA (14.4, agreed) |
+| The CA, once it is paired | Its link key, and no certificate | The CA makes it. Root compares one fingerprint at pairing (section 6, C11) |
 
 A client without a valid certificate fails the TLS handshake and sees nothing, not even a login page. After the handshake a person still has to log in, so a certificate alone opens nothing. A person's certificate cannot talk as an agent, and an agent's cannot open the UI.
+
+One exception (Rohan, 26 Dec 2026, with contract C11): while root pairs a CA, for at most 15 minutes, the link port takes one message from a program it does not know, and answers with a number.
 
 What mTLS does not do: it does not hide anything from someone who has taken the Horizon host. That is the job of section 3 and section 5. Public claims stay narrow.
 
@@ -109,9 +112,9 @@ A node runs images **by digest only**, from registries it allows. While an app m
 
 The CA is a peer, not a part of the Horizon host.
 
-- **Seeing**: the CA pushes its signed snapshot to Horizon on a timer (the old phase 1 design, unchanged): certificates, nodes, routes, expiry, doctor.
-- **Asking**: Horizon queues signed CA requests ("add an mTLS route from edge-1 to app-1 for shop", "issue a client certificate for this database user"). The CA host fetches them on its own timer, checks the admin signature, nonce and expiry, and runs only allowlisted actions. Root key, trust and HA changes stay CLI only on the CA host.
-- **Using**: every internal link the platform sets up is mTLS from starwalk-ca: proxy to app, app to database, and agent to Horizon once a CA is connected (14.4). People reach Horizon with access CA certificates (section 13). Public certificates for internet domains come from ACME **on the edge node itself**, so their private keys never leave it. Coolify's dashboard reads `acme.json`, private keys included. Ours never sees one.
+- **Seeing**: the CA pushes its signed snapshot to Horizon on a timer: certificates, nodes, routes, expiry, doctor. Contract C11 (`docs/contracts/ca-link.md`), approved by Rohan on 26 Dec 2026, says how. Root pairs the two once, by a string and a fingerprint. Horizon answers with a status number and can ask the CA for nothing. Each side has a link key. Horizon's signs no certificate and no request, and gives no power.
+- **Asking**, which comes later and has no contract yet: Horizon queues signed CA requests ("add an mTLS route from edge-1 to app-1 for shop", "issue a client certificate for this database user"). The CA host fetches them on its own timer, checks the admin signature, nonce and expiry, and runs only allowlisted actions. Root key, trust and HA changes stay CLI only on the CA host.
+- **Using**: every internal link the platform sets up is mTLS from starwalk-ca: proxy to app, app to database, and agent to Horizon once agents are moved to the CA (14.4). People reach Horizon with access CA certificates (section 13). Public certificates for internet domains come from ACME **on the edge node itself**, so their private keys never leave it. Coolify's dashboard reads `acme.json`, private keys included. Ours never sees one.
 
 ## 7. What is parsed where
 
@@ -135,7 +138,7 @@ Server rendered, **no JavaScript**, strict CSP (see `docs/ui-direction.md` and t
 | Someone on the network | Nothing readable: mTLS everywhere | |
 | A browser without a valid client certificate | A failed handshake | Any page |
 | Someone who knows a person's password | Nothing: the login cannot be reached without a certificate | The login page |
-| The Horizon host, root included | Inventory, status, what nodes report (logs included), the CA snapshot, ciphertext of secrets, the access CA key (it signs only certificates for Horizon's own front door). The settings and files of apps, until secrets are sealed to a node as section 5 says. The power to delay, withhold or lie on screen, and to lock a node. Clicks where a node takes them, up to its limits: start, stop, restart, update and undo what its owners have allowed | A new app, image, version line, setting, folder, access or port. Any command of its own on a node. Data deleted or put back to an old state. A sealed secret in plain text. Any CA action without an admin signature |
+| The Horizon host, root included | Inventory, status, what nodes report (logs included), the CA snapshot, ciphertext of secrets, the access CA key (it signs only certificates for Horizon's own front door), and the link key, which can take snapshots in Horizon's place. The settings and files of apps, until secrets are sealed to a node as section 5 says. The power to delay, withhold or lie on screen, and to lock a node. Clicks where a node takes them, up to its limits: start, stop, restart, update and undo what its owners have allowed | A new app, image, version line, setting, folder, access or port. Any command of its own on a node. Data deleted or put back to an old state. A sealed secret in plain text. Any CA action without an admin signature |
 | Horizon and the publisher of an image together | A bad version runs after the waiting time, with what that one app was allowed | More than that app was allowed. It can be seen for as long as it waits |
 | A registry, or the way to it | Can hold a version back, or offer a bad one, as a publisher can | An image that a digest names cannot be changed |
 | An app that breaks out of its container | One ordinary user of that node: its own data, its passwords, the folders lent to it, and what every user of the server can read | Root on the node, another app's data |
@@ -192,7 +195,7 @@ Made precise by contract C7 (`docs/contracts/access.md`), approved by Rohan on 1
 - A small key on the Horizon host, made at first run and sealed to the host, as core seals its passphrase with `systemd-creds`. Only a separate issuer process uses it, never the process that serves pages or parses input.
 - It signs person certificates (client authentication) and the certificate of the people listener (server authentication). Its root is path length 0 and carries critical name constraints that permit Horizon's own address and nothing else, so a leaked key is not a way to make a trusted certificate for any other website. A constraint on the address alone is not enough, which was tested (C7 3.1).
 - A person certificate lasts 365 days (approved 18 Dec 2026 with batch C). The first proposal was 90 days, renewed from inside Horizon after login. A browser cannot install a certificate by itself, so renewal is a fresh package, offered after login when 60 days are left.
-- Nothing else trusts it. Node agents use certificates from the agent CA (14.4) on a separate listener, until a CA is connected, and then from starwalk-ca. Neither kind of certificate works on the other listener.
+- Nothing else trusts it. Node agents use certificates from the agent CA (14.4) on a separate listener, until they are moved to starwalk-ca. Neither kind of certificate works on the other listener.
 - Revocation is a denylist that the web process checks after the handshake, plus a list of the serials Horizon issued: a certificate it never recorded is refused even if the CA signed it.
 - When starwalk-ca is connected, an admin can move people to its certificates (core request 3). Until then, Rohan's answer of 18 Dec replaces the master plan's line "client certs from starwalk-ca" for people.
 
@@ -275,7 +278,7 @@ The screens for this journey are in `docs/mockup/design`: Install, Setup1 to Set
 
 ### 14.4 No CA needed to start (agreed)
 
-The CA is a feature of the platform, not a prerequisite (Rohan, 18 Dec: "a feature apart from the normal stuff that coolify does"). So a first install has no CA host. Until one is connected, Horizon issues node certificates itself, from an agent CA kept like the access CA: sealed to the host, used only by the issuer process, client authentication only, trusted only on the agent listener. A taken Horizon host could mint node certificates, and it gains nothing against nodes by doing so: they act only on signed intents and receive secrets sealed to their own keys. Connecting starwalk-ca later moves node certificates to it, which also stops a taken Horizon from minting them. Single machine mode (14.5) makes this needed: with no CA host there is no other source of node certificates. A Unix socket for the local agent would avoid it for the first node but adds a second transport, so my view is one mTLS path. Agreed, Rohan, 18 Dec 2026: asked who issues node certificates until a CA is connected, he chose "The dashboard, agent CA (Recommended)".
+The CA is a feature of the platform, not a prerequisite (Rohan, 18 Dec: "a feature apart from the normal stuff that coolify does"). So a first install has no CA host. Until agents are moved to one, Horizon issues node certificates itself, from an agent CA kept like the access CA: sealed to the host, used only by the issuer process, client authentication only, trusted only on the agent listener. A taken Horizon host could mint node certificates, and it gains nothing against nodes by doing so: they act only on signed intents and receive secrets sealed to their own keys. Pairing a CA (C11) does not change this. Moving node certificates to starwalk-ca is a later step, by choice, and it also stops a taken Horizon from minting them. Single machine mode (14.5) makes this needed: with no CA host there is no other source of node certificates. A Unix socket for the local agent would avoid it for the first node but adds a second transport, so my view is one mTLS path. Agreed, Rohan, 18 Dec 2026: asked who issues node certificates until a CA is connected, he chose "The dashboard, agent CA (Recommended)".
 
 ### 14.5 One machine or two (agreed)
 

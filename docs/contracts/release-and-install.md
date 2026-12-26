@@ -1,6 +1,6 @@
 # C9 Release and install
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 20 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 20 with points A to C?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 22 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Where should the installer's "Stuck?" link go for rc.3?", he answered "The guide on GitHub". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 26 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 26, all six points?", he answered "Approve all six". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 10 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 10?", he answered "Apply it (Recommended)". Revision 11 of 21 Dec 2026 was approved by Rohan on 21 Dec 2026: asked "Do you want to keep all four, or discuss them?", he answered "Keep all four". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 20 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 20 with points A to C?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 22 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Where should the installer's "Stuck?" link go for rc.3?", he answered "The guide on GitHub". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 26 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 26, all six points?", he answered "Approve all six". Revision 27 of 26 Dec 2026, contract C11, was approved by Rohan on 26 Dec 2026: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/release-and-install.md).
 
@@ -145,7 +145,7 @@ There is no wizard, code or new access package. People sign in as before. A node
 
 One machine and two use the same layout. A node (section 9) adds its own.
 
-**Users** (system accounts, no home, shell `nologin`): `swh-web`, `swh-agent`, `swh-parse`, `swh-issuer`, `swh-setup`. Groups: `swh-issuer-clients` (web and agent, to reach the issuer), `swh-inbox` (agent writes, parse reads, and both read the node registry), `swh-view` (parse writes, web reads), `swh-outbox` (web writes, agent reads). A directory that names a group has the setgid bit, so the files made in it take that group, and its files are 0640 unless the table says otherwise.
+**Users** (system accounts, no home, shell `nologin`): `swh-web`, `swh-agent`, `swh-parse`, `swh-issuer`, `swh-setup`, `swh-link`. Groups: `swh-issuer-clients` (web and agent, to reach the issuer), `swh-inbox` (agent writes, parse reads, and both read the node registry), `swh-view` (parse writes, web reads), `swh-outbox` (web writes, agent reads), `swh-ca` (link and parse, to read the pairing), `swh-ca-inbox` (link writes, parse reads and removes). A directory that names a group has the setgid bit, so the files made in it take that group, and its files are 0640 unless the table says otherwise.
 
 | Path | Owner and mode | Holds |
 |---|---|---|
@@ -163,6 +163,11 @@ One machine and two use the same layout. A node (section 9) adds its own.
 | `/var/lib/starwalk/inbox/` | `swh-agent`, group `swh-inbox`, 0770 with the setgid bit | Verified frames from nodes, waiting for the parse process, and `bad/` for the ones that failed a check (C10 9.1) |
 | `/var/lib/starwalk/outbox/` | `swh-web`, group `swh-outbox`, 0750 | Work and reads for nodes, in one folder for each node (C10 9.2) |
 | `/var/lib/starwalk/view/` | `swh-parse`, group `swh-view`, 0750 | `view.db`, what the pages show about nodes |
+| `/var/lib/starwalk/ca/` | root, group `swh-ca`, 0750 | `pairing`, 0640: the CA that is paired (C11 10) |
+| `/var/lib/starwalk/link/` | `swh-link`, 0700 | `key`, 0600: Horizon's private link key. While pairing also `asked`, 0600: the pair call, for root |
+| `/var/lib/starwalk/ca-inbox/` | `swh-link`, group `swh-ca-inbox`, 0770 with the setgid bit | Snapshots that wait for the parse process, and `bad/` (C10 9.5) |
+| `/var/lib/starwalk/ca-state/` | `swh-parse`, group `swh-ca`, 0750 | `stopped`, 0640: why Horizon takes no more snapshots (C11 9) |
+| `/run/starwalk/ca/` | root, group `swh-link`, 0750 | `offer`, 0640, while pairing: the SHA-256 of the secret, and the end of the 15 minutes |
 | `/var/lib/starwalk/bootstrap/` | `swh-setup`, group `swh-web`, 0770, files 0660 | Setup's hand over files (section 8), until finish |
 | `/var/lib/starwalk/setup/` | `swh-setup`, 0700 | The setup code, what the wizard knows about Docker (section 8) and the finish mark, until finish. The wizard keeps its answers in memory only, so a setup program that starts again starts over |
 | `/var/lib/starwalk/setup.done` | root, 0644 | An empty file. It exists once setup has finished |
@@ -178,6 +183,9 @@ One machine and two use the same layout. A node (section 9) adds its own.
 | `starwalk-horizon-web` | `swh-web` | By `swh golive`, then on boot | The people port | `issued/web/`, `public/`, `view/`, `bootstrap/` | `app.db`, `outbox/`, `agent/`, `bootstrap/` |
 | `starwalk-horizon-agent` | `swh-agent` | By `swh golive`, then on boot | The agent port | `issued/agent/`, `public/`, `outbox/`, `agent/` | `inbox/`, `listener/` |
 | `starwalk-horizon-parse` | `swh-parse` | By a path unit when `inbox/` changes | Nothing | `inbox/`, `agent/` | `view/`, and it removes what it has handled from `inbox/` |
+| `starwalk-horizon-link` | `swh-link` | By `swh ca pair`, then on boot while a CA is paired | The link port, 9444 or the one root chose | `ca/`, `ca-state/`, `/run/starwalk/ca/` | `link/`, `ca-inbox/` |
+
+With a paired CA the parse unit also starts when `ca-inbox/` changes. It then reads `ca/` and `ca-inbox/` too, writes `ca-state/`, and removes what it has handled from `ca-inbox/`. The link port stands in the pairing and not in `horizon.conf`, so an older release still reads its config.
 
 Every unit has: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `ProtectControlGroups=yes`, `RestrictNamespaces=yes`, `RestrictSUIDSGID=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`, `SystemCallFilter=@system-service`, an empty `CapabilityBoundingSet`, `UMask=0077`, and write access only to its own directories. The parse unit also has `PrivateNetwork=yes`. The issuer's unit also has `PrivateNetwork=yes`. The setup unit has `IPAddressDeny=any` and `IPAddressAllow=localhost`, and it also allows `seccomp` (`SystemCallFilter=seccomp`): the setup program asks whether this machine can run apps, and Podman calls `seccomp` when it starts. The `live` service runs as root with the same hardening except that it may write `/etc/starwalk` and start units.
 
@@ -376,7 +384,7 @@ It needs `mount` from util-linux 2.39 and a file system that can do it. NFS cann
 
 | Command | Does |
 |---|---|
-| `swh doctor` | Checks units, ports, files and their modes, certificate dates (a warning at 30 days), the denylist, the clock and the disk, and after setup that the issuer is given both CA keys. Says what to fix. Exit 0 or 1 |
+| `swh doctor` | Checks units, ports, files and their modes, certificate dates (a warning at 30 days), the denylist, the clock and the disk, and after setup that the issuer is given both CA keys. With a paired CA also the pairing, the link port and whether snapshots come and fit (C11). Says what to fix. Exit 0 or 1 |
 | `swh upgrade [version]` | Shows the version and asks. Snapshots config and state to `/var/backups/starwalk`. Checks the release (section 4). Installs it beside the old one, switches `current`, restarts, runs `doctor`. Puts the old one back if that fails. It refuses a version older than the one installed |
 | `swh upgrade --rollback` | Switches back to the version before (10.3) |
 | `swh uninstall [--dry-run] [--purge]` | Removes the software and units. Keeps `/etc/starwalk` and `/var/lib/starwalk` unless `--purge` |
@@ -385,6 +393,9 @@ It needs `mount` from util-linux 2.39 and a file system that can do it. NFS cann
 | `swh recover <person> [--reset-password]` | C7 11 |
 | `swh node revoke <name>` | Puts the node's current and previous certificates on the denylist (C7 12, `revoke`, by name) and ends its session, for when the web pages are not available. C8 has the call for Admins |
 | `swh setup` | Starts setup again if it is unfinished. Refuses if it is finished |
+| `swh ca pair [--port N]` | Pairs a CA. Shows the pairing string, waits up to 15 minutes for the CA, shows its fingerprint and asks for `yes` (C11 4 to 6) |
+| `swh ca status` | Shows the pairing, both fingerprints, the last snapshot and what is wrong |
+| `swh ca remove` | Asks once, then ends the pairing: the pairing, the link key, waiting snapshots and the picture are deleted. The memory of the CA stays (C11 6) |
 | `swh software-keys on --person NAME --key LINE`, `swh software-keys off` | Lets a person approve with a software key, for a trial, and ends that again (10.4) |
 
 Three more commands are run by units and not by people: `swh golive`, `swh finish-setup` and `swh enrol-local` (section 8). There is no command to change the address in version 1.
@@ -406,10 +417,11 @@ A closed list. Restore takes no path, owner or mode from the file: they come fro
 | `listener/<node>` | What Horizon holds from each server. A server sends again whatever is newer | 128 bytes (C10 9.3) |
 | `inbox/<file>` | Frames from servers that are not yet in `view.db` | The limit of its type (C5 4), 1 GiB together (C10 9.1) |
 | `web/app.db`, `view/view.db` | People, proposals, drafts, sign ins. Reports, receipts, logs | 4 GiB each |
+| `ca/pairing` | The CA that is paired, if there is one | 1024 bytes (C11 10) |
 
 A backup without `config`, the two keys, the two roots, the denylist, `issuer/state` or `web/app.db` is refused.
 
-Not in it: the listeners' certificates and keys (the issuer makes new ones), the sealed key files, queued work (the outbox), setup's files, and anything of a node. A node's keys never leave the node.
+Not in it: the listeners' certificates and keys (the issuer makes new ones), the link key, the sealed key files, queued work (the outbox), setup's files, and anything of a node. A node's keys never leave the node.
 
 ### 10.2 The backup file
 
@@ -443,9 +455,10 @@ It is readable without the passphrase. Every part authenticates it, so a change 
 - On a host that is set up, it asks for `yes`, takes a snapshot, and keeps every denylist entry and every revoked server that the host has. A restore never undoes a removal on the host it runs on.
 - It seals the CA keys as golive does, has the issuer make the listeners' certificates, ends every sign in session, starts the units and runs `doctor`.
 - On a single machine install restored onto another machine, it enrols this machine as that server, as setup does, with the first person's signing key if there is one, and says so. Other signers and limits are added again by hand.
+- A pairing with a CA comes back as a memory only. The link is off, and the command says that root pairs again with `swh ca pair` (C11 10).
 - It then says what the file cannot bring back. The address must be the same, because the certificates name it. A person or server removed since the backup is back, on a host that does not hold the removal. A server added since must be added again. A person who renewed their certificate since needs `swh recover`. What was approved and not yet delivered is not sent.
 
-**`swh upgrade`** takes a snapshot before it switches. **`--rollback`** switches back to the release before. It keeps today's data when that release reads the same database versions, and restores the snapshot only when it does not. Neither removes a denylist entry or brings a revoked server back.
+**`swh upgrade`** takes a snapshot before it switches. **`--rollback`** switches back to the release before. It keeps today's data when that release reads the same database versions, and restores the snapshot only when it does not. When an older `view.db` comes back, the link to a CA is off and root pairs again. Neither removes a denylist entry or brings a revoked server back.
 
 **`swh uninstall`** keeps the users while it keeps their files, and never touches a node or its apps. When it keeps the data, it says that the installer puts Horizon back (5.5).
 
@@ -551,6 +564,7 @@ With revision 24, in the same way: `log_outlives_a_restart_and_an_update`, `log_
 | A taken web process | `app.db`, and a read of `view/`. It cannot read a CA key or the agent's pinned keys. It can ask the issuer for certificates (C7) |
 | A taken agent listener | The inbox, the outbox and the pinned keys, all read or written only as that user. No database, no CA key |
 | A taken parse process | `view/`. It has no network, and no key |
+| A taken link program | Every snapshot that passes, and the link key. It can drop a snapshot or hold it back. It has no database, and it cannot make a snapshot: the parse process checks the signature (C11 15) |
 | A taken issuer | Both CA keys: Horizon's certificates (C7 15). It has no network |
 | A power cut in the middle of the update from 0.1.0 | Nothing. The move starts again, and no app stops |
 | An old state of 0.1.0 put back by root | No older approval. The state counts as lost, and the server waits |

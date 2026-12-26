@@ -1,6 +1,6 @@
 # C1 Conventions
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 26 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 26, all six points?", he answered "Approve all six". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 26 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 26, all six points?", he answered "Approve all six". Revision 27 of 26 Dec 2026, contract C11, was approved by Rohan on 26 Dec 2026: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/conventions.md).
 
@@ -178,6 +178,8 @@ For anything that arrives from outside, in this order:
 
 A document that carries no signature goes through the same steps without step 2. Its contract names the transport that authenticates it.
 
+One signed document is not StarWalk text: the snapshot of a CA is JSON, in the format of starwalk-ca. The steps are the same, and C11 8 takes the place of section 3 for it. Added in revision 27.
+
 Step 3 never runs in a process that serves people, or that has network access beyond the one connection it reads from. Where each contract parses is stated in that contract. Free text that comes from an app a node runs, such as a log line, is not a StarWalk document. It is opaque bounded bytes, cleaned for display, and C6 says how.
 
 ## 6. Signatures
@@ -196,6 +198,8 @@ The namespace is part of what is signed. A signature made for one use does not v
 | `starwalk-report` | A node's report key | A report, a receipt or facts (C6) |
 | `starwalk-request` | An admin's key | A request that `sw` makes to Horizon (C8) |
 | `starwalk-csr` | A node's new key | A request for a certificate, to prove the node holds the key (C5). Added in revision 1 |
+| `starwalk-ca-pair` | A CA's export key | The message with which a CA pairs with Horizon (C11 5). Added in revision 27 |
+| `starwalk-ca-snapshot` | A CA's export key | A snapshot (C11 7). Added in revision 27 |
 
 ### 6.2 The signature file
 
@@ -278,6 +282,13 @@ Each contract adds the codes of its own. These came with revision 23, for the ap
 | Nothing to act on | `nothing_ready`, `nothing_to_undo`, `nothing_to_do`, `copy_gone`, `copies_full` |
 | The server cannot | `no_space`, `no_port`, `no_value`, `device_missing`, `address_taken`, `cannot_lend`, `loan_failed`, `no_filter` |
 | Somebody else does not have it | `source_gone`, `source_changed`, `registry_limit` |
+
+These came with revision 27, for what a CA sends (C11 9). A stop ends the taking of snapshots, and a note does not:
+
+| About | New codes |
+|---|---|
+| A stop | `not_ours`, `fork`, `went_back`, `ledger`, `ledger_forgot`, `ledger_back`. Also `bad_version`, `bad_format` and `too_large` from above |
+| A note | `late`, `incomplete`, `gap`, `ledger_untrusted`, `ledger_starts_late`, `ledger_skips`, `ledger_restarted`, `ledger_lost`, `ledger_differs`. Also `clock`, which here means that a snapshot is from more than 5 minutes ahead |
 
 A page and `sw` turn each into a sentence that says what to do. None is shown bare.
 
@@ -364,6 +375,13 @@ A change to a frozen contract is a dated revision here, and only additive change
 - **Revision 25, 25 Dec 2026. Approved by Rohan on 25 Dec 2026**: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Writing the formats of version 2 twice showed where the text was unclear. A log goes back to its first line, and not 7 days (C5 5, C10 4.3). The folders and devices that are never lent are a written list (C3 6.1). `sw logs` has no limit of 7 days either (C8 5.3). A signed list has the namespace `starwalk-list` (6.1, C2 4.2, C8 5). Twelve small answers say in one sentence each what both readers already did. All of it is about version 2, which is in no release.
 
 - **Revision 26, 25 Dec 2026. Approved by Rohan on 25 Dec 2026**: asked "Do you approve contracts revision 26, all six points?", he answered "Approve all six". It says how a server takes over the state of 0.1.0: the name of the kept file and the order of the move (C9 10.5, C10 6), what becomes of an open action and of an app without a unit (C10 6.1), an old state that is put back too late (C9 10.5), and two apps with one port (C10 6.1). No format changes, and nothing that an owner sees or signs.
+
+- **Revision 27, 26 Dec 2026. Approved by Rohan on 26 Dec 2026**: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". It adds contract C11, `ca-link.md`: how a CA hands its signed snapshots to Horizon. The CA connects, Horizon answers with a status number and can ask the CA for nothing. Every format in it is new, so no document that exists becomes invalid. It is not built, and building starts after release 0.2.0.
+  - The Horizon host gets a third key, the link key. It proves to a paired CA that it talks to this Horizon. While root pairs a CA, for at most 15 minutes, the link port takes one message from a program it does not know. Rohan approved the two sentences on this in `CLAUDE.md` on 26 Dec 2026: "Add both".
+  - Pairing a CA does not change the certificates of node agents. Moving them is a later step, by choice.
+  - C11 16 calls two keys of a snapshot undecided in core: the mark `heads.ledger.chain`, and the fingerprint of the CA certificate that signed. Rohan has decided on both since then. Asked "Do you say yes to the CA agent on the counter, the fingerprint and its step 3?", he answered "Yes to all three" (26 Dec 2026). When core has named the second key, a revision here says how it is read.
+
+  Changed: C1 5, 6.1, 7; C5 9; C7 8; C9 6, 10, 10.1, 10.3, 14; C10 2, 9, new 9.5, 14.
 
 ## 12. What an attacker gets
 

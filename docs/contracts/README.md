@@ -18,6 +18,7 @@ The written formats and protocols of StarWalk Horizon. Each one is a contract: i
 | C8 | Proposal API | `proposal-api.md` | C | Frozen, approved 18 Dec 2026 |
 | C9 | Release and install | `release-and-install.md` | C | Frozen, approved 18 Dec 2026 |
 | C10 | Internal interfaces | `internal-interfaces.md` | D | Frozen, approved 19 Dec 2026 |
+| C11 | The CA link | `ca-link.md` | none | Frozen, approved 26 Dec 2026. Built after release 0.2.0 |
 
 A contract is frozen when Rohan approves its batch. The status line of each contract quotes his words and the date. Batch C also added revision 2 to C1 (the type `host`). All nine contracts of phase 0 are frozen, and phase 0 is done. Revision 3 (19 Dec 2026) renamed the product StarWalk Horizon: names only, and one key in `starwalk-nodeconf`. Revision 4 (batch D, 19 Dec 2026) closes twelve gaps in C1 to C9 and adds C10. Rohan approved it on 19 Dec 2026, and C10 is frozen with it. Both are listed in `conventions.md` section 11. Revision 5 (20 Dec 2026) writes down what building step 1.1 settled. Among other things, an app gets no swap (C9), an owner key is touched to sign (C4), and the node state, the serial record (C10) and the receipt (C6) each accept a little more. Rohan approved it on 20 Dec 2026, and it is listed there too. Revision 6 (20 Dec 2026) writes down what building step 1.2 settled. Among other things, an item refused for its signatures can be decided again (C5, C10), and the agent sends a receipt before the report that names it (C5). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 7 (20 Dec 2026) writes down what building step 1.3 found. Among other things, an app's bound covers two containers while a new version is checked (C9), and recovery counts no refusal (C10). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 8 (20 Dec 2026) writes down what testing step 1.4a on Linux found: when Horizon's address is an IP address, the certificate of the people listener carries a second name (C7). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 9 (20 Dec 2026) writes down what running step 1.4b under systemd found. The registry and the outbox get groups that the programs that use them are in (C9, C10), and no TLS session is resumed (C5, C7). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 10 (20 Dec 2026) adds what building step 1.4c found: the first person's certificate is handed to the web process with its SHA-256 (C9). Rohan approved it on 20 Dec 2026, and it is listed there. Revision 11 (21 Dec 2026) says that the setup program keeps the wizard's answers in memory (C9). Rohan approved it on 21 Dec 2026, and it is listed there. Revision 12 (22 Dec 2026) writes down what building step 1.5a found: where `sw` keeps your certificate, what its commands are, which refusal is which, and that a node's report does not say how many signers it asks for (C8, C2). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 13 (22 Dec 2026) lets the setup unit call `seccomp`, which Ubuntu's Podman needs (C9), and matches a node's receipt by the intent's digest too (C10). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 14 (22 Dec 2026) says how `sw` adds, pins and revokes a server, and where it keeps a node's pinned key (C8). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 15 (22 Dec 2026) lets the agent delete a receipt that a replaced report key signed (C5, C10), and has `sw` keep the policy a server already has (C8). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 16 (22 Dec 2026) adds `sw receipts`, `sw logs` and `sw bundle submit` to C8. Revision 18 (22 Dec 2026) has Horizon take a bundle out of its outbox once the server would only answer it as a duplicate (C10). Rohan approved it on 22 Dec 2026, and it is listed there. Revision 17 was withdrawn before it was applied. Revision 19 (23 Dec 2026) fixes the backup file and what restore and rollback do (C9). Rohan approved it on 23 Dec 2026, and it is listed there. Revision 20 (23 Dec 2026) has the installer put Horizon back on the data that `swh uninstall` keeps (C9). Rohan approved it on 23 Dec 2026, and it is listed there. Revision 21 (23 Dec 2026) makes the first hour shorter: `sw` in one line, a trial key in one command, a `reload` that says what is wrong, and a report that says how long an approval may live (C6, C8, C9 and C10). Rohan approved it on 23 Dec 2026, and it is listed there. Revision 22 (23 Dec 2026) has the installer's last line lead to the guide in this repository (C9). Rohan approved it on 23 Dec 2026, and it is listed there.
 
@@ -29,6 +30,8 @@ A contract is frozen when Rohan approves its batch. The status line of each cont
 - **It gets along with the Docker that is there.** Its containers are shown, take the daily clicks and move over one by one, with a way back.
 
 Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 11.
+
+**Revision 27** (26 Dec 2026) adds C11, the CA link: how a host with StarWalk CA hands its signed snapshots to Horizon. Horizon never connects to a CA and can ask it for nothing. It is not part of release 0.2.0.
 
 ## How a contract is laid out
 
@@ -45,6 +48,7 @@ Used in the contracts until the founder confirms them. A change is a mechanical 
 | Its parser process | `starwalk-horizon-parse` |
 | Its certificate issuer | `starwalk-horizon-issuer` |
 | Its setup program | `starwalk-horizon-setup` |
+| What takes snapshots from a CA | `starwalk-horizon-link` ("the link program"), as the user `swh-link` |
 | System users for those five | `swh-web`, `swh-agent`, `swh-parse`, `swh-issuer`, `swh-setup` |
 | The node agent, unprivileged | `starwalk-node` ("the agent") |
 | The node's root helper | `starwalk-node-priv` ("the helper") |
@@ -90,6 +94,9 @@ Used in the contracts until the founder confirms them. A change is a mechanical 
 | pin | A key an admin's `sw` has saved for a node, so it need not trust Horizon for it | C6 9 |
 | access CA, agent CA | Horizon's two certificate authorities. The first signs people's certificates, the second signs nodes' | C7 3 |
 | issuer | The one process that holds the CA keys | C7 3.2 |
+| paired CA | A host with StarWalk CA whose snapshots Horizon takes, after root compared its fingerprint | C11 |
+| snapshot | What a CA says about its certificates, nodes and routes, signed with its export key | C11 8 |
+| link key | The key with which Horizon and a CA know each other on the link. Each has its own | C11 3 |
 | access package | A `.p12` file with a person's certificate, its key and the access CA root, and its passphrase | C7 5 |
 | activation code | 8 characters, one use, 24 hours, entered on a new person's first sign in | C7 6 |
 | denylist | The serials of certificates that no longer work | C7 10 |
