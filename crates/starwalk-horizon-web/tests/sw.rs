@@ -37,7 +37,7 @@ use sw_docs::v2::wire::Read;
 use sw_docs::v2::{self, Action as Press};
 use sw_docs::{
     Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Receipt, ReceiptKind,
-    ReceiptSignature, Report, ReportApp, SwNode,
+    ReceiptSignature, Report, ReportApp, SessionDoc, SwNode,
 };
 use sw_horizon::{outbox, registry};
 use sw_sig::{Namespace, Require, verify};
@@ -383,11 +383,31 @@ fn sw_signs_in_lists_shows_and_signs() {
     commands::proposals(&mut make_with(&folder, &mut typist)).unwrap();
     assert_eq!(typist.asked, 2, "signed in again, with the passphrase");
 
-    // An hour on, the session has ended and takes the unlocked key with it.
+    // An hour on, the session has ended. The key signs again, and the passphrase is not asked for.
+    let token = std::fs::read(folder.path().join("session")).unwrap();
     LATER.fetch_add(3601, Ordering::SeqCst);
     commands::proposals(&mut make_with(&folder, &mut typist)).unwrap();
-    assert_eq!(typist.asked, 3);
+    assert_eq!(typist.asked, 2, "the passphrase once, until sw logout");
+    let next = std::fs::read(folder.path().join("session")).unwrap();
+    assert_ne!(next, token, "a new session");
     LATER.store(0, Ordering::SeqCst);
+
+    // A session that Horizon no longer takes is forgotten, and the next command signs in with the key alone.
+    let mut gone = SessionDoc::parse(&next).unwrap();
+    gone.token = ID.to_owned();
+    gone.expires = now() + 600;
+    std::fs::write(folder.path().join("session"), gone.to_bytes().unwrap()).unwrap();
+    let ended = commands::proposals(&mut make_with(&folder, &mut typist));
+    assert!(
+        matches!(&ended, Err(Fail::Failed(why)) if why.contains("no longer takes your sign in")),
+        "{ended:?}"
+    );
+    assert!(!folder.path().join("session").exists());
+    commands::proposals(&mut make_with(&folder, &mut typist)).unwrap();
+    assert_eq!(typist.asked, 2);
+    // A package that is given is opened with its passphrase, also while signed in.
+    commands::login(&mut make_with(&folder, &mut typist), &args).unwrap();
+    assert_eq!(typist.asked, 3);
 
     // The files of someone else's making are not taken: a pem that others can read.
     std::fs::set_permissions(

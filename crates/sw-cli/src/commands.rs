@@ -1,7 +1,7 @@
 //! The commands of `sw` for signing in and approving (C8 5.3): `login`, `logout`, `proposals` and `approve`.
 //! The ones about servers are in [`crate::node`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sw_api::{PARTS, parts};
@@ -26,6 +26,9 @@ const SESSION: &str = "session";
 const DEFAULT_PORT: u16 = 8443;
 /// The most bytes of the session file.
 const MOST_SESSION: u64 = 1024;
+
+/// Bytes that are wiped when they go.
+type Secret = Zeroizing<Vec<u8>>;
 
 /// The seconds since 1970.
 #[must_use]
@@ -106,17 +109,17 @@ fn remove_session(cx: &Cx<'_>) -> Result<(), Fail> {
     cx.folder.remove(SESSION)
 }
 
-/// The sign in that is live, or none. A session that has ended takes the unlocked identity with it.
+/// The sign in that is live, or none. A session that has ended is removed. The unlocked identity stays until
+/// `sw logout` (C8 3.1): it opens a connection, and nothing more without a session.
 fn load(cx: &Cx<'_>) -> Result<Option<Live>, Fail> {
     let Some(session) = cx.folder.read(SESSION, MOST_SESSION)? else {
-        cx.folder.remove(IDENTITY)?;
         return Ok(None);
     };
     let session = SessionDoc::parse(&session).map_err(|_| {
         Fail::Refused("The session file is not what sw wrote. Run: sw logout".to_owned())
     })?;
     if session.expires <= (cx.now)() {
-        remove_session(cx)?;
+        cx.folder.remove(SESSION)?;
         return Ok(None);
     }
     let (Some(pem), Some(conf)) = (
@@ -126,14 +129,46 @@ fn load(cx: &Cx<'_>) -> Result<Option<Live>, Fail> {
         remove_session(cx)?;
         return Ok(None);
     };
-    let text = std::str::from_utf8(&pem).map_err(|_| {
-        Fail::Refused("identity.pem is not what sw wrote. Run: sw logout".to_owned())
-    })?;
     Ok(Some(Live {
-        identity: Identity::from_pem(text)?,
+        identity: from_file(&pem)?,
         session,
         conf: conf::read(&conf)?,
     }))
+}
+
+fn from_file(pem: &[u8]) -> Result<Identity, Fail> {
+    let text = std::str::from_utf8(pem).map_err(|_| {
+        Fail::Refused("identity.pem is not what sw wrote. Run: sw logout".to_owned())
+    })?;
+    Identity::from_pem(text)
+}
+
+/// The identity that a passphrase opens, and the package when it is a new one. Nothing is asked while the identity of
+/// the last sign in is still there.
+fn unlocked(cx: &mut Cx<'_>, given: Option<&Path>) -> Result<(Identity, Option<Secret>), Fail> {
+    let (package, fresh) = match given {
+        Some(path) => {
+            let bytes = sw_files::read(path, MOST_PACKAGE)
+                .map_err(|why| Fail::Refused(format!("Cannot read {}: {why}", path.display())))?
+                .ok_or_else(|| Fail::Refused(format!("{} is not there.", path.display())))?;
+            (Zeroizing::new(bytes), true)
+        }
+        None => {
+            if let Some(pem) = cx.folder.read(IDENTITY, MOST_PEM)? {
+                return Ok((from_file(&pem)?, None));
+            }
+            let kept = cx.folder.read(PACKAGE, MOST_PACKAGE)?.ok_or_else(|| {
+                Fail::Refused("sw has no package yet. Give it once: sw login --package ~/Downloads/starwalk-access-NAME.p12".to_owned())
+            })?;
+            (kept, false)
+        }
+    };
+    let passphrase = cx
+        .tty
+        .passphrase("Passphrase of the access package: ")
+        .map_err(|why| Fail::Refused(format!("Cannot ask for the passphrase: {why}")))?;
+    let identity = Identity::from_package(&package, &passphrase)?;
+    Ok((identity, fresh.then_some(package)))
 }
 
 pub(crate) fn keygen_for(cx: &Cx<'_>) -> Result<PathBuf, Fail> {
@@ -153,7 +188,7 @@ pub(crate) fn key_file(given: Option<String>, conf: Option<&SwConf>) -> Result<S
         })
 }
 
-/// Signs in (C8 4): the package's passphrase, then a touch of the key.
+/// Signs in (C8 4): the package's passphrase, unless it was typed since the last `sw logout`, then a touch of the key.
 ///
 /// # Errors
 /// A [`Fail`] that says what to do.
@@ -172,28 +207,9 @@ pub fn login(cx: &mut Cx<'_>, args: &LoginArgs) -> Result<Live, Fail> {
             ));
         }
     };
-    let (package, fresh) = match &args.package {
-        Some(path) => {
-            let bytes = sw_files::read(path, MOST_PACKAGE)
-                .map_err(|why| Fail::Refused(format!("Cannot read {}: {why}", path.display())))?
-                .ok_or_else(|| Fail::Refused(format!("{} is not there.", path.display())))?;
-            (Zeroizing::new(bytes), true)
-        }
-        None => {
-            let kept = cx.folder.read(PACKAGE, MOST_PACKAGE)?.ok_or_else(|| {
-                Fail::Refused("sw has no package yet. Give it once: sw login --package ~/Downloads/starwalk-access-NAME.p12".to_owned())
-            })?;
-            (kept, false)
-        }
-    };
     let keygen = keygen_for(cx)?;
     let key = key_file(args.key.clone(), saved.as_ref())?;
-    let passphrase = cx
-        .tty
-        .passphrase("Passphrase of the access package: ")
-        .map_err(|why| Fail::Refused(format!("Cannot ask for the passphrase: {why}")))?;
-    let identity = Identity::from_package(&package, &passphrase)?;
-    drop(passphrase);
+    let (identity, fresh) = unlocked(cx, args.package.as_deref())?;
     let conf = SwConf {
         horizon: host,
         people_port: port,
@@ -230,8 +246,8 @@ pub fn login(cx: &mut Cx<'_>, args: &LoginArgs) -> Result<Live, Fail> {
         ));
     }
     // Only now is anything kept.
-    if fresh {
-        cx.folder.write(PACKAGE, &package)?;
+    if let Some(package) = &fresh {
+        cx.folder.write(PACKAGE, package)?;
     }
     cx.folder.write(CONF, &conf::write(&conf)?)?;
     cx.folder.write(IDENTITY, identity.to_pem().as_bytes())?;
@@ -299,7 +315,7 @@ pub(crate) fn call(
         body,
     )?;
     if response.status == 401 {
-        remove_session(cx)?;
+        cx.folder.remove(SESSION)?;
         return Err(Fail::Failed(
             "Horizon no longer takes your sign in, so sw forgot it. Run the command again to sign in.".to_owned(),
         ));
