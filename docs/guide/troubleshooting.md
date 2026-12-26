@@ -81,6 +81,12 @@ sudo journalctl -u starwalk-node -n 20
 
 It must reach Horizon's address on port 9443. A wrong clock on either side stops it too.
 
+**If every server is silent at once**, Horizon itself may have stopped reading, a known fault in 0.1.0. **On Horizon's machine**, this starts it again, and [the upgrade](upgrade.md) ends the fault:
+
+```sh
+sudo systemctl restart starwalk-horizon-parse.path
+```
+
 ## A server refused a change
 
 The proposal's page says why. [Why was my change refused?](refusals.md) explains every reason.

@@ -2,6 +2,20 @@
 
 What is new in each release, for the people who use it. The newest is first.
 
+## 0.1.1, 26 December 2026
+
+One fix, for Horizon's machine only. `sw` and your servers can stay on 0.1.0.
+
+- **Horizon no longer stops reading reports.** When several servers reported within a few seconds, Horizon could stop reading what they send. Its pages then showed every server as silent, although nothing was wrong there. Your apps kept running.
+
+[Upgrade](upgrade.md#upgrade) Horizon with `sudo swh upgrade`. That also starts the reading again if it had stopped.
+
+**On Horizon's machine**, this starts it again without the upgrade:
+
+```sh
+sudo systemctl restart starwalk-horizon-parse.path
+```
+
 ## 0.1.0, 23 December 2026
 
 The first full release. It does the same as the last release candidate, and these are new:

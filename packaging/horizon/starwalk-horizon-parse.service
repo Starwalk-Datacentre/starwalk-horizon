@@ -1,5 +1,8 @@
 [Unit]
 Description=StarWalk Horizon parse process
+# It starts for each file that arrives. With the usual limit, 5 starts in 10 seconds, systemd would stop the path unit
+# after a few clicks, and Horizon would read nothing from any server until somebody started it again.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
