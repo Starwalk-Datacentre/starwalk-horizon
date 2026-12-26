@@ -4,17 +4,14 @@
 //! send a form to Horizon with the browser's certificate.
 
 use aws_lc_rs::{constant_time, digest, hmac};
-use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::Method;
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use sw_store::Session;
 
 use crate::door::Client;
 use crate::state::App;
 
 pub(crate) const COOKIE: &str = "__Host-swh_session";
-/// Idle for this long ends a session.
-const IDLE: u64 = 30 * 60;
-/// And this long in all.
-const LIFE: u64 = 12 * 60 * 60;
 
 pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
@@ -84,9 +81,23 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
         .map(|(_, value)| value)
 }
 
+/// Whether a page asks again by itself, which is no use of the session (C7 7.2).
+fn looks_again(method: &Method, headers: &HeaderMap) -> bool {
+    let by_a_person = headers
+        .get(HeaderName::from_static("sec-fetch-user"))
+        .is_some_and(|value| value.as_bytes() == b"?1");
+    let anew = headers
+        .get_all(header::CACHE_CONTROL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|line| line.split(','))
+        .any(|part| part.trim().eq_ignore_ascii_case("max-age=0"));
+    *method == Method::GET && anew && !by_a_person
+}
+
 /// The session of a request, checked against the certificate it came in on (C7 7.2). A session that no longer
 /// holds is removed.
-pub(crate) fn find(app: &App, client: &Client, headers: &HeaderMap) -> Found {
+pub(crate) fn find(app: &App, client: &Client, method: &Method, headers: &HeaderMap) -> Found {
     let Some(value) = cookie(headers) else {
         return Found::None;
     };
@@ -96,26 +107,32 @@ pub(crate) fn find(app: &App, client: &Client, headers: &HeaderMap) -> Found {
     let token = sha256(&value);
     let now = app.now();
     let mut people = app.people();
-    let session = match people.session(&token) {
-        Ok(Some(session)) => session,
-        Ok(None) => return Found::Ended,
+    let found = people
+        .session(&token)
+        .and_then(|session| Ok((session, people.session_rule()?)));
+    let (session, rule) = match found {
+        Ok((Some(session), rule)) => (session, rule),
+        Ok((None, _)) => return Found::Ended,
         Err(why) => {
             (app.log)(&format!("the people: {why}"));
             return Found::Ended;
         }
     };
+    let (used, made) = rule.ended_at(now);
     let holds = session.serial == client.serial
         && session.digest == client.digest
         && session.person == client.person
-        && now < session.used.saturating_add(IDLE)
-        && now < session.created.saturating_add(LIFE);
+        && session.used > used
+        && session.created > made;
     if !holds {
         if let Err(why) = people.end_session(&token) {
             (app.log)(&format!("the people: {why}"));
         }
         return Found::Ended;
     }
-    if let Err(why) = people.used(&token, now) {
+    if !looks_again(method, headers)
+        && let Err(why) = people.used(&token, now)
+    {
         (app.log)(&format!("the people: {why}"));
     }
     Found::Signed(Box::new(Signed { token, session }))
@@ -174,7 +191,38 @@ pub(crate) fn csrf_holds(signed: &Signed, given: &str) -> bool {
 mod tests {
     use hyper::header::{self, HeaderMap, HeaderValue};
 
-    use super::{cookie, hex, unhex32};
+    use hyper::Method;
+
+    use super::{cookie, hex, looks_again, unhex32};
+
+    #[test]
+    fn a_page_that_looks_again_is_told_from_a_person() {
+        let with = |lines: &[(&'static str, &'static str)]| {
+            let mut headers = HeaderMap::new();
+            for (name, value) in lines {
+                headers.append(*name, HeaderValue::from_static(value));
+            }
+            headers
+        };
+        let again = with(&[("cache-control", "max-age=0")]);
+        assert!(looks_again(&Method::GET, &again));
+        assert!(!looks_again(&Method::POST, &again));
+        assert!(looks_again(
+            &Method::GET,
+            &with(&[("cache-control", "no-transform, Max-Age=0")])
+        ));
+        assert!(!looks_again(
+            &Method::GET,
+            &with(&[("cache-control", "max-age=0"), ("sec-fetch-user", "?1")])
+        ));
+        for other in ["no-cache", "max-age=05", "max-age=60"] {
+            assert!(!looks_again(
+                &Method::GET,
+                &with(&[("cache-control", other)])
+            ));
+        }
+        assert!(!looks_again(&Method::GET, &with(&[])));
+    }
 
     #[test]
     fn the_session_cookie_is_found_among_others() {

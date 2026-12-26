@@ -24,7 +24,8 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use people::{
     ApiSession, Bundle, Certificate, First, How, NewProposal, PEOPLE_VERSION, People, Person,
-    Proposal, Role, Session, SignIn, State, StoredSignature, revoked_people, settle_restored,
+    Proposal, Role, Session, SessionRule, SignIn, State, StoredSignature, revoked_people,
+    settle_restored,
 };
 pub use view::{
     Answered, HeldLogs, HeldReceipt, LOGS_KEPT, Put, ReceiptRow, SignedReport, VIEW_OLDEST,

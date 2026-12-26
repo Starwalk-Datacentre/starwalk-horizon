@@ -268,10 +268,7 @@ async fn serve(
 /// Removes sessions that are over, wrong passwords too old to count, and packages no longer offered.
 fn forget_old(app: &App) {
     let now = app.now();
-    let purged = app.people().purge(
-        now.saturating_sub(30 * 60),
-        now.saturating_sub(12 * 60 * 60),
-    );
+    let purged = app.people().purge(now, now.saturating_sub(12 * 60 * 60));
     if let Err(why) = purged {
         (app.log)(&format!("the people: {why}"));
     }

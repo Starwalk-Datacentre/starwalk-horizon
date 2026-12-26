@@ -22,7 +22,9 @@ use sw_docs::{Config, Denylist, Icall, NodeRecord, Op, RecordState, Stored};
 use sw_horizon::registry::{self, Lookup};
 use sw_release::{Refusal, Tools};
 use sw_sig::Signer;
-use sw_store::{First, NewProposal, People, Role, Session, State, StoredSignature, View};
+use sw_store::{
+    First, NewProposal, PEOPLE_VERSION, People, Role, Session, State, StoredSignature, View,
+};
 use swh::host::Host;
 use swh::paths::Paths;
 use swh::{Fail, backup, golive, install, recover, restore, uninstall, upgrade};
@@ -639,7 +641,7 @@ fn upgrade() {
     type_in(&machine, &["yes"]);
     let (failed, said) = upgrade_to(&machine, &github, HERE, Some("0.2.0"));
     assert!(why(failed).contains("runs again"), "{said}");
-    assert_eq!(schema(&paths), 4);
+    assert_eq!(i64::from(schema(&paths)), PEOPLE_VERSION);
     assert!(people(&paths).person("admin-ops").unwrap().is_some());
 
     // One whose doctor finds something that was not wrong before.
@@ -674,7 +676,7 @@ fn upgrade() {
             .to_string_lossy()
             .starts_with("download-")
     }));
-    assert_eq!(schema(&paths), 5);
+    assert_eq!(i64::from(schema(&paths)), PEOPLE_VERSION + 1);
 
     // A server is removed, and then the way back: the data of before the upgrade, without that server.
     printed(|out| recover::node_revoke(&paths, &machine, "web-1", out))
@@ -686,7 +688,7 @@ fn upgrade() {
     back.unwrap_or_else(|e| panic!("{e}\n{said}"));
     assert!(said.contains("cannot read today's data"), "{said}");
     assert_eq!(in_use(&paths), HERE);
-    assert_eq!(schema(&paths), 4);
+    assert_eq!(i64::from(schema(&paths)), PEOPLE_VERSION);
     assert!(matches!(
         registry::look(&paths.layout, "web-1"),
         Lookup::Revoked(_)

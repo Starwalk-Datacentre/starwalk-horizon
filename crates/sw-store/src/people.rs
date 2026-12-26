@@ -9,8 +9,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
 use crate::{Error, harden, open_to_write, resolved, signed, unsigned};
 
-/// The version of `app.db` that this program writes. It takes one of 2 or 3 up to it.
-pub const PEOPLE_VERSION: i64 = 4;
+/// The version of `app.db` that this program writes. It takes one of 2 to 4 up to it.
+pub const PEOPLE_VERSION: i64 = 5;
 const VERSION: i64 = PEOPLE_VERSION;
 /// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
 macro_rules! version_4 {
@@ -43,6 +43,20 @@ CREATE TABLE bundle_node (
     };
 }
 const TO_VERSION_4: &str = version_4!();
+/// What version 5 adds to version 4: how long a session lasts, when an Admin chose shorter times (C7 7.2). The database
+/// itself holds no longer ones.
+macro_rules! version_5 {
+    () => {
+        "
+CREATE TABLE session_rule (
+    one INTEGER PRIMARY KEY NOT NULL CHECK (one = 1),
+    idle_minutes INTEGER NOT NULL CHECK (idle_minutes BETWEEN 5 AND 30),
+    life_hours INTEGER NOT NULL CHECK (life_hours BETWEEN 1 AND 12)
+) STRICT;
+"
+    };
+}
+const TO_VERSION_5: &str = version_5!();
 const SCHEMA: &str = concat!(
     "
 CREATE TABLE person (
@@ -110,7 +124,8 @@ CREATE TABLE proposal_signature (
     PRIMARY KEY (proposal, key)
 ) STRICT;
 ",
-    version_4!()
+    version_4!(),
+    version_5!()
 );
 
 /// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
@@ -146,6 +161,32 @@ CREATE TABLE proposal_signature (
     PRIMARY KEY (proposal, key)
 ) STRICT;
 ";
+
+/// How long a session of the pages lasts (C7 7.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionRule {
+    /// Without use, 5 to 30.
+    pub idle_minutes: u64,
+    /// In all, 1 to 12.
+    pub life_hours: u64,
+}
+
+impl SessionRule {
+    /// What holds until an Admin chooses shorter times. Longer ones do not exist.
+    pub const LONGEST: SessionRule = SessionRule {
+        idle_minutes: 30,
+        life_hours: 12,
+    };
+
+    /// The last moment, in seconds since 1970, at which a session that ends now can have been used, and opened.
+    #[must_use]
+    pub fn ended_at(&self, now: u64) -> (u64, u64) {
+        (
+            now.saturating_sub(self.idle_minutes.saturating_mul(60)),
+            now.saturating_sub(self.life_hours.saturating_mul(3600)),
+        )
+    }
+}
 
 /// What a person may do (C7 8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -603,7 +644,7 @@ impl People {
                 0o600,
                 VERSION,
                 SCHEMA,
-                &[(2, TO_VERSION_3), (3, TO_VERSION_4)],
+                &[(2, TO_VERSION_3), (3, TO_VERSION_4), (4, TO_VERSION_5)],
             )?,
         })
     }
@@ -1143,17 +1184,56 @@ impl People {
         Ok(())
     }
 
-    /// Removes sessions idle since `idle` or made before `made`, and failures from before `made`.
+    /// How long a session lasts now.
     ///
     /// # Errors
     /// [`Error`].
-    pub fn purge(&mut self, idle: u64, made: u64) -> Result<(), Error> {
+    pub fn session_rule(&self) -> Result<SessionRule, Error> {
+        let found = self
+            .connection
+            .query_row(
+                "SELECT idle_minutes, life_hours FROM session_rule",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((idle, life)) = found else {
+            return Ok(SessionRule::LONGEST);
+        };
+        Ok(SessionRule {
+            idle_minutes: unsigned(idle)?,
+            life_hours: unsigned(life)?,
+        })
+    }
+
+    /// Sets how long every session lasts, also the open ones.
+    ///
+    /// # Errors
+    /// [`Error::Value`] for times outside 5 to 30 minutes and 1 to 12 hours, and any other [`Error`].
+    pub fn set_session_rule(&mut self, rule: SessionRule) -> Result<(), Error> {
+        if !(5..=30).contains(&rule.idle_minutes) || !(1..=12).contains(&rule.life_hours) {
+            return Err(Error::Value);
+        }
         self.connection.execute(
-            "DELETE FROM session WHERE used < ?1 OR created < ?2",
-            params![signed(idle)?, signed(made)?],
+            "INSERT INTO session_rule (one, idle_minutes, life_hours) VALUES (1, ?1, ?2)
+             ON CONFLICT (one) DO UPDATE SET idle_minutes = ?1, life_hours = ?2",
+            params![signed(rule.idle_minutes)?, signed(rule.life_hours)?],
+        )?;
+        Ok(())
+    }
+
+    /// Removes the sessions that are over, and failures from before `failed`.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn purge(&mut self, now: u64, failed: u64) -> Result<(), Error> {
+        let (used, made) = self.session_rule()?.ended_at(now);
+        self.connection.execute(
+            "DELETE FROM session WHERE used <= ?1 OR created <= ?2",
+            params![signed(used)?, signed(made)?],
         )?;
         self.connection
-            .execute("DELETE FROM failure WHERE at < ?1", [signed(made)?])?;
+            .execute("DELETE FROM failure WHERE at < ?1", [signed(failed)?])?;
         Ok(())
     }
 
@@ -1491,7 +1571,9 @@ impl People {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
-    use super::{Bundle, First, How, NewProposal, People, Role, Session, State, StoredSignature};
+    use super::{
+        Bundle, First, How, NewProposal, People, Role, Session, SessionRule, State, StoredSignature,
+    };
 
     fn open(name: &str) -> (std::path::PathBuf, People) {
         let dir = std::env::temp_dir().join(format!("swh-people-{}-{name}", std::process::id()));
@@ -1571,7 +1653,7 @@ mod tests {
             .unwrap();
         assert_eq!(people.api_session(&[5; 32]).unwrap().unwrap().expires, 3610);
         drop(people);
-        for version in [1, 5] {
+        for version in [1, 6] {
             let other = rusqlite::Connection::open(&path).unwrap();
             other
                 .execute_batch(&format!("PRAGMA user_version = {version};"))
@@ -1773,8 +1855,27 @@ mod tests {
         people.open_code("admin-kim", &[8; 32], 300, 160).unwrap();
         assert_eq!(people.session(&[9; 32]).unwrap(), None);
         people.open_session(&[9; 32], &session).unwrap();
-        people.purge(151, 0).unwrap();
+        // Last used at 100: it is over 30 minutes later, and 5 minutes later once an Admin chose that.
+        people.purge(100 + 1799, 0).unwrap();
+        assert!(people.session(&[9; 32]).unwrap().is_some());
+        people
+            .set_session_rule(SessionRule {
+                idle_minutes: 5,
+                life_hours: 12,
+            })
+            .unwrap();
+        people.purge(100 + 299, 0).unwrap();
+        assert!(people.session(&[9; 32]).unwrap().is_some());
+        people.purge(100 + 300, 0).unwrap();
         assert_eq!(people.session(&[9; 32]).unwrap(), None);
+        // The database itself holds no longer time.
+        for (idle, life) in [(31, 12), (30, 13)] {
+            let forced = people.connection.execute(
+                "UPDATE session_rule SET idle_minutes = ?1, life_hours = ?2",
+                [idle, life],
+            );
+            assert!(forced.is_err());
+        }
 
         people.failed("admin-kim", "aa", 100).unwrap();
         people.failed("admin-kim", "aa", 120).unwrap();
@@ -1914,11 +2015,11 @@ mod tests {
                 .map(Result::unwrap)
                 .collect()
         };
-        let (fresh_dir, fresh) = open("fresh-4");
+        let (fresh_dir, fresh) = open("fresh-5");
         let (dir, old) = open("from-3");
         old.connection
             .execute_batch(
-                "DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
+                "DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
             )
             .unwrap();
         drop(old);

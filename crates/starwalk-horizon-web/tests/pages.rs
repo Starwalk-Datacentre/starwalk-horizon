@@ -16,7 +16,7 @@ use rustls::ClientConfig;
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Clock, Timing};
 use sw_docs::{Icall, Op};
-use sw_store::{Role, State};
+use sw_store::{Role, SessionRule, State};
 
 /// A password that every rule lets through.
 const PASSWORD: &str = "tulip-orbit-quartz-lamp";
@@ -80,8 +80,19 @@ impl Visitor {
 
     /// One request on a connection of its own. `None` when the server sent nothing and closed.
     fn send(&mut self, method: &str, path: &str, body: Option<&str>) -> Option<Answer> {
+        self.send_with(method, path, "", body)
+    }
+
+    /// The same with header lines of its own.
+    fn send_with(
+        &mut self,
+        method: &str,
+        path: &str,
+        lines: &str,
+        body: Option<&str>,
+    ) -> Option<Answer> {
         let mut browser = Browser::connect(self.address, self.config.clone())?;
-        let mut request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+        let mut request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{lines}");
         if let Some(cookie) = &self.cookie {
             request.push_str(&format!("Cookie: {cookie}\r\n"));
         }
@@ -111,6 +122,12 @@ impl Visitor {
 
     fn get(&mut self, path: &str) -> Answer {
         self.send("GET", path, None).expect("an answer")
+    }
+
+    /// The page looks again by itself.
+    fn look_again(&mut self, path: &str) -> Answer {
+        self.send_with("GET", path, "Cache-Control: max-age=0\r\n", None)
+            .expect("an answer")
     }
 
     fn post(&mut self, path: &str, fields: &[(&str, &str)]) -> Answer {
@@ -238,6 +255,62 @@ fn horizon(
     let mut admin = Visitor::new(&world, web.address(), &ops);
     let csrf = admin.signed_in();
     (world, web, admin, csrf, offset)
+}
+
+/// C7 7.2: a page that looks again by itself does not lengthen the session, and a press does.
+#[test]
+fn looking_again_is_no_use() {
+    let (_world, _web, mut admin, _, offset) = horizon("looking-again");
+    for _ in 0..29 {
+        offset.fetch_add(60, Ordering::SeqCst);
+        assert!(admin.look_again("/").text().contains("Welcome"));
+    }
+    offset.fetch_add(60, Ordering::SeqCst);
+    assert!(admin.look_again("/").text().contains("You were signed out"));
+
+    admin.signed_in();
+    offset.fetch_add(20 * 60, Ordering::SeqCst);
+    assert!(admin.look_again("/").text().contains("Welcome"));
+    assert_eq!(admin.get("/people").status, 200);
+    offset.fetch_add(20 * 60, Ordering::SeqCst);
+    assert!(admin.look_again("/").text().contains("Welcome"));
+    // A page that a person loads again, where the browser says so, counts.
+    let by_hand = "Cache-Control: max-age=0\r\nSec-Fetch-User: ?1\r\n";
+    let loaded = admin.send_with("GET", "/", by_hand, None).unwrap();
+    assert!(loaded.text().contains("Welcome"));
+    offset.fetch_add(20 * 60, Ordering::SeqCst);
+    assert!(admin.look_again("/").text().contains("Welcome"));
+    offset.fetch_add(10 * 60, Ordering::SeqCst);
+    assert!(admin.look_again("/").text().contains("You were signed out"));
+}
+
+/// C7 7.2: shorter times hold for the sessions that are open, from their next request, and longer ones do not exist.
+#[test]
+fn shorter_sessions_hold_at_once() {
+    let (world, _web, mut admin, _, offset) = horizon("shorter-sessions");
+    let rule = |idle_minutes, life_hours| SessionRule {
+        idle_minutes,
+        life_hours,
+    };
+    assert_eq!(world.people().session_rule().unwrap(), SessionRule::LONGEST);
+    offset.fetch_add(6 * 60, Ordering::SeqCst);
+    assert!(admin.look_again("/").text().contains("Welcome"));
+    world.people().set_session_rule(rule(5, 1)).unwrap();
+    assert!(admin.get("/").text().contains("You were signed out"));
+
+    // One hour in all, however much it is used.
+    admin.signed_in();
+    for _ in 0..14 {
+        offset.fetch_add(4 * 60, Ordering::SeqCst);
+        assert!(admin.get("/").text().contains("Welcome"));
+    }
+    offset.fetch_add(4 * 60, Ordering::SeqCst);
+    assert!(admin.get("/").text().contains("You were signed out"));
+
+    for (idle, life) in [(31, 12), (30, 13), (4, 1), (5, 0), (u64::MAX, 1)] {
+        assert!(world.people().set_session_rule(rule(idle, life)).is_err());
+    }
+    assert_eq!(world.people().session_rule().unwrap(), rule(5, 1));
 }
 
 #[test]

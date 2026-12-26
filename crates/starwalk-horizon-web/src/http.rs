@@ -169,7 +169,7 @@ pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incom
             .insert(header::RETRY_AFTER, HeaderValue::from(wait));
         return response;
     }
-    match session::find(&app, &client, &head.headers) {
+    match session::find(&app, &client, &head.method, &head.headers) {
         Found::Signed(signed) => signed_in(&app, &client, &signed, &head.method, path, form).await,
         found => signed_out(&app, &client, matches!(found, Found::Ended), path, form).await,
     }
