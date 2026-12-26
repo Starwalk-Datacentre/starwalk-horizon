@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sw_docs::{Icall, Op, RecordState};
 use sw_horizon::{issuer, registry};
-use sw_store::{People, State};
+use sw_store::{Change, People, PersonEvent, State};
 use sw_text::Type;
 use zeroize::Zeroizing;
 
@@ -154,6 +154,23 @@ pub fn recover(
     } else {
         None
     };
+    // It stands in the activity too. The person has their access back whether or not that works.
+    let mut note = |what| {
+        let noted = people.note(&PersonEvent {
+            at: now(),
+            by: None,
+            person: name.to_owned(),
+            what,
+            detail: String::new(),
+        });
+        if let Err(why) = noted {
+            out.line(&format!("The activity does not show this: {why}"));
+        }
+    };
+    note(Change::Replaced);
+    if code.is_some() {
+        note(Change::Reset);
+    }
     deny(paths, name, &old, out);
     out.line(&format!("A new access package for {name}:"));
     out.line(&format!("  file        {}", path.display()));

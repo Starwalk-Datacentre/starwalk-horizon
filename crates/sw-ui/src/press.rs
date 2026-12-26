@@ -24,6 +24,13 @@ pub enum Act {
     Stop,
     Lock,
     Disconnect,
+    Invite,
+    Renew,
+    /// Of a password.
+    Reset,
+    Revoke,
+    AddKey,
+    RemoveKey,
     SignOut,
 }
 
@@ -36,6 +43,12 @@ impl Act {
             Act::Stop => "Stop",
             Act::Lock => "Lock",
             Act::Disconnect => "Disconnect",
+            Act::Invite => "Create invitation",
+            Act::Renew => "Renew access",
+            Act::Reset => "Reset password",
+            Act::Revoke => "Revoke access",
+            Act::AddKey => "Add security key",
+            Act::RemoveKey => "Remove",
             Act::SignOut => "Sign out",
         }
     }
@@ -49,6 +62,12 @@ impl Act {
             Act::Stop => "stop",
             Act::Lock => "lock",
             Act::Disconnect => "disconnect",
+            Act::Invite => "invite",
+            Act::Renew => "renew",
+            Act::Reset => "reset",
+            Act::Revoke => "revoke",
+            Act::AddKey => "add-key",
+            Act::RemoveKey => "remove-key",
             Act::SignOut => "sign-out",
         }
     }
@@ -60,6 +79,12 @@ impl Act {
             Act::Stop => Icon::Stop,
             Act::Lock => Icon::Lock,
             Act::Disconnect => Icon::Unplug,
+            Act::Invite => Icon::Users,
+            Act::Renew => Icon::Shield,
+            Act::Reset => Icon::Refresh,
+            Act::Revoke => Icon::Ban,
+            Act::AddKey => Icon::Key,
+            Act::RemoveKey => Icon::Trash,
             Act::SignOut => Icon::Out,
         }
     }
@@ -67,9 +92,9 @@ impl Act {
     #[must_use]
     pub const fn risk(self) -> Risk {
         match self {
-            Act::Start | Act::SignOut => Risk::None,
-            Act::Restart | Act::Lock => Risk::Interrupts,
-            Act::Stop | Act::Disconnect => Risk::Removes,
+            Act::Start | Act::SignOut | Act::Invite | Act::Renew | Act::AddKey => Risk::None,
+            Act::Restart | Act::Lock | Act::Reset => Risk::Interrupts,
+            Act::Stop | Act::Disconnect | Act::Revoke | Act::RemoveKey => Risk::Removes,
         }
     }
 
@@ -179,7 +204,10 @@ pub struct Ask<'a> {
 pub fn asks(ask: &Ask<'_>, look: Look) -> Html {
     let act = ask.act;
     let class = format!("{} {}", look.class(), act.colour());
-    let title = format!("{} {}", act.word(), ask.of);
+    let title = match act {
+        Act::Reset | Act::Revoke => format!("{} of {}", act.word(), ask.of),
+        _ => format!("{} {}", act.word(), ask.of),
+    };
     html! {
         @if look == Look::Row {
             button type="button" class=(class) popovertarget=(ask.id) aria-label=(title) data-tip=(act.word()) { (icon(act.icon())) }

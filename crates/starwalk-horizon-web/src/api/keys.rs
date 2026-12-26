@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use sw_api::Fail;
 use sw_docs::Keys;
+use sw_store::Change;
 use sw_text::KeyKind;
 
 use super::{Answer, from_refusal, internal, text};
 use crate::door::Client;
+use crate::members::note;
 use crate::state::App;
 
 pub(super) async fn put(app: &Arc<App>, client: &Client, body: &[u8]) -> Answer {
@@ -30,12 +32,30 @@ pub(super) async fn put(app: &Arc<App>, client: &Client, body: &[u8]) -> Answer 
     }
     let _turn = app.changing.lock().await;
     let wanted: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let stored = app.people().set_keys(&client.person, &wanted, app.now());
+    let (before, stored) = {
+        let mut people = app.people();
+        let before = people
+            .held_keys(&client.person)
+            .map_err(|why| internal(app, &why))?;
+        let stored = people.set_keys(&client.person, &wanted, app.now());
+        (before, stored)
+    };
     match stored {
         Ok(()) => {}
         // A key that another person holds.
         Err(why) if why.is_conflict() => return Err(Fail::Conflict),
         Err(why) => return Err(internal(app, &why)),
+    }
+    let person = &client.person;
+    for held in &before {
+        if !lines.contains(&held.key) {
+            note(app, person, person, Change::KeyRemoved, &held.name);
+        }
+    }
+    for line in &lines {
+        if !before.iter().any(|held| held.key == *line) {
+            note(app, person, person, Change::KeyAdded, "");
+        }
     }
     (app.log)(&format!("signing keys set by {} with sw", client.person));
     Ok(text(doc.to_bytes().map_err(from_refusal)?))

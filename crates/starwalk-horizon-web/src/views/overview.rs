@@ -152,7 +152,7 @@ fn first_day(first: First) -> Html {
                 @if !first.signed_with_sw { (command("sw login")) }
             }))
             (step(first.has_key, "Register your security key", html! {
-                "Your servers then know who approves new apps and permissions. " a href="/keys" { "Security keys" }
+                "Your servers then know who approves new apps and permissions. " a href="/keys/add" { "Add security key" }
             }))
             (step(false, "Add a server", html! {
                 @if first.single && !first.finished { "This machine joins when you finish setup." }

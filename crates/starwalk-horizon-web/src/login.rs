@@ -7,12 +7,13 @@ use hyper::StatusCode;
 use sw_docs::{Icall, Op};
 use sw_horizon::issuer;
 use sw_password::code_digest;
-use sw_store::{How, Person, State};
+use sw_store::{Change, How, Person, State};
 use zeroize::Zeroizing;
 
 use crate::door::Client;
 use crate::http::{Reply, page, redirect, with_cookie};
 use crate::limits::{LOCK_WINDOW, locked_until};
+use crate::members::note;
 use crate::session::{self, Signed};
 use crate::state::{App, lock};
 use crate::views::front::{
@@ -281,6 +282,7 @@ pub(crate) async fn activate(app: &Arc<App>, client: &Client, form: &Form) -> Re
     let set = app.people().set_password(&client.person, &hash, now);
     match set {
         Ok(true) => {
+            note(app, &client.person, &client.person, Change::Activated, "");
             (app.log)(&format!("activated: {}", client.person));
             enter(app, client).await
         }

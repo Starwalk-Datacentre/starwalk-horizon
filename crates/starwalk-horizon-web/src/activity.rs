@@ -1,8 +1,9 @@
-//! `GET /activity` and its file. Every role reads it (C7 8). It has the receipts of the servers and the sign-ins here.
+//! `GET /activity` and its file. Every role reads it (C7 8). It has the receipts of the servers, and the sign-ins and the
+//! changes of users here.
 
 use hyper::body::Bytes;
 use sw_horizon::form::Form;
-use sw_store::SignIn;
+use sw_store::{PersonEvent, SignIn};
 
 use crate::http::{Reply, attachment};
 use crate::members::Ctx;
@@ -11,36 +12,57 @@ use crate::views::activity::{self as view, Asked, Event};
 use crate::views::events::Decided;
 use crate::views::scene::{Scene, Sheet};
 
-/// The most receipts and the most sign-ins that are read, the newest of each.
+/// The most receipts, sign-ins and changes of users that are read, the newest of each.
 const MOST_READ: u32 = 2000;
 
-fn read(ctx: &Ctx<'_>) -> Result<(Vec<Decided>, Vec<SignIn>, bool), Reply> {
-    let held = match views::view(ctx.app).map(|view| view.recent_receipts(MOST_READ)) {
-        Some(Ok(held)) => held,
-        Some(Err(why)) => return Err(ctx.failed(&format!("the view: {why}"))),
-        None => Vec::new(),
-    };
-    let full = u32::try_from(held.len()).unwrap_or(u32::MAX) >= MOST_READ;
-    let decided = held.iter().filter_map(Decided::of).collect();
-    let sign_ins = ctx.app.people().sign_ins(MOST_READ);
-    let sign_ins = sign_ins.map_err(|why| ctx.failed(&format!("the people: {why}")))?;
-    Ok((decided, sign_ins, full))
+/// What was read.
+pub(crate) struct Read {
+    decided: Vec<Decided>,
+    sign_ins: Vec<SignIn>,
+    users: Vec<PersonEvent>,
+    /// There may be older receipts.
+    full: bool,
 }
 
-/// Both together, newest first.
-fn together<'a>(decided: &'a [Decided], sign_ins: &'a [SignIn]) -> Vec<Event<'a>> {
-    let mut events: Vec<Event<'a>> = decided
-        .iter()
-        .map(Event::Done)
-        .chain(sign_ins.iter().map(Event::SignIn))
-        .collect();
-    events.sort_by_key(|event| std::cmp::Reverse(event.at()));
-    events
+impl Read {
+    pub(crate) fn of(ctx: &Ctx<'_>) -> Result<Read, Reply> {
+        let held = match views::view(ctx.app).map(|view| view.recent_receipts(MOST_READ)) {
+            Some(Ok(held)) => held,
+            Some(Err(why)) => return Err(ctx.failed(&format!("the view: {why}"))),
+            None => Vec::new(),
+        };
+        let here = {
+            let people = ctx.app.people();
+            people
+                .sign_ins(MOST_READ)
+                .and_then(|sign_ins| Ok((sign_ins, people.person_events(MOST_READ)?)))
+        };
+        let (sign_ins, users) = here.map_err(|why| ctx.failed(&format!("the people: {why}")))?;
+        Ok(Read {
+            full: u32::try_from(held.len()).unwrap_or(u32::MAX) >= MOST_READ,
+            decided: held.iter().filter_map(Decided::of).collect(),
+            sign_ins,
+            users,
+        })
+    }
+
+    /// All of it, newest first.
+    pub(crate) fn events(&self) -> Vec<Event<'_>> {
+        let mut events: Vec<Event<'_>> = self
+            .decided
+            .iter()
+            .map(Event::Done)
+            .chain(self.sign_ins.iter().map(Event::SignIn))
+            .chain(self.users.iter().map(Event::User))
+            .collect();
+        events.sort_by_key(|event| std::cmp::Reverse(event.at()));
+        events
+    }
 }
 
 /// `GET /activity`.
 pub(crate) fn show(ctx: &Ctx<'_>, query: &Form) -> Reply {
-    let (decided, sign_ins, full) = match read(ctx) {
+    let read = match Read::of(ctx) {
         Ok(read) => read,
         Err(reply) => return reply,
     };
@@ -49,10 +71,10 @@ pub(crate) fn show(ctx: &Ctx<'_>, query: &Form) -> Reply {
         Err(reply) => return reply,
     };
     let body = view::page(
-        &together(&decided, &sign_ins),
+        &read.events(),
         &Asked::read(query),
         scene.sees,
-        full.then_some(MOST_READ),
+        read.full.then_some(MOST_READ),
         scene.now,
     );
     scene.page(
@@ -64,11 +86,11 @@ pub(crate) fn show(ctx: &Ctx<'_>, query: &Form) -> Reply {
 
 /// `GET /activity/export`: what the page shows with these filters, all of it, for a spreadsheet.
 pub(crate) fn export(ctx: &Ctx<'_>, query: &Form) -> Reply {
-    let (decided, sign_ins, _) = match read(ctx) {
+    let read = match Read::of(ctx) {
         Ok(read) => read,
         Err(reply) => return reply,
     };
-    let chosen = Asked::read(query).choose(&together(&decided, &sign_ins));
+    let chosen = Asked::read(query).choose(&read.events());
     attachment(
         "horizon-activity.csv",
         "text/csv; charset=utf-8",

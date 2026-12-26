@@ -171,7 +171,7 @@ fn hidden(page: &str, name: &str) -> String {
 
 /// The values shown once on a page: the passphrase, then the activation code.
 fn secrets(page: &str) -> Vec<String> {
-    page.split("class=\"secret all\">")
+    page.split("class=\"secret\">")
         .skip(1)
         .map(|rest| rest.split('<').next().unwrap().to_owned())
         .collect()
@@ -220,7 +220,7 @@ fn add(
     role: &str,
 ) -> (Visitor, Person, String) {
     let answer = admin.post(
-        "/add-person",
+        "/invite-user",
         &[("csrf", csrf), ("name", name), ("role", role)],
     );
     assert_eq!(answer.status, 200, "{}", answer.text());
@@ -296,7 +296,7 @@ fn looking_again_is_no_use() {
             .text()
             .contains("<title>Overview · Horizon")
     );
-    assert_eq!(admin.get("/people").status, 200);
+    assert_eq!(admin.get("/users").status, 200);
     offset.fetch_add(20 * 60, Ordering::SeqCst);
     assert!(
         admin
@@ -596,7 +596,7 @@ fn renewal() {
     assert_eq!(signed.header("location").as_deref(), Some("/renew"));
     let offer = old.get("/renew");
     assert!(
-        offer.text().contains("Your certificate ends in 54 days"),
+        offer.text().contains("Your access expires in 54 days"),
         "{}",
         offer.text()
     );
@@ -628,68 +628,94 @@ fn only_an_admin_changes_people_and_revoking_cuts_off() {
     assert_eq!(activate(&mut kim, &code, PASSWORD).status, 303);
     let kims = hidden(&kim.get("/").text(), "csrf");
 
-    let list = admin.get("/people").text();
+    let list = admin.get("/users").text();
     for words in [
         "admin-kim",
         "Viewer",
-        "Add person",
-        "href=\"/people/admin-kim\"",
+        "2 users.",
+        "href=\"/invite-user\"",
+        "href=\"/users/admin-kim\"",
+        "href=\"/users/admin-kim/renew\"",
+        "Revoke access of admin-kim?",
+        "action=\"/users/admin-kim/revoke\"",
+        "in 364 days",
     ] {
-        assert!(list.contains(words), "{words}");
+        assert!(list.contains(words), "{words}: {list}");
     }
+    // Nobody is offered to cut themselves off.
+    assert!(!list.contains("/users/admin-ops/re"), "{list}");
     // A Viewer looks and changes nothing.
-    let seen = kim.get("/people").text();
-    assert!(seen.contains("admin-ops") && !seen.contains("href=\"/add-person\""));
+    for page in ["/users", "/users/admin-ops"] {
+        let seen = kim.get(page);
+        assert_eq!(seen.status, 200);
+        let seen = seen.text();
+        assert!(seen.contains("admin-ops"));
+        for words in [
+            "/invite-user",
+            "/renew\"",
+            "/revoke\"",
+            "/reset\"",
+            "/keys/add",
+        ] {
+            assert!(!seen.contains(words), "{page} {words}: {seen}");
+        }
+    }
     for (path, fields) in [
         (
-            "/add-person",
+            "/invite-user",
             vec![("name", "admin-new"), ("role", "admin")],
         ),
-        ("/people/admin-ops/revoke", vec![("confirm", "yes")]),
-        ("/people/admin-ops/reset", vec![]),
-        ("/people/admin-ops/package", vec![("reason", "lost")]),
+        ("/users/admin-ops/revoke", vec![]),
+        ("/users/admin-ops/reset", vec![]),
+        ("/users/admin-ops/renew", vec![("reason", "lost")]),
     ] {
         let mut fields = fields;
         fields.push(("csrf", &kims));
         let answer = kim.post(path, &fields);
         assert_eq!(answer.status, 403, "{path}");
     }
-    assert_eq!(kim.get("/people/admin-ops").status, 403);
-    assert_eq!(kim.get("/add-person").status, 403);
+    assert_eq!(kim.get("/users/admin-kim/renew").status, 403);
+    assert_eq!(kim.get("/invite-user").status, 403);
+    assert_eq!(kim.get("/users/admin-none").status, 404);
+    // Where they were in 0.1.0.
+    for (old, new) in [("/people", "/users"), ("/keys", "/users/admin-kim")] {
+        assert_eq!(kim.get(old).header("location").as_deref(), Some(new));
+    }
     // And a name is used once, and is a name.
     let taken = admin.post(
-        "/add-person",
+        "/invite-user",
         &[("csrf", &csrf), ("name", "admin-kim"), ("role", "viewer")],
     );
     assert!(taken.text().contains("That name is taken"));
     let bad = admin.post(
-        "/add-person",
+        "/invite-user",
         &[("csrf", &csrf), ("name", "Admin Kim"), ("role", "viewer")],
     );
     assert_eq!(bad.status, 422);
 
     // Nobody revokes or resets themselves.
-    let mine = admin.get("/people/admin-ops").text();
-    assert!(mine.contains("Not for yourself") && !mine.contains("/people/admin-ops/revoke"));
-    assert_eq!(
-        admin
-            .post(
-                "/people/admin-ops/revoke",
-                &[("csrf", &csrf), ("confirm", "yes")]
-            )
-            .status,
-        404
-    );
+    let mine = admin.get("/users/admin-ops").text();
+    assert!(mine.contains("This is you.") && mine.contains("sudo swh recover admin-ops"));
+    for path in ["/users/admin-ops/revoke", "/users/admin-ops/reset"] {
+        assert!(!mine.contains(path));
+        assert_eq!(admin.post(path, &[("csrf", &csrf)]).status, 404);
+    }
+    let lost = [("csrf", csrf.as_str()), ("reason", "lost")];
+    assert_eq!(admin.post("/users/admin-ops/renew", &lost).status, 404);
 
     // A password reset ends the sessions; the certificate stays.
-    let reset = admin.post("/people/admin-kim/reset", &[("csrf", &csrf)]);
+    let reset = admin.post("/users/admin-kim/reset", &[("csrf", &csrf)]);
     let new_code = secrets(&reset.text())[0].clone();
     assert!(kim.get("/").text().contains("Activate your account"));
+    let waits = admin.get("/users/admin-kim").text();
+    for words in ["Password reset", "Code valid until", "Not set."] {
+        assert!(waits.contains(words), "{words}: {waits}");
+    }
     assert_eq!(activate(&mut kim, &new_code, PASSWORD).status, 303);
 
     // A lost package: the old certificate stops now.
     let lost = admin.post(
-        "/people/admin-kim/package",
+        "/users/admin-kim/renew",
         &[("csrf", &csrf), ("reason", "lost")],
     );
     assert_eq!(lost.status, 200, "{}", lost.text());
@@ -700,49 +726,191 @@ fn only_an_admin_changes_people_and_revoking_cuts_off() {
     let mut kim = Visitor::new(&world, web.address(), &second);
     assert_eq!(kim.sign_in(PASSWORD).status, 303);
 
-    // Revoking needs the box ticked, and cuts off at once.
+    // Revoking cuts off at once.
+    let revoked = admin.post("/users/admin-kim/revoke", &[("csrf", &csrf)]);
+    assert_eq!(revoked.header("location").as_deref(), Some("/users"));
+    assert!(kim.send("GET", "/", None).is_none());
+    let denylist = std::fs::read_to_string(world.layout.denylist()).unwrap();
+    assert!(denylist.contains(&second.serial) && denylist.contains("reason = revoked"));
+    let list = admin.get("/users").text();
+    for words in [
+        "Access of admin-kim is revoked.",
+        ">Revoked</h2>",
+        "1 user.",
+    ] {
+        assert!(list.contains(words), "{words}: {list}");
+    }
+    // What is left of them can be read, and not changed.
+    let gone = admin.get("/users/admin-kim").text();
+    assert!(gone.contains("Revoked on") && !gone.contains("action=\"/users/"));
+    assert_eq!(admin.get("/users/admin-kim/renew").status, 404);
     assert_eq!(
         admin
-            .post("/people/admin-kim/revoke", &[("csrf", &csrf)])
+            .post("/users/admin-kim/reset", &[("csrf", &csrf)])
             .status,
         404
     );
-    let revoked = admin.post(
-        "/people/admin-kim/revoke",
-        &[("csrf", &csrf), ("confirm", "yes")],
+
+    // All of it stands in the activity, and on their page.
+    let all = admin.get("/activity?kind=users").text();
+    let person = "<a href=\"/users/admin-kim\">admin-kim</a>";
+    for words in [
+        format!("<b>admin-ops</b> invited {person} as Viewer"),
+        "<b>admin-kim</b> set a password".to_owned(),
+        format!("<b>admin-ops</b> reset the password of {person}"),
+        format!("<b>admin-ops</b> replaced the lost certificate of {person}"),
+        format!("<b>admin-ops</b> revoked the access of {person}"),
+    ] {
+        assert!(all.contains(&words), "{words}: {all}");
+    }
+    assert!(gone.contains("revoked the access of"), "{gone}");
+    let file = admin.get("/activity/export?kind=users").text();
+    assert!(
+        file.contains("\"admin-ops\",\"user-invited\",\"\",\"\",\"ok\",\"viewer\""),
+        "{file}"
     );
-    assert_eq!(revoked.status, 303);
-    assert!(kim.send("GET", "/", None).is_none());
-    assert_eq!(admin.get("/people/admin-kim").status, 404);
-    let denylist = std::fs::read_to_string(world.layout.denylist()).unwrap();
-    assert!(denylist.contains(&second.serial) && denylist.contains("reason = revoked"));
-    assert!(admin.get("/people").text().contains("Revoked"));
+}
+
+/// The certificate of somebody else ends: an Admin is told, and a new one that waits for them settles it.
+#[test]
+fn an_admin_is_told_when_the_access_of_somebody_ends() {
+    let (world, web, mut admin, csrf, _) = horizon("ending");
+    let lee = world.person("operator-lee", false);
+    let made = now() - 360 * 86_400 - 3600;
+    {
+        let mut people = world.people();
+        people
+            .add("operator-lee", Role::Operator, State::Active, made)
+            .unwrap();
+        let digest = sha256(&lee.certificate);
+        people
+            .record(&lee.serial, &digest, "operator-lee", None, made)
+            .unwrap();
+    }
+    let words = "Access of operator-lee expires in 4 days";
+    let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    assert!(!viewer.get("/users").text().contains(words));
+    let list = admin.get("/users").text();
+    assert!(
+        list.contains(words) && list.contains("class=\"amber\""),
+        "{list}"
+    );
+    let one = admin.get("/users/operator-lee").text();
+    assert!(
+        one.contains("After that they can no longer sign in"),
+        "{one}"
+    );
+    let form = admin.get("/users/operator-lee/renew").text();
+    assert!(form.contains("value=\"ending\" checked"), "{form}");
+    let answer = admin.post(
+        "/users/operator-lee/renew",
+        &[("csrf", &csrf), ("reason", "ending")],
+    );
+    let new = take_package(&mut admin, &answer.text());
+    let recorded = world.people().certificate(&new.serial).unwrap().unwrap();
+    assert_eq!(recorded.replaces.as_deref(), Some(lee.serial.as_str()));
+    let one = admin.get("/users/operator-lee").text();
+    assert!(
+        !one.contains(words) && one.contains("Made, not used yet"),
+        "{one}"
+    );
 }
 
 #[test]
 fn people_register_their_own_keys() {
-    let (_world, _web, mut admin, csrf, _) = horizon("keys");
+    let (world, web, mut admin, csrf, _) = horizon("keys");
+    let own = "/users/admin-ops";
+    // A key made up from a number: the shape of a security key, held by nobody.
+    let made_up = |n: u8| {
+        let mut blob = sw_text::PublicKey::parse(SECURITY_KEY)
+            .unwrap()
+            .blob()
+            .to_vec();
+        blob[40] ^= n;
+        format!(
+            "sk-ssh-ed25519@openssh.com {}",
+            sw_text::base64::encode(&blob)
+        )
+    };
+    let put = |admin: &mut Visitor, name: &str, line: &str| {
+        admin.post(
+            "/keys/add",
+            &[("csrf", &csrf), ("name", name), ("key", line)],
+        )
+    };
+    assert!(admin.get(own).text().contains("None yet."));
+    assert_eq!(admin.get("/keys/add").status, 200);
+    // Without a name it is called what stands behind the line.
     let line = format!("{SECURITY_KEY} admin-ops@laptop");
-    let added = admin.post("/keys", &[("csrf", &csrf), ("key", &line)]);
-    assert_eq!(added.status, 303, "{}", added.text());
-    let page = admin.get("/keys").text();
-    assert!(
-        page.contains("Security key") && page.contains("1 registered"),
-        "{page}"
+    let added = put(&mut admin, "", &line);
+    assert_eq!(
+        added.header("location").as_deref(),
+        Some(own),
+        "{}",
+        added.text()
     );
-    let twice = admin.post("/keys", &[("csrf", &csrf), ("key", &line)]);
+    let page = admin.get(own).text();
+    for words in [
+        "admin-ops@laptop is added.",
+        "Only one security key",
+        "add another one first",
+        "SHA256:",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    // The only key is not taken away, on the page or past it.
+    let id = |page: &str| {
+        let from = page.find("action=\"/keys/").expect("a key to remove") + 14;
+        page[from..].split('/').next().unwrap().to_owned()
+    };
+    assert!(!page.contains("action=\"/keys/"), "{page}");
+
+    let twice = put(&mut admin, "", &line);
     assert!(twice.text().contains("registered already"));
     let software = sw_sig::Signer::from_seed(&[9; 32])
         .unwrap()
         .public()
         .to_string();
-    let refused = admin.post("/keys", &[("csrf", &csrf), ("key", &software)]);
-    assert!(refused.text().contains("That is a software key"));
-    let junk = admin.post("/keys", &[("csrf", &csrf), ("key", "ssh-rsa AAAA")]);
+    assert!(
+        put(&mut admin, "", &software)
+            .text()
+            .contains("That is a software key")
+    );
+    // What was typed is still there.
+    let junk = put(&mut admin, "Desk", "ssh-rsa AAAA");
     assert_eq!(junk.status, 422);
-    let removed = admin.post("/keys/remove", &[("csrf", &csrf), ("key", SECURITY_KEY)]);
-    assert_eq!(removed.status, 303);
-    assert!(admin.get("/keys").text().contains("No key yet"));
+    assert!(junk.text().contains("value=\"Desk\"") && junk.text().contains("ssh-rsa AAAA"));
+
+    for n in 1..=3 {
+        assert_eq!(put(&mut admin, "Spare", &made_up(n)).status, 303);
+    }
+    let full = admin.get(own).text();
+    assert!(full.contains("4 of 4 registered") && !full.contains("href=\"/keys/add\""));
+    let fifth = put(&mut admin, "", &made_up(4));
+    assert!(fifth.text().contains("You have 4 keys"), "{}", fifth.text());
+
+    // Somebody else sees them and cannot take one away.
+    let first = id(&full);
+    let (mut viewer, theirs) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    let seen = viewer.get(own).text();
+    assert!(seen.contains("Spare") && seen.contains("Only admin-ops can change them"));
+    assert!(!seen.contains("action=\"/keys/"));
+    let remove = |id: &str| format!("/keys/{id}/remove");
+    assert_eq!(
+        viewer.post(&remove(&first), &[("csrf", &theirs)]).status,
+        404
+    );
+    for _ in 0..3 {
+        let id = id(&admin.get(own).text());
+        assert_eq!(admin.post(&remove(&id), &[("csrf", &csrf)]).status, 303);
+    }
+    let left = world.people().held_keys("admin-ops").unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(admin.post(&remove(&first), &[("csrf", &csrf)]).status, 404);
+    assert_eq!(world.people().held_keys("admin-ops").unwrap().len(), 1);
+    let all = admin.get("/activity").text();
+    assert!(all.contains("added the security key <b>Spare</b>"), "{all}");
+    assert!(all.contains("removed the security key <b>admin-ops@laptop</b>"));
 }
 
 #[test]
@@ -798,7 +966,7 @@ fn the_first_person_is_taken_in_from_setup() {
     let csrf = v.signed_in();
     assert!(signed_in.exists());
     assert!(v.get("/").text().contains("press Finish"));
-    assert!(v.get("/keys").text().contains("1 registered"));
+    assert!(v.get("/users/admin-ops").text().contains("SHA256:"));
     assert!(!csrf.is_empty());
 
     // Once setup has finished, nothing is taken in from that folder.
@@ -1519,7 +1687,6 @@ fn app_and_audit_pages() {
         "href=\"/apps",
         "href=\"/servers",
         "href=\"/proposals",
-        "href=\"/people",
         "online",
         "outdated agent",
     ] {

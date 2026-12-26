@@ -7,7 +7,9 @@ use sw_docs::config::Mode;
 use sw_docs::v2::Action;
 use sw_store::{Role, View};
 use sw_ui::library;
-use sw_ui::page::{Account, Entry, Frame, Need, Sign, many, picture, state, state_pill, tile};
+use sw_ui::page::{
+    Account, Entry, Frame, Need, Sign, face, many, picture, state, state_pill, tile,
+};
 use sw_ui::press::{Act, Ask, Form, Look, asks, go, held, press};
 use sw_ui::{Html, Icon, html};
 
@@ -26,7 +28,7 @@ const DISK_WARN: u32 = 85;
 /// renewed.
 const CERT_WARN: u64 = 14 * 86_400;
 /// The days before the end of one's own access at which it is said.
-const ACCESS_WARN: u64 = 14;
+const ACCESS_WARN: u64 = super::users::SOON;
 
 /// How something is, in one word, and since when.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +119,8 @@ pub(crate) struct Scene<'a> {
     /// Whether this person sees apps and servers. An Auditor does not (C7 8), and has none of them here.
     pub sees: bool,
     pub admin: bool,
+    /// The others whose access ends soon, and the days that are left, for an Admin.
+    ending: Vec<(String, u64)>,
     csrf: String,
 }
 
@@ -142,6 +146,12 @@ impl<'a> Scene<'a> {
         };
         let waiting = pressed::waiting(ctx.app, view.as_ref(), &nodes)
             .map_err(|why| ctx.failed(&format!("the view: {why}")))?;
+        let admin = ctx.client.role == Role::Admin;
+        let ending = if admin {
+            crate::members::ending(ctx, ACCESS_WARN)?
+        } else {
+            Vec::new()
+        };
         Ok(Scene {
             now: ctx.app.now(),
             nodes,
@@ -151,7 +161,8 @@ impl<'a> Scene<'a> {
             gone,
             writer: ctx.writer().is_ok(),
             sees,
-            admin: ctx.client.role == Role::Admin,
+            admin,
+            ending,
             csrf: ctx.signed.csrf(),
             ctx,
         })
@@ -283,7 +294,7 @@ impl<'a> Scene<'a> {
             Act::Start => Action::Start,
             Act::Stop => Action::Stop,
             Act::Restart => Action::Restart,
-            Act::Lock | Act::Disconnect | Act::SignOut => return None,
+            _ => return None,
         };
         if !self.writer || !app.clicks.contains(&verb) {
             return None;
@@ -588,6 +599,25 @@ impl<'a> Scene<'a> {
                 acts: go("Renew access", None, "/renew", Look::Outlined),
             });
         }
+        for (name, days) in &self.ending {
+            let to = format!("/users/{name}");
+            list.push(Need {
+                bad: false,
+                tag: "Access",
+                mark: face(name),
+                title: match days {
+                    0 => format!("Access of {name} expires today"),
+                    _ => format!(
+                        "Access of {name} expires in {}",
+                        many(usize::try_from(*days).unwrap_or(0), "day")
+                    ),
+                },
+                what: "After that they can no longer sign in.".to_owned(),
+                since: String::new(),
+                acts: go("Renew access", None, &format!("{to}/renew"), Look::Outlined),
+                to,
+            });
+        }
         // Stable, so what is alike keeps its order.
         list.sort_by_key(|need| !need.bad);
         list
@@ -650,7 +680,7 @@ impl<'a> Scene<'a> {
                 None,
                 false,
             ),
-            entry("users", Icon::Users, "Users", "/people", None, true),
+            entry("users", Icon::Users, "Users", "/users", None, true),
         ];
         let audits = [
             entry(
@@ -662,6 +692,7 @@ impl<'a> Scene<'a> {
                 false,
             ),
             entry("policy", Icon::Shield, "Policy", "/policy", None, true),
+            entry("users", Icon::Users, "Users", "/users", None, true),
         ];
         let days = client_days(app, client);
         let access = format!(

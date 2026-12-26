@@ -94,6 +94,12 @@ pub fn face(name: &str) -> Html {
     html! { span class="face" aria-hidden="true" { (letters(name)) } }
 }
 
+/// The same, beside the title of their page.
+#[must_use]
+pub fn face_big(name: &str) -> Html {
+    html! { span class="face big" aria-hidden="true" { (letters(name)) } }
+}
+
 /// The round sign of what no person did.
 #[must_use]
 pub fn face_of(which: Icon) -> Html {
@@ -282,8 +288,7 @@ impl Frame<'_> {
             }
             div popover id="p-me" class="pop up" {
                 div class="pop-head" { b { (account.name) } small { (account.role) ", " (account.access) } }
-                a class="it" href="/keys" { (icon(Icon::Key)) "Security keys" }
-                a class="it" href="/renew" { (icon(Icon::Shield)) "Access certificate" }
+                a class="it" href=(format!("/users/{}", account.name)) { (icon(Icon::Key)) "Security keys and access" }
                 hr;
                 (self.sign_out())
             }
@@ -334,7 +339,7 @@ impl Frame<'_> {
                 @for entry in self.menu.iter().filter(|e| e.manage) {
                     a class="it" href=(entry.href) { (icon(entry.icon)) (entry.label) }
                 }
-                a class="it" href="/keys" { (icon(Icon::Key)) "Security keys" }
+                a class="it" href=(format!("/users/{}", self.account.name)) { (icon(Icon::Key)) "Security keys and access" }
                 hr;
                 (self.sign_out())
             }
@@ -493,12 +498,44 @@ pub fn empty(title: &str, body: Html) -> Html {
 /// A field to type into, with what is wrong with it.
 #[must_use]
 pub fn typed(label: Html, name: &str, holds: &str, wrong: &str) -> Html {
+    field(label, name, holds, "", true, wrong)
+}
+
+/// The same with a line about what goes in.
+#[must_use]
+pub fn field(label: Html, name: &str, holds: &str, hint: &str, needed: bool, wrong: &str) -> Html {
     html! {
         label class="field" {
             span { (label) }
-            input name=(name) value=(holds) autocomplete="off" autocapitalize="none" spellcheck="false" required
+            input name=(name) value=(holds) autocomplete="off" autocapitalize="none" spellcheck="false" required[needed]
                 aria-invalid=[(!wrong.is_empty()).then_some("true")];
             @if !wrong.is_empty() { span class="err" role="alert" { (wrong) } }
+            @else if !hint.is_empty() { small { (hint) } }
+        }
+    }
+}
+
+/// One of a few: for each the value that is sent, its word, what it means, and whether it is chosen.
+#[must_use]
+pub fn choose_one(label: &str, name: &str, list: &[(&str, &str, &str, bool)]) -> Html {
+    html! {
+        fieldset class="opts" {
+            legend { (label) }
+            @for (value, word, what, chosen) in list {
+                label { input type="radio" name=(name) value=(value) checked[*chosen]; span { (word) small { (what) } } }
+            }
+        }
+    }
+}
+
+/// What somebody is given, once: what it is, the thing itself, and a button. One click selects it.
+#[must_use]
+pub fn handed(rows: &[(&str, Html, Option<Html>)]) -> Html {
+    html! {
+        dl class="give" {
+            @for (word, thing, button) in rows {
+                div { dt { (word) } dd { (thing) } @if let Some(button) = button { (button) } }
+            }
         }
     }
 }

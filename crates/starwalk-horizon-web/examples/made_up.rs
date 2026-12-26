@@ -36,7 +36,10 @@ use sw_docs::{Icall, Op};
 use sw_horizon::{Layout, outbox};
 use sw_journal::lines;
 use sw_sig::Namespace;
-use sw_store::{Answered, Health, How, Reading, ReceiptRow, ReportRow, Usage, View};
+use sw_store::{
+    Answered, Change, Health, How, PersonEvent, Reading, ReceiptRow, ReportRow, Role,
+    State as Stands, Usage, View,
+};
 use sw_testkit::TestKey;
 use sw_text::Source;
 
@@ -865,6 +868,130 @@ fn history(servers: &mut [Server], view: &mut View) {
     }
 }
 
+/// A security key made up from a number: the shape of one, held by nobody.
+fn made_up_key(n: u8) -> String {
+    let line = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=";
+    let mut blob = sw_text::PublicKey::parse(line).unwrap().blob().to_vec();
+    blob[40] ^= n;
+    format!(
+        "sk-ssh-ed25519@openssh.com {}",
+        sw_text::base64::encode(&blob)
+    )
+}
+
+/// The others who have access: one whose certificate ends soon, one who was invited, and one who has left.
+fn users(world: &World) {
+    let t = now();
+    let mut people = world.people();
+    let mut n = 0;
+    for (name, role, state, since, keys) in [
+        ("admin-ops", Role::Admin, Stands::Active, 0, vec!["Desk"]),
+        (
+            "admin-lead",
+            Role::Admin,
+            Stands::Active,
+            120,
+            vec!["Desk", "Spare in the safe"],
+        ),
+        (
+            "admin-dev",
+            Role::Operator,
+            Stands::Active,
+            64,
+            vec!["Laptop bag"],
+        ),
+        (
+            "operator-kim",
+            Role::Operator,
+            Stands::Active,
+            356,
+            vec!["Desk", "Spare"],
+        ),
+        ("auditor-lee", Role::Auditor, Stands::Active, 31, vec![]),
+        ("viewer-max", Role::Viewer, Stands::Pending, 0, vec![]),
+        ("operator-old", Role::Operator, Stands::Revoked, 300, vec![]),
+    ] {
+        n += 1;
+        let made = t - since * DAY - 3 * HOUR;
+        if name != "admin-ops" {
+            people.add(name, role, Stands::Active, made).unwrap();
+            // Its certificate opens nothing here: nobody has its key.
+            let serial = format!("{n:02x}0c9a7e51d24b68a1c7e2093b5d6f84");
+            people.record(&serial, &[n; 32], name, None, made).unwrap();
+        }
+        for (at, key) in (0_u8..).zip(keys) {
+            let line = made_up_key(n * 8 + at);
+            people
+                .add_key(name, &line, made + u64::from(at) * DAY)
+                .unwrap();
+            people.name_key(&line, key).unwrap();
+        }
+        match state {
+            Stands::Active => {}
+            Stands::Pending => {
+                people
+                    .open_code(name, &[n; 32], made + DAY, made)
+                    .map(|_| ())
+                    .unwrap();
+            }
+            Stands::Revoked => {
+                people
+                    .set_state(name, Stands::Revoked, t - 6 * DAY)
+                    .map(|_| ())
+                    .unwrap();
+            }
+        }
+    }
+    for (ago, by, person, what, detail) in [
+        (
+            31 * DAY,
+            Some("admin-ops"),
+            "auditor-lee",
+            Change::Invited,
+            "auditor",
+        ),
+        (
+            31 * DAY - HOUR,
+            Some("auditor-lee"),
+            "auditor-lee",
+            Change::Activated,
+            "",
+        ),
+        (
+            6 * DAY,
+            Some("admin-lead"),
+            "operator-old",
+            Change::Revoked,
+            "",
+        ),
+        (
+            2 * DAY,
+            Some("admin-lead"),
+            "admin-lead",
+            Change::KeyAdded,
+            "Spare in the safe",
+        ),
+        (30 * HOUR, None, "admin-dev", Change::Replaced, ""),
+        (
+            3 * HOUR,
+            Some("admin-ops"),
+            "viewer-max",
+            Change::Invited,
+            "viewer",
+        ),
+    ] {
+        people
+            .note(&PersonEvent {
+                at: t - ago,
+                by: by.map(str::to_owned),
+                person: person.to_owned(),
+                what,
+                detail: detail.to_owned(),
+            })
+            .unwrap();
+    }
+}
+
 /// Who signed in here in the last days, and who could not.
 fn visits(world: &World) {
     let t = now();
@@ -1108,6 +1235,7 @@ fn main() {
         past(server, &mut view);
     }
     history(&mut servers, &mut view);
+    users(&world);
     visits(&world);
     std::fs::write(world.layout.setup_done(), b"").unwrap();
     let web = world.web(Timing {

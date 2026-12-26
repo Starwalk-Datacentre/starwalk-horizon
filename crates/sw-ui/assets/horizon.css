@@ -77,6 +77,7 @@ main:focus { outline: none; }
 .me > .ic { color: var(--dim); }
 .me:hover > .ic { color: #fff; }
 .face { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border: 1px solid var(--line2); border-radius: 50%; background: var(--surf3); font: 500 11px var(--sans); }
+.face.big { width: 48px; height: 48px; font-size: 17px; }
 .face .ic { width: 14px; height: 14px; color: var(--mut); }
 .side { min-width: 0; display: flex; flex-direction: column; }
 .bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; height: 56px; padding: 0 var(--pad); border-bottom: 1px solid var(--line); background: rgba(0, 0, 0, .86); backdrop-filter: blur(14px); }
@@ -459,6 +460,7 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 .tbl.plain tr:last-child > * { border-bottom: 0; }
 .tbl.plain tbody th { font-weight: 500; }
 .tbl :is(td, th) small { display: block; font-size: 12.5px; line-height: 1.35; color: var(--dim); }
+.tbl .amber { color: var(--amber-in); }
 .tbl small.bad { color: var(--red-in); }
 .tbl small.warn { color: var(--yellow-in); }
 .tbl td a:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -483,6 +485,26 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 .field input { height: 38px; padding: 0 11px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surf); font-family: var(--mono); font-size: 13.5px; }
 .field input:hover { border-color: var(--line3); }
 .err { color: var(--red-in); font-size: 13px; }
+.field small { color: var(--dim); }
+.opts { max-width: 420px; min-width: 0; margin: 0 0 20px; padding: 0; border: 0; }
+.opts legend { margin-bottom: 5px; padding: 0; }
+.opts label { display: flex; gap: 11px; padding: 8px 0; line-height: 1.4; cursor: pointer; }
+.opts label:hover input { border-color: #fff; }
+.opts input { appearance: none; width: 16px; height: 16px; flex: none; margin: 2px 0 0; border: 1.5px solid var(--dim); border-radius: 50%; }
+.opts input:checked { border: 5px solid #fff; background: #000; }
+.opts small { display: block; color: var(--dim); }
+.acts.low { margin-top: 14px; }
+.print { font-family: var(--mono); overflow-wrap: anywhere; }
+/* What is handed over, shown once. */
+.give { border: 1px solid var(--line2); border-radius: 12px; background: var(--surf); padding: 4px 18px; }
+.give div { display: flex; align-items: center; gap: 6px 16px; min-height: 50px; padding: 6px 0; border-top: 1px solid var(--line2); }
+.give div:first-child { border-top: 0; }
+.give dt { width: 240px; flex: none; color: var(--mut); }
+.give dd { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; user-select: all; }
+.systems { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 36px; }
+.systems b { font-weight: 500; }
+.systems ol { margin-top: 6px; padding-left: 17px; color: var(--mut); font-size: 13.5px; list-style: decimal; }
+.systems li + li { margin-top: 6px; }
 
 @media (max-width: 1420px) { .tbl .c-changed, .tbl .c-sys { display: none; } }
 @media (max-width: 1240px) {
@@ -505,6 +527,7 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 @media (max-width: 1080px) {
   .split { grid-template-columns: minmax(0, 1fr); }
   .split aside { margin-top: 36px; }
+  .people .c-seen, .people .c-role small { display: none; }
 }
 @media (max-width: 1000px) { .tbl .c-cpu, .meter .tickbar { display: none; } }
 @media (max-width: 760px) {
@@ -555,6 +578,11 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
   .tbl:not(.plain) .row > * { align-self: center; }
   .tbl:not(.plain) .c-acts { grid-column: 2; }
   .tbl.plain .c-wide { display: none; }
+  /* What is done to a user is on their own page. */
+  .tbl.people .row > :is(.c-role, .c-keys, .c-seen, .c-acts) { display: none; }
+  .give div { flex-wrap: wrap; }
+  .give dt { width: 100%; }
+  .systems { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }

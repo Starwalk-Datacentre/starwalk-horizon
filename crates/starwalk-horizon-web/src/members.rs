@@ -1,6 +1,6 @@
-//! The pages of a person who is signed in: home, people and access, renewal and the downloads of packages
-//! (C7 5, 6 and 9). Only an Admin changes people. Everything that cuts someone off is recorded here first, so
-//! that the door refuses them at once, and then put on the denylist by the issuer.
+//! The users: who has access, inviting, renewal, revoking and the downloads of packages (C7 5, 6 and 9). Only an Admin
+//! changes users. Everything that cuts someone off is recorded here first, so that the door refuses them at once, and
+//! then put on the denylist by the issuer. What was changed, and by whom, stands in the activity.
 
 use std::sync::Arc;
 
@@ -9,20 +9,27 @@ use hyper::body::Bytes;
 use sw_docs::{Icall, Op};
 use sw_horizon::issuer;
 use sw_password::{code_digest, new_code};
-use sw_store::{Person, Role, State};
+use sw_store::{Change, People, Person, PersonEvent, Role, State};
 use sw_text::Type;
 use sw_ui::Html;
+use sw_ui::page::Told;
 use zeroize::Zeroizing;
 
+use crate::activity::Read;
 use crate::door::Client;
 use crate::http::{Reply, attachment, page, redirect};
+use crate::pressed::tell;
 use crate::session::Signed;
+use crate::signing;
 use crate::state::{App, lock};
-use crate::views::{self, Section, errors, people};
+use crate::views::scene::{Scene, Sheet};
+use crate::views::{self, Section, errors, users};
 use sw_horizon::form::Form;
 
 /// How long an activation code is good (C7 6).
 const CODE_LIFE: u64 = 24 * 60 * 60;
+/// How many events the page of a user shows.
+const MOST_SHOWN: usize = 8;
 
 /// A signed in request.
 pub(crate) struct Ctx<'a> {
@@ -103,87 +110,193 @@ impl Ctx<'_> {
     }
 }
 
-/// The certificate of a person as their row shows it: the newest one made for them.
-fn certificate(app: &App, person: &Person) -> Result<(people::Cert, String), sw_store::Error> {
-    let store = app.people();
-    let serials = store.serials(&person.name)?;
-    let newest = serials
-        .last()
-        .map(|(serial, _)| serial.clone())
-        .unwrap_or_default();
-    if person.state == State::Revoked {
-        return Ok((people::Cert::Cut(person.changed), newest));
+/// The certificates that were made for a person and never used while another works, and the one that they use, or are
+/// to use, with the time it was made.
+type Certificates = (Vec<String>, Option<(String, u64)>);
+
+fn certificates(store: &People, name: &str) -> Result<Certificates, sw_store::Error> {
+    let mut unused = Vec::new();
+    let mut current = None;
+    for (serial, issued) in store.serials(name)? {
+        if store
+            .certificate(&serial)?
+            .is_some_and(|c| c.replaces.is_some())
+        {
+            unused.push(serial);
+        } else {
+            current = Some((serial, issued));
+        }
     }
-    let Some((serial, issued)) = serials.last() else {
-        return Ok((people::Cert::Days(0), newest));
-    };
-    // A package for a pending person, or a replacement not used yet.
-    let unused = person.state == State::Pending
-        || store
-            .certificate(serial)?
-            .is_some_and(|c| c.replaces.is_some());
-    let cert = if unused {
-        people::Cert::Made(*issued)
-    } else {
-        people::Cert::Days(views::days_left(*issued, app.now()))
-    };
-    Ok((cert, newest))
+    Ok((unused, current))
 }
 
-fn entry(ctx: &Ctx<'_>, person: &Person) -> Result<people::Entry, sw_store::Error> {
-    let (cert, serial) = certificate(ctx.app, person)?;
-    Ok(people::Entry {
+fn user_of(store: &People, person: &Person, you: &str) -> Result<users::User, sw_store::Error> {
+    let (unused, current) = certificates(store, &person.name)?;
+    let (serial, issued) = current.map_or((String::new(), None), |(serial, issued)| {
+        (serial, Some(issued))
+    });
+    Ok(users::User {
         name: person.name.clone(),
         role: person.role,
         state: person.state,
-        cert,
+        changed: person.changed,
+        issued,
         serial,
+        renewed: !unused.is_empty(),
+        code_until: person.code_until,
         last: person.last_sign_in,
-        you: person.name == ctx.client.person,
+        you: person.name == you,
+        keys: signing::keys_of(store, &person.name)?,
     })
 }
 
-pub(crate) fn list(ctx: &Ctx<'_>) -> Reply {
-    let listed = ctx.app.people().list();
-    let entries = listed.and_then(|list| {
-        list.iter()
-            .map(|p| entry(ctx, p))
-            .collect::<Result<Vec<_>, _>>()
-    });
-    match entries {
-        Ok(entries) => {
-            let body = people::list(
-                &entries,
-                &ctx.app.config.org,
-                ctx.client.role == Role::Admin,
-                ctx.app.now(),
-            );
-            ctx.view(
-                StatusCode::OK,
-                Section::Keys,
-                "Keys and access",
-                &["Keys and access"],
-                body,
-            )
+/// The others whose certificate ends within `days`, and for whom no new one was made, with the days that are left.
+pub(crate) fn ending(ctx: &Ctx<'_>, days: u64) -> Result<Vec<(String, u64)>, Reply> {
+    let read = || -> Result<Vec<(String, u64)>, sw_store::Error> {
+        let store = ctx.app.people();
+        let mut ending = Vec::new();
+        for person in store.list()? {
+            if person.state != State::Active || person.name == ctx.client.person {
+                continue;
+            }
+            if let (unused, Some((_, issued))) = certificates(&store, &person.name)?
+                && unused.is_empty()
+            {
+                ending.push((person.name, views::days_left(issued, ctx.app.now())));
+            }
         }
-        Err(why) => ctx.failed(&format!("the people: {why}")),
+        ending.retain(|(_, left)| *left <= days);
+        Ok(ending)
+    };
+    read().map_err(|why| ctx.failed(&format!("the people: {why}")))
+}
+
+/// A page of the users. One where something is typed or shown once is never loaded again by itself.
+fn sheet(ctx: &Ctx<'_>, status: StatusCode, name: Option<&str>, title: &str, body: Html) -> Reply {
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
+    };
+    let of = name.map(|name| format!("/users/{name}"));
+    let mut crumbs = vec![("Users", "/users")];
+    if let (Some(name), Some(of)) = (name, &of) {
+        crumbs.push((name, of));
+    }
+    crumbs.push((title, ""));
+    let sheet = Sheet {
+        status,
+        title,
+        active: "users",
+        crumbs: &crumbs,
+        live: false,
+    };
+    scene.page(&sheet, &scene.needs(), body)
+}
+
+pub(crate) fn form_page(
+    ctx: &Ctx<'_>,
+    status: StatusCode,
+    name: &str,
+    title: &str,
+    body: Html,
+) -> Reply {
+    sheet(ctx, status, Some(name), title, body)
+}
+
+/// Writes down what was changed. The change itself has happened, so a failure is logged and stops nothing.
+pub(crate) fn note(app: &App, by: &str, person: &str, what: Change, detail: &str) {
+    let noted = app.people().note(&PersonEvent {
+        at: app.now(),
+        by: Some(by.to_owned()),
+        person: person.to_owned(),
+        what,
+        detail: detail.to_owned(),
+    });
+    if let Err(why) = noted {
+        (app.log)(&format!("the people: {why}"));
     }
 }
 
-fn add_page(ctx: &Ctx<'_>, name: &str, role: Role, error: &str, status: StatusCode) -> Reply {
-    let body = people::add_form(&ctx.signed.csrf(), name, role, error);
-    ctx.view(
-        status,
-        Section::Keys,
-        "Add person",
-        &["Keys and access", "Add person"],
-        body,
+/// `GET /users`. Everybody who is signed in sees who has access.
+pub(crate) fn list(ctx: &Ctx<'_>) -> Reply {
+    let read = || -> Result<Vec<users::User>, sw_store::Error> {
+        let store = ctx.app.people();
+        store
+            .list()?
+            .iter()
+            .map(|person| user_of(&store, person, &ctx.client.person))
+            .collect()
+    };
+    let users = match read() {
+        Ok(users) => users,
+        Err(why) => return ctx.failed(&format!("the people: {why}")),
+    };
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
+    };
+    scene.page(
+        &Sheet::live("Users", "users", &[("Users", "/users")]),
+        &scene.needs(),
+        users::list(&scene, &users),
     )
 }
 
-pub(crate) fn add_form(ctx: &Ctx<'_>) -> Reply {
+/// The person of a name, or the answer that there is none.
+fn person(ctx: &Ctx<'_>, name: &str) -> Result<(Person, users::User), Reply> {
+    let read = || -> Result<Option<(Person, users::User)>, sw_store::Error> {
+        let store = ctx.app.people();
+        let Some(person) = store.person(name)? else {
+            return Ok(None);
+        };
+        let user = user_of(&store, &person, &ctx.client.person)?;
+        Ok(Some((person, user)))
+    };
+    match read() {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => Err(ctx.missing()),
+        Err(why) => Err(ctx.failed(&format!("the people: {why}"))),
+    }
+}
+
+/// `GET /users/{name}`.
+pub(crate) fn show(ctx: &Ctx<'_>, name: &str) -> Reply {
+    let (_, user) = match person(ctx, name) {
+        Ok(found) => found,
+        Err(reply) => return reply,
+    };
+    let read = match Read::of(ctx) {
+        Ok(read) => read,
+        Err(reply) => return reply,
+    };
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
+    };
+    let mut events = read.events();
+    events.retain(|event| event.people().contains(&user.name.as_str()));
+    events.truncate(MOST_SHOWN);
+    let address = format!("/users/{}", user.name);
+    scene.page(
+        &Sheet::live(
+            &user.name,
+            "users",
+            &[("Users", "/users"), (&user.name, &address)],
+        ),
+        &scene.needs(),
+        users::one(&scene, &user, &events),
+    )
+}
+
+fn invite_page(ctx: &Ctx<'_>, name: &str, role: Role, error: &str, status: StatusCode) -> Reply {
+    let body = users::invite(&ctx.signed.csrf(), name, role, error);
+    sheet(ctx, status, None, "Invite user", body)
+}
+
+/// `GET /invite-user`.
+pub(crate) fn invite_form(ctx: &Ctx<'_>) -> Reply {
     match ctx.admin() {
-        Ok(()) => add_page(ctx, "", Role::Viewer, "", StatusCode::OK),
+        Ok(()) => invite_page(ctx, "", Role::Viewer, "", StatusCode::OK),
         Err(reply) => reply,
     }
 }
@@ -270,41 +383,27 @@ async fn deny(app: &App, name: &str, serials: Vec<String>, reason: &'static str)
 }
 
 /// Keeps a package for one download by this session, and writes the page that shows it once.
-fn package_page(
-    ctx: &Ctx<'_>,
-    name: &str,
-    issued: Issued,
-    code: Option<&str>,
-    crumb: &str,
-) -> Reply {
+fn package_page(ctx: &Ctx<'_>, name: &str, issued: Issued, code: Option<&str>) -> Reply {
     let app = ctx.app;
-    let size = issued.package.len();
     let token = lock(&app.downloads).offer(name, issued.package, ctx.signed.token, app.now());
     let Some(token) = token else {
         return ctx.failed("no random bytes");
     };
     let download = format!("/download/{token}");
     let site = app.site();
-    let body = people::package(&people::Package {
+    let body = users::package(&users::Package {
         name,
         download: &download,
         passphrase: &issued.passphrase,
         code,
-        size,
         site: &site,
         you: name == ctx.client.person,
     });
-    ctx.view(
-        StatusCode::OK,
-        Section::Keys,
-        "Package made",
-        &["Keys and access", crumb],
-        body,
-    )
+    sheet(ctx, StatusCode::OK, Some(name), "New access", body)
 }
 
-/// `POST /add-person`.
-pub(crate) async fn add(ctx: &Ctx<'_>, form: &Form) -> Reply {
+/// `POST /invite-user`.
+pub(crate) async fn invite(ctx: &Ctx<'_>, form: &Form) -> Reply {
     if let Err(reply) = ctx.admin() {
         return reply;
     }
@@ -312,7 +411,7 @@ pub(crate) async fn add(ctx: &Ctx<'_>, form: &Form) -> Reply {
     let _turn = app.changing.lock().await;
     let name = form.get("name").trim();
     let Some(role) = Role::of(form.get("role")) else {
-        return add_page(
+        return invite_page(
             ctx,
             name,
             Role::Viewer,
@@ -321,7 +420,7 @@ pub(crate) async fn add(ctx: &Ctx<'_>, form: &Form) -> Reply {
         );
     };
     if Type::NAME.check(name).is_err() {
-        return add_page(
+        return invite_page(
             ctx,
             name,
             role,
@@ -333,7 +432,7 @@ pub(crate) async fn add(ctx: &Ctx<'_>, form: &Form) -> Reply {
     match held {
         Ok(None) => {}
         Ok(Some(_)) => {
-            return add_page(
+            return invite_page(
                 ctx,
                 name,
                 role,
@@ -345,7 +444,7 @@ pub(crate) async fn add(ctx: &Ctx<'_>, form: &Form) -> Reply {
     }
     let issued = match issue(&app, name).await {
         Ok(issued) => issued,
-        Err(why) => return add_page(ctx, name, role, &why, StatusCode::SERVICE_UNAVAILABLE),
+        Err(why) => return invite_page(ctx, name, role, &why, StatusCode::SERVICE_UNAVAILABLE),
     };
     let Ok(code) = new_code() else {
         return ctx.failed("no random bytes");
@@ -368,47 +467,41 @@ pub(crate) async fn add(ctx: &Ctx<'_>, form: &Form) -> Reply {
     if let Err(why) = recorded {
         return ctx.failed(&format!("the people: {why}"));
     }
+    note(
+        &app,
+        &ctx.client.person,
+        name,
+        Change::Invited,
+        role.as_str(),
+    );
     (app.log)(&format!(
         "person added: {name} ({}) by {}",
         role.as_str(),
         ctx.client.person
     ));
-    package_page(ctx, name, issued, Some(&code), "Add person")
+    package_page(ctx, name, issued, Some(&code))
 }
 
-/// The person of a page of one person, or the answer that says why not.
-fn managed(ctx: &Ctx<'_>, name: &str) -> Result<Person, Reply> {
+/// The person whom an Admin is about to change, or the answer that says why not.
+fn managed(ctx: &Ctx<'_>, name: &str) -> Result<(Person, users::User), Reply> {
     ctx.admin()?;
-    let held = ctx.app.people().person(name);
-    match held {
-        Ok(Some(person)) if person.state != State::Revoked => Ok(person),
-        Ok(_) => Err(ctx.missing()),
-        Err(why) => Err(ctx.failed(&format!("the people: {why}"))),
+    let (person, user) = person(ctx, name)?;
+    if person.state == State::Revoked {
+        return Err(ctx.missing());
     }
+    Ok((person, user))
 }
 
-pub(crate) fn manage(ctx: &Ctx<'_>, name: &str) -> Reply {
-    let person = match managed(ctx, name) {
-        Ok(person) => person,
-        Err(reply) => return reply,
-    };
-    match entry(ctx, &person) {
-        Ok(entry) => {
-            let body = people::manage(
-                &entry,
-                &ctx.app.config.org,
-                &ctx.signed.csrf(),
-                ctx.app.now(),
-            );
-            ctx.view(
-                StatusCode::OK,
-                Section::Keys,
-                &person.name,
-                &["Keys and access", &person.name],
-                body,
-            )
-        }
-        Err(why) => ctx.failed(&format!("the people: {why}")),
+fn renew_page(ctx: &Ctx<'_>, user: &users::User, error: &str, status: StatusCode) -> Reply {
+    let body = users::renew(user, &ctx.signed.csrf(), error);
+    form_page(ctx, status, &user.name, "Renew access", body)
+}
+
+/// `GET /users/{name}/renew`.
+pub(crate) fn renew_form(ctx: &Ctx<'_>, name: &str) -> Reply {
+    match managed(ctx, name) {
+        Ok((_, user)) => renew_page(ctx, &user, "", StatusCode::OK),
+        Err(reply) => reply,
     }
 }
 
@@ -428,33 +521,12 @@ fn forget(app: &App, serials: &[String]) -> Result<(), sw_store::Error> {
     serials.iter().try_for_each(|serial| store.forget(serial))
 }
 
-/// The replacements made for a person that were never used, and the newest certificate they do use.
-fn unused_and_current(
-    app: &App,
-    name: &str,
-) -> Result<(Vec<String>, Option<String>), sw_store::Error> {
-    let store = app.people();
-    let mut unused = Vec::new();
-    let mut current = None;
-    for (serial, _) in store.serials(name)? {
-        if store
-            .certificate(&serial)?
-            .is_some_and(|c| c.replaces.is_some())
-        {
-            unused.push(serial);
-        } else {
-            current = Some(serial);
-        }
-    }
-    Ok((unused, current))
-}
-
-/// `POST /people/{name}/package`: a new package for someone who lost it, or whose certificate is ending.
+/// `POST /users/{name}/renew`: a new package for someone who lost it, or whose certificate is ending.
 pub(crate) async fn new_package(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply {
     let app = Arc::clone(ctx.app);
     let _turn = app.changing.lock().await;
-    let person = match managed(ctx, name) {
-        Ok(person) => person,
+    let (person, user) = match managed(ctx, name) {
+        Ok(found) => found,
         Err(reply) => return reply,
     };
     let lost = match form.get("reason") {
@@ -464,7 +536,7 @@ pub(crate) async fn new_package(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply
     };
     let issued = match issue(&app, &person.name).await {
         Ok(issued) => issued,
-        Err(why) => return ctx.failed(&why),
+        Err(why) => return renew_page(ctx, &user, &why, StatusCode::SERVICE_UNAVAILABLE),
     };
     let now = app.now();
     let name = person.name.as_str();
@@ -494,13 +566,14 @@ pub(crate) async fn new_package(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply
             Ok((old, "lost", None))
         })
     } else {
-        unused_and_current(&app, name).and_then(|(unused, current)| {
+        let held = certificates(&app.people(), name);
+        held.and_then(|(unused, current)| {
             forget(&app, &unused)?;
             app.people().record(
                 &issued.serial,
                 &issued.digest,
                 name,
-                current.as_deref(),
+                current.as_ref().map(|(serial, _)| serial.as_str()),
                 now,
             )?;
             Ok((unused, "replaced", None))
@@ -509,19 +582,25 @@ pub(crate) async fn new_package(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply
     match done {
         Ok((old, reason, code)) => {
             deny(&app, name, old, reason).await;
+            let what = if lost {
+                Change::Replaced
+            } else {
+                Change::Renewed
+            };
+            note(&app, &ctx.client.person, name, what, "");
             (app.log)(&format!("new package for {name} by {}", ctx.client.person));
-            package_page(ctx, name, issued, code.as_ref().map(|c| c.as_str()), name)
+            package_page(ctx, name, issued, code.as_ref().map(|c| c.as_str()))
         }
         Err(why) => ctx.failed(&format!("the people: {why}")),
     }
 }
 
-/// `POST /people/{name}/reset`: a new activation code, and no password until it is used.
+/// `POST /users/{name}/reset`: a new activation code, and no password until it is used.
 pub(crate) async fn reset(ctx: &Ctx<'_>, name: &str) -> Reply {
     let app = Arc::clone(ctx.app);
     let _turn = app.changing.lock().await;
-    let person = match managed(ctx, name) {
-        Ok(person) => person,
+    let (person, _) = match managed(ctx, name) {
+        Ok(found) => found,
         Err(reply) => return reply,
     };
     if person.name == ctx.client.person {
@@ -543,28 +622,23 @@ pub(crate) async fn reset(ctx: &Ctx<'_>, name: &str) -> Reply {
                 "password reset for {} by {}",
                 person.name, ctx.client.person
             ));
-            let body = people::code_made(&person.name, &code);
-            ctx.view(
-                StatusCode::OK,
-                Section::Keys,
-                "Password reset",
-                &["Keys and access", &person.name],
-                body,
-            )
+            note(&app, &ctx.client.person, &person.name, Change::Reset, "");
+            let body = users::code_made(&person.name, &code);
+            form_page(ctx, StatusCode::OK, &person.name, "New code", body)
         }
         Err(why) => ctx.failed(&format!("the people: {why}")),
     }
 }
 
-/// `POST /people/{name}/revoke`.
-pub(crate) async fn revoke(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply {
+/// `POST /users/{name}/revoke`.
+pub(crate) async fn revoke(ctx: &Ctx<'_>, name: &str) -> Reply {
     let app = Arc::clone(ctx.app);
     let _turn = app.changing.lock().await;
-    let person = match managed(ctx, name) {
-        Ok(person) => person,
+    let (person, _) = match managed(ctx, name) {
+        Ok(found) => found,
         Err(reply) => return reply,
     };
-    if person.name == ctx.client.person || form.get("confirm") != "yes" {
+    if person.name == ctx.client.person {
         return ctx.missing();
     }
     // Revoked here first: the door refuses them from this moment.
@@ -580,7 +654,16 @@ pub(crate) async fn revoke(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply {
                 "revoked: {} by {}",
                 person.name, ctx.client.person
             ));
-            redirect("/people")
+            note(&app, &ctx.client.person, &person.name, Change::Revoked, "");
+            tell(
+                ctx,
+                Told {
+                    good: true,
+                    words: format!("Access of {} is revoked.", person.name),
+                    again: false,
+                },
+            );
+            redirect("/users")
         }
         Err(why) => ctx.failed(&format!("the people: {why}")),
     }
@@ -603,16 +686,11 @@ pub(crate) fn download(ctx: &Ctx<'_>, token: &str) -> Reply {
 pub(crate) fn renew_offer(ctx: &Ctx<'_>) -> Reply {
     let days = views::client_days(ctx.app, ctx.client);
     if days > views::RENEW_AT {
-        return redirect("/");
+        return redirect(&format!("/users/{}", ctx.client.person));
     }
-    let body = people::renew_offer(&ctx.client.person, days, &ctx.signed.csrf());
-    ctx.view(
-        StatusCode::OK,
-        Section::Home,
-        "New access package",
-        &["New access package"],
-        body,
-    )
+    let body = users::renew_own(days, &ctx.signed.csrf());
+    let name = &ctx.client.person;
+    form_page(ctx, StatusCode::OK, name, "Renew access", body)
 }
 
 /// `POST /renew`: a new package for yourself, which replaces this certificate at its first sign in (C7 9).
@@ -627,7 +705,8 @@ pub(crate) async fn renew(ctx: &Ctx<'_>) -> Reply {
         Ok(issued) => issued,
         Err(why) => return ctx.failed(&why),
     };
-    let done = unused_and_current(&app, &name).and_then(|(unused, _)| {
+    let held = certificates(&app.people(), &name);
+    let done = held.and_then(|(unused, _)| {
         forget(&app, &unused)?;
         app.people().record(
             &issued.serial,
@@ -642,7 +721,8 @@ pub(crate) async fn renew(ctx: &Ctx<'_>) -> Reply {
         Ok(unused) => {
             deny(&app, &name, unused, "replaced").await;
             (app.log)(&format!("new package for {name}, made by themselves"));
-            package_page(ctx, &name, issued, None, "New access package")
+            note(&app, &name, &name, Change::Renewed, "");
+            package_page(ctx, &name, issued, None)
         }
         Err(why) => ctx.failed(&format!("the people: {why}")),
     }

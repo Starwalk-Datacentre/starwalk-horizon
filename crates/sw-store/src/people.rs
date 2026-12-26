@@ -10,7 +10,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use crate::{Error, harden, open_to_write, resolved, signed, unsigned};
 
 /// The version of `app.db` that this program writes. It takes one of 2 to 4 up to it.
-pub const PEOPLE_VERSION: i64 = 5;
+pub const PEOPLE_VERSION: i64 = 6;
 const VERSION: i64 = PEOPLE_VERSION;
 /// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
 macro_rules! version_4 {
@@ -57,6 +57,27 @@ CREATE TABLE session_rule (
     };
 }
 const TO_VERSION_5: &str = version_5!();
+/// What version 6 adds to version 5: what a person calls their signing keys, and what was changed about the people and
+/// by whom.
+macro_rules! version_6 {
+    () => {
+        "
+CREATE TABLE key_name (
+    key TEXT PRIMARY KEY NOT NULL REFERENCES signing_key (key) ON DELETE CASCADE,
+    name TEXT NOT NULL
+) STRICT;
+CREATE TABLE person_event (
+    at INTEGER NOT NULL,
+    by TEXT,
+    person TEXT NOT NULL,
+    what TEXT NOT NULL,
+    detail TEXT NOT NULL
+) STRICT;
+CREATE INDEX person_event_at ON person_event (at);
+"
+    };
+}
+const TO_VERSION_6: &str = version_6!();
 const SCHEMA: &str = concat!(
     "
 CREATE TABLE person (
@@ -125,7 +146,8 @@ CREATE TABLE proposal_signature (
 ) STRICT;
 ",
     version_4!(),
-    version_5!()
+    version_5!(),
+    version_6!()
 );
 
 /// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
@@ -425,6 +447,73 @@ fn note_sign_in(
     Ok(())
 }
 
+/// What was changed about a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Added, with a package and a code. The detail is the role.
+    Invited,
+    /// They chose a password with their code.
+    Activated,
+    /// A new package, because the certificate was ending.
+    Renewed,
+    /// A new package, because the one before was lost. That one ended.
+    Replaced,
+    /// Their password was taken away, and they got a new code.
+    Reset,
+    Revoked,
+    /// The detail is the name of the key.
+    KeyAdded,
+    KeyRemoved,
+}
+
+impl Change {
+    const ALL: [Change; 8] = [
+        Change::Invited,
+        Change::Activated,
+        Change::Renewed,
+        Change::Replaced,
+        Change::Reset,
+        Change::Revoked,
+        Change::KeyAdded,
+        Change::KeyRemoved,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Change::Invited => "invited",
+            Change::Activated => "activated",
+            Change::Renewed => "renewed",
+            Change::Replaced => "replaced",
+            Change::Reset => "reset",
+            Change::Revoked => "revoked",
+            Change::KeyAdded => "key-added",
+            Change::KeyRemoved => "key-removed",
+        }
+    }
+}
+
+/// Something that was changed about a person, and by whom.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonEvent {
+    pub at: u64,
+    /// Nobody when root did it, on the machine of Horizon.
+    pub by: Option<String>,
+    pub person: String,
+    pub what: Change,
+    pub detail: String,
+}
+
+/// A signing key of a person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldKey {
+    /// As OpenSSH writes it.
+    pub key: String,
+    /// What the person calls it, or nothing.
+    pub name: String,
+    pub added: u64,
+}
+
 /// A signature on a proposal, and who gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredSignature {
@@ -644,7 +733,12 @@ impl People {
                 0o600,
                 VERSION,
                 SCHEMA,
-                &[(2, TO_VERSION_3), (3, TO_VERSION_4), (4, TO_VERSION_5)],
+                &[
+                    (2, TO_VERSION_3),
+                    (3, TO_VERSION_4),
+                    (4, TO_VERSION_5),
+                    (5, TO_VERSION_6),
+                ],
             )?,
         })
     }
@@ -866,6 +960,66 @@ impl People {
                 serial,
                 how,
                 ok,
+            })
+        })
+        .collect()
+    }
+
+    /// Records what was changed about a person. It is kept as long as the sign ins, and as many of them.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn note(&mut self, event: &PersonEvent) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO person_event (at, by, person, what, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                signed(event.at)?,
+                event.by,
+                event.person,
+                event.what.as_str(),
+                event.detail
+            ],
+        )?;
+        transaction.execute(
+            "DELETE FROM person_event WHERE at < ?1",
+            [signed(event.at.saturating_sub(KEEP_SIGN_INS))?],
+        )?;
+        transaction.execute(
+            "DELETE FROM person_event WHERE rowid IN (SELECT rowid FROM person_event
+             ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?1)",
+            [MOST_SIGN_INS],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The newest changes about people, newest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn person_events(&self, most: u32) -> Result<Vec<PersonEvent>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT at, by, person, what, detail FROM person_event ORDER BY at DESC, rowid DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map([most], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (at, by, person, what, detail) = row?;
+            let what = Change::ALL.into_iter().find(|w| w.as_str() == what);
+            Ok(PersonEvent {
+                at: unsigned(at)?,
+                by,
+                person,
+                what: what.ok_or(Error::Value)?,
+                detail,
             })
         })
         .collect()
@@ -1249,6 +1403,45 @@ impl People {
         Ok(())
     }
 
+    /// What a person calls a key of theirs.
+    ///
+    /// # Errors
+    /// [`Error`], also for a key that nobody holds.
+    pub fn name_key(&mut self, key: &str, name: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT INTO key_name (key, name) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET name = ?2",
+            params![key, name],
+        )?;
+        Ok(())
+    }
+
+    /// The keys of a person with their names, the oldest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn held_keys(&self, person: &str) -> Result<Vec<HeldKey>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT k.key, COALESCE(n.name, ''), k.added FROM signing_key k
+             LEFT JOIN key_name n ON n.key = k.key WHERE k.person = ?1 ORDER BY k.added, k.rowid",
+        )?;
+        let rows = statement.query_map([person], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (key, name, added) = row?;
+            Ok(HeldKey {
+                key,
+                name,
+                added: unsigned(added)?,
+            })
+        })
+        .collect()
+    }
+
     /// Removes a key of a person.
     ///
     /// # Errors
@@ -1572,7 +1765,8 @@ impl People {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::{
-        Bundle, First, How, NewProposal, People, Role, Session, SessionRule, State, StoredSignature,
+        Bundle, Change, First, How, NewProposal, People, PersonEvent, Role, Session, SessionRule,
+        State, StoredSignature,
     };
 
     fn open(name: &str) -> (std::path::PathBuf, People) {
@@ -1653,7 +1847,7 @@ mod tests {
             .unwrap();
         assert_eq!(people.api_session(&[5; 32]).unwrap().unwrap().expires, 3610);
         drop(people);
-        for version in [1, 6] {
+        for version in [1, 7] {
             let other = rusqlite::Connection::open(&path).unwrap();
             other
                 .execute_batch(&format!("PRAGMA user_version = {version};"))
@@ -2001,6 +2195,49 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn a_key_has_a_name_for_as_long_as_it_is_held_and_changes_are_kept() {
+        let (dir, mut people) = open("names");
+        people
+            .add("admin-ops", Role::Admin, State::Active, 100)
+            .unwrap();
+        people.add_key("admin-ops", "key a", 100).unwrap();
+        people.add_key("admin-ops", "key b", 101).unwrap();
+        people.name_key("key b", "Spare").unwrap();
+        people.name_key("key b", "Safe").unwrap();
+        assert!(people.name_key("key c", "Nobody's").is_err());
+        let names = |people: &People| -> Vec<String> {
+            let held = people.held_keys("admin-ops").unwrap();
+            held.into_iter().map(|held| held.name).collect()
+        };
+        assert_eq!(names(&people), ["", "Safe"]);
+        // Its name goes with it, both ways.
+        people.set_keys("admin-ops", &["key a"], 102).unwrap();
+        people.add_key("admin-ops", "key b", 103).unwrap();
+        assert_eq!(names(&people), ["", ""]);
+        people.name_key("key a", "First").unwrap();
+        assert!(people.remove_key("admin-ops", "key a").unwrap());
+        assert_eq!(names(&people), [""]);
+
+        let event = |at: u64, by: Option<&str>, what| PersonEvent {
+            at,
+            by: by.map(str::to_owned),
+            person: "admin-ops".to_owned(),
+            what,
+            detail: "admin".to_owned(),
+        };
+        let day = 86_400;
+        for change in Change::ALL {
+            people.note(&event(day, None, change)).unwrap();
+        }
+        assert_eq!(people.person_events(100).unwrap().len(), 8);
+        let last = event(92 * day, Some("admin-lee"), Change::Revoked);
+        people.note(&last).unwrap();
+        assert_eq!(people.person_events(100).unwrap(), [last]);
+        drop(people);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// An upgraded database has the tables of a new one.
     #[test]
     fn a_version_3_database_takes_the_step_to_the_same_tables() {
@@ -2015,11 +2252,11 @@ mod tests {
                 .map(Result::unwrap)
                 .collect()
         };
-        let (fresh_dir, fresh) = open("fresh-5");
+        let (fresh_dir, fresh) = open("fresh");
         let (dir, old) = open("from-3");
         old.connection
             .execute_batch(
-                "DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
+                "DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
             )
             .unwrap();
         drop(old);

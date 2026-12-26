@@ -8,13 +8,12 @@ pub(crate) mod audit;
 pub(crate) mod errors;
 pub(crate) mod events;
 pub(crate) mod front;
-pub(crate) mod keys;
 pub(crate) mod logs;
 pub(crate) mod overview;
-pub(crate) mod people;
 pub(crate) mod proposals;
 pub(crate) mod scene;
 pub(crate) mod servers;
+pub(crate) mod users;
 
 use std::fmt::Write as _;
 
@@ -238,10 +237,8 @@ pub(crate) fn address(page: &str, values: &[(&str, String)]) -> String {
 /// Which link of the menu a page is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
-    Home,
     Proposals,
     Policy,
-    Keys,
 }
 
 /// The app's frame around a page. Only pages that exist are in the menu.
@@ -295,10 +292,10 @@ pub(crate) fn app_page(
             href: "/policy",
         },
         NavItem {
-            key: "keys",
-            icon: Icon::Key,
-            label: "Keys and access",
-            href: "/keys",
+            key: "users",
+            icon: Icon::Users,
+            label: "Users",
+            href: "/users",
         },
     ];
     let mut nav = vec![
@@ -331,10 +328,8 @@ pub(crate) fn app_page(
         &AppShell {
             title,
             active: match section {
-                Section::Home => "home",
                 Section::Proposals => "proposals",
                 Section::Policy => "policy",
-                Section::Keys => "keys",
             },
             nav: &nav,
             who: &who,

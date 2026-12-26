@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 
 use sw_docs::v2::Action;
 use sw_horizon::form::Form;
-use sw_store::{How, SignIn};
+use sw_store::{Change, How, PersonEvent, Role, SignIn};
 use sw_ui::chart::{Amount, Counts, flow};
-use sw_ui::page::{choose, command, empty, face, facts, head, many};
+use sw_ui::page::{choose, command, empty, face, face_of, facts, head, many};
 use sw_ui::press::{Look, go};
 use sw_ui::{Html, Icon, html, icon};
 
@@ -28,6 +28,8 @@ pub(crate) enum Event<'a> {
     Done(&'a Decided),
     /// Somebody signed in here, or tried.
     SignIn(&'a SignIn),
+    /// Somebody's access or keys were changed here.
+    User(&'a PersonEvent),
 }
 
 /// The groups of the filter.
@@ -46,7 +48,7 @@ const KINDS: [(Kind, &str, &str); 6] = [
     (Kind::Updates, "updates", "Updates"),
     (Kind::Running, "running", "Start and stop"),
     (Kind::Approvals, "approvals", "Approvals"),
-    (Kind::Users, "users", "Sign-ins"),
+    (Kind::Users, "users", "Users"),
     (Kind::Errors, "errors", "Errors"),
 ];
 
@@ -55,6 +57,7 @@ impl<'a> Event<'a> {
         match self {
             Event::Done(done) => done.at(),
             Event::SignIn(sign_in) => sign_in.at,
+            Event::User(event) => event.at,
         }
     }
 
@@ -62,21 +65,26 @@ impl<'a> Event<'a> {
         match self {
             Event::Done(done) => !done.done(),
             Event::SignIn(sign_in) => !sign_in.ok,
+            Event::User(_) => false,
         }
     }
 
     /// The people that it names.
-    fn people(self) -> Vec<&'a str> {
+    pub(crate) fn people(self) -> Vec<&'a str> {
         match self {
             Event::Done(done) => done.people(),
             Event::SignIn(sign_in) => vec![&sign_in.person],
+            Event::User(event) => {
+                let by = event.by.as_deref().filter(|by| *by != event.person);
+                by.into_iter().chain([event.person.as_str()]).collect()
+            }
         }
     }
 
     fn is(self, kind: Kind) -> bool {
         let action = match self {
             Event::Done(done) => done.action,
-            Event::SignIn(_) => None,
+            Event::SignIn(_) | Event::User(_) => None,
         };
         match kind {
             Kind::All => true,
@@ -88,7 +96,7 @@ impl<'a> Event<'a> {
             Kind::Approvals => {
                 matches!(self, Event::Done(d) if matches!(d.about, About::Approval | About::Bundle))
             }
-            Kind::Users => matches!(self, Event::SignIn(_)),
+            Kind::Users => matches!(self, Event::SignIn(_) | Event::User(_)),
             Kind::Errors => self.bad(),
         }
     }
@@ -169,6 +177,8 @@ fn how(event: Event<'_>) -> (Option<Icon>, &'static str) {
             How::Password => (None, "Password"),
             How::Key => (Some(Icon::Key), "Signing key"),
         },
+        Event::User(event) if event.by.is_none() => (Some(Icon::Term), "Root"),
+        Event::User(_) => (None, "Horizon"),
     }
 }
 
@@ -246,8 +256,33 @@ fn inside(done: &Decided, sees: bool, now: u64) -> Html {
     }
 }
 
-fn row(event: Event<'_>, sees: bool, now: u64) -> Html {
-    let (sign, line) = match event {
+/// What was changed about a user, in a sentence.
+fn changed(event: &PersonEvent) -> Html {
+    let person = html! { a href=(format!("/users/{}", event.person)) { (event.person) } };
+    let own = event.by.as_deref() == Some(&event.person);
+    let by = match &event.by {
+        Some(by) => html! { b { (by) } },
+        None => html! { "Root" },
+    };
+    let key = html! { "security key" @if !event.detail.is_empty() { " " b { (event.detail) } } };
+    html! {
+        @match event.what {
+            Change::Invited => { (by) " invited " (person) @if let Some(role) = Role::of(&event.detail) { " as " (super::role_word(role)) } }
+            Change::Activated => { (by) " set a password" }
+            Change::Renewed if own => { (by) " renewed their access" }
+            Change::Renewed => { (by) " renewed the access of " (person) }
+            Change::Replaced => { (by) " replaced the lost certificate of " (person) }
+            Change::Reset => { (by) " reset the password of " (person) }
+            Change::Revoked => { (by) " revoked the access of " (person) }
+            Change::KeyAdded => { (by) " added the " (key) }
+            Change::KeyRemoved => { (by) " removed the " (key) }
+        }
+    }
+}
+
+/// Whose sign stands before an event, and what happened in a sentence.
+fn line(event: Event<'_>, sees: bool) -> (Html, Html) {
+    match event {
         Event::Done(done) => {
             let (sign, by) = who(done);
             (sign, said(done, by, sees))
@@ -264,7 +299,37 @@ fn row(event: Event<'_>, sees: bool, now: u64) -> Html {
                 }
             },
         ),
-    };
+        Event::User(event) => (
+            event
+                .by
+                .as_ref()
+                .map_or_else(|| face_of(Icon::Term), |by| face(by)),
+            changed(event),
+        ),
+    }
+}
+
+/// The newest events in short, for the page of one user.
+pub(crate) fn short(events: &[Event<'_>], sees: bool, now: u64) -> Html {
+    html! {
+        @if events.is_empty() {
+            p class="none" { "No activity yet." }
+        } @else {
+            ol class="events" {
+                @for event in events {
+                    @let (sign, line) = line(*event, sees);
+                    li class=[event.bad().then_some("bad")] {
+                        (sign) p { (line) }
+                        time title=(time::when(event.at(), now)) { (time::ago(event.at(), now)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn row(event: Event<'_>, sees: bool, now: u64) -> Html {
+    let (sign, line) = line(event, sees);
     let (mark, word) = how(event);
     html! {
         details class=(if event.bad() { "ev bad" } else { "ev" }) {
@@ -286,13 +351,21 @@ fn row(event: Event<'_>, sees: bool, now: u64) -> Html {
                         ]))
                         div class="proof" { p { "Recorded by Horizon. No server was changed." } }
                     }
+                    Event::User(event) => {
+                        (facts(&[
+                            ("Time", html! { (exact(event.at, now)) }),
+                            ("User", html! { (event.person) }),
+                            ("Changed by", html! { @match &event.by { Some(by) => (by), None => "Root, on the machine of Horizon" } }),
+                        ]))
+                        div class="proof" { p { "Recorded by Horizon. No server was changed." } }
+                    }
                 }
             }
         }
     }
 }
 
-/// The filters and the days. `page` is the address without them. Without `users`, there is no group for sign-ins.
+/// The filters and the days. `page` is the address without them. Without `users`, there is no group for them.
 /// `sees` is whether this person sees apps and servers. `right` stands at the right end of the filters.
 pub(crate) fn list(
     events: &[Event<'_>],
@@ -477,6 +550,20 @@ pub(crate) fn csv(events: &[Event<'_>]) -> String {
                 String::new(),
                 String::new(),
                 s.serial.clone(),
+            ],
+            // Whom it is about stands where the others have what they are about.
+            Event::User(event) => [
+                time::full(event.at),
+                word.to_owned(),
+                event.by.clone().unwrap_or_default(),
+                format!("user-{}", event.what.as_str()),
+                String::new(),
+                String::new(),
+                "ok".to_owned(),
+                event.detail.clone(),
+                String::new(),
+                String::new(),
+                event.person.clone(),
             ],
         };
         out.push_str(&row.map(|value| cell(&value)).join(","));

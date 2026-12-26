@@ -8,8 +8,11 @@ use sw_ui::{
     link, page_head, rail, submit, table,
 };
 
-use super::people::csrf_field;
 use crate::time;
+
+fn csrf_field(csrf: &str) -> Html {
+    html! { input type="hidden" name="csrf" value=(csrf); }
+}
 
 /// Where a proposal stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
