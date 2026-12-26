@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 use sw_api::reply::Response;
 use sw_api::{DEFAULT_LINES, Fail as Api, TEXT, parts};
 use sw_docs::v2::click::Target;
+use sw_docs::v2::receipt::Kind;
 use sw_docs::v2::wire::{Lines, Read, ReadKind};
 use sw_docs::v2::{self, LogPlace};
-use sw_docs::{Logs, Receipt, ReceiptKind, Report, SwNode};
+use sw_docs::{Logs, ReceiptKind, SwNode, reports};
+use sw_journal::both::{Receipt, Report};
 use sw_journal::chain::{Chain, FRESH_SECONDS, Word};
 use sw_journal::lines::{self, Moment};
 use sw_sig::{Namespace, Require, new_id, sha256, verify};
@@ -473,51 +475,117 @@ fn explain(word: Word, node: &str) -> String {
     }
 }
 
-/// One receipt as a line: its number, when, what was decided, about what, and who signed.
-#[must_use]
-pub fn line(receipt: &Receipt) -> String {
-    let what = match receipt.kind {
+/// What a receipt of version 1 is about.
+fn about(receipt: &reports::Receipt) -> String {
+    match receipt.kind {
         ReceiptKind::Intent => {
             let mut what = receipt.app.clone().unwrap_or_default();
             if let Some(generation) = receipt.generation {
                 what.push_str(&format!(" generation {generation}"));
             }
             match &receipt.reference {
-                Some(id) => {
-                    let short: String = id.chars().take(8).collect();
-                    what.push_str(&format!(" intent {short}"));
-                }
+                Some(id) => what.push_str(&format!(" intent {}", short(id))),
                 None => what.push_str(" an intent"),
             }
             what.trim_start().to_owned()
         }
         ReceiptKind::Bundle => format!("policy bundle, policy now {}", receipt.policy_version),
         ReceiptKind::Local => format!("on the server, policy now {}", receipt.policy_version),
+    }
+}
+
+/// What a receipt of version 2 is about, and who asked for it. The name in a click is what Horizon said, so it is
+/// not said as if the server had checked it.
+fn about_2(receipt: &v2::receipt::Receipt) -> String {
+    let policy = receipt.policy_version;
+    let mut what = receipt.action.map_or("", |a| a.as_str()).to_owned();
+    match &receipt.target {
+        Target::App(app) => what.push_str(&format!(" {app}")),
+        Target::Docker(id) => {
+            let id: String = id.iter().take(6).map(|b| format!("{b:02x}")).collect();
+            what.push_str(&format!(" container {id} in Docker"));
+        }
+        Target::Server => {}
+    }
+    if let Some(generation) = receipt.generation {
+        what.push_str(&format!(" generation {generation}"));
+    }
+    let what = what.trim_start();
+    let mut line = match receipt.kind {
+        Kind::Intent => {
+            let id = receipt.reference.as_deref().map_or("", short);
+            format!("{what} approval {id}").trim().to_owned()
+        }
+        Kind::Click => match &receipt.by {
+            Some(by) => format!("{what}, clicked in Horizon as {by}"),
+            None => format!("{what}, clicked in Horizon"),
+        },
+        Kind::SelfDone => format!("{what}, by the server itself"),
+        Kind::Bundle => format!("policy bundle, policy now {policy}"),
+        Kind::Local if what.is_empty() => format!("on the server, policy now {policy}"),
+        Kind::Local => format!("{what}, by root on the server"),
     };
-    let mut decided = receipt.result.clone();
-    if receipt.code != "ok" {
-        decided.push_str(&format!(": {}", receipt.code));
+    if let Some(container) = &receipt.container {
+        line.push_str(&format!(", container {container}"));
+    }
+    if let Some(missing) = receipt.missing_mb {
+        line.push_str(&format!(", {missing} MB missing"));
+    }
+    if let Some(until) = receipt.undo_until {
+        line.push_str(&format!(", undo until {}", utc(until)));
+    }
+    line
+}
+
+/// The start of an id, as people read it.
+fn short(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
+/// One receipt as a line: its number, when, what was decided, about what, and who signed.
+#[must_use]
+pub fn line(receipt: &Receipt) -> String {
+    type Signed<'a> = (Option<&'a str>, Option<[u8; 32]>, &'a str);
+    let (what, signatures): (String, Vec<Signed<'_>>) = match receipt {
+        Receipt::One(r) => (
+            about(r),
+            r.signatures
+                .iter()
+                .map(|s| (s.person.as_deref(), s.key, s.result.as_str()))
+                .collect(),
+        ),
+        Receipt::Two(r) => (
+            about_2(r),
+            r.signatures
+                .iter()
+                .map(|s| (s.person.as_deref(), s.key, s.result.as_str()))
+                .collect(),
+        ),
+    };
+    let mut decided = receipt.result().to_owned();
+    if receipt.code() != "ok" {
+        decided.push_str(&format!(": {}", receipt.code()));
     }
     let mut who = Vec::new();
     let mut not = Vec::new();
-    for signature in &receipt.signatures {
+    for (person, key, result) in signatures {
         // An owner's key has no person's name, so the key itself is shown.
-        let name = signature.person.clone().or_else(|| {
-            signature.key.map(|digest| {
+        let name = person.map(str::to_owned).or_else(|| {
+            key.map(|digest| {
                 let text = sw_text::base64::encode(&digest);
                 format!("SHA256:{}", text.trim_end_matches('='))
             })
         });
         let name = name.unwrap_or_else(|| "a file".to_owned());
-        match signature.result.as_str() {
+        match result {
             "counted" | "verified" => who.push(name),
             result => not.push(format!("{name} {result}")),
         }
     }
     let mut line = format!(
         "{:>5}  {}  {decided}  {what}",
-        receipt.rseq,
-        utc(receipt.time)
+        receipt.rseq(),
+        utc(receipt.time())
     );
     if !who.is_empty() {
         line.push_str(&format!(", signed by {}", who.join(", ")));
@@ -567,12 +635,12 @@ fn read_chain(
             };
             // The receipt that `sw` saw at this place before is this one, or the journal was written again.
             if held.is_some_and(|(rseq, digest)| {
-                rseq == receipt.rseq && sha256(document).ok() != Some(digest)
+                rseq == receipt.rseq() && sha256(document).ok() != Some(digest)
             }) {
                 cx.tty.say(&explain(Word::Forged, node));
                 return Ok(vec![Word::Forged]);
             }
-            if receipt.rseq > after {
+            if receipt.rseq() > after {
                 cx.tty.show(&line(&receipt));
             }
         }
@@ -686,7 +754,8 @@ pub fn receipts(cx: &mut Cx<'_>, node: &str, all: bool, wait: Wait) -> Result<()
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use sw_docs::Receipt;
+    use sw_docs::v2;
+    use sw_journal::both::Receipt;
 
     use super::{age, line, printable, utc};
 
@@ -708,6 +777,49 @@ mod tests {
                 "applied  shop generation 42 intent 7k2f9qxm, signed by admin-dev, admin-lead\n"
             ),
             "{shown}"
+        );
+    }
+
+    /// Receipts of version 2: a click, root on the server, the server itself, and an approval that went back.
+    #[test]
+    fn a_line_of_version_2_says_who_asked() {
+        let click = include_bytes!("../../../docs/contracts/examples/wire/receipt-click");
+        let says = |receipt: &v2::receipt::Receipt, end: &str| {
+            let bytes = receipt.to_bytes().unwrap();
+            let shown = line(&Receipt::parse(&bytes).unwrap());
+            assert!(shown.ends_with(&format!("{end}\n")), "{shown}");
+        };
+        let mut receipt = v2::receipt::Receipt::parse(click).unwrap();
+        says(
+            &receipt,
+            "applied  update photos, clicked in Horizon as admin-lead, undo until 10 Jan 2027 20:00 UTC",
+        );
+        receipt.undo_until = None;
+        (receipt.by, receipt.reference) = (None, None);
+        receipt.kind = v2::receipt::Kind::SelfDone;
+        says(&receipt, "applied  update photos, by the server itself");
+        receipt.kind = v2::receipt::Kind::Local;
+        receipt.action = Some(v2::Action::Stop);
+        says(&receipt, "applied  stop photos, by root on the server");
+        receipt.action = Some(v2::Action::Lock);
+        receipt.target = v2::click::Target::Server;
+        says(&receipt, "applied  lock, by root on the server");
+        receipt.action = None;
+        (receipt.result, receipt.code) = ("changed".to_owned(), "policy_changed".to_owned());
+        says(
+            &receipt,
+            "changed: policy_changed  on the server, policy now 1",
+        );
+
+        let signed = include_bytes!("../../../tests/vectors/receipt-2/valid-signed.in");
+        says(
+            &v2::receipt::Receipt::parse(signed).unwrap(),
+            "rolled_back: start_failed  deploy photos generation 4 approval 5q2w8r4t, container server, signed by admin-lead, not counted: a file bad_signature",
+        );
+        let docker = include_bytes!("../../../tests/vectors/receipt-2/valid-docker.in");
+        says(
+            &v2::receipt::Receipt::parse(docker).unwrap(),
+            "applied  stop container aaaaaaaaaaaa in Docker, clicked in Horizon as admin-lead",
         );
     }
 

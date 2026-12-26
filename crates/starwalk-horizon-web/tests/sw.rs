@@ -31,10 +31,10 @@ use sw_cli::tty::Tty;
 use sw_cli::{bundle, journal};
 use sw_docs::hcall::Direction;
 use sw_docs::policy::Star;
-use sw_docs::v2::Action as Press;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::Policy;
 use sw_docs::v2::wire::Read;
+use sw_docs::v2::{self, Action as Press};
 use sw_docs::{
     Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Receipt, ReceiptKind,
     ReceiptSignature, Report, ReportApp, SwNode,
@@ -904,6 +904,21 @@ fn sw_adds_pins_and_revokes_a_server() {
     let _ = std::fs::remove_dir_all(work);
 }
 
+/// What an updated server writes when somebody stopped an app.
+fn click_receipt_of(key: &TestKey, epoch: u32, rseq: u32, prev: [u8; 32]) -> (Vec<u8>, Vec<u8>) {
+    let bytes = include_bytes!("../../../docs/contracts/examples/wire/receipt-click");
+    let mut receipt = v2::receipt::Receipt::parse(bytes).unwrap();
+    receipt.node = "web-1".to_owned();
+    (receipt.epoch, receipt.rseq, receipt.prev) = (epoch, rseq, prev);
+    receipt.time = now();
+    receipt.action = Some(Press::Stop);
+    receipt.by = Some("admin-ops".to_owned());
+    (receipt.copy, receipt.undo_until) = (None, None);
+    let bytes = receipt.to_bytes().unwrap();
+    let signature = key.sign_software(Namespace::Report, &bytes).unwrap();
+    (bytes, signature)
+}
+
 /// What a pretended server writes and signs: receipts in a chain, and reports that name the newest one. Its
 /// report key is the one `Pretend` enrolled with.
 struct Signs<'a> {
@@ -981,6 +996,16 @@ impl Signs<'_> {
         .to_bytes()
         .unwrap();
         self.put(&self.key, epoch, seq, &report);
+    }
+
+    /// The same from an updated server.
+    fn report_2(&self, epoch: u32, seq: u32, rseq: u32, rdigest: [u8; 32]) {
+        let bytes = include_bytes!("../../../tests/vectors/report-2/valid-report.in");
+        let mut report = v2::report::Report::parse(bytes).unwrap();
+        report.node = "web-1".to_owned();
+        (report.epoch, report.seq, report.time) = (epoch, seq, now());
+        (report.rseq, report.rdigest) = (rseq, rdigest);
+        self.put(&self.key, epoch, seq, &report.to_bytes().unwrap());
     }
 
     fn put(&self, key: &TestKey, epoch: u32, seq: u32, report: &[u8]) {
@@ -1521,11 +1546,39 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
         "{older:?}"
     );
 
+    // The server is updated and goes on in the same journal. A receipt of a click, held back at first.
+    let (stopped, signature) = click_receipt_of(&signs.key, 80, 2, start);
+    let second = sha256(&stopped);
+    signs.report_2(80, 3, 2, second);
+    let gap = receipts(&mut typist, false);
+    assert!(
+        matches!(&gap, Err(Fail::Failed(why)) if why == "web-1: gap"),
+        "{gap:?}"
+    );
+    signs.store(80, 2, &stopped, &signature);
+    signs.report_2(80, 4, 2, second);
+    receipts(&mut typist, false).unwrap();
+    let lines: Vec<&str> = typist.shown.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", typist.shown);
+    assert!(
+        lines[0].starts_with("    2  ")
+            && lines[0].ends_with("applied  stop photos, clicked in Horizon as admin-ops"),
+        "{}",
+        lines[0]
+    );
+    assert_eq!((pin().rseq, pin().rdigest), (Some(2), Some(second)));
+    // From the start: one receipt of each version. And its report is enough to pin it.
+    signs.report_2(80, 5, 2, second);
+    receipts(&mut typist, true).unwrap();
+    assert_eq!(typist.shown.lines().count(), 3, "{}", typist.shown);
+    run(&mut typist, &mut |cx| node::pin(cx, "web-1")).unwrap();
+    assert!(typist.said[0].contains("web-1 is pinned already"));
+
     // A report of newer software, which this sw cannot read. It is no forgery when the pinned key signed it.
-    let newer = b"format = starwalk-report\nversion = 2\n";
+    let newer = b"format = starwalk-report\nversion = 3\n";
     for (seq, key, expected) in [
-        (3, &signs.key, "the server has newer software"),
-        (4, &other, "web-1: forged"),
+        (6, &signs.key, "the server has newer software"),
+        (7, &other, "web-1: forged"),
     ] {
         signs.put(key, 80, seq, newer);
         let found = receipts(&mut typist, false);
@@ -1533,13 +1586,13 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
             matches!(&found, Err(Fail::Failed(why)) if why.contains(expected)),
             "{found:?}"
         );
-        assert_eq!(pin().rseq, Some(1));
+        assert_eq!(pin().rseq, Some(2));
     }
 
     // A receipt that another key signed. Nothing is kept of what was seen with it.
-    let (forged, signature) = receipt_of(&other, 80, 2, start);
-    signs.store(80, 2, &forged, &signature);
-    signs.report(80, 5, 2, sha256(&forged), 0);
+    let (forged, signature) = receipt_of(&other, 80, 3, second);
+    signs.store(80, 3, &forged, &signature);
+    signs.report(80, 8, 3, sha256(&forged), 0);
     let found = receipts(&mut typist, false);
     assert!(
         matches!(&found, Err(Fail::Failed(why)) if why == "web-1: forged"),
@@ -1548,7 +1601,7 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
     assert_eq!(typist.shown, "");
     assert_eq!(
         (pin().epoch, pin().rseq, pin().seq),
-        (Some(80), Some(1), Some(1))
+        (Some(80), Some(2), Some(5))
     );
 
     updated_logs(&world, &signs, &mut |typist_args| {

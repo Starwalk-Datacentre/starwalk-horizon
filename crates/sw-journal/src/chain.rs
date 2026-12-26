@@ -1,14 +1,15 @@
 //! What `sw` checks of a node's receipts and reports, against the report key that it pinned
-//! itself (contract C6 9). Horizon's word is never used.
+//! itself (contract C6 9). Horizon's word is never used. A chain can hold receipts of both versions.
 //!
 //! The answer is one of `ok`, `gap`, `restart`, `stale`, `behind` and `forged`.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use sw_docs::{Receipt, Report};
 use sw_sig::{Namespace, Require, sha256, verify};
 use sw_text::PublicKey;
+
+use crate::both::{Receipt, Report};
 
 /// The seconds that a report's `time` may lie from now before it is stale.
 pub const FRESH_SECONDS: u64 = 600;
@@ -124,36 +125,36 @@ impl Chain {
     pub fn receipt(&mut self, receipt: &[u8], signature: &[u8]) -> Result<Receipt, Word> {
         self.signed_by_the_node(receipt, signature)?;
         let parsed = Receipt::parse(receipt).map_err(|_| Word::Forged)?;
-        if parsed.node != self.node {
+        if parsed.node() != self.node {
             return Err(Word::Forged);
         }
         let digest = sha256(receipt).map_err(|_| Word::Forged)?;
         match self.epoch {
-            Some(epoch) if parsed.epoch < epoch => return Err(Word::Forged),
-            Some(epoch) if parsed.epoch > epoch => return Err(Word::Restart),
+            Some(epoch) if parsed.epoch() < epoch => return Err(Word::Forged),
+            Some(epoch) if parsed.epoch() > epoch => return Err(Word::Restart),
             _ => {}
         }
-        if parsed.rseq == 1 && parsed.prev != [0; 32] {
+        if parsed.rseq() == 1 && parsed.prev() != [0; 32] {
             return Err(Word::Forged);
         }
         match self.digests.iter().next_back() {
-            None if parsed.rseq != 1 => return Err(Word::Gap),
+            None if parsed.rseq() != 1 => return Err(Word::Gap),
             None => {}
             Some((&last, &before)) => {
-                if let Some(held) = self.digests.get(&parsed.rseq) {
+                if let Some(held) = self.digests.get(&parsed.rseq()) {
                     return if *held == digest {
                         Ok(parsed)
                     } else {
                         Err(Word::Forged)
                     };
                 }
-                if parsed.rseq != last.saturating_add(1) || parsed.prev != before {
+                if parsed.rseq() != last.saturating_add(1) || parsed.prev() != before {
                     return Err(Word::Gap);
                 }
             }
         }
-        self.epoch = Some(parsed.epoch);
-        self.digests.insert(parsed.rseq, digest);
+        self.epoch = Some(parsed.epoch());
+        self.digests.insert(parsed.rseq(), digest);
         Ok(parsed)
     }
 
@@ -210,11 +211,12 @@ impl Chain {
 
 #[cfg(test)]
 mod tests {
-    use sw_docs::{Receipt, Report};
+    use sw_docs::{Receipt, Report, v2};
     use sw_sig::{Namespace, Signer, sha256};
     use sw_text::PublicKey;
 
     use super::{Chain, Word};
+    use crate::both;
 
     fn example(name: &str) -> Vec<u8> {
         let path = format!(
@@ -306,6 +308,55 @@ mod tests {
             chain.receipt(&higher, &signature).map(|_| ()),
             Err(Word::Forged)
         );
+    }
+
+    /// A server that was updated goes on in the same chain, with receipts of version 2. It is checked the same way.
+    #[test]
+    fn a_chain_goes_on_after_the_update() {
+        let node = Node::new();
+        let mut chain = Chain::new("app-1", node.0.public());
+        let first = node.receipt(100, 1, [0; 32], 1);
+        let click = |rseq: u32, prev: [u8; 32]| {
+            let mut receipt = v2::receipt::Receipt::parse(&example("receipt-click")).unwrap();
+            (receipt.epoch, receipt.rseq, receipt.prev) = (100, rseq, prev);
+            receipt.to_bytes().unwrap()
+        };
+        let second = click(2, sha256(&first).unwrap());
+        let third = click(3, sha256(&second).unwrap());
+        assert_eq!(node.add(&mut chain, &first), Ok(()));
+        assert_eq!(node.add(&mut chain, &third), Err(Word::Gap));
+        assert_eq!(node.add(&mut chain, &second), Ok(()));
+        let unlinked = click(3, sha256(&first).unwrap());
+        assert_eq!(node.add(&mut chain, &unlinked), Err(Word::Gap));
+        assert_eq!(node.add(&mut chain, &third), Ok(()));
+
+        let path = format!(
+            "{}/../../tests/vectors/report-2/valid-report.in",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut report = v2::report::Report::parse(&std::fs::read(path).unwrap()).unwrap();
+        (report.epoch, report.rseq) = (100, 3);
+        report.rdigest = sha256(&third).unwrap();
+        let mut look = |report: &v2::report::Report, newest| {
+            let bytes = report.to_bytes().unwrap();
+            chain
+                .report(&bytes, &node.sign(&bytes), report.time, newest)
+                .map(|(_, words)| words)
+        };
+        assert_eq!(look(&report, 0), Ok(Vec::new()));
+        report.seq += 1;
+        assert_eq!(
+            look(&report, report.policy_version + 1),
+            Ok(vec![Word::Behind])
+        );
+        report.rdigest = [9; 32];
+        assert_eq!(look(&report, 0), Err(Word::Forged));
+
+        // Neither version, and signed all the same.
+        let newer = String::from_utf8(third).unwrap();
+        let newer = newer.replacen("version = 2", "version = 3", 1);
+        assert!(both::Receipt::parse(newer.as_bytes()).is_err());
+        assert_eq!(node.add(&mut chain, newer.as_bytes()), Err(Word::Forged));
     }
 
     /// An old `seq`, an old `time`, and a report that names a receipt not held.

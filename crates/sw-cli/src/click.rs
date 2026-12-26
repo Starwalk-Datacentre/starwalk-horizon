@@ -98,17 +98,20 @@ fn refused(order: &Order, code: &str) -> String {
     format!("{why} (The server said {code}.)")
 }
 
-/// What is said when the server took the click. It has not ended yet.
+/// What is said when the server took the click. It has not ended yet: how it ended is in the server's receipt.
 fn taken(order: &Order) -> String {
     let (node, app) = (&order.node, order.app.as_deref().unwrap_or_default());
-    match order.verb {
+    let doing = match order.verb {
         Action::Start => format!("{node} is starting {app}."),
         Action::Stop => format!("{node} is stopping {app}. It stays stopped until you start it."),
         Action::Restart => format!("{node} is restarting {app}."),
-        _ => format!(
-            "{node} is locked. It takes no click, and its apps keep running. Root on the server ends the lock: sw unlock {node} --ssh USER@HOST"
-        ),
-    }
+        _ => {
+            return format!(
+                "{node} is locked. It takes no click, and its apps keep running. Root on the server ends the lock: sw unlock {node} --ssh USER@HOST"
+            );
+        }
+    };
+    format!("{doing} To see how it ended: sw receipts {node}")
 }
 
 /// The click, through Horizon.

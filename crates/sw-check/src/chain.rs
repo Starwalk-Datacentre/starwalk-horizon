@@ -2,8 +2,8 @@
 //! file: the frames that the helper appends (C10 6.2). The key is the node's report key, as
 //! `starwalk-node-priv key` prints it for root.
 
-use sw_docs::Receipt;
 use sw_frame::ReadError;
+use sw_journal::both::Receipt;
 use sw_journal::chain::{Chain, Word};
 use sw_journal::journal::TABLE;
 use sw_text::PublicKey;
@@ -20,10 +20,10 @@ pub struct Checked {
 fn line(receipt: &Receipt) -> String {
     format!(
         "{:>3}  {:6}  {:9}  {}",
-        receipt.rseq,
-        receipt.kind.as_str(),
-        receipt.result,
-        receipt.code
+        receipt.rseq(),
+        receipt.kind(),
+        receipt.result(),
+        receipt.code()
     )
 }
 
@@ -56,7 +56,7 @@ pub fn check(node: &str, key: &str, journal: &[u8]) -> Result<Checked, String> {
             }
             // A new journal. `sw` asks the admin to confirm it; here it is shown and taken.
             Err(Word::Restart) => {
-                let epoch = Receipt::parse(&receipt).map_err(|e| e.to_string())?.epoch;
+                let epoch = Receipt::parse(&receipt).map_err(|e| e.to_string())?.epoch();
                 chain.confirm_restart(epoch);
                 checked
                     .lines
