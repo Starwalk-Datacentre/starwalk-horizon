@@ -420,6 +420,8 @@ struct Pretend<'a> {
     /// Its TLS key and report key are the test keys of `seed` and the one after it.
     seed: u8,
     installed: bool,
+    /// Its software is not of before 0.2.0.
+    swn: bool,
     calls: Vec<String>,
     node: String,
     finished: Vec<Vec<u8>>,
@@ -439,6 +441,7 @@ impl<'a> Pretend<'a> {
             world,
             seed,
             installed,
+            swn: installed,
             calls: Vec::new(),
             node: String::new(),
             finished: Vec::new(),
@@ -468,6 +471,7 @@ impl Server for Pretend<'_> {
             system: "Debian 13, rootless Podman 5.4, systemd 257".to_owned(),
             root: Some(Root::Sudo),
             installed: self.installed,
+            swn: self.swn,
             horizon: false,
             policy: self.policy.clone(),
             owner: self.owner,
@@ -809,6 +813,64 @@ fn sw_adds_pins_and_revokes_a_server() {
     );
     assert_eq!(*policy, hardened.to_bytes().unwrap());
     args.owner_key = None;
+
+    // A policy of 0.1.0. A no keeps it byte for byte. A yes writes the new form with the daily clicks, and keeps the
+    // people, the limits and how many have to sign.
+    let old = include_bytes!("../../../docs/contracts/examples/policy");
+    let mut old = sw_docs::Policy::parse(old).unwrap();
+    old.applies_to = Star::Only(vec!["web-1".to_owned()]);
+    let before = old.to_bytes().unwrap();
+    for (answer, clicks) in [("no", false), ("yes", true)] {
+        server.policy = Some(before.clone());
+        typist.said.clear();
+        typist.answers.push_back(answer.to_owned());
+        add(&mut typist, &mut server, &args).unwrap();
+        let sent = server.finished.last().unwrap();
+        let questions = typist
+            .said
+            .iter()
+            .filter(|l| l.contains("Allow the daily clicks here, as on a new server?"));
+        assert_eq!(questions.count(), 1);
+        if !clicks {
+            assert_eq!(*sent, before);
+            continue;
+        }
+        let was = Policy::read(&before).unwrap();
+        let now = Policy::parse(sent).unwrap();
+        assert_eq!(now.policy_version, was.policy_version + 1);
+        assert_eq!(
+            (&now.signers, &now.registries, now.max_validity),
+            (&was.signers, &was.registries, was.max_validity)
+        );
+        assert_eq!(now.memory_mb_per_app, was.memory_mb_per_app);
+        for (now, was) in now.environments.iter().zip(&was.environments) {
+            assert_eq!(
+                (&now.name, now.signers, now.verify_required),
+                (&was.name, was.signers, was.verify_required)
+            );
+            assert!(was.clicks.is_empty() && now.clicks.len() == 6, "{now:?}");
+        }
+        assert!(now.environments.iter().any(|e| e.signers > 1));
+        assert!(
+            typist
+                .said
+                .iter()
+                .any(|l| l.contains("Changing its policy") && l.contains("with the daily clicks")),
+            "{:#?}",
+            typist.said
+        );
+    }
+
+    // Software of 0.1.0 does not read what this sw sends at the end: it stops before anything begins.
+    server.swn = false;
+    server.calls.clear();
+    let older = add(&mut typist, &mut server, &args);
+    assert!(
+        matches!(&older, Err(Fail::Refused(why)) if why.contains("Update the server first")),
+        "{older:?}"
+    );
+    assert_eq!(server.calls, ["host_key", "look"]);
+    server.swn = true;
 
     // A policy that does not read, or is for another server, stops sw before anything changes.
     let mut elsewhere = hardened.clone();

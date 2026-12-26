@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use sw_api::{PARTS, parts};
 use sw_docs::hcall::Direction;
 use sw_docs::v2::hcall::{Hcall, Verb};
-use sw_docs::v2::policy::Policy;
+use sw_docs::v2::policy::{Environment, Policy, Set};
 use sw_docs::{Enrol, NodeConf, OwnerFile, SwNode};
 use sw_journal::both::Report;
 use sw_release::Signature;
@@ -60,6 +60,8 @@ pub struct Look {
     pub root: Option<Root>,
     /// It has the node software, set to run.
     pub installed: bool,
+    /// It has `swn`, so its software is not of before 0.2.0.
+    pub swn: bool,
     /// Horizon runs on it.
     pub horizon: bool,
     /// The node's policy, as it is on the server, when there is one.
@@ -390,6 +392,54 @@ fn proof(begun: &[u8], node: &str) -> Result<(Enrol, Vec<u8>, Vec<u8>), Fail> {
     Ok((enrol, document.to_vec(), signature.to_vec()))
 }
 
+/// Whether a policy that reads is of version 1, from a server that began with 0.1.0.
+fn is_old(bytes: &[u8]) -> bool {
+    Policy::parse(bytes).is_err()
+}
+
+/// The policy of version 1 with the set Normal in each environment (C3 3.5). The server's registries, people and limits
+/// stay, and so does how many people have to sign: a yes to the daily clicks is not a yes to fewer signers.
+fn with_daily_clicks(old: &Policy) -> Result<Policy, Fail> {
+    let mut new = old.clone();
+    for environment in &mut new.environments {
+        *environment = Environment {
+            signers: environment.signers,
+            verify_required: environment.verify_required,
+            ..Environment::new(&environment.name, Set::Normal)
+        };
+    }
+    new.policy_version = old.policy_version.checked_add(1).ok_or_else(|| {
+        Fail::Refused("The version of the server's policy cannot go higher.".to_owned())
+    })?;
+    Ok(new)
+}
+
+/// Asks once whether a server that began with 0.1.0 gets the rules of a new one (C3 3.5). The new policy after a yes.
+fn ask_daily_clicks(cx: &mut Cx<'_>, old: &Policy, node: &str) -> Result<Option<Policy>, Fail> {
+    for line in [
+        "The rules of this server are from 0.1.0. No click works there: each change takes a signature.",
+        "As on a new server, a click in Horizon could start, stop, restart, update, undo and back up its apps.",
+        "People who sign could lend an app folders from /media, /mnt and /srv, and give it special access, such as a device or a VPN.",
+        "Who signs, and how many of them, stays as it is. Root can change all of this later: sudo swn rules show",
+    ] {
+        note(cx, line);
+    }
+    let answer = ask(
+        cx,
+        "      Allow the daily clicks here, as on a new server? [yes/no] ",
+    )?;
+    if answer == "yes" {
+        return with_daily_clicks(old).map(Some);
+    }
+    note(
+        cx,
+        &format!(
+            "The rules stay as they are. To be asked again: sw node add with --replace, for {node}."
+        ),
+    );
+    Ok(None)
+}
+
 /// Reads the server's host key, before any log in, and goes on only when it is the one that the person means.
 pub(crate) fn confirm_host(
     cx: &mut Cx<'_>,
@@ -481,7 +531,14 @@ pub fn add_on(
             "sw needs root on the server. Log in as root, or give your user sudo.".to_owned(),
         )
     })?;
-    let kept = match look.policy {
+    // Its helper does not read what this sw sends at the end, so nothing is begun.
+    if look.installed && !look.swn {
+        return Err(Fail::Refused(
+            "That server has older software than this sw. Update the server first, then run this again. Nothing was changed on it."
+                .to_owned(),
+        ));
+    }
+    let mut kept = match look.policy {
         Some(bytes) => Some((kept_policy(&bytes, node)?, bytes)),
         None => None,
     };
@@ -508,6 +565,18 @@ pub fn add_on(
         note(cx, &release::checked(&release.name, signature));
         Some(release)
     };
+    // Asked before the enrolment begins, so that whoever ends it here has changed nothing.
+    let mut clicks = false;
+    if let Some((policy, bytes)) = &mut kept
+        && is_old(bytes)
+        && let Some(new) = ask_daily_clicks(cx, policy, node)?
+    {
+        *bytes = new
+            .to_bytes()
+            .map_err(|why| Fail::Failed(format!("Cannot write the policy ({}).", why.code())))?;
+        *policy = new;
+        clicks = true;
+    }
     if root == Root::Asks {
         note(cx, "sudo on the server asks for your password.");
     }
@@ -532,8 +601,16 @@ pub fn add_on(
             step(
                 cx,
                 4,
-                "Keeping its policy",
-                &format!("version {}, as it is", policy.policy_version),
+                if clicks {
+                    "Changing its policy"
+                } else {
+                    "Keeping its policy"
+                },
+                &if clicks {
+                    format!("version {}, with the daily clicks", policy.policy_version)
+                } else {
+                    format!("version {}, as it is", policy.policy_version)
+                },
             );
             bytes
         }

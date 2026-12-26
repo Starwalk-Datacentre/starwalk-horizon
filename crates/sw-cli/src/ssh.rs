@@ -70,6 +70,7 @@ echo "uid=$(id -u)"
 sudo -n true >/dev/null 2>&1 && echo sudo=free
 command -v sudo >/dev/null 2>&1 && echo sudo=there
 systemctl is-enabled --quiet starwalk-node-priv-root.socket 2>/dev/null && echo node=installed
+test -x /usr/bin/swn && echo swn=there
 test -e /etc/starwalk/horizon.conf && echo horizon=here
 test -e /etc/starwalk-node/policy && echo policy=there
 test -e /etc/starwalk-node/owner && echo owner=there
@@ -322,6 +323,7 @@ fn read_look(text: &str) -> Look {
         system,
         root,
         installed: has("node=installed"),
+        swn: has("swn=there"),
         horizon: has("horizon=here"),
         policy: None,
         owner: has("owner=there"),
@@ -817,14 +819,14 @@ mod tests {
             (debian.arch.as_str(), debian.root),
             ("aarch64", Some(Root::Asks))
         );
-        assert!(!debian.installed && !debian.horizon && !debian.owner);
+        assert!(!debian.installed && !debian.swn && !debian.horizon && !debian.owner);
         let ubuntu = read_look(
-            "arch=x86_64\nuid=1000\nsudo=free\nsudo=there\nnode=installed\nhorizon=here\nid=ubuntu\n\
+            "arch=x86_64\nuid=1000\nsudo=free\nsudo=there\nnode=installed\nswn=there\nhorizon=here\nid=ubuntu\n\
              policy=there\nowner=there\nrelease=24.04\npodman=\nsystemd=\n",
         );
         assert_eq!(ubuntu.system, "Ubuntu 24.04, no Podman");
         assert_eq!(ubuntu.root, Some(Root::Sudo));
-        assert!(ubuntu.installed && ubuntu.horizon && ubuntu.owner);
+        assert!(ubuntu.installed && ubuntu.swn && ubuntu.horizon && ubuntu.owner);
         // The policy itself is read by a command of its own.
         assert_eq!(ubuntu.policy, None);
         let root = read_look("arch=arm64\nuid=0\n");
