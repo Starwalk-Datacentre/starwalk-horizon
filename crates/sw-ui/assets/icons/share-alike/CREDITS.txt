@@ -1,0 +1,94 @@
+The logos in this folder are not under the licence of StarWalk Horizon. Each one stays under the Creative Commons
+Attribution ShareAlike licence that is named with it, also as it was changed here. They come from
+Simple Icons 16.41.0, https://github.com/simple-icons/simple-icons, which gives the source below. Colours that
+cannot be read on a dark ground were made lighter, and black became white. Nothing else was changed. The marks
+belong to their owners, and showing one says nothing about a connection with them.
+
+The licences: https://creativecommons.org/licenses/by-sa/ followed by the version, such as 4.0.
+
+Bioconductor, CC-BY-SA-4.0
+  https://github.com/Bioconductor/BiocStickers/blob/2e3af2dd45ce43e18110c91b687ebcb996cffae9/Bioconductor/Bioconductor-note.svg
+Canonical, CC-BY-SA-3.0
+  https://design.ubuntu.com/resources
+Debian, CC-BY-SA-3.0
+  https://www.debian.org/logos
+Devuan, CC-BY-SA-4.0
+  https://git.devuan.org/devuan/documentation/src/commit/f4931e70e17f043c2824d591bba7c7f70ed583b6/art/graphics/logo/devuan-emblem.svg
+DiceBear, CC-BY-SA-4.0
+  https://github.com/dicebear/brand/blob/f1471839b82900c1b6da4a606d28b319949ebfc9/src/icon.svg
+Dolibarr, CC-BY-SA-4.0
+  https://github.com/Dolibarr/dolibarr-foundation/blob/39f562651f88c4c4a4cd5754c18a7a2cd3dd5e59/logo-cliparts/dolibarr_256x256_color.svg
+F-Droid, CC-BY-SA-3.0
+  https://f-droid.org
+Floorp, CC-BY-SA-4.0
+  https://github.com/Floorp-Projects/Floorp/discussions/1676#discussioncomment-12697472
+Forgejo, CC-BY-SA-4.0
+  https://codeberg.org/forgejo/meta/raw/branch/readme/branding/logo/forgejo-monochrome.svg
+freeCodeCamp, CC-BY-SA-4.0
+  https://design-style-guide.freecodecamp.org
+Gentoo, CC-BY-SA-2.5
+  https://wiki.gentoo.org/wiki/Project:Artwork/Artwork#Variations_of_the_.22g.22_logo
+GIMP, CC-BY-SA-4.0
+  https://gitlab.gnome.org/GNOME/gimp-data/-/blob/e62f1905dcef7ec831ea6c052bb035eb37eaa69e/images/logo/gimp-logo-unicolor.svg
+GTK, CC-BY-SA-3.0
+  https://commons.wikimedia.org/wiki/File:GTK_logo.svg
+Inkscape, CC-BY-SA-3.0
+  https://inkscape.org/gallery/=inkscape-branding/inkscape-brand-assets/
+IOTA, CC-BY-SA-4.0
+  https://www.iota.org/connect/brand
+IPFS, CC-BY-SA-3.0
+  https://github.com/ipfs-inactive/logo/tree/73169b495332415b174ac2f37ec27c4b2ee8da83
+Jenkins, CC-BY-SA-3.0
+  https://get.jenkins.io/art/
+Kiwix, CC-BY-SA-4.0
+  https://wiki.kiwix.org/wiki/Logo
+Luanti, CC-BY-SA-3.0
+  https://www.luanti.org/press
+MAAS, CC-BY-SA-3.0
+  https://design.ubuntu.com/resources
+Minds, CC-BY-SA-4.0
+  https://www.minds.com/branding
+Monero, CC-BY-SA-4.0
+  https://www.getmonero.org/press-kit
+Neovim, CC-BY-SA-3.0
+  https://neovim.io
+niri, CC-BY-SA-4.0
+  https://yalter.github.io/niri/logo/niri-icon-smol.svg
+Open Source Hardware, CC-BY-SA-4.0
+  https://www.oshwa.org/open-source-hardware-logo
+OpenBao, CC-BY-SA-4.0
+  https://github.com/openbao/artwork/blob/8f75904040f9ca4fcba2b7a46581ecee536315b5/black/openbao-single-black.svg
+Oshkosh, CC-BY-SA-4.0
+  https://oshkoshdefense.com/media/photos/
+Pandoc, CC-BY-SA-4.0
+  https://github.com/tarleb/pandoc-logo/blob/1c547bbfaefa7e842c67e617775a44bc2342db8e/pandoc.svg
+PeerTube, CC-BY-SA-4.0
+  https://joinpeertube.org
+PHP, CC-BY-SA-4.0
+  https://php.net/download-logos.php
+R, CC-BY-SA-4.0
+  https://www.r-project.org/logo/
+Redmine, CC-BY-SA-2.5
+  https://www.redmine.org/projects/redmine/wiki/logo
+Rocky Linux, CC-BY-SA-4.0
+  https://github.com/rocky-linux/branding/blob/94e97dd30b87d909cc4f6a6838a2926f77f9ac47/logo/src/icon-black.svg
+Ruby, CC-BY-SA-2.5
+  https://www.ruby-lang.org/en/about/logo/
+Rust, CC-BY-SA-4.0
+  https://www.rust-lang.org
+SageMath, CC-BY-SA-4.0
+  https://github.com/sagemath/artwork/blob/dc51186a48f46ac9ff29e453491b8daf4c52ca15/sage-logo-2018.svg
+Sidekiq, CC-BY-SA-4.0
+  https://sidekiq.org/about.html
+Snapcraft, CC-BY-SA-3.0
+  https://design.ubuntu.com/resources
+Softcatalà, CC-BY-SA-4.0
+  https://www.softcatala.org/uploads/2016/03/SC_marca.svg
+Spacemacs, CC-BY-SA-4.0
+  https://www.spacemacs.org
+SVG, CC-BY-SA-4.0
+  https://www.w3.org/2009/08/svg-logos.html
+Zig, CC-BY-SA-4.0
+  https://github.com/ziglang/logo/blob/6446ba8e37a0651da720d8869e1ce9264fa0c0b9/zig-mark.svg
+Zola, CC-BY-SA-4.0
+  https://github.com/getzola/zola/blob/c3a3d78dfddd34debf5254d293558e8fa045fd51/docs/static/logos/Zola-icon-cream-on-coffee.svg

@@ -2,16 +2,16 @@
 //! Simple Icons (https://github.com/simple-icons/simple-icons). It downloads nothing and runs nothing of it.
 //!
 //! The collection is CC0 1.0, and a part of its logos names a licence of its own. Only those come in that ask for
-//! nothing more than to be named. A logo that is too long for a small picture stays out as well.
+//! nothing more than to be named, and, in files of their own, those that ask that a changed logo keeps its licence. A logo that is too long for a small picture stays out as well.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
 use crate::out::{say, warn};
 
-const LOGOS: &str = "crates/sw-ui/assets/icons/logos.txt";
-const CREDITS: &str = "crates/sw-ui/assets/icons/CREDITS.txt";
+const ICONS: &str = "crates/sw-ui/assets/icons";
 
 /// The licences that a logo may have. A logo without an entry has the licence of the collection.
 const ALLOWED: [&str; 7] = [
@@ -22,6 +22,13 @@ const ALLOWED: [&str; 7] = [
     "CC-BY-3.0",
     "CC-BY-4.0",
     "",
+];
+/// A changed logo keeps one of these licences, so these logos have files of their own.
+const SHARE_ALIKE: [&str; 4] = [
+    "CC-BY-SA-2.0",
+    "CC-BY-SA-2.5",
+    "CC-BY-SA-3.0",
+    "CC-BY-SA-4.0",
 ];
 /// The longest path of a logo, in bytes. It is drawn 17 pixels wide, on every row of a list.
 const LONGEST: usize = 12_000;
@@ -54,6 +61,35 @@ fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()))
 }
 
+/// A file of logos beside the list of those that name a licence of their own.
+#[derive(Default)]
+struct Shelf {
+    logos: Vec<Logo>,
+    credits: Vec<String>,
+}
+
+impl Shelf {
+    /// Writes both files, the second one with `about` before the names, and says how many logos there are.
+    fn write(mut self, folder: &str, about: &str) -> Result<usize, String> {
+        self.logos.sort_by(|a, b| a.slug.cmp(&b.slug));
+        let mut lines = String::new();
+        for logo in &self.logos {
+            let _ = writeln!(
+                lines,
+                "{}\t{}\t{}\t{}",
+                logo.slug, logo.title, logo.colour, logo.path
+            );
+        }
+        self.credits.sort_by_key(|line| line.to_lowercase());
+        let credits = format!("{about}\n{}", self.credits.concat());
+        for (name, text) in [("logos.txt", lines), ("CREDITS.txt", credits)] {
+            let path = format!("{ICONS}/{folder}{name}");
+            fs::write(&path, text).map_err(|why| format!("{path}: {why}"))?;
+        }
+        Ok(self.logos.len())
+    }
+}
+
 fn make(from: &Path) -> Result<String, String> {
     let package = json(&read(&from.join("package.json"))?)?;
     let version = package.text("version").ok_or("no version")?.to_owned();
@@ -61,8 +97,9 @@ fn make(from: &Path) -> Result<String, String> {
     let Json::List(list) = list else {
         return Err("the data is no list".to_owned());
     };
-    let (mut logos, mut credits) = (Vec::new(), Vec::new());
+    let (mut free, mut alike) = (Shelf::default(), Shelf::default());
     let (mut unfree, mut long) = (0, 0);
+    let mut names = BTreeSet::new();
     for entry in &list {
         let title = entry.text("title").ok_or("a logo without a title")?;
         let slug = entry.text("slug").ok_or("a logo without a name")?;
@@ -73,14 +110,21 @@ fn make(from: &Path) -> Result<String, String> {
         {
             return Err(format!("{slug}: not a name"));
         }
+        if !names.insert(slug) {
+            return Err(format!("{slug}: two logos have this name"));
+        }
         if title.chars().any(char::is_control) {
             return Err(format!("{slug}: its title has control characters"));
         }
         let licence = entry.get("license").and_then(|l| l.text("type"));
-        if !ALLOWED.contains(&licence.unwrap_or_default()) {
-            unfree += 1;
-            continue;
-        }
+        let shelf = match licence.unwrap_or_default() {
+            name if ALLOWED.contains(&name) => &mut free,
+            name if SHARE_ALIKE.contains(&name) => &mut alike,
+            _ => {
+                unfree += 1;
+                continue;
+            }
+        };
         let path = path_of(&read(&from.join(format!("icons/{slug}.svg")))?)
             .ok_or_else(|| format!("{slug}: not the one path that a logo has"))?;
         if path.len() > LONGEST {
@@ -88,10 +132,12 @@ fn make(from: &Path) -> Result<String, String> {
             continue;
         }
         if let Some(licence) = licence.filter(|l| !["CC0-1.0", "Unlicense"].contains(l)) {
-            let source = entry.text("source").unwrap_or("no source given");
-            credits.push(format!("{title}, {licence}\n  {source}\n"));
+            let source = entry.text("source").ok_or("a logo without a source")?;
+            shelf
+                .credits
+                .push(format!("{title}, {licence}\n  {source}\n"));
         }
-        logos.push(Logo {
+        shelf.logos.push(Logo {
             slug: slug.to_owned(),
             title: title.to_owned(),
             colour: readable(entry.text("hex").ok_or("a logo without a colour")?)
@@ -99,37 +145,32 @@ fn make(from: &Path) -> Result<String, String> {
             path,
         });
     }
-    logos.sort_by(|a, b| a.slug.cmp(&b.slug));
-    if !logos.is_sorted_by(|a, b| a.slug < b.slug) {
-        return Err("two logos have one name".to_owned());
-    }
-    let mut out = String::new();
-    for logo in &logos {
-        let _ = writeln!(
-            out,
-            "{}\t{}\t{}\t{}",
-            logo.slug, logo.title, logo.colour, logo.path
-        );
-    }
-    let mut said = format!(
-        "The logos of apps in the pages of StarWalk Horizon come from Simple Icons {version},\n\
-         https://github.com/simple-icons/simple-icons, a collection under CC0 1.0. The marks belong to their owners, and\n\
-         showing one says nothing about a connection with them. Colours that cannot be read on a dark ground were made\n\
-         lighter, and black became white. Nothing else was changed.\n\n\
-         These logos name a licence of their own:\n\n"
-    );
-    credits.sort_by_key(|line| line.to_lowercase());
-    said.push_str(&credits.concat());
-    said.push_str(
-        "\nThe licences: https://www.apache.org/licenses/LICENSE-2.0 and https://creativecommons.org/licenses/by/\n\
-         followed by the version, such as 4.0.\n",
-    );
-    fs::write(LOGOS, &out).map_err(|why| format!("{LOGOS}: {why}"))?;
-    fs::write(CREDITS, said).map_err(|why| format!("{CREDITS}: {why}"))?;
+    let free = free.write(
+        "",
+        &format!(
+            "The logos of apps in the pages of StarWalk Horizon come from Simple Icons {version},\n\
+             https://github.com/simple-icons/simple-icons, a collection under CC0 1.0. The marks belong to their owners, and\n\
+             showing one says nothing about a connection with them. Colours that cannot be read on a dark ground were made\n\
+             lighter, and black became white. Nothing else was changed.\n\n\
+             The licences below: https://www.apache.org/licenses/LICENSE-2.0 and https://creativecommons.org/licenses/by/\n\
+             followed by the version, such as 4.0. Logos under share alike licences are in share-alike/, with their own list.\n\n\
+             These logos name a licence of their own:\n"
+        ),
+    )?;
+    let alike = alike.write(
+        "share-alike/",
+        &format!(
+            "The logos in this folder are not under the licence of StarWalk Horizon. Each one stays under the Creative Commons\n\
+             Attribution ShareAlike licence that is named with it, also as it was changed here. They come from\n\
+             Simple Icons {version}, https://github.com/simple-icons/simple-icons, which gives the source below. Colours that\n\
+             cannot be read on a dark ground were made lighter, and black became white. Nothing else was changed. The marks\n\
+             belong to their owners, and showing one says nothing about a connection with them.\n\n\
+             The licences: https://creativecommons.org/licenses/by-sa/ followed by the version, such as 4.0.\n"
+        ),
+    )?;
     Ok(format!(
-        "{} logos of Simple Icons {version}, {} KB. Left out: {unfree} for their licence, {long} for their length.",
-        logos.len(),
-        out.len() / 1024
+        "{free} logos of Simple Icons {version} and {alike} under share alike licences. Left out: {unfree} for their \
+         licence, {long} for their length."
     ))
 }
 

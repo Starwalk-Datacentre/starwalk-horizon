@@ -3,6 +3,9 @@ https://github.com/simple-icons/simple-icons, a collection under CC0 1.0. The ma
 showing one says nothing about a connection with them. Colours that cannot be read on a dark ground were made
 lighter, and black became white. Nothing else was changed.
 
+The licences below: https://www.apache.org/licenses/LICENSE-2.0 and https://creativecommons.org/licenses/by/
+followed by the version, such as 4.0. Logos under share alike licences are in share-alike/, with their own list.
+
 These logos name a licence of their own:
 
 30 seconds of code, CC-BY-4.0
@@ -151,6 +154,3 @@ WebGPU, CC-BY-4.0
   https://www.w3.org/2023/02/webgpu-logos.html
 Yarn, CC-BY-4.0
   https://github.com/yarnpkg/assets/blob/76d30ca2aebed5b73ea8131d972218fb860bd32d/yarn-kitten-circle.svg
-
-The licences: https://www.apache.org/licenses/LICENSE-2.0 and https://creativecommons.org/licenses/by/
-followed by the version, such as 4.0.

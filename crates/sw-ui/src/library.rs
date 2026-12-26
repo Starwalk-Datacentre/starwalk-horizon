@@ -5,7 +5,7 @@
 //! the app always stands beside its icon. Everything ships with Horizon, and no page asks an outside service.
 //!
 //! `assets/icons/logos.txt` is written by `cargo xtask icons`: name, title, colour and path, one logo a line, sorted
-//! by name. `assets/icons/own.txt` is drawn by hand, nine by nine dots each.
+//! by name. Those under share alike licences are in a folder of their own beside it. `assets/icons/own.txt` is drawn by hand, nine by nine dots each.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -39,8 +39,14 @@ pub enum Picture {
     Letters(String),
 }
 
-static LOGOS: LazyLock<Vec<&'static str>> =
-    LazyLock::new(|| include_str!("../assets/icons/logos.txt").lines().collect());
+static LOGOS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    let mut logos: Vec<&str> = include_str!("../assets/icons/logos.txt")
+        .lines()
+        .chain(include_str!("../assets/icons/share-alike/logos.txt").lines())
+        .collect();
+    logos.sort_unstable();
+    logos
+});
 
 static OWN: LazyLock<Vec<Own>> = LazyLock::new(|| {
     include_str!("../assets/icons/own.txt")
@@ -77,7 +83,7 @@ const KNOWN: [(&str, &str, &str); 44] = [
     ("filebrowser/filebrowser", "", "folder"),
     ("firefly-iii/core", "fireflyiii", "card"),
     ("fireflyiii/core", "fireflyiii", "card"),
-    ("forgejo", "", "branch"),
+    ("forgejo", "forgejo", "branch"),
     ("hedgedoc", "", "pen"),
     ("homarr", "homarr", "window"),
     ("immich-machine-learning", "immich", "camera"),
@@ -99,7 +105,7 @@ const KNOWN: [(&str, &str, &str); 44] = [
     ("pgvector", "postgresql", "database"),
     ("postgis", "postgresql", "database"),
     ("postgres", "postgresql", "database"),
-    ("redmine", "", "board"),
+    ("redmine", "redmine", "board"),
     ("requarks/wiki", "wikidotjs", "book"),
     ("rustdesk-server", "rustdesk", "phone"),
     ("synapse", "matrix", "chat"),
@@ -311,7 +317,8 @@ mod tests {
     #[test]
     fn every_logo_is_a_plain_path() {
         assert!(LOGOS.len() > 3000, "{}", LOGOS.len());
-        assert!(LOGOS.is_sorted_by_key(|line| line.split('\t').next()));
+        let name = |line: &'static str| line.split('\t').next();
+        assert!(LOGOS.is_sorted_by(|a, b| name(a) < name(b)));
         for line in LOGOS.iter() {
             let fields: Vec<&str> = line.split('\t').collect();
             let [name, title, colour, path] = fields[..] else {
@@ -387,6 +394,8 @@ mod tests {
         for (system, name) in [
             ("Ubuntu 24.04.3 LTS", "ubuntu"),
             ("Alpine Linux v3.23", "alpinelinux"),
+            ("Debian GNU/Linux 13 (trixie)", "debian"),
+            ("Rocky Linux 10.1 (Red Quartz)", "rockylinux"),
             ("Something else 1", "linux"),
         ] {
             let Some(Picture::Logo(logo)) = of_system(system) else {
