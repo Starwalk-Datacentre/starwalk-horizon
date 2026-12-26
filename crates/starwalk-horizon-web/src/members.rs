@@ -63,14 +63,11 @@ impl Ctx<'_> {
 
     pub(crate) fn failed(&self, why: &str) -> Reply {
         (self.app.log)(why);
-        page(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            errors::internal(self.app),
-        )
+        page(StatusCode::INTERNAL_SERVER_ERROR, errors::internal())
     }
 
     pub(crate) fn missing(&self) -> Reply {
-        page(StatusCode::NOT_FOUND, errors::not_found(self.app))
+        page(StatusCode::NOT_FOUND, errors::not_found())
     }
 
     /// Only an Admin or an Operator proposes changes and signs (C7 8).
@@ -80,7 +77,7 @@ impl Ctx<'_> {
         } else {
             Err(page(
                 StatusCode::FORBIDDEN,
-                errors::forbidden(self.app, self.client.role),
+                errors::forbidden(self.client.role),
             ))
         }
     }
@@ -90,7 +87,7 @@ impl Ctx<'_> {
         if self.client.role == Role::Auditor {
             Err(page(
                 StatusCode::FORBIDDEN,
-                errors::forbidden(self.app, self.client.role),
+                errors::forbidden(self.client.role),
             ))
         } else {
             Ok(())
@@ -104,7 +101,7 @@ impl Ctx<'_> {
         } else {
             Err(page(
                 StatusCode::FORBIDDEN,
-                errors::forbidden(self.app, self.client.role),
+                errors::forbidden(self.client.role),
             ))
         }
     }

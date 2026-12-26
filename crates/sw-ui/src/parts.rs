@@ -288,32 +288,6 @@ pub fn tabs(items: &[(&str, &str, bool)]) -> Html {
     }
 }
 
-/// An error page's card: the status, the code of the answer, and fixed words.
-#[must_use]
-pub fn error_card(status: u16, code: &str, title: &str, text: &str, actions: Html) -> Html {
-    html! {
-        section class="card stack-sm grow-1" {
-            div class="actions" { span class="chip" { (status) } span class="chip" { (code) } }
-            h2 { (title) }
-            p class="mut" { (text) }
-            div class="actions" { (actions) }
-        }
-    }
-}
-
-/// The large form of an error, for a page that is not there.
-#[must_use]
-pub fn error_big(status: u16, code: &str, title: &str, text: &str, actions: Html) -> Html {
-    html! {
-        section class="big" {
-            div class="actions" { span class="chip" { (status) } span class="chip" { (code) } }
-            h1 { (title) }
-            p { (text) }
-            div class="actions" { (actions) }
-        }
-    }
-}
-
 /// The access package drawn as a pass with a tear line: the person on the left, the file on the right.
 #[must_use]
 pub fn access_pass(name: &str, detail: &str, facts: &[(&str, &str)], body: Html) -> Html {

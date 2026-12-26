@@ -241,7 +241,7 @@ pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incom
     }
     let allowed = lock(&app.limits).request(&client.person, app.now());
     if let Err(wait) = allowed {
-        let mut response = page(StatusCode::TOO_MANY_REQUESTS, errors::rate(&app, wait));
+        let mut response = page(StatusCode::TOO_MANY_REQUESTS, errors::rate(wait));
         response
             .headers_mut()
             .insert(header::RETRY_AFTER, HeaderValue::from(wait));
@@ -295,7 +295,7 @@ async fn signed_in(
     if let Some(form) = &form
         && !session::csrf_holds(signed, form.get("csrf"))
     {
-        return page(StatusCode::FORBIDDEN, errors::stale(app));
+        return page(StatusCode::FORBIDDEN, errors::stale());
     }
     let ctx = members::Ctx {
         app,
@@ -358,6 +358,6 @@ async fn signed_in(
         (None, ["download", token]) if *method == Method::GET => members::download(&ctx, token),
         (None, ["renew"]) => members::renew_offer(&ctx),
         (Some(_), ["renew"]) => members::renew(&ctx).await,
-        _ => page(StatusCode::NOT_FOUND, errors::not_found(app)),
+        _ => page(StatusCode::NOT_FOUND, errors::not_found()),
     }
 }

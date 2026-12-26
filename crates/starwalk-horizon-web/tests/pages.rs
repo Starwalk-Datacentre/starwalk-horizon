@@ -336,7 +336,9 @@ fn shorter_sessions_hold_at_once() {
             .contains("<title>Overview · Horizon")
     );
     world.people().set_session_rule(rule(5, 1)).unwrap();
-    assert!(admin.get("/").text().contains("You were signed out"));
+    // It says how long a session lasts now, and not how long it may.
+    let words = "You were signed out. A session lasts 1 hour, or 5 minutes without activity.";
+    assert!(admin.get("/").text().contains(words));
 
     // One hour in all, however much it is used.
     admin.signed_in();
@@ -351,6 +353,38 @@ fn shorter_sessions_hold_at_once() {
         assert!(world.people().set_session_rule(rule(idle, life)).is_err());
     }
     assert_eq!(world.people().session_rule().unwrap(), rule(5, 1));
+}
+
+/// They need no database and no menu, and say nothing of what is inside.
+#[test]
+fn pages_of_what_went_wrong() {
+    let (world, web, mut admin, csrf, _) = horizon("wrong");
+    let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    let mut looks = std::collections::BTreeMap::new();
+    let missing = admin.get("/nothing/here");
+    let refused = viewer.get("/settings");
+    let stale = admin.post("/settings/session", &[("csrf", "another"), ("life", "1")]);
+    assert_ne!(csrf, "another");
+    for (answer, status, words) in [
+        (missing, 404, "Page not found"),
+        (refused, 403, "You are signed in as <b>Viewer</b>."),
+        (stale, 403, "This form has expired"),
+    ] {
+        let page = answer.text();
+        assert_eq!(answer.status, status, "{page}");
+        assert!(page.contains(words), "{words}: {page}");
+        assert!(page.contains("class=\"door plain\"") && page.contains("href=\"/\""));
+        assert!(!page.contains("viewer-kim") && !page.contains("class=\"menu\""));
+        follows_the_rules(words, &page, &mut looks);
+    }
+    let mut last = admin.get("/settings");
+    for _ in 0..125 {
+        last = admin.get("/settings");
+    }
+    assert_eq!(last.status, 429);
+    let page = last.text();
+    assert!(page.contains("120 requests per minute"), "{page}");
+    follows_the_rules("rate", &page, &mut looks);
 }
 
 #[test]
@@ -437,7 +471,11 @@ fn login() {
 
     let front = v.get("/");
     assert_eq!(front.status, 200);
-    for words in ["Sign in", "Certificate accepted", "admin-ops", "days left"] {
+    for words in [
+        "<h1 class=\"px\">Sign in",
+        "example-org, as <b>admin-ops</b>.",
+        "class=\"door\"",
+    ] {
         assert!(front.text().contains(words), "{words}: {}", front.text());
     }
     // A form with no token, or with another certificate's, sends nothing.
@@ -452,7 +490,9 @@ fn login() {
 
     let wrong = v.sign_in("tulip-orbit-quartz-lump");
     assert_eq!(wrong.status, 401);
-    assert!(wrong.text().contains("That did not work"));
+    assert!(wrong.text().contains("Wrong password."));
+    // The light does not rise again after a wrong password.
+    assert!(wrong.text().contains("class=\"door stays\""));
     let right = v.sign_in(PASSWORD);
     assert_eq!(right.status, 303);
     assert_eq!(right.header("location").as_deref(), Some("/"));
@@ -513,7 +553,7 @@ fn login() {
     }
     let fifth = d.sign_in("not-the-password");
     assert_eq!(fifth.status, 429);
-    assert!(fifth.text().contains("Sign in is locked"));
+    assert!(fifth.text().contains("Sign-in is locked until"));
     assert_eq!(d.sign_in(PASSWORD).status, 429);
     offset.fetch_add(15 * 60, Ordering::SeqCst);
     assert_eq!(d.sign_in(PASSWORD).status, 303);
@@ -559,7 +599,7 @@ fn a_flood_of_wrong_passwords_is_slowed() {
     assert_eq!(last.sign_in("not-the-password").status, 401);
     let slowed = last.sign_in(PASSWORD);
     assert_eq!(slowed.status, 429);
-    assert!(slowed.text().contains("Too many attempts right now"));
+    assert!(slowed.text().contains("Too many wrong passwords"));
     offset.fetch_add(60, Ordering::SeqCst);
     assert_eq!(last.sign_in(PASSWORD).status, 303);
 }
@@ -568,19 +608,19 @@ fn a_flood_of_wrong_passwords_is_slowed() {
 fn activation() {
     let (world, web, mut admin, csrf, offset) = horizon("activate");
     let (mut kim, kims, code) = add(&world, &mut admin, &csrf, "admin-kim", "viewer");
-    let (mut lee, _, _) = add(&world, &mut admin, &csrf, "admin-lee", "operator");
+    let (mut lee, _, lees) = add(&world, &mut admin, &csrf, "admin-lee", "operator");
     assert_eq!(code.len(), 9);
 
     let front = kim.get("/");
     assert!(
-        front.text().contains("Activate your account"),
+        front.text().contains("<h1 class=\"px\">Set password"),
         "{}",
         front.text()
     );
     // The sign in form of a pending person opens nothing.
     let token = kim.token();
     let tried = kim.post("/sign-in", &[("t", &token), ("password", PASSWORD)]);
-    assert!(tried.text().contains("Activate your account"));
+    assert!(tried.text().contains("<h1 class=\"px\">Set password"));
     assert!(kim.cookie.is_none());
 
     // A code on another person's certificate is wrong there.
@@ -595,7 +635,7 @@ fn activation() {
     let refused = activate(&mut kim, &code, common);
     assert_eq!(refused.status, 422);
     assert!(
-        refused.text().contains("on the list of the 10,000"),
+        refused.text().contains("one of the 10,000 most common"),
         "{}",
         refused.text()
     );
@@ -617,6 +657,7 @@ fn activation() {
     assert!(again.cookie.is_none());
 
     // Five wrong tries void the code, and the right one no longer works.
+    let token = lee.token();
     for _ in 0..4 {
         activate(&mut lee, "BBBB-BBBB", PASSWORD);
     }
@@ -626,11 +667,26 @@ fn activation() {
         "{}",
         void.text()
     );
+    // Nothing is left to type, and what is sent all the same is refused.
+    assert!(!void.text().contains("<form"));
+    let sent = [
+        ("t", token.as_str()),
+        ("code", &lees),
+        ("password", PASSWORD),
+    ];
+    assert_eq!(lee.post("/activate", &sent).status, 403);
+    assert!(lee.cookie.is_none());
 
     // A code is good for 24 hours.
     let (mut max, _, late) = add(&world, &mut admin, &csrf, "admin-max", "viewer");
+    let token = max.token();
     offset.fetch_add(24 * 3600, Ordering::SeqCst);
-    let old = activate(&mut max, &late, PASSWORD);
+    let sent = [
+        ("t", token.as_str()),
+        ("code", &late),
+        ("password", PASSWORD),
+    ];
+    let old = max.post("/activate", &sent);
     assert_eq!(old.status, 403);
     assert!(old.text().contains("can no longer be used"));
 }
@@ -781,7 +837,11 @@ fn only_an_admin_changes_people_and_revoking_cuts_off() {
     // A password reset ends the sessions; the certificate stays.
     let reset = admin.post("/users/admin-kim/reset", &[("csrf", &csrf)]);
     let new_code = secrets(&reset.text())[0].clone();
-    assert!(kim.get("/").text().contains("Activate your account"));
+    assert!(
+        kim.get("/")
+            .text()
+            .contains("<h1 class=\"px\">Set password")
+    );
     let waits = admin.get("/users/admin-kim").text();
     for words in ["Password reset", "Code valid until", "Not set."] {
         assert!(waits.contains(words), "{words}: {waits}");

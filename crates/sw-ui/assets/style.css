@@ -256,8 +256,6 @@ code, .cmd, .secret, .mono, .input-mono, textarea.input { font-variant-ligatures
 .systems ol { margin: 8px 0 0; padding-left: 18px; color: var(--mut); font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
 
 /* errors and empty pages */
-.big { border: 1px solid var(--line); border-radius: 14px; background: var(--surf); padding: 48px 32px 44px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
-.big p { color: var(--mut); max-width: 52ch; }
 .empty { border: 1px dashed var(--line3); border-radius: 12px; padding: 28px 24px; min-height: 200px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; background: var(--surf); }
 .empty p { font-size: 13px; color: var(--mut); max-width: 36ch; }
 

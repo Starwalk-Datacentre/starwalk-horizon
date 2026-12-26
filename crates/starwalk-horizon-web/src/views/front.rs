@@ -1,16 +1,17 @@
 //! The front door: sign in and activation, which only a browser with a certificate ever sees (C7 6 and 7).
 
 use sw_password::Broken;
-use sw_ui::{Button, Door, Field, Html, Icon, Tone, banner, field, html, icon, logo, submit};
-
-use crate::state::App;
+use sw_store::SessionRule;
+use sw_ui::door::{Light, before, enter, password, said};
+use sw_ui::page::{field, many};
+use sw_ui::{Html, html};
 
 /// What is said above the sign in form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Notice {
     None,
-    /// The session is over (C7 7.2).
-    Ended,
+    /// The session is over (C7 7.2), and how long one lasts now, if that can be read.
+    Ended(Option<SessionRule>),
     Wrong,
     /// Until when, in seconds since 1970.
     Locked(u64),
@@ -35,182 +36,125 @@ pub(crate) enum Code {
 /// Who is at the door, and their form token.
 #[derive(Debug)]
 pub(crate) struct Visitor<'a> {
+    pub org: &'a str,
     pub person: &'a str,
     pub token: &'a str,
     /// Days left of their certificate.
     pub days: u64,
 }
 
-fn frame(app: &App, label: &str, body: Html) -> Html {
-    let site = app.site();
-    let chips = [site.as_str(), "Certificate accepted"];
-    sw_ui::door(
-        &Door {
-            title: &format!("{label} · {}", app.config.org),
-            label,
-            chips: &chips,
-            foot: "A session belongs to the certificate that opened it. Signing a change still needs your hardware key, in the terminal.",
-            refresh: None,
-        },
-        body,
-    )
-}
+impl Visitor<'_> {
+    fn line(&self) -> Html {
+        html! { p { (self.org) ", as " b { (self.person) } "." } }
+    }
 
-fn certificate(app: &App, visitor: &Visitor<'_>) -> Html {
-    let ending = visitor.days <= super::RENEW_AT;
-    let tone = if ending { Tone::Warn } else { Tone::Ok };
-    let line = format!(
-        "{} · {} access CA · {} days left",
-        visitor.person, app.config.org, visitor.days
-    );
-    banner(tone, "Certificate accepted", &line)
-}
-
-fn card(app: &App, title: &str, sub: &str, body: Html) -> Html {
-    html! {
-        section class="panel" {
-            span class="brand" { (logo()) (app.config.org.to_uppercase()) }
-            div { h1 { (title) } p class="mut" { (sub) } }
-            (body)
+    /// The token of the form, and the name for a password manager. The name is never read: the certificate says it.
+    fn fields(&self) -> Html {
+        html! {
+            input type="hidden" name="t" value=(self.token);
+            input class="hid" type="text" name="username" value=(self.person) autocomplete="username" readonly tabindex="-1" aria-hidden="true";
         }
     }
 }
 
-fn point(which: Icon, title: &str, text: &str) -> Html {
-    html! {
-        div class="grow-1 spread" { (icon(which)) div class="grow-1" { b { (title) } p class="small" { (text) } } }
+fn notice(notice: Notice) -> Html {
+    match notice {
+        Notice::None => html! {},
+        Notice::Ended(rule) => {
+            let length = rule.map_or_else(String::new, |rule| {
+                format!(" A session lasts {}.", super::settings::said(rule))
+            });
+            said(false, &format!("You were signed out.{length}"))
+        }
+        Notice::Wrong => said(
+            true,
+            "Wrong password. After 5 wrong passwords, sign-in is locked for 15 minutes.",
+        ),
+        Notice::Locked(until) => said(
+            true,
+            &format!(
+                "Sign-in is locked until {} UTC, after 5 wrong passwords.",
+                crate::time::hm(until)
+            ),
+        ),
+        Notice::Rate(wait) => said(
+            true,
+            &format!(
+                "Too many wrong passwords on this Horizon. Try again in {}.",
+                many(usize::try_from(wait).unwrap_or(60), "second")
+            ),
+        ),
+        Notice::Stale => said(true, "This form has expired. Nothing was sent. Try again."),
     }
 }
 
 /// The sign in page.
-pub(crate) fn sign_in(app: &App, visitor: &Visitor<'_>, notice: Notice) -> Html {
-    let lost = "Lost your certificate or your password? Ask an admin. There is no reset by email.";
-    let said = match notice {
-        Notice::None => html! {},
-        Notice::Ended => banner(
-            Tone::Info,
-            "You were signed out",
-            "A session ends after 30 minutes without use, and after 12 hours in all. Sign in again to carry on.",
-        ),
-        Notice::Wrong => banner(
-            Tone::Bad,
-            "That did not work",
-            "Check your password and try again. Five wrong tries lock sign in for 15 minutes.",
-        ),
-        Notice::Locked(until) => banner(
-            Tone::Warn,
-            "Sign in is locked",
-            &format!(
-                "Five wrong passwords in 15 minutes. It opens again at {} UTC. If you lost your password, ask an admin.",
-                crate::time::hm(until)
-            ),
-        ),
-        Notice::Rate(wait) => banner(
-            Tone::Warn,
-            "Too many attempts right now",
-            &format!(
-                "This server has had many wrong passwords in the last minute. Wait {wait} seconds, then try again."
-            ),
-        ),
-        Notice::Stale => banner(
-            Tone::Warn,
-            "This form is out of date",
-            "Nothing was sent. Try again.",
-        ),
+pub(crate) fn sign_in(visitor: &Visitor<'_>, state: Notice) -> Html {
+    let light = match state {
+        Notice::None | Notice::Ended(_) => Light::Rises,
+        _ => Light::Stays,
     };
-    let locked = matches!(notice, Notice::Locked(_));
-    let body = html! {
-        div class="door-narrow stack" {
-            (card(app, "Sign in", "Your certificate got you this far. Now prove it is you.", html! {
-                (said)
-                (certificate(app, visitor))
-                form method="post" action="/sign-in" class="stack" {
-                    input type="hidden" name="t" value=(visitor.token);
-                    (field(&Field { name: "username", label: "Username", value: visitor.person, hint: "From your certificate.", mono: true, readonly: true, autocomplete: "username", ..Field::default() }))
-                    (field(&Field { name: "password", label: "Password", kind: "password", autocomplete: "current-password", autofocus: true, readonly: locked, ..Field::default() }))
-                    @if locked {
-                        button type="button" class="btn btn-wide" disabled { "Locked for now" }
-                    } @else {
-                        (submit("Sign in", Button::Wide))
-                    }
-                }
-                @if visitor.days <= super::RENEW_AT {
-                    p class="small" { "Your certificate ends soon. After you sign in, the page offers a new package." }
-                } @else {
-                    p class="small" { (lost) }
-                }
-            }))
-        }
-        div class="row foot-rule" {
-            (point(Icon::Lock, "No certificate, no page", "A browser without one is refused before it sees anything, not even this form."))
-            (point(Icon::Key, "A stolen certificate opens nothing", "The login is still in the way, and it limits tries."))
-            (point(Icon::Shield, "A stolen password opens nothing", "The login cannot be reached without a certificate."))
-        }
-    };
-    frame(app, "Sign in", body)
-}
-
-fn rules(broken: &[Broken]) -> Html {
-    let kept = |rule: fn(&Broken) -> bool| !broken.iter().any(rule);
-    let lines = [
-        (
-            kept(|b| matches!(b, Broken::Short(_) | Broken::Long)),
-            "12 to 128 characters",
-        ),
-        (
-            kept(|b| matches!(b, Broken::Common)),
-            "Not one of the 10,000 most common passwords",
-        ),
-        (kept(|b| matches!(b, Broken::Username)), "Not your username"),
-    ];
-    html! {
-        div class="note-card" {
-            @for (ok, rule) in lines {
-                div class="spread" {
-                    @if ok { span class="green" { (icon(Icon::Check)) } span class="mut" { (rule) } }
-                    @else { span class="red" { (icon(Icon::Cross)) } span { (rule) } }
+    before(
+        "Sign in",
+        light,
+        html! {
+            (visitor.line())
+            (notice(state))
+            @if !matches!(state, Notice::Locked(_)) {
+                form method="post" action="/sign-in" {
+                    (visitor.fields())
+                    (password("Password", "current-password", "", "", true))
+                    (enter("Sign in"))
                 }
             }
-        }
+            p class="after" {
+                @if visitor.days <= super::RENEW_AT { "Your access expires in " (many(usize::try_from(visitor.days).unwrap_or(0), "day")) ". You can renew it after you sign in." }
+                @else { "Forgot your password? An Admin can reset it." }
+            }
+        },
+    )
+}
+
+fn rule(broken: &Broken) -> &'static str {
+    match broken {
+        Broken::Short(_) => "It needs at least 12 characters.",
+        Broken::Long => "It can have at most 128 characters.",
+        Broken::Common => "It is one of the 10,000 most common passwords.",
+        Broken::Username => "It cannot be your username.",
     }
 }
 
 /// The activation page of a pending person.
-pub(crate) fn activate(app: &App, visitor: &Visitor<'_>, typed: &str, state: &Code) -> Html {
-    let void = *state == Code::Void;
-    let error = match state {
-        Code::Wrong(1) => "That code did not work. 1 try left.".to_owned(),
-        Code::Wrong(left) => format!("That code did not work. {left} tries left."),
+pub(crate) fn activate(visitor: &Visitor<'_>, typed: &str, state: &Code) -> Html {
+    let wrong = match state {
+        Code::Wrong(1) => "Wrong code. 1 try left.".to_owned(),
+        Code::Wrong(left) => format!("Wrong code. {left} tries left."),
         _ => String::new(),
     };
-    let password_error = match state {
-        Code::Refused(broken) if broken.contains(&Broken::Common) => {
-            "That password is on the list of the 10,000 most common ones."
-        }
-        Code::Refused(_) => "That password breaks a rule.",
-        _ => "",
+    let refused = match state {
+        Code::Refused(broken) => broken.iter().map(rule).collect::<Vec<_>>().join(" "),
+        _ => String::new(),
     };
-    let body = html! {
-        div class="door-narrow" {
-            (card(app, "Activate your account", "Your admin gave you a code. Use it once, then choose your own password.", html! {
-                @if void {
-                    (banner(Tone::Bad, "This code can no longer be used", "It was used already, it is more than 24 hours old, or it was tried wrongly 5 times. Ask an admin for a new one. Your certificate is fine."))
+    before(
+        "Set password",
+        if *state == Code::Fresh {
+            Light::Rises
+        } else {
+            Light::Stays
+        },
+        html! {
+            (visitor.line())
+            @if *state == Code::Void {
+                (said(true, "This activation code can no longer be used. It was used, is older than 24 hours, or was entered wrongly 5 times."))
+                p class="after" { "Ask an Admin for a new code. Your certificate stays valid." }
+            } @else {
+                form method="post" action="/activate" {
+                    (visitor.fields())
+                    (field(html! { "Activation code" }, "code", typed, "You get it from your Admin.", true, &wrong))
+                    (password("New password", "new-password", "At least 12 characters.", &refused, !refused.is_empty()))
+                    (enter("Set password and sign in"))
                 }
-                (certificate(app, visitor))
-                form method="post" action="/activate" class="stack" {
-                    input type="hidden" name="t" value=(visitor.token);
-                    (field(&Field { name: "code", label: "Activation code", value: typed, error: &error, hint: "Works once and expires 24 hours after it was made.", mono: true, readonly: void, autofocus: !void, ..Field::default() }))
-                    (field(&Field { name: "password", label: "Choose a password", kind: "password", error: password_error, hint: "At least 12 characters.", autocomplete: "new-password", readonly: void, ..Field::default() }))
-                    @if let Code::Refused(broken) = state { (rules(broken)) }
-                    @if void {
-                        button type="button" class="btn btn-wide" disabled { "Activate and sign in" }
-                    } @else {
-                        (submit("Activate and sign in", Button::Wide))
-                    }
-                }
-                p class="small" { "Your admin never sees your password." }
-            }))
-        }
-    };
-    frame(app, "Activate", body)
+            }
+        },
+    )
 }

@@ -1,73 +1,63 @@
-//! The error pages (the errors board). The words are fixed, and nothing internal is in them.
+//! What went wrong. The words are fixed, and nothing internal is in them. These pages need no database and no menu, so
+//! that they are there when something else is not.
 
 use sw_store::Role;
-use sw_ui::{Button, Door, Html, error_big, error_card, html, link};
+use sw_ui::door::{Light, before};
+use sw_ui::page::command;
+use sw_ui::press::{Look, go};
+use sw_ui::{Html, html};
 
-use crate::state::App;
-
-fn page(app: &App, body: Html) -> Html {
-    let site = app.site();
-    let chips = [site.as_str()];
-    sw_ui::door(
-        &Door {
-            title: &format!("Error · {}", app.config.org),
-            label: "Errors",
-            chips: &chips,
-            foot: "Errors never say more than the person needs.",
-            refresh: None,
+fn page(status: u16, title: &str, what: Html) -> Html {
+    before(
+        title,
+        Light::None,
+        html! {
+            (what)
+            div class="acts" { (go("Back to overview", None, "/", Look::Main)) }
+            p class="after" { "Error " (status) }
         },
-        body,
     )
 }
 
-fn home() -> Html {
-    link("Back to Home", "/", Button::Second)
-}
-
-pub(crate) fn not_found(app: &App) -> Html {
+pub(crate) fn not_found() -> Html {
     page(
-        app,
-        error_big(
-            404,
-            "not_found",
-            "That page is not here",
-            "It may have been removed, or the address is wrong.",
-            home(),
-        ),
+        404,
+        "Page not found",
+        html! { p { "It was removed, or the address is wrong." } },
     )
 }
 
-pub(crate) fn forbidden(app: &App, role: Role) -> Html {
-    let text = format!(
-        "You are signed in as {}. Only an Admin may do this. Ask an admin if you need more.",
-        super::role_word(role)
-    );
+pub(crate) fn forbidden(role: Role) -> Html {
     page(
-        app,
-        html! { div class="row" { (error_card(403, "forbidden", "Your role does not allow this", &text, home())) } },
+        403,
+        "Your role does not allow this",
+        html! { p { "You are signed in as " b { (super::role_word(role)) } ". Ask an Admin if you need access." } },
     )
 }
 
-pub(crate) fn stale(app: &App) -> Html {
+pub(crate) fn stale() -> Html {
     page(
-        app,
-        html! { div class="row" { (error_card(403, "forbidden", "This form is out of date", "Every form carries a token tied to your session. Yours no longer matches, so nothing was sent. Reload the page and try again.", home())) } },
+        403,
+        "This form has expired",
+        html! { p { "Nothing was sent. Open the page again and repeat the action." } },
     )
 }
 
-pub(crate) fn rate(app: &App, wait: u64) -> Html {
-    let text = format!(
-        "More than 120 requests came from you in a minute. Wait {wait} seconds, then carry on."
-    );
+pub(crate) fn rate(wait: u64) -> Html {
     page(
-        app,
-        html! { div class="row" { (error_card(429, "rate", "Too many requests", &text, home())) } },
+        429,
+        "Too many requests",
+        html! { p { "Horizon takes 120 requests per minute from each user. Try again in " (sw_ui::page::many(usize::try_from(wait).unwrap_or(60), "second")) "." } },
     )
 }
 
-pub(crate) fn internal(app: &App) -> Html {
+pub(crate) fn internal() -> Html {
     page(
-        app,
-        html! { div class="row" { (error_card(500, "internal", "Something went wrong on Horizon", "Nothing was changed. If it happens again, ask root on the Horizon host to run swh doctor.", home())) } },
+        500,
+        "Something went wrong in Horizon",
+        html! {
+            p { "If this was an action, check whether it was carried out before you repeat it. Root finds the reason on the machine of Horizon:" }
+            (command("sudo journalctl -u starwalk-horizon-web -n 20"))
+        },
     )
 }

@@ -8,7 +8,9 @@
 //! Options: `--port N`, by default 8787. `--apps N` puts that many apps on the first server. `--images FILE` shows the
 //! icons that real images get. A line is an app and its image, such as `notes registry.example.com/notes`, or a server
 //! and its system after an equals sign, such as `web-1 = Linux 6`. An app that is not there yet is added. `--open N`
-//! keeps a log that follows open for that many seconds, by default 300, before it goes on as a fresh page.
+//! keeps a log that follows open for that many seconds, by default 300, before it goes on as a fresh page. After signing
+//! out the sign in page stays, and it takes the password that the program prints. `--new` shows Horizon to a new user,
+//! who has a certificate and an activation code and no password yet.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 #[path = "../tests/common/mod.rs"]
@@ -44,6 +46,7 @@ use sw_testkit::TestKey;
 use sw_text::Source;
 
 const PASSWORD: &str = "tulip-orbit-quartz-lamp";
+const CODE: &str = "MADE-UPAB";
 const MINUTE: u64 = 60;
 const HOUR: u64 = 3600;
 const DAY: u64 = 86_400;
@@ -1016,6 +1019,8 @@ struct Admin {
     address: SocketAddr,
     config: Arc<ClientConfig>,
     cookie: Mutex<Option<String>>,
+    /// Somebody signed out, or has never signed in, so the browser gets the page for it.
+    out: AtomicBool,
 }
 
 impl Admin {
@@ -1043,6 +1048,9 @@ impl Admin {
             {
                 let held = (!cookie.contains("Max-Age=0"))
                     .then(|| cookie.split(';').next().unwrap().to_owned());
+                if held.is_some() {
+                    self.out.store(false, Ordering::Relaxed);
+                }
                 *self.cookie.lock().unwrap() = held;
             }
         }
@@ -1050,6 +1058,9 @@ impl Admin {
     }
 
     fn sign_in(&self) {
+        if self.out.load(Ordering::Relaxed) {
+            return;
+        }
         let page = self.send("GET", "/", None).unwrap();
         let page = String::from_utf8_lossy(&page).into_owned();
         // Signed in already.
@@ -1102,12 +1113,17 @@ impl Admin {
             );
             return None;
         }
-        if method == "GET" && path.split('?').next()?.ends_with("/logs") {
+        if (method, path) == ("POST", "/sign-out") {
+            self.out.store(true, Ordering::Relaxed);
+        }
+        let out = self.out.load(Ordering::Relaxed);
+        if method == "GET" && !out && path.split('?').next()?.ends_with("/logs") {
             return self.pass_open(stream, path);
         }
         let ask = || self.send(method, path, (method == "POST").then_some(&body[..]));
         let mut answer = ask()?;
-        if method == "GET" && String::from_utf8_lossy(&answer).contains("name=\"password\"") {
+        if method == "GET" && !out && String::from_utf8_lossy(&answer).contains("name=\"password\"")
+        {
             // The session has ended.
             self.sign_in();
             answer = ask()?;
@@ -1251,10 +1267,28 @@ fn main() {
             thread::sleep(Duration::from_millis(150));
         }
     });
+    let new = options.iter().any(|option| option == "--new");
+    let visitor = if new {
+        let new = world.person("operator-new", true);
+        let mut people = world.people();
+        people
+            .set_state("operator-new", Stands::Pending, now())
+            .unwrap();
+        let code = sw_password::code_digest(CODE);
+        people
+            .open_code("operator-new", &code, now() + DAY, now())
+            .unwrap();
+        println!("Activation code: {CODE}");
+        new
+    } else {
+        println!("Password: {PASSWORD}");
+        person
+    };
     let admin = Arc::new(Admin {
         address: web.address(),
-        config: world.client(Some(&person), TLS13),
+        config: world.client(Some(&visitor), TLS13),
         cookie: Mutex::new(None),
+        out: AtomicBool::new(new),
     });
     admin.sign_in();
     let stop = Arc::new(AtomicBool::new(false));

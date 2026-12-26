@@ -28,7 +28,7 @@ const CODE_TRIES: u32 = 5;
 
 fn internal(app: &App, why: &str) -> Reply {
     (app.log)(why);
-    page(StatusCode::INTERNAL_SERVER_ERROR, errors::internal(app))
+    page(StatusCode::INTERNAL_SERVER_ERROR, errors::internal())
 }
 
 fn person(app: &App, client: &Client) -> Result<Person, Reply> {
@@ -46,11 +46,12 @@ fn person(app: &App, client: &Client) -> Result<Person, Reply> {
 fn show(app: &App, client: &Client, notice: Notice, status: StatusCode) -> Reply {
     let token = session::form_token(app, client);
     let visitor = Visitor {
+        org: &app.config.org,
         person: &client.person,
         token: &token,
         days: views::client_days(app, client),
     };
-    page(status, sign_in_page(app, &visitor, notice))
+    page(status, sign_in_page(&visitor, notice))
 }
 
 fn show_activation(
@@ -62,11 +63,12 @@ fn show_activation(
 ) -> Reply {
     let token = session::form_token(app, client);
     let visitor = Visitor {
+        org: &app.config.org,
         person: &client.person,
         token: &token,
         days: views::client_days(app, client),
     };
-    page(status, activation_page(app, &visitor, typed, state))
+    page(status, activation_page(&visitor, typed, state))
 }
 
 /// The front door: the sign in form, or the activation form of a person who is pending.
@@ -80,12 +82,12 @@ pub(crate) fn front(app: &App, client: &Client, ended: bool) -> Reply {
         let state = if open { Code::Fresh } else { Code::Void };
         return show_activation(app, client, "", &state, StatusCode::OK);
     }
-    show(
-        app,
-        client,
-        if ended { Notice::Ended } else { Notice::None },
-        StatusCode::OK,
-    )
+    let notice = if ended {
+        Notice::Ended(app.people().session_rule().ok())
+    } else {
+        Notice::None
+    };
+    show(app, client, notice, StatusCode::OK)
 }
 
 /// Opens the session of a person who has proved who they are, and does what their first sign in with this
