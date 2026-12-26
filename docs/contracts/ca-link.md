@@ -1,6 +1,6 @@
 # C11 The CA link
 
-Status: **frozen.** Approved by Rohan, 26 Dec 2026: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". A change starts here, as a dated revision. Written by the platform agent, 26 Dec 2026, from the receiving plan that Rohan approved the same day: asked "Do you approve the receiving plan with my five recommendations?", he answered "Approve the plan". The CA agent agreed to its side on 26 Dec 2026. The one point marked **(core)** waits for a proof, and both outcomes are written down. Nothing of it is built.
+Status: **frozen.** Approved by Rohan, 26 Dec 2026: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". A change starts here, as a dated revision. Written by the platform agent, 26 Dec 2026, from the receiving plan that Rohan approved the same day: asked "Do you approve the receiving plan with my five recommendations?", he answered "Approve the plan". The CA agent agreed to its side on 26 Dec 2026. Revision 28 of 26 Dec 2026 was approved by Rohan on 26 Dec 2026: asked "Do you approve the C11 revision, points A to E?", he answered "Approve A to E". Nothing of it is built.
 
 Uses the rules in `conventions.md` (C1). Terms: **the CA** is a host with StarWalk CA, **root** is root on the Horizon host.
 
@@ -24,11 +24,12 @@ Requests to the CA are not part of this contract.
 
 - The port is 9444, or the one root chose with `swh ca pair --port`. It is open only while a CA is paired or being paired.
 - TLS 1.3 only. No early data. No session is resumed. ALPN is `http/1.1`.
-- Each side has one Ed25519 link key. **(core)** The keys are sent as raw public keys (RFC 7250). If the proof in both products fails, they are sent in self signed certificates, and then a side compares the whole public key and ignores every name and date.
+- Each side has one Ed25519 link key. The keys are sent as raw public keys (RFC 7250), as the 44 bytes of their SubjectPublicKeyInfo. A certificate in their place is refused. A side compares the whole public key.
 - The CA compares Horizon's key with the pairing string at pairing, and with its pin after that. It sends nothing before.
-- Horizon ends the handshake for a key that is not the paired one. While a pairing string is valid, it also accepts one unknown key at a time, and only for the pair call.
+- Horizon ends the handshake for a key that is not the paired one. While root pairs a CA, it also accepts one unknown key at a time. That ends when root has answered, and at the latest with the 15 minutes. Such a key can make only the pair call. A snapshot call from it gets 409, decided from the headers. Its body is thrown away and never stored.
+- The CA sends no server name. A connection that does not agree on `http/1.1` is ended. A CA whose key is refused sees a closed connection and no number. It treats that like 403 for a snapshot: it tries again slowly and warns.
 - HTTP/1.1. `Content-Length` is required. No `Transfer-Encoding`, `Content-Encoding`, `Expect` or upgrade. The request line and the headers are at most 8192 bytes together.
-- An answer has a status number and `Content-Length: 0`. The CA reads the number and nothing else.
+- An answer has a status number and no body. It has `Content-Length: 0`, except 204, where HTTP does not allow that header. The CA reads the number and nothing else.
 
 ## 4. The pairing string
 
@@ -106,7 +107,7 @@ The CA sends the files of a reader in the order of `seq`, one at a time, and goe
 | 422 | The signature does not fit | Stops and warns |
 | 429, 503 | Too often. No room, or not ready | Tries again later |
 
-Horizon closes the connection after any answer of 400 or higher.
+After an answer of 400 or higher Horizon sends nothing more, reads what is still on its way for at most 5 seconds, throws it away, and closes. Without that the CA can lose the answer.
 
 ## 8. Reading a snapshot
 
@@ -134,6 +135,8 @@ A `seq` that skips numbers is accepted and noted as a gap.
 
 **Values.** A time is `YYYY-MM-DDTHH:MM:SSZ`. A text is at most 4096 bytes. Words such as `status`, `role` or a check's `id` have the shape of a C1 `code`, or the same with digits and `-`. One that Horizon does not know is shown as it is. `days_left` is ignored, also when it is negative: Horizon counts from `not_after`.
 
+`issuer_sha256`, in each entry of `certs` and `lists`, is the SHA-256 fingerprint of the CA certificate that signed: 32 bytes in uppercase hex with colons, as in `trust`. Horizon compares it with `pki.root.fingerprint` and `pki.intermediate.fingerprint`, and shows which of the two signed. Another value is shown as it is, as a CA certificate that is not the present one. It is no note and no stop.
+
 Horizon needs every key that core's page names, except these, which may be left out:
 
 | Key | Left out when |
@@ -152,7 +155,7 @@ These may be null, and the page then says "none" or "unknown":
 | `heads.ledger` | The ledger cannot be trusted |
 | `pki.intermediate` | The root signs directly, so `pki.signing` is `root`, or the file cannot be read |
 | `pki.root` | The file cannot be read |
-| `number` and `next_update` in `lists` | The list has none |
+| `number`, `next_update` and `issuer_sha256` in `lists` | The list has none, or the CA does not know who signed it |
 | In `certs`, `nodes` and `routes`: all but `id` of a certificate and `name` of a node or route, and a name in a list | The CA does not know it, or its registry was damaged by hand |
 
 **Parts.** The parts of a snapshot have consecutive `seq` and the same `parts`, `made_at`, `epoch` and `heads`. `pki`, `trust`, `lists` and `doctor` are in part 1. Horizon reads one part at a time and collects `certs`, `nodes` and `routes` beside the picture. After the last part it exchanges the picture, in one transaction. A new part 1 before the last part, or a part that does not continue, throws the collection away and is noted as incomplete. A part that does not continue is skipped, and so are those after it up to the next part 1.
@@ -171,7 +174,7 @@ After a gap in `seq` the next line is taken as it comes, and the chain goes on f
 
 **The ledger with `own`.** There are no lines. A `heads.ledger` with a lower `seq`, or the same `seq` and another hash, is `ledger_back`. A higher one is taken. Horizon cannot see whether a higher one was rewritten, and no page says that it can.
 
-**The mark `heads.ledger.chain`** is a whole number from 1, counted for each reader. It goes up by one when the last line that the reader was told of is no longer in the CA's ledger. It is the CA's own word and no proof.
+**The mark `heads.ledger.chain`** is a whole number from 1, counted for each reader. It goes up by one when the last line that the reader was told of is no longer in the CA's ledger. It is the CA's own word and no proof. It also stays the same when the CA host cannot tell, because it does not hold the lines of that time. So an unchanged number is no proof that nothing happened.
 
 | `chain` | With `own` | With `all` |
 |---|---|---|
@@ -302,13 +305,14 @@ OpenSSH accepts the signature with the namespace `starwalk-ca-pair` and refuses 
 
 ## 14. Tests
 
-Each row of sections 5, 7, 8 and 9 is a test. Also: core's 8 sample folders as they are, a CA certificate that has ended, and each with one thing changed. A stop of the machine between every two steps of section 7 and 8. Core's stand-in CA. Fuzzing of the pairing string, the pair document, the split of signature and body, the snapshot, and one ledger line.
+Each row of sections 5, 7, 8 and 9 is a test. Also: core's 8 sample folders as they are, a CA certificate that has ended, and each with one thing changed. A stop of the machine between every two steps of section 7 and 8. Core's stand-in CA with all its 18 faults, and the 9 folders of its samples `snapshot-samples-2`. Fuzzing of the pairing string, the pair document, the split of signature and body, the snapshot, and one ledger line.
 
 ## 15. What an attacker gets
 
 | Who has | Gets | Does not get |
 |---|---|---|
 | The pairing string, in its 15 minutes | One pair call for a CA of their own. Root sees another fingerprint than on the CA's screen, and the real CA gets 403 | Horizon's private key, or a pairing without root's yes |
+| A program that is not paired, in the 15 minutes | A number, also after the secret is used | A place to store anything. Only a pair call with the right secret is kept, for root |
 | The network between the two | Can block the link, and see size and time. `late` shows it | The content, or a way to change it |
 | The Horizon host | The picture, and with `all` the names and addresses of every machine of the CA. Can show a false one, and take snapshots with the link key | A way into the CA, a certificate, or a request |
 | The web program | The picture. Can show a false one to people | The pairing. It cannot add, change or end one |
@@ -316,13 +320,10 @@ Each row of sections 5, 7, 8 and 9 is a test. Also: core's 8 sample folders as t
 | The parse program | Can show a false picture, and stop the link | The network, and the pairing |
 | The CA's export key and link key | A false picture, until the real CA sends the same `seq`. Then `fork` | Any power over Horizon or a server |
 | The export key alone | Nothing: the link needs the link key as well | |
-| The whole CA host | A false picture for as long as it likes, and all that the CA itself can do | More on Horizon than that picture |
+| The whole CA host | A false picture for as long as it likes, also a false name for the certificate that signed, and all that the CA itself can do | More on Horizon than that picture |
 | An old snapshot | Nothing: `went_back`, or it is skipped | |
 
 ## 16. Open points
 
-1. **(core)** Raw public keys or self signed certificates. The CA agent proves it first in its step 3. Section 3 says what holds in each case, so the rest does not wait for it.
-2. `heads.ledger.chain` is the CA agent's proposal, and Rohan has not decided on it in core. Without it, a CA with `own` that starts a new ledger with fewer lines turns red and has to be paired again.
-3. The fingerprint of the CA certificate that signed, in `certs` and `lists`, is also undecided in core. Until it has a name, Horizon ignores it. To show it later takes a revision here.
-4. The limits are proposals. None is measured on Horizon's side.
-5. The JSON reader: `serde_json`, in the parse program only.
+1. The limits are proposals. None is measured on Horizon's side.
+2. The JSON reader: `serde_json`, in the parse program only.

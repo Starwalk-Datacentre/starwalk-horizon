@@ -33,6 +33,8 @@ Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 1
 
 **Revision 27** (26 Dec 2026) adds C11, the CA link: how a host with StarWalk CA hands its signed snapshots to Horizon. Horizon never connects to a CA and can ask it for nothing. It is not part of release 0.2.0.
 
+**Revision 28** (26 Dec 2026) changes C11 only, after its connection was tried on the side of StarWalk CA. It is not part of release 0.2.0 either.
+
 ## How a contract is laid out
 
 Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets that must exist (names only), and last, **what an attacker gets** as a table.

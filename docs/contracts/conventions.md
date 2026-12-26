@@ -383,6 +383,8 @@ A change to a frozen contract is a dated revision here, and only additive change
 
   Changed: C1 5, 6.1, 7; C5 9; C7 8; C9 6, 10, 10.1, 10.3, 14; C10 2, 9, new 9.5, 14.
 
+- **Revision 28, 26 Dec 2026. Approved by Rohan on 26 Dec 2026**: asked "Do you approve the C11 revision, points A to E?", he answered "Approve A to E". It changes C11 only, after the CA agent proved the connection. A: raw public keys are settled, and the way back to certificates goes. B: `issuer_sha256` says which CA certificate signed, and may be null for a list. C: an unchanged `chain` is no proof that nothing happened. D: what an answer looks like, and how Horizon closes so that the CA does not lose it. E: while root pairs, one unknown key at a time gets an answer until root has decided, because sections 3, 5 and 7 contradicted each other. Nothing of C11 is built or released, so no document that exists becomes invalid. Changed: C11 3, 7, 8, 14, 15, 16.
+
 ## 12. What an attacker gets
 
 | If this happens | They get |
