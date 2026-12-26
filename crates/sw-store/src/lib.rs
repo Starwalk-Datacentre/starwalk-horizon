@@ -28,8 +28,8 @@ pub use people::{
     settle_restored,
 };
 pub use view::{
-    Answered, HeldLogs, HeldReceipt, LOGS_KEPT, Put, ReceiptRow, SignedReport, VIEW_OLDEST,
-    VIEW_VERSION, View,
+    Answered, Health, HeldLogs, HeldReceipt, LOGS_KEPT, Point, Put, Reading, ReceiptRow, ReportRow,
+    SignedReport, Step, Usage, VIEW_OLDEST, VIEW_VERSION, View,
 };
 
 /// Why the storage did not do what was asked.

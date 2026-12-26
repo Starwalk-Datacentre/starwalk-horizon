@@ -10,7 +10,7 @@ use sw_frame::{Frame, Kind};
 use sw_horizon::inbox::{Carries, Writer};
 use sw_horizon::{Layout, files, registry};
 use sw_sig::{Namespace, sha256};
-use sw_store::View;
+use sw_store::{Point, Step, Usage, View};
 use sw_testkit::TestKey;
 
 fn quiet(_: &str) {}
@@ -164,6 +164,25 @@ fn inbox_flow() {
     let view = View::open_read_only(&world.layout.view_db()).unwrap();
     assert_eq!(view.receipts("web-1").unwrap(), 1);
     assert_eq!(view.report("web-1").unwrap().unwrap().1, report("web-1", 5));
+    // The older report, which came later, is in no chart.
+    let point = |at| Point {
+        at,
+        reports: 1,
+        usage: Some(Usage {
+            cpu: 3,
+            memory: 40,
+            disk: 12,
+        }),
+        well: 1,
+        bad: 0,
+    };
+    for (step, at) in [
+        (Step::Minute, 1_797_600_000),
+        (Step::Quarter, 1_797_599_700),
+    ] {
+        let points = view.history("web-1", None, step, 0, 1_797_600_000).unwrap();
+        assert_eq!(points, [point(at)]);
+    }
     assert!(
         view.read_answered("web-1", Some("6k2f9qxm4a8b6c3d5e1g0h2j4n"), 0)
             .unwrap()
@@ -266,6 +285,18 @@ fn both_versions_and_answers() {
     assert_eq!(view.report("app-1").unwrap().unwrap().1, new);
     assert_eq!(view.report("web-1").unwrap().unwrap().1, report("web-1", 5));
     assert_eq!(view.receipts("app-1").unwrap(), 4);
+    // An app uses what its containers use together, and one that somebody stopped is neither well nor bad.
+    let of = |app| {
+        let points = view
+            .history("app-1", app, Step::Minute, 0, 1_797_600_000)
+            .unwrap();
+        assert_eq!(points.len(), 1, "{app:?}");
+        (points[0].usage.unwrap(), points[0].well, points[0].bad)
+    };
+    let usage = |cpu, memory, disk| Usage { cpu, memory, disk };
+    assert_eq!(of(None), (usage(4, 31, 22), 1, 0));
+    assert_eq!(of(Some("photos")), (usage(1235, 812, 0), 1, 0));
+    assert_eq!(of(Some("shop")), (usage(0, 0, 0), 0, 0));
     let said = view.answer("app-1", one).unwrap().unwrap();
     assert_eq!(
         (said.status.as_str(), said.code.as_deref()),

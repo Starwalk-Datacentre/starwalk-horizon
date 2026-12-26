@@ -569,14 +569,15 @@ impl Server for Pretend<'_> {
             .unwrap();
         sw_store::View::open(&self.world.layout.view_db())
             .unwrap()
-            .put_report(
-                &self.node,
-                u32::from(self.seed),
-                1,
-                now(),
-                &report,
-                &signature,
-            )
+            .put_report(&sw_store::ReportRow {
+                node: &self.node,
+                epoch: u32::from(self.seed),
+                seq: 1,
+                received: now(),
+                document: &report,
+                signature: &signature,
+                readings: &[],
+            })
             .unwrap();
         Ok(())
     }
@@ -1094,7 +1095,15 @@ impl Signs<'_> {
         let signature = key.sign_software(Namespace::Report, report).unwrap();
         sw_store::View::open(&self.world.layout.view_db())
             .unwrap()
-            .put_report("web-1", epoch, seq, now(), report, &signature)
+            .put_report(&sw_store::ReportRow {
+                node: "web-1",
+                epoch,
+                seq,
+                received: now(),
+                document: report,
+                signature: &signature,
+                readings: &[],
+            })
             .unwrap();
     }
 }

@@ -17,7 +17,7 @@ use sw_docs::{Logs, Receipt, Report};
 use sw_horizon::inbox::{self, Carries, Name};
 use sw_horizon::{Layout, files, registry};
 use sw_sig::{Namespace, Require, verify};
-use sw_store::{Answered, Put, ReceiptRow, View};
+use sw_store::{Answered, Health, Put, Reading, ReceiptRow, ReportRow, Usage, View};
 use sw_text::Refusal;
 
 /// What one run did.
@@ -94,12 +94,101 @@ fn is_version_2(document: &[u8]) -> bool {
     document.split(|b| *b == b'\n').nth(1) == Some(b"version = 2")
 }
 
-/// What the view keeps of a report beside its bytes: the node that it names, its epoch and its number.
-fn report(document: &[u8]) -> Result<(String, u32, u32), Refusal> {
-    if is_version_2(document) {
-        v2::report::Report::parse(document).map(|r| (r.node, r.epoch, r.seq))
+/// What the view keeps of a report beside its bytes: the node that it names, its epoch and its number, and the
+/// numbers for the charts.
+struct Reported {
+    node: String,
+    epoch: u32,
+    seq: u32,
+    server: (Usage, Health),
+    apps: Vec<(String, Option<Usage>, Health)>,
+}
+
+impl Reported {
+    fn readings(&self) -> Vec<Reading<'_>> {
+        let (usage, health) = self.server;
+        let server = Reading {
+            app: None,
+            usage: Some(usage),
+            health,
+        };
+        let apps = self.apps.iter().map(|(name, usage, health)| Reading {
+            app: Some(name),
+            usage: *usage,
+            health: *health,
+        });
+        std::iter::once(server).chain(apps).collect()
+    }
+}
+
+/// A server is well when its rules are in force.
+fn health_of_server(state: &str) -> Health {
+    if state == "ok" {
+        Health::Well
     } else {
-        Report::parse(document).map(|r| (r.node, r.epoch, r.seq))
+        Health::Bad
+    }
+}
+
+fn report(document: &[u8]) -> Result<Reported, Refusal> {
+    if is_version_2(document) {
+        let r = v2::report::Report::parse(document)?;
+        let apps = r.apps.into_iter().map(|app| {
+            // An app uses what its containers use together (C6 6).
+            let usage = app
+                .containers
+                .iter()
+                .fold(Usage::default(), |sum, container| Usage {
+                    cpu: sum.cpu.saturating_add(container.cpu_millis),
+                    memory: sum.memory.saturating_add(container.memory_mb),
+                    disk: 0,
+                });
+            let health = match app.state {
+                v2::State::Running | v2::State::Done => Health::Well,
+                // An action may stop an app, and that is no trouble.
+                v2::State::Failed | v2::State::Unhealthy if app.doing.is_none() => Health::Bad,
+                _ => Health::Neither,
+            };
+            (app.name, Some(usage), health)
+        });
+        Ok(Reported {
+            server: (
+                Usage {
+                    cpu: r.cpu_percent,
+                    memory: r.memory_percent,
+                    disk: r.disk_percent,
+                },
+                health_of_server(&r.state),
+            ),
+            apps: apps.collect(),
+            node: r.node,
+            epoch: r.epoch,
+            seq: r.seq,
+        })
+    } else {
+        let r = Report::parse(document)?;
+        let apps = r.apps.into_iter().map(|app| {
+            let health = match app.state.as_str() {
+                "running" => Health::Well,
+                "failed" => Health::Bad,
+                _ => Health::Neither,
+            };
+            (app.name, None, health)
+        });
+        Ok(Reported {
+            server: (
+                Usage {
+                    cpu: r.cpu_percent,
+                    memory: r.memory_percent,
+                    disk: r.disk_percent,
+                },
+                health_of_server(&r.state),
+            ),
+            apps: apps.collect(),
+            node: r.node,
+            epoch: r.epoch,
+            seq: r.seq,
+        })
     }
 }
 
@@ -226,10 +315,18 @@ fn one(view: &mut View, layout: &Layout, file: &str) -> Result<Outcome, String> 
     let database = |why: sw_store::Error| why.to_string();
     Ok(match carries {
         Carries::Report => match report(document) {
-            Ok((named, _, _)) if named != node => other(),
-            Ok((_, epoch, seq)) => {
-                view.put_report(node, epoch, seq, name.arrival, document, signature)
-                    .map_err(database)?;
+            Ok(report) if report.node != node => other(),
+            Ok(report) => {
+                let row = ReportRow {
+                    node,
+                    epoch: report.epoch,
+                    seq: report.seq,
+                    received: name.arrival,
+                    document,
+                    signature,
+                    readings: &report.readings(),
+                };
+                view.put_report(&row).map_err(database)?;
                 Outcome::Stored
             }
             Err(refusal) => refused(refusal),

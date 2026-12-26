@@ -968,8 +968,16 @@ fn enrol() {
     let report = api.call("GET", "/api/v1/nodes/app-3/report", None).unwrap();
     assert_eq!(report.status, 404);
     let mut view = sw_store::View::open(&horizon.world.layout.view_db()).unwrap();
-    view.put_report("app-3", 1, 1, now, b"the report", b"its signature")
-        .unwrap();
+    view.put_report(&sw_store::ReportRow {
+        node: "app-3",
+        epoch: 1,
+        seq: 1,
+        received: now,
+        document: b"the report",
+        signature: b"its signature",
+        readings: &[],
+    })
+    .unwrap();
     let report = api.call("GET", "/api/v1/nodes/app-3/report", None).unwrap();
     assert_eq!(report.status, 200);
     let held = sw_api::parts::parse(&report.body).unwrap();
@@ -1088,7 +1096,15 @@ fn report(horizon: &Horizon, seq: u32, apps: &[&str]) {
     .unwrap();
     sw_store::View::open(&horizon.world.layout.view_db())
         .unwrap()
-        .put_report("app-1", 1, seq, at, &document, b"signature")
+        .put_report(&sw_store::ReportRow {
+            node: "app-1",
+            epoch: 1,
+            seq,
+            received: at,
+            document: &document,
+            signature: b"signature",
+            readings: &[],
+        })
         .unwrap();
 }
 
@@ -1427,7 +1443,15 @@ fn a_question_has_the_version_of_the_server() {
     let at = horizon.now.load(Ordering::SeqCst);
     sw_store::View::open(&horizon.world.layout.view_db())
         .unwrap()
-        .put_report("app-1", 2, 1, at, &new, b"signature")
+        .put_report(&sw_store::ReportRow {
+            node: "app-1",
+            epoch: 2,
+            seq: 1,
+            received: at,
+            document: &new,
+            signature: b"signature",
+            readings: &[],
+        })
         .unwrap();
     std::thread::sleep(Duration::from_millis(2100));
     let every = Lines {
@@ -1469,14 +1493,15 @@ fn clicks_call() {
     let at = horizon.now.load(Ordering::SeqCst);
     sw_store::View::open(&layout.view_db())
         .unwrap()
-        .put_report(
-            "app-1",
-            2,
-            1,
-            at,
-            &std::fs::read(new).unwrap(),
-            b"signature",
-        )
+        .put_report(&sw_store::ReportRow {
+            node: "app-1",
+            epoch: 2,
+            seq: 1,
+            received: at,
+            document: &std::fs::read(new).unwrap(),
+            signature: b"signature",
+            readings: &[],
+        })
         .unwrap();
 
     // Taken, refused, and with a fault of the server's own.

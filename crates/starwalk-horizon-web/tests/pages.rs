@@ -814,14 +814,15 @@ fn proposals_pages() {
     {
         let parsed = sw_docs::Report::parse(&report).unwrap();
         let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
-        view.put_report(
-            "app-1",
-            parsed.epoch,
-            parsed.seq,
-            now(),
-            &report,
-            b"signature",
-        )
+        view.put_report(&sw_store::ReportRow {
+            node: "app-1",
+            epoch: parsed.epoch,
+            seq: parsed.seq,
+            received: now(),
+            document: &report,
+            signature: b"signature",
+            readings: &[],
+        })
         .unwrap();
     }
 
@@ -946,14 +947,15 @@ fn proposals_pages() {
     allows.seq += 1;
     sw_store::View::open(&world.layout.view_db())
         .unwrap()
-        .put_report(
-            "app-1",
-            allows.epoch,
-            allows.seq,
-            now(),
-            &allows.to_bytes().unwrap(),
-            b"signature",
-        )
+        .put_report(&sw_store::ReportRow {
+            node: "app-1",
+            epoch: allows.epoch,
+            seq: allows.seq,
+            received: now(),
+            document: &allows.to_bytes().unwrap(),
+            signature: b"signature",
+            readings: &[],
+        })
         .unwrap();
     let form = admin.get("/proposals/new").text();
     assert!(
@@ -1143,14 +1145,15 @@ fn servers_pages() {
         .unwrap();
         if let Some(report) = report {
             let parsed = sw_docs::Report::parse(report.as_bytes()).unwrap();
-            view.put_report(
+            view.put_report(&sw_store::ReportRow {
                 node,
-                parsed.epoch,
-                parsed.seq,
-                now(),
-                report.as_bytes(),
-                b"signature",
-            )
+                epoch: parsed.epoch,
+                seq: parsed.seq,
+                received: now(),
+                document: report.as_bytes(),
+                signature: b"signature",
+                readings: &[],
+            })
             .unwrap();
         }
     }
@@ -1293,14 +1296,15 @@ fn app_and_audit_pages() {
         .for_each(|app| app.port = Some(20_004));
     let report = parsed.to_bytes().unwrap();
     let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
-    view.put_report(
-        "app-1",
-        parsed.epoch,
-        parsed.seq,
-        now(),
-        &report,
-        b"signature",
-    )
+    view.put_report(&sw_store::ReportRow {
+        node: "app-1",
+        epoch: parsed.epoch,
+        seq: parsed.seq,
+        received: now(),
+        document: &report,
+        signature: b"signature",
+        readings: &[],
+    })
     .unwrap();
     for (name, rseq, app) in [("receipt1", 1, None), ("receipt2", 2, Some("shop"))] {
         view.put_receipt(&sw_store::ReceiptRow {
@@ -1513,8 +1517,16 @@ fn servers_of_both_versions() {
     for (n, node, report) in [(1u8, "web-1", &old), (2, "app-1", &new)] {
         let key = sw_testkit::TestKey::new(n).unwrap().software().unwrap();
         starwalk_horizon_web::nodes::enrol(&world.layout, node, key, "admin-ops", now()).unwrap();
-        view.put_report(node, 1, 1, now(), report.as_bytes(), b"signature")
-            .unwrap();
+        view.put_report(&sw_store::ReportRow {
+            node,
+            epoch: 1,
+            seq: 1,
+            received: now(),
+            document: report.as_bytes(),
+            signature: b"signature",
+            readings: &[],
+        })
+        .unwrap();
     }
     let click = read("tests/vectors/receipt-2/valid-click.in");
     view.put_receipt(&sw_store::ReceiptRow {

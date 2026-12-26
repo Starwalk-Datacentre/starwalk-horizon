@@ -3,12 +3,12 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::{Error, open_to_read, open_to_write, signed, unsigned};
 
 /// The version of `view.db`.
-pub const VIEW_VERSION: i64 = 2;
+pub const VIEW_VERSION: i64 = 3;
 /// The oldest version that is still read. Until the parse process has run once after an update, the file has the
 /// version of the release before.
 pub const VIEW_OLDEST: i64 = 1;
@@ -38,17 +38,127 @@ CREATE TABLE answer (
     node TEXT NOT NULL, id TEXT NOT NULL, received INTEGER NOT NULL, status TEXT NOT NULL, code TEXT,
     PRIMARY KEY (node, id)
 ) STRICT;
+CREATE TABLE history (
+    node TEXT NOT NULL, app TEXT NOT NULL, step INTEGER NOT NULL, at INTEGER NOT NULL,
+    reports INTEGER NOT NULL, measured INTEGER NOT NULL,
+    cpu INTEGER NOT NULL, memory INTEGER NOT NULL, disk INTEGER NOT NULL,
+    well INTEGER NOT NULL, bad INTEGER NOT NULL,
+    PRIMARY KEY (node, app, step, at)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX history_at ON history (step, at, node);
 ";
-/// From version 1: the answers to clicks.
-const UPGRADES: [(i64, &str); 1] = [(
-    1,
-    "
+/// From version 1: the answers to clicks. From version 2: the numbers for the charts.
+const UPGRADES: [(i64, &str); 2] = [
+    (
+        1,
+        "
 CREATE TABLE answer (
     node TEXT NOT NULL, id TEXT NOT NULL, received INTEGER NOT NULL, status TEXT NOT NULL, code TEXT,
     PRIMARY KEY (node, id)
 ) STRICT;
 ",
-)];
+    ),
+    (
+        2,
+        "
+CREATE TABLE history (
+    node TEXT NOT NULL, app TEXT NOT NULL, step INTEGER NOT NULL, at INTEGER NOT NULL,
+    reports INTEGER NOT NULL, measured INTEGER NOT NULL,
+    cpu INTEGER NOT NULL, memory INTEGER NOT NULL, disk INTEGER NOT NULL,
+    well INTEGER NOT NULL, bad INTEGER NOT NULL,
+    PRIMARY KEY (node, app, step, at)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX history_at ON history (step, at, node);
+",
+    ),
+];
+/// The most places that one server fills at one time: itself and the 500 apps that a report holds (C6 6). So a server
+/// that makes up names takes no more room than a full one.
+const MOST_PLACES: i64 = 501;
+
+/// How far apart two points of a chart are, and how long they are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// One point a minute, for a day.
+    Minute,
+    /// One point each quarter of an hour, for 30 days.
+    Quarter,
+}
+
+impl Step {
+    /// Seconds between two points.
+    #[must_use]
+    pub fn seconds(self) -> u64 {
+        match self {
+            Step::Minute => 60,
+            Step::Quarter => 900,
+        }
+    }
+
+    fn kept(self) -> u64 {
+        match self {
+            Step::Minute => 86_400,
+            Step::Quarter => 30 * 86_400,
+        }
+    }
+}
+
+/// What a server or an app uses. A server's load, memory and disk are in percent. An app's load is in thousandths of
+/// one core and its memory in MB, and it has no disk of its own: 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub cpu: u32,
+    pub memory: u32,
+    pub disk: u32,
+}
+
+/// How something was when the report was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Well,
+    /// It failed, or its check does.
+    Bad,
+    /// Stopped by somebody, starting, or in the middle of an action.
+    Neither,
+}
+
+/// What one report says of the server or of one app, for the charts.
+#[derive(Clone, Copy, Debug)]
+pub struct Reading<'a> {
+    /// `None` for the server itself.
+    pub app: Option<&'a str>,
+    /// `None` when the report does not say, as that of 0.1.0 for an app.
+    pub usage: Option<Usage>,
+    pub health: Health,
+}
+
+/// One point of a chart. Where no report came, there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Point {
+    /// When it begins.
+    pub at: u64,
+    /// How many reports came in this time.
+    pub reports: u32,
+    /// Their average, of those that say it.
+    pub usage: Option<Usage>,
+    /// In how many of them it was well.
+    pub well: u32,
+    /// And in how many it was not.
+    pub bad: u32,
+}
+
+/// A report to store, and what the charts take from it.
+#[derive(Clone, Copy, Debug)]
+pub struct ReportRow<'a> {
+    pub node: &'a str,
+    pub epoch: u32,
+    pub seq: u32,
+    /// When Horizon received it.
+    pub received: u64,
+    pub document: &'a [u8],
+    pub signature: &'a [u8],
+    pub readings: &'a [Reading<'a>],
+}
 
 /// What a server said to a click, at once (C5 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +247,54 @@ pub enum Put {
     Conflict,
 }
 
+/// Adds what a report says to the points of its time, and forgets the points that are too old.
+fn add_readings(
+    transaction: &Transaction<'_>,
+    row: &ReportRow<'_>,
+    step: Step,
+) -> Result<(), Error> {
+    let width = signed(step.seconds())?;
+    let at = signed(row.received - row.received % step.seconds())?;
+    transaction.execute(
+        "DELETE FROM history WHERE step = ?1 AND at < ?2",
+        params![width, signed(row.received.saturating_sub(step.kept()))?],
+    )?;
+    let mut places: i64 = transaction.query_row(
+        "SELECT count(*) FROM history WHERE step = ?1 AND at = ?2 AND node = ?3",
+        params![width, at, row.node],
+        |r| r.get(0),
+    )?;
+    let mut add = transaction.prepare_cached(
+        "UPDATE history SET reports = reports + 1, measured = measured + ?5, cpu = cpu + ?6,
+             memory = memory + ?7, disk = disk + ?8, well = well + ?9, bad = bad + ?10
+         WHERE node = ?1 AND app = ?2 AND step = ?3 AND at = ?4",
+    )?;
+    let mut begin = transaction.prepare_cached(
+        "INSERT INTO history (node, app, step, at, reports, measured, cpu, memory, disk, well, bad)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?;
+    for reading in row.readings {
+        let usage = reading.usage.unwrap_or_default();
+        let values = params![
+            row.node,
+            reading.app.unwrap_or_default(),
+            width,
+            at,
+            reading.usage.is_some(),
+            usage.cpu,
+            usage.memory,
+            usage.disk,
+            reading.health == Health::Well,
+            reading.health == Health::Bad,
+        ];
+        if add.execute(values)? == 0 && places < MOST_PLACES {
+            begin.execute(values)?;
+            places += 1;
+        }
+    }
+    Ok(())
+}
+
 /// `view.db`.
 #[derive(Debug)]
 pub struct View {
@@ -168,28 +326,94 @@ impl View {
         })
     }
 
-    /// Keeps the report if it is newer than the one held, and says whether it did. A lower epoch, or a lower
-    /// or equal number in the same epoch, is an old report (C5 15).
+    /// Keeps the report if it is newer than the one held, adds it to the charts, and says whether it did. A lower
+    /// epoch, or a lower or equal number in the same epoch, is an old report (C5 15).
     ///
     /// # Errors
     /// [`Error`].
-    pub fn put_report(
-        &mut self,
-        node: &str,
-        epoch: u32,
-        seq: u32,
-        received: u64,
-        document: &[u8],
-        signature: &[u8],
-    ) -> Result<bool, Error> {
-        let changed = self.connection.execute(
+    pub fn put_report(&mut self, row: &ReportRow<'_>) -> Result<bool, Error> {
+        let transaction = self.connection.transaction()?;
+        let changed = transaction.execute(
             "INSERT INTO report (node, epoch, seq, received, document, signature)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (node) DO UPDATE SET epoch = ?2, seq = ?3, received = ?4, document = ?5, signature = ?6
              WHERE ?2 > report.epoch OR (?2 = report.epoch AND ?3 > report.seq)",
-            params![node, epoch, seq, signed(received)?, document, signature],
+            params![
+                row.node,
+                row.epoch,
+                row.seq,
+                signed(row.received)?,
+                row.document,
+                row.signature
+            ],
         )?;
+        if changed > 0 {
+            for step in [Step::Minute, Step::Quarter] {
+                add_readings(&transaction, row, step)?;
+            }
+        }
+        transaction.commit()?;
         Ok(changed > 0)
+    }
+
+    /// The points of a server, or of one of its apps, that begin from `since` to `until`, oldest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn history(
+        &self,
+        node: &str,
+        app: Option<&str>,
+        step: Step,
+        since: u64,
+        until: u64,
+    ) -> Result<Vec<Point>, Error> {
+        if self.version < 3 {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT at, reports, measured, cpu, memory, disk, well, bad FROM history
+             WHERE node = ?1 AND app = ?2 AND step = ?3 AND at BETWEEN ?4 AND ?5 ORDER BY at",
+        )?;
+        let rows = statement.query_map(
+            params![
+                node,
+                app.unwrap_or_default(),
+                signed(step.seconds())?,
+                signed(since)?,
+                signed(until)?
+            ],
+            |r| {
+                let mut cells = [0i64; 8];
+                for (at, cell) in cells.iter_mut().enumerate() {
+                    *cell = r.get(at)?;
+                }
+                Ok(cells)
+            },
+        )?;
+        rows.map(|row| {
+            let [at, reports, measured, cpu, memory, disk, well, bad] = row?;
+            let small = |n: i64| u32::try_from(n).map_err(|_| Error::Value);
+            // To the nearest whole number.
+            let average = |sum: i64| {
+                sum.saturating_add(measured / 2)
+                    .checked_div(measured)
+                    .map(small)
+                    .transpose()
+            };
+            let usage = match (average(cpu)?, average(memory)?, average(disk)?) {
+                (Some(cpu), Some(memory), Some(disk)) => Some(Usage { cpu, memory, disk }),
+                _ => None,
+            };
+            Ok(Point {
+                at: unsigned(at)?,
+                reports: small(reports)?,
+                usage,
+                well: small(well)?,
+                bad: small(bad)?,
+            })
+        })
+        .collect()
     }
 
     /// Stores a receipt at its place in the node's chain.
@@ -556,7 +780,10 @@ impl View {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{Answered, Put, ReceiptRow, View};
+    use super::{
+        Answered, Health, MOST_PLACES, Point, Put, Reading, ReceiptRow, ReportRow, Step, Usage,
+        View,
+    };
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("swh-view-{}-{name}", std::process::id()));
@@ -602,6 +829,173 @@ mod tests {
         }
     }
 
+    fn newest(epoch: u32, seq: u32, received: u64, document: &[u8]) -> ReportRow<'_> {
+        ReportRow {
+            node: "web-1",
+            epoch,
+            seq,
+            received,
+            document,
+            signature: b"s",
+            readings: &[],
+        }
+    }
+
+    fn server(cpu: u32, memory: u32, disk: u32) -> Reading<'static> {
+        Reading {
+            app: None,
+            usage: Some(Usage { cpu, memory, disk }),
+            health: Health::Well,
+        }
+    }
+
+    fn app(name: &str, usage: Option<Usage>, health: Health) -> Reading<'_> {
+        Reading {
+            app: Some(name),
+            usage,
+            health,
+        }
+    }
+
+    /// Revision 24, J: one value a minute for a day, and one each quarter of an hour for 30 days.
+    #[test]
+    fn the_charts_get_one_point_for_each_time() {
+        let dir = scratch("history");
+        let mut view = View::open(&dir.join("view.db")).unwrap();
+        // The start of a quarter of an hour.
+        let start = 1_797_600_600;
+        assert_eq!(start % 900, 0);
+        let mut seq = 0;
+        let mut put = |view: &mut View, at: u64, readings: &[Reading<'_>]| {
+            seq += 1;
+            assert!(
+                view.put_report(&ReportRow {
+                    readings,
+                    ..newest(7, seq, at, b"r")
+                })
+                .unwrap()
+            );
+        };
+        let shop = Some(Usage {
+            cpu: 1500,
+            memory: 300,
+            disk: 0,
+        });
+        put(
+            &mut view,
+            start,
+            &[server(10, 40, 70), app("shop", None, Health::Well)],
+        );
+        put(
+            &mut view,
+            start + 30,
+            &[server(21, 40, 70), app("shop", shop, Health::Bad)],
+        );
+        put(
+            &mut view,
+            start + 60,
+            &[server(50, 41, 70), app("shop", shop, Health::Neither)],
+        );
+        // An old report changes nothing.
+        let old = [server(99, 99, 99)];
+        assert!(
+            !view
+                .put_report(&ReportRow {
+                    readings: &old,
+                    ..newest(7, 1, start + 61, b"r")
+                })
+                .unwrap()
+        );
+
+        let point = |at, reports, cpu, memory, well| Point {
+            at,
+            reports,
+            usage: Some(Usage {
+                cpu,
+                memory,
+                disk: 70,
+            }),
+            well,
+            bad: 0,
+        };
+        let day = |view: &View, app| {
+            view.history("web-1", app, Step::Minute, start - 86_400, start + 200_000)
+                .unwrap()
+        };
+        assert_eq!(
+            day(&view, None),
+            [point(start, 2, 16, 40, 2), point(start + 60, 1, 50, 41, 1)]
+        );
+        assert_eq!(
+            view.history("web-1", None, Step::Quarter, start, start)
+                .unwrap(),
+            [point(start, 3, 27, 40, 3)]
+        );
+        // A report that does not say what an app uses does not count in its average.
+        assert_eq!(
+            day(&view, Some("shop")),
+            [
+                Point {
+                    at: start,
+                    reports: 2,
+                    usage: shop,
+                    well: 1,
+                    bad: 1
+                },
+                Point {
+                    at: start + 60,
+                    reports: 1,
+                    usage: shop,
+                    well: 0,
+                    bad: 0
+                },
+            ]
+        );
+        assert!(day(&view, Some("blog")).is_empty());
+
+        // After a day the minutes go, after 30 days the quarters.
+        put(&mut view, start + 86_400 + 60, &[server(1, 1, 1)]);
+        assert_eq!(
+            day(&view, None).iter().map(|p| p.at).collect::<Vec<_>>(),
+            [start + 60, start + 86_460]
+        );
+        put(&mut view, start + 30 * 86_400 + 1, &[server(1, 1, 1)]);
+        let quarters: Vec<u64> = view
+            .history("web-1", None, Step::Quarter, 0, start * 2)
+            .unwrap()
+            .iter()
+            .map(|p| p.at)
+            .collect();
+        assert_eq!(quarters, [start + 86_400, start + 30 * 86_400]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A server that reports other apps each time takes no more room than a full one.
+    #[test]
+    fn made_up_names_take_no_more_room() {
+        let dir = scratch("names");
+        let mut view = View::open(&dir.join("view.db")).unwrap();
+        for seq in 1..=3u32 {
+            let names: Vec<String> = (0..500).map(|n| format!("app-{seq}-{n}")).collect();
+            let mut readings = vec![server(1, 1, 1)];
+            readings.extend(names.iter().map(|n| app(n, None, Health::Well)));
+            view.put_report(&ReportRow {
+                readings: &readings,
+                ..newest(7, seq, 9000, b"r")
+            })
+            .unwrap();
+        }
+        let rows: i64 = view
+            .connection
+            .query_row("SELECT count(*) FROM history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 2 * MOST_PLACES);
+        // The server itself still counts.
+        let own = view.history("web-1", None, Step::Minute, 0, 9999).unwrap();
+        assert_eq!(own.first().map(|p| p.reports), Some(3));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_receipt_is_held_once_and_a_report_only_moves_forward() {
         let dir = scratch("once");
@@ -625,11 +1019,11 @@ mod tests {
         );
         assert!(view.answered("web-1", None, &item, 0).unwrap());
 
-        assert!(view.put_report("web-1", 7, 5, 100, b"r5", b"s").unwrap());
-        assert!(!view.put_report("web-1", 7, 4, 101, b"r4", b"s").unwrap());
-        assert!(!view.put_report("web-1", 7, 5, 101, b"r5", b"s").unwrap());
-        assert!(!view.put_report("web-1", 6, 9, 101, b"r9", b"s").unwrap());
-        assert!(view.put_report("web-1", 8, 1, 102, b"r1", b"s").unwrap());
+        assert!(view.put_report(&newest(7, 5, 100, b"r5")).unwrap());
+        assert!(!view.put_report(&newest(7, 4, 101, b"r4")).unwrap());
+        assert!(!view.put_report(&newest(7, 5, 101, b"r5")).unwrap());
+        assert!(!view.put_report(&newest(6, 9, 101, b"r9")).unwrap());
+        assert!(view.put_report(&newest(8, 1, 102, b"r1")).unwrap());
         assert_eq!(view.report("web-1").unwrap(), Some((102, b"r1".to_vec())));
         assert!(view.read_answered("web-1", None, 102).unwrap());
         assert!(!view.read_answered("web-1", Some("id"), 0).unwrap());
@@ -637,7 +1031,7 @@ mod tests {
         // The web process reads the same file, and cannot write it.
         let mut reading = View::open_read_only(&dir.join("view.db")).unwrap();
         assert_eq!(reading.receipts("web-1").unwrap(), 1);
-        assert!(reading.put_report("web-1", 9, 1, 1, b"x", b"s").is_err());
+        assert!(reading.put_report(&newest(9, 1, 1, b"x")).is_err());
         let mode = std::os::unix::fs::PermissionsExt::mode(
             &std::fs::metadata(dir.join("view.db"))
                 .unwrap()
@@ -658,12 +1052,14 @@ mod tests {
         drop(view);
         rusqlite::Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE answer; PRAGMA user_version = 1;")
+            .execute_batch("DROP TABLE history; DROP TABLE answer; PRAGMA user_version = 1;")
             .unwrap();
         let id = "7a4c2e9g1j5m8p3r6t0v4x7z2b";
         let old = View::open_read_only(&path).unwrap();
         assert_eq!(old.receipts("web-1").unwrap(), 1);
         assert_eq!(old.answer("web-1", id).unwrap(), None);
+        let points = |view: &View| view.history("web-1", None, Step::Minute, 0, 9999).unwrap();
+        assert!(points(&old).is_empty());
         drop(old);
 
         let said = |status: &str, code: Option<&str>| Answered {
@@ -672,6 +1068,13 @@ mod tests {
         };
         let mut view = View::open(&path).unwrap();
         assert_eq!(view.receipts("web-1").unwrap(), 1);
+        let readings = [server(3, 40, 12)];
+        view.put_report(&ReportRow {
+            readings: &readings,
+            ..newest(7, 1, 1000, b"r")
+        })
+        .unwrap();
+        assert_eq!(points(&view).len(), 1);
         let locked = said("refused", Some("locked"));
         view.put_answer("web-1", id, 1000, &locked).unwrap();
         view.put_answer("web-1", id, 1001, &said("received", None))
@@ -694,12 +1097,12 @@ mod tests {
         drop(View::open(&path).unwrap());
         rusqlite::Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 3;")
+            .execute_batch("PRAGMA user_version = 4;")
             .unwrap();
-        assert!(matches!(View::open(&path), Err(crate::Error::Version(3))));
+        assert!(matches!(View::open(&path), Err(crate::Error::Version(4))));
         assert!(matches!(
             View::open_read_only(&path),
-            Err(crate::Error::Version(3))
+            Err(crate::Error::Version(4))
         ));
         let link = dir.join("link.db");
         std::os::unix::fs::symlink(&path, &link).unwrap();
