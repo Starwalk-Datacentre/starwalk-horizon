@@ -11,10 +11,10 @@ use common::{World, policy};
 use starwalk_node_priv::client::ROOT_SOCKET;
 use starwalk_node_priv::swn::{self, Server, USAGE};
 use sw_docs::hcall::Direction;
-use sw_docs::v2::Action;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{Policy, Set};
 use sw_docs::v2::receipt::Kind;
+use sw_docs::v2::{Action, Step};
 
 /// Runs one command, with `yes` or `no` as the answer to a question. Gives what it printed, and what it asked.
 fn swn(world: &World, words: &str, yes: bool) -> (Result<String, String>, Vec<String>) {
@@ -318,6 +318,47 @@ fn an_empty_server_and_a_damaged_app() {
     let list = works(&world, "apps");
     let line = list.lines().find(|l| l.starts_with(app)).unwrap();
     assert!(line.contains("damaged"), "{list}");
+}
+
+/// While an action runs, the list says so, and not how the app was before.
+#[test]
+fn the_list_says_what_is_being_done() {
+    let mut world = World::updated();
+    let app = common::APPS[0];
+    for (verb, word) in [(Action::Stop, "stopping"), (Action::Start, "starting")] {
+        world.ground.shut(Step::Start);
+        world.press(verb, app).unwrap();
+        world.waits_at_the_gate();
+        let list = works(&world, "apps");
+        let line = list.lines().find(|l| l.starts_with(app)).unwrap();
+        assert!(line.contains(word), "{list}");
+        world.ground.open();
+        world.ends(app);
+    }
+}
+
+/// A first deploy that failed leaves an app without a container (C10 6), here in the file that the update from
+/// 0.1.0 wrote on a real server.
+#[test]
+fn an_app_that_never_ran() {
+    let mut world = World::updated();
+    let app = common::APPS[1];
+    let mut state = world.app(app);
+    state.ports.clear();
+    state.runs.clear();
+    world.stop();
+    let file = world.layout.state_dir.join("apps").join(app);
+    fs::write(file, state.to_bytes().unwrap()).unwrap();
+    world.ground.forget(app);
+    world.start();
+    let list = works(&world, "apps");
+    let line = list.lines().find(|l| l.starts_with(app)).unwrap();
+    assert!(line.contains("never ran"), "{list}");
+    // Nothing is there that could start or stop, so nothing is tried and there is no receipt.
+    for verb in ["start", "stop", "restart"] {
+        let said = fails(&world, &format!("{verb} {app}"));
+        assert!(said.contains("or it never ran"), "{verb}: {said}");
+    }
 }
 
 #[test]

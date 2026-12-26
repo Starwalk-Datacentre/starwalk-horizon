@@ -34,9 +34,10 @@ fn place(bytes: &[u8]) -> (u32, u32, [u8; 32]) {
     }
 }
 
-/// An update of the helper touches no app, and the first report says how each of them runs.
+/// C9 `apps_of_0_1_0_keep_running`: an update of the helper touches no app, and the first report says how each of them
+/// runs.
 #[test]
-fn the_apps_of_0_1_0_are_there_after_the_update() {
+fn apps_of_0_1_0_keep_running() {
     let mut world = World::of_0_1_0();
     let units = |world: &World| -> Vec<(Vec<u8>, i64)> {
         APPS.iter()

@@ -100,7 +100,9 @@ fn no_app(why: &str, app: Option<&str>) -> String {
     let app = app.unwrap_or_default();
     match why {
         "unknown_app" => {
-            format!("There is no app {app} on this server. To see them: sudo swn apps")
+            format!(
+                "There is no app {app} on this server, or it never ran. To see them: sudo swn apps"
+            )
         }
         // The name does not have the form of one, so the call was never sent.
         "bad_format" => format!("{app} is not the name of an app. To see them: sudo swn apps"),

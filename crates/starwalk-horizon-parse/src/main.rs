@@ -3,8 +3,13 @@
 
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use sw_horizon::Layout;
+
+/// How long it stays when something is wrong on this host and files wait: the path unit starts it again as soon as it
+/// ends, and has no limit.
+const AGAIN: Duration = Duration::from_secs(5);
 
 const USAGE: &str = "usage: starwalk-horizon-parse run | version";
 
@@ -16,11 +21,15 @@ fn run(args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["run"] => {
-            let done = starwalk_horizon_parse::run(&Layout::system(), say)?;
+            let done = starwalk_horizon_parse::run(&Layout::system(), say)
+                .inspect_err(|_| std::thread::sleep(AGAIN))?;
             say(&format!(
                 "read {}, set aside {}, left {}",
                 done.stored, done.set_aside, done.left
             ));
+            if done.left > 0 {
+                std::thread::sleep(AGAIN);
+            }
             Ok(())
         }
         ["version"] => io::stdout()

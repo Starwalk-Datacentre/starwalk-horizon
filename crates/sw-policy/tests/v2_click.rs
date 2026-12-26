@@ -10,12 +10,13 @@ use sw_docs::v2::appstate::{AppState, Open};
 use sw_docs::v2::click::{Click, Target, VERBS};
 use sw_docs::v2::nodestate::NodeState;
 use sw_docs::v2::policy::{Environment, Policy, Set};
-use sw_docs::v2::{Action, CopyReason, DataCopy, Step, Used};
+use sw_docs::v2::{Action, CopyReason, DataCopy, Running, Step, Used};
 use sw_policy::Code;
 use sw_policy::v2::click::{
     self, Accepted, Decision, InForce, Look, Minute, SERVER_DAY, Server, decide, ended,
 };
 use sw_sig::sha256;
+use sw_text::Source;
 
 const NOW: u64 = 1_800_000_000;
 
@@ -55,7 +56,16 @@ fn app(name: &str, form: u32) -> AppState {
         docker_until: None,
         open: None,
         ports: Vec::new(),
-        runs: Vec::new(),
+        runs: vec![Running {
+            container: name.to_owned(),
+            source: Source {
+                registry: "registry.example.com".to_owned(),
+                path: "team/app".to_owned(),
+            },
+            tag: None,
+            digest: [5; 32],
+            seen: NOW,
+        }],
         before: Vec::new(),
         not_again: Vec::new(),
         copies: Vec::new(),
@@ -595,6 +605,16 @@ fn nothing_to_do_leaves_nothing() {
     world.app("shop").data_kept = true;
     for verb in [Action::Start, Action::SelfOff] {
         assert_eq!(world.press(verb, "shop"), Err(Code::UnknownApp));
+    }
+}
+
+/// Its first deploy failed, so it has a name and no container.
+#[test]
+fn an_app_that_never_ran_is_unknown() {
+    let mut world = World::new();
+    world.app("old").runs.clear();
+    for verb in [Action::Start, Action::Stop, Action::Restart] {
+        assert_eq!(world.press(verb, "old"), Err(Code::UnknownApp));
     }
 }
 

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use sw_docs::v2::Action;
 use sw_docs::v2::appstate::AppState;
 
 use sw_text::Value;
@@ -16,9 +17,16 @@ const WIDEST: usize = 24;
 
 /// How an app is, in one word of the buttons and pages.
 fn state(app: &AppState, now: Option<&Running>) -> &'static str {
+    match app.open.as_ref().map(|open| open.action) {
+        Some(Action::Start | Action::Restart) => return "starting",
+        Some(Action::Stop) => return "stopping",
+        _ => {}
+    }
     match now.map(|now| now.state) {
         Some("running") => "running",
         Some("starting") => "starting",
+        // Its first deploy failed, so it has nothing to run (C10 6).
+        _ if app.runs.is_empty() => "never ran",
         _ if app.stopped => "stopped",
         _ => "failed",
     }

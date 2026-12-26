@@ -83,8 +83,16 @@ fn refused(order: &Order, code: &str) -> String {
         ("policy_denied", _) => {
             format!("{app} no longer fits the rules of {node}. It can only be stopped.")
         }
-        ("nothing_to_do", Action::Start) => format!("{app} runs already."),
-        ("nothing_to_do", Action::Stop) => format!("{app} is stopped already."),
+        ("nothing_to_do", Action::Start) => {
+            format!(
+                "{app} runs, or it is stopping right now. To see: the page of {app} in Horizon."
+            )
+        }
+        ("nothing_to_do", Action::Stop) => {
+            format!(
+                "{app} is stopped, or it is starting right now. To see: the page of {app} in Horizon."
+            )
+        }
         ("nothing_to_do", Action::Restart) => {
             format!("{app} is stopped. To start it: sw start {node}/{app}")
         }

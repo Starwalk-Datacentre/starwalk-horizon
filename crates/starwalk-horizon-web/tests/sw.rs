@@ -1143,7 +1143,11 @@ fn clicks(
         assert!(said.contains(says), "{said}");
     }
     for (verb, code, says) in [
-        (Press::Stop, "nothing_to_do", "photos is stopped already"),
+        (
+            Press::Stop,
+            "nothing_to_do",
+            "photos is stopped, or it is starting",
+        ),
         (Press::Restart, "locked", "sw unlock web-1 --ssh"),
         (Press::Start, "unknown_app", "no app photos on web-1"),
     ] {

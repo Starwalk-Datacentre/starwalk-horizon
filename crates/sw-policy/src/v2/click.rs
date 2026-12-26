@@ -197,7 +197,7 @@ fn accept(
     let known = name
         .as_ref()
         .and_then(|name| server.apps.get(name))
-        .filter(|app| app.removed.is_none());
+        .filter(|app| is_here(app));
     let damaged = name
         .as_ref()
         .is_some_and(|name| server.damaged.contains(name));
@@ -373,6 +373,12 @@ fn not_busy(
     deny(open || runs || !room, Code::Busy)
 }
 
+/// Whether an app is there for a click (C2 9.3, check 7). One whose first deploy failed has its name and nothing that
+/// could start or stop.
+fn is_here(app: &AppState) -> bool {
+    app.removed.is_none() && (!app.runs.is_empty() || app.open.is_some())
+}
+
 /// What root starts, stops or restarts on the server itself (C10 4.6): without the clicks of the environment, their
 /// limits and the lock. What nobody can do to the app at this moment is still refused.
 ///
@@ -380,7 +386,7 @@ fn not_busy(
 /// `unknown_app`, `policy_denied`, `nothing_to_do` and `busy`.
 pub fn by_root(server: &Server<'_>, name: &str, verb: Action) -> Result<(), Code> {
     let verb = verb_of(verb).ok_or(Code::BadFormat)?;
-    let known = server.apps.get(name).filter(|app| app.removed.is_none());
+    let known = server.apps.get(name).filter(|app| is_here(app));
     let look = (server.look)(name);
     match known {
         Some(app) => something_to_do(verb, app, &look, 0)?,

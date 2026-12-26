@@ -115,8 +115,6 @@ pub(crate) struct More {
     pub disk_free_mb: u32,
     /// Since when it takes no click.
     pub locked: Option<u64>,
-    /// It can be locked.
-    pub can_lock: bool,
     /// What its policy says.
     pub rules: Option<Rules>,
 }
@@ -290,7 +288,6 @@ pub(crate) fn report(document: &[u8]) -> Option<Report> {
             memory_mb: report.memory_mb,
             disk_free_mb: report.disk_free_mb,
             locked: report.locked,
-            can_lock: report.can.contains(&v2::report::Ability::Lock),
             rules: Some(Rules {
                 environments: rules.clone(),
                 registries: report.registries,

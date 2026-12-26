@@ -765,6 +765,18 @@ pub fn setup_again(paths: &Paths, host: &dyn Host, out: &mut Report<'_>) -> Resu
 mod tests {
     use super::{Release, UNITS, os_release, supported};
 
+    /// A path unit gives up for good once its service has reached the limit for starts, and the parse process starts
+    /// several times for one click.
+    #[test]
+    fn the_parse_process_has_no_limit_for_starts() {
+        let (_, text) = UNITS
+            .iter()
+            .find(|(name, _)| *name == "starwalk-horizon-parse.service")
+            .unwrap();
+        let head = text.split("[Service]").next().unwrap();
+        assert!(head.lines().any(|line| line == "StartLimitIntervalSec=0"));
+    }
+
     #[test]
     fn the_distributions_of_c9_5_2() {
         let parsed = os_release(

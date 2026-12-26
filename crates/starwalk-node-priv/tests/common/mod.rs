@@ -143,6 +143,11 @@ impl Ground {
         self.up.lock().unwrap().insert(app.to_owned(), up);
     }
 
+    /// Nothing of this app is there any more, not even a unit.
+    pub fn forget(&self, app: &str) {
+        self.up.lock().unwrap().remove(app);
+    }
+
     pub fn note(&self, what: String) {
         self.asked.lock().unwrap().push(what);
     }

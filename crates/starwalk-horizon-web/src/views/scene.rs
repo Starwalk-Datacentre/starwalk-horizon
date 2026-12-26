@@ -22,7 +22,7 @@ use crate::history::{self, Range};
 use crate::http::{CUT, Reply, page};
 use crate::members::Ctx;
 use crate::pressed::{self, Waiting};
-use crate::seen::App;
+use crate::seen::{App, Report};
 use crate::state::lock;
 use crate::time::{ago, day, span};
 
@@ -408,8 +408,10 @@ impl<'a> Scene<'a> {
 
     /// Whether a server can be locked now.
     pub(crate) fn may_lock(&self, node: &Node) -> May {
-        let more = node.report.as_ref().map(|r| &r.more);
-        if !self.writer || !more.is_some_and(|more| more.can_lock && more.locked.is_none()) {
+        // Every server of version 2 takes a lock, whatever its policy says (C2 9.2). `lock` in `can` of a report is
+        // something else: the lock around apps (C6).
+        let open = |report: &Report| !report.outdated && report.more.locked.is_none();
+        if !self.writer || !node.report.as_ref().is_some_and(open) {
             return May::Never;
         }
         match self.closed(node) {

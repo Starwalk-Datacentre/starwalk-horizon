@@ -3055,6 +3055,24 @@ fn the_icon_of_an_app_and_of_a_server_is_chosen() {
     assert!(page.contains("matched from the operating system"), "{page}");
 }
 
+/// Every server of today can be locked, whatever `can` in its report says: a server that 0.1.0 set up reports an empty
+/// one, because it has no lock around its apps.
+#[test]
+fn a_server_without_a_lock_around_apps_can_be_locked() {
+    let (world, _web, mut admin, _, _) = horizon("lockable");
+    enrolled(&world, &["app-1", "web-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|report| report.can.clear());
+    reported(&mut view, "web-1", 1, now(), &|report| {
+        report.can.clear();
+        report.locked = Some(now());
+    });
+    let page = admin.get("/servers/app-1").text();
+    assert!(page.contains("lock_app-1"), "{page}");
+    let page = admin.get("/servers/web-1").text();
+    assert!(!page.contains("lock_web-1"), "{page}");
+}
+
 /// The policy of a server as its report gives it: a tab that shows and changes nothing (docs/ui-plan.md section 8).
 #[test]
 fn the_policy_is_a_tab_of_the_server() {
