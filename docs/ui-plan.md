@@ -197,7 +197,7 @@ The menu has Overview, Apps, Servers and Activity, and below them Users and Sett
 | **StarWalk CA** | When the last list came. The expiry of the next 90 days in one strip: each certificate is renewed when it has 30 days left, so the first third stays empty, and what stands there needs somebody. The list, internal TLS, the CA's own keys and its own check. **Request certificate** |
 | **Settings** | General, notifications, off-site backups, registries, certificates, and the instance: its version, its health, and what an attacker could do who took it over. Admins only. A part is there once Horizon has what it is for |
 | **Add app** | From the catalog, from Docker, from a compose file, or a container image. A short form, then the window. Below |
-| **Search** | What the words in the search field fit, and what Enter would do |
+| **Search** | What the words in the search field fit, and what Enter would do: open the first result, or press the button of the question. The commands that work today are restart, stop, start, lock and logs, and "on web-1" names the server |
 
 **The tabs of an app**
 
@@ -345,7 +345,7 @@ The pages have none, today and in this plan (`docs/design.md` 15).
 | The choice of an icon | A page with a form and links. 160 icons at a time |
 | Charts, and the value under the pointer | SVG that Horizon draws, and CSS |
 | The steps of an update, a log that follows | A page that Horizon keeps open (11.1) |
-| Numbers that stay fresh | The page looks again by itself every 30 seconds. One where something is typed never does |
+| Numbers that stay fresh | The page looks again by itself every 30 seconds. One where something is typed never does. So the search in the top bar is a link that looks like the field. The field itself is on the page of the search, in the same place |
 | Seconds that count | A CSS counter |
 | Movement between two pages | `@view-transition` |
 | The answer after a press, an error at its field | Horizon writes it into the next page |
@@ -491,7 +491,7 @@ After his yes, and in the order of `docs/plan-0.2.0.md`. The pages come first, a
 | The window shows one value and signs another | An app that starts with something nobody chose. What is signed is made from what the window shows, and a test compares the two |
 | Text from a server or an image reaches a class, an address or a drawing | A page that shows something else than what is true. Horizon writes these from fixed lists of its own, and text stays text |
 | A draft that was changed on the way | A person who approves more than they chose. The window reads the draft anew, shows each change beside the old value, and signs only what it shows |
-| Search that acts | An app that stops because somebody followed a link. A link only leads to the question. The press after it is a form with a token |
+| Search that acts | An app that stops because somebody followed a link. A link only leads to the question. The press after it is a form with a token. The button has the focus only when a page of Horizon led there, so that nobody is led to it by another site while they press Enter. An app on a neighbouring domain counts as another site |
 | A description in somebody's own words | A sentence that sounds like the product. Descriptions are plain text, short, and never stand where a page says what is true |
 | The last line of a log on the overview | A secret that an app printed, in front of somebody who may not read logs. The line is shown only to those who may |
 | The age of the CA's list | Certificates that look fine and are not, because the list is a week old. The page says when the list came, and a CA that has gone silent stands under Needs attention |

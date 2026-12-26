@@ -9,6 +9,7 @@ use std::task::{Context, Poll};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use hyper::http::request::Parts;
 use hyper::{Method, Request, Response, StatusCode};
 use tokio::sync::mpsc;
 
@@ -17,8 +18,8 @@ use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
 use crate::{
-    activity, apps, audit, login, logs, members, overview, pressed, proposals, servers, settings,
-    signing,
+    activity, apps, audit, login, logs, members, overview, pressed, proposals, search, servers,
+    settings, signing,
 };
 use sw_horizon::form::Form;
 
@@ -255,7 +256,7 @@ pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incom
                 .query()
                 .and_then(|query| Form::parse(query.as_bytes()))
                 .unwrap_or_default();
-            signed_in(&app, &client, &signed, &head.method, path, &query, form).await
+            signed_in(&app, &client, &signed, &head, &query, form).await
         }
         found => signed_out(&app, &client, matches!(found, Found::Ended), path, form).await,
     }
@@ -282,15 +283,23 @@ async fn signed_out(
     response
 }
 
+/// Whether a page of Horizon led here. Another site of the same domain, which may be an app that somebody took over, does
+/// not count, and neither does a browser that does not say it.
+fn from_here(headers: &HeaderMap) -> bool {
+    headers
+        .get(HeaderName::from_static("sec-fetch-site"))
+        .is_some_and(|value| value.as_bytes() == b"same-origin")
+}
+
 async fn signed_in(
     app: &Arc<App>,
     client: &Client,
     signed: &Signed,
-    method: &Method,
-    path: &str,
+    head: &Parts,
     query: &Form,
     form: Option<Form>,
 ) -> Reply {
+    let (method, path) = (&head.method, head.uri.path());
     // Every form carries the session's token (C7 7.2).
     if let Some(form) = &form
         && !session::csrf_holds(signed, form.get("csrf"))
@@ -329,6 +338,7 @@ async fn signed_in(
         (None, ["activity", "export"]) => activity::export(&ctx, query),
         // Where it was in 0.1.0.
         (None, ["audit"]) => redirect("/activity"),
+        (None, ["search"]) => search::show(&ctx, query, from_here(&head.headers)),
         (None, ["policy"]) => audit::policy(&ctx),
         (None, ["servers"]) => servers::list(&ctx),
         (Some(form), ["servers", name]) => pressed::server(&ctx, name, &form).await,

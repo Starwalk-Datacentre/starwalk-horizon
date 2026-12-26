@@ -26,6 +26,7 @@ mod overview;
 mod pressed;
 mod proposals;
 pub mod queue;
+mod search;
 mod seen;
 mod server;
 mod servers;

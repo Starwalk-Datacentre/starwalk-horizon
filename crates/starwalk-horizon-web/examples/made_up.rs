@@ -1025,7 +1025,21 @@ struct Admin {
 
 impl Admin {
     fn send(&self, method: &str, path: &str, body: Option<&[u8]>) -> Option<Vec<u8>> {
+        self.send_from(false, method, path, body)
+    }
+
+    /// `ours` says that a page of Horizon led to it. The search asks for that before it lets Enter act.
+    fn send_from(
+        &self,
+        ours: bool,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Option<Vec<u8>> {
         let mut request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+        if ours {
+            request.push_str("Sec-Fetch-Site: same-origin\r\n");
+        }
         if let Some(cookie) = self.cookie.lock().unwrap().as_ref() {
             request.push_str(&format!("Cookie: {cookie}\r\n"));
         }
@@ -1120,7 +1134,8 @@ impl Admin {
         if method == "GET" && !out && path.split('?').next()?.ends_with("/logs") {
             return self.pass_open(stream, path);
         }
-        let ask = || self.send(method, path, (method == "POST").then_some(&body[..]));
+        let led = value(&head, "sec-fetch-site").is_some_and(|site| site == "same-origin");
+        let ask = || self.send_from(led, method, path, (method == "POST").then_some(&body[..]));
         let mut answer = ask()?;
         if method == "GET" && !out && String::from_utf8_lossy(&answer).contains("name=\"password\"")
         {

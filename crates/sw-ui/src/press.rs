@@ -76,7 +76,8 @@ impl Act {
         }
     }
 
-    const fn icon(self) -> Icon {
+    #[must_use]
+    pub const fn icon(self) -> Icon {
         match self {
             Act::Start => Icon::Start,
             Act::Restart => Icon::Restart,
@@ -177,6 +178,18 @@ pub fn press(act: Act, look: Look, form: &Form<'_>, of: &str) -> Html {
                 button type="submit" class=(class) { (icon(act.icon())) (act.word()) }
             }
         },
+    )
+}
+
+/// The button of a page that is the question itself. With `focus` the next Enter presses it, so that is only for a page
+/// that somebody asked for from another page of Horizon.
+#[must_use]
+pub fn confirm(act: Act, form: &Form<'_>, focus: bool) -> Html {
+    let class = format!("{} {}", Look::Main.class(), act.colour());
+    fields(
+        form,
+        act,
+        html! { button type="submit" class=(class) autofocus[focus] { (icon(act.icon())) (act.word()) } },
     )
 }
 

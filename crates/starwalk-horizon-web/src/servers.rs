@@ -18,7 +18,7 @@ use crate::pressed;
 use crate::signing::fingerprint;
 use crate::views::activity::Asked;
 use crate::views::events::Decided;
-use crate::views::scene::{Scene, Sheet};
+use crate::views::scene::{Scene, Sheet, Switching};
 use crate::views::{self, Node, servers};
 
 /// The most receipts that a server's page shows, and that its activity does.
@@ -71,6 +71,7 @@ pub(crate) fn add(ctx: &Ctx<'_>) -> Reply {
 fn page(
     ctx: &Ctx<'_>,
     name: &str,
+    tab: &'static str,
     most: u32,
     draw: impl FnOnce(&Scene<'_>, &Node, &NodeRecord, &[Decided]) -> sw_ui::Html,
 ) -> Reply {
@@ -101,7 +102,10 @@ fn page(
     let body = draw(&scene, &node, &record, &decided);
     let here = format!("/servers/{name}");
     scene.page(
-        &Sheet::live(name, "servers", &[("Servers", "/servers"), (name, &here)]),
+        &Sheet {
+            switch: Some(Switching::Server(name, tab)),
+            ..Sheet::live(name, "servers", &[("Servers", "/servers"), (name, &here)])
+        },
         &scene.needs(),
         body,
     )
@@ -111,7 +115,7 @@ fn page(
 pub(crate) fn show(ctx: &Ctx<'_>, name: &str, query: &Form) -> Reply {
     let range = Range::of(query.get("range"));
     let config = &ctx.app.config;
-    page(ctx, name, MOST_SHOWN, |scene, node, record, decided| {
+    page(ctx, name, "", MOST_SHOWN, |scene, node, record, decided| {
         let shown = servers::Shown {
             node,
             key: &fingerprint(&record.report_key),
@@ -127,9 +131,13 @@ pub(crate) fn show(ctx: &Ctx<'_>, name: &str, query: &Form) -> Reply {
 /// `GET /servers/{name}/activity`.
 pub(crate) fn activity(ctx: &Ctx<'_>, name: &str, query: &Form) -> Reply {
     let asked = Asked::read(query);
-    page(ctx, name, MOST_ACTIVITY, |scene, node, _, decided| {
-        servers::activity(scene, node, decided, &asked)
-    })
+    page(
+        ctx,
+        name,
+        "/activity",
+        MOST_ACTIVITY,
+        |scene, node, _, decided| servers::activity(scene, node, decided, &asked),
+    )
 }
 
 fn removal_page(ctx: &Ctx<'_>, name: &str, error: &str, status: StatusCode) -> Reply {

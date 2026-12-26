@@ -337,32 +337,39 @@ pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str, query: &Form) -> Reply
     let mut asked = Asked::read(query);
     let mut open = None;
     let mut goes = None;
-    let mut reply = apps::page(ctx, node, name, apps::MOST_SHOWN, |scene, at, _| {
-        if asked
-            .of
-            .as_ref()
-            .is_some_and(|of| at.app.containers.iter().all(|c| c.name != *of))
-        {
-            asked.of = None;
-        }
-        if at.node.cut || !at.node.reporting(scene.now) {
-            return view::logs(scene, at, &asked, None);
-        }
-        let outdated = at.node.report.as_ref().is_some_and(|r| r.outdated);
-        let runs = !matches!(at.app.state.as_str(), "stopped" | "done");
-        let wanted = !outdated && asked.before.is_none() && asked.live.unwrap_or(runs);
-        if wanted && asked.readable() {
-            open = Open::take(ctx.app, &ctx.client.person);
-        }
-        let plan = Plan {
-            outdated,
-            named: !outdated && at.app.containers.len() > 1 && asked.of.is_none(),
-            live: open.is_some(),
-            full: wanted && open.is_none(),
-        };
-        goes = Some(plan);
-        view::logs(scene, at, &asked, Some(plan))
-    });
+    let mut reply = apps::page(
+        ctx,
+        node,
+        name,
+        "/logs",
+        apps::MOST_SHOWN,
+        |scene, at, _| {
+            if asked
+                .of
+                .as_ref()
+                .is_some_and(|of| at.app.containers.iter().all(|c| c.name != *of))
+            {
+                asked.of = None;
+            }
+            if at.node.cut || !at.node.reporting(scene.now) {
+                return view::logs(scene, at, &asked, None);
+            }
+            let outdated = at.node.report.as_ref().is_some_and(|r| r.outdated);
+            let runs = !matches!(at.app.state.as_str(), "stopped" | "done");
+            let wanted = !outdated && asked.before.is_none() && asked.live.unwrap_or(runs);
+            if wanted && asked.readable() {
+                open = Open::take(ctx.app, &ctx.client.person);
+            }
+            let plan = Plan {
+                outdated,
+                named: !outdated && at.app.containers.len() > 1 && asked.of.is_none(),
+                live: open.is_some(),
+                full: wanted && open.is_none(),
+            };
+            goes = Some(plan);
+            view::logs(scene, at, &asked, Some(plan))
+        },
+    );
     let Some((plan, (add, end))) = goes.zip(reply.body_mut().open()) else {
         return reply;
     };

@@ -2703,3 +2703,172 @@ fn a_log_that_follows() {
         "{page}"
     );
 }
+
+/// The search finds things and leads to actions. An address alone never acts, and Enter acts only on a page that another
+/// page of Horizon led to.
+#[test]
+fn the_search_finds_and_only_a_press_acts() {
+    const OURS: &str = "Sec-Fetch-Site: same-origin\r\n";
+    let (world, web, mut admin, csrf, _) = horizon("search");
+    enrolled(&world, &["app-1", "edge-1", "web-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|_| {});
+    reported(&mut view, "edge-1", 1, now() - 900, &|report| {
+        report.apps.retain(|app| app.name == "shop");
+        report.apps[0].name = "stall".to_owned();
+    });
+    reported(&mut view, "web-1", 1, now(), &|report| {
+        report.apps.retain(|app| app.name == "photos");
+    });
+    let mut looks = std::collections::BTreeMap::new();
+    let mut find = |visitor: &mut Visitor, words: &str, lines: &str| {
+        let path = format!("/search?q={}", encode(words));
+        let answer = visitor.send_with("GET", &path, lines, None).unwrap();
+        assert_eq!(answer.status, 200, "{words}");
+        let page = answer.text();
+        follows_the_rules(words, &page, &mut looks);
+        // Something is typed here, so it is never loaded again by itself.
+        assert!(!page.contains("http-equiv=\"refresh\""), "{words}");
+        assert!(page.contains("type=\"search\" name=\"q\""), "{words}");
+        // One thing at most has the focus.
+        assert!(page.matches(" autofocus").count() <= 1, "{words}: {page}");
+        page
+    };
+    let main = |page: &str| page.split("<main").nth(1).unwrap().to_owned();
+
+    // The other pages have a link in its place, because they are loaded again by themselves.
+    let overview = admin.get("/").text();
+    assert!(overview.contains("href=\"/search\"") && !overview.contains("type=\"search\""));
+
+    for (words, holds) in [
+        ("", "Commands"),
+        ("wiki", "href=\"/apps/app-1/wiki\""),
+        ("WEB", "href=\"/servers/web-1\""),
+        ("lab", "href=\"/apps/web-1/photos\""),
+        ("admin", "href=\"/users/admin-ops\""),
+        ("invite", "href=\"/invite-user\""),
+        ("photos on web-1", "1 result for"),
+        ("nothing-like-it", "No results for"),
+        ("logs shop", "href=\"/apps/app-1/shop/logs\""),
+        ("restart", "restart+blog"),
+        ("restart photos", "2 matches for"),
+        ("start shop", "nothing to start"),
+        ("stop wiki", "stopped already"),
+        ("restart stall", "edge-1 is offline."),
+        ("lock edge-1", "edge-1 is offline."),
+        ("lock", "Lock web-1"),
+    ] {
+        let page = main(&find(&mut admin, words, OURS)).replace("%20", "+");
+        assert!(page.contains(holds), "{words}: {holds}: {page}");
+        assert!(!page.contains("name=\"verb\""), "{words}: {page}");
+    }
+
+    // A server comes before the apps that are on it.
+    let page = main(&find(&mut admin, "web", OURS));
+    let place = |link: &str| page.find(link).unwrap_or(usize::MAX);
+    assert!(place("href=\"/servers/web-1\"") < place("href=\"/apps/web-1/photos\""));
+
+    // One app is meant: the page is the question, and its button has the focus.
+    for (words, to, verb) in [
+        ("restart shop", "/apps/app-1/shop", "restart"),
+        ("Restart photos on web-1", "/apps/web-1/photos", "restart"),
+        ("stop sho", "/apps/app-1/shop", "stop"),
+        ("start wiki", "/apps/app-1/wiki", "start"),
+        ("lock web-1", "/servers/web-1", "lock"),
+    ] {
+        let page = main(&find(&mut admin, words, OURS));
+        let form = parts(&page, "<form ", "</form>").concat();
+        assert!(
+            form.contains(&format!("action=\"{to}\"")),
+            "{words}: {page}"
+        );
+        assert_eq!(hidden(&form, "verb"), verb);
+        assert_eq!(hidden(&form, "csrf"), csrf);
+        assert!(form.contains(" autofocus"), "{words}: {form}");
+        // Whoever was led here from anywhere else has to press the button itself.
+        for lines in [
+            "",
+            "Sec-Fetch-Site: same-site\r\n",
+            "Sec-Fetch-Site: cross-site\r\n",
+            "Sec-Fetch-Site: none\r\n",
+        ] {
+            let page = main(&find(&mut admin, words, lines));
+            assert!(
+                page.contains("name=\"verb\"") && !page.contains(" autofocus"),
+                "{words} {lines}"
+            );
+            assert!(!page.contains("Press Enter"), "{words} {lines}");
+        }
+    }
+    // None of it was sent to a server.
+    for node in ["app-1", "web-1"] {
+        assert!(
+            sw_horizon::outbox::list(&world.layout, node)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    // What was typed stays text.
+    let page = find(&mut admin, "\"><b>x", OURS);
+    assert!(
+        !page.contains("\"><b>x") && page.contains("&lt;b&gt;x"),
+        "{page}"
+    );
+    assert_eq!(
+        admin
+            .post("/search", &[("csrf", &csrf), ("q", "stop shop")])
+            .status,
+        404
+    );
+
+    // Another app or server from the page of one, on the same tab.
+    for (path, there) in [
+        ("/apps/app-1/shop", "href=\"/apps/web-1/photos\""),
+        (
+            "/apps/app-1/shop/activity",
+            "href=\"/apps/web-1/photos/activity\"",
+        ),
+        (
+            "/apps/edge-1/stall/logs",
+            "href=\"/apps/web-1/photos/logs\"",
+        ),
+        ("/servers/web-1", "href=\"/servers/edge-1\""),
+        (
+            "/servers/web-1/activity",
+            "href=\"/servers/edge-1/activity\"",
+        ),
+    ] {
+        let page = admin.get(path).text();
+        let list = parts(&page, "id=\"p-switch\"", "</div>").concat();
+        assert!(list.contains(there), "{path}: {list}");
+        assert_eq!(list.matches("aria-current=\"page\"").count(), 1, "{path}");
+    }
+    assert!(!admin.get("/apps").text().contains("p-switch"));
+
+    // A Viewer finds and does not act, and does not learn who the users are. An Auditor sees no app.
+    let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    let page = find(&mut viewer, "restart shop", OURS);
+    assert!(main(&page).contains("href=\"/apps/app-1/shop\"") && !page.contains("name=\"verb\""));
+    let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-kim", Role::Auditor);
+    for visitor in [&mut viewer, &mut auditor] {
+        for words in ["admin", "admin-ops", "invite", "settings", ""] {
+            let page = find(visitor, words, OURS);
+            for never in [
+                "/users/admin-ops",
+                "<option value=\"admin-ops\"",
+                "/invite-user",
+                "\"/settings",
+            ] {
+                assert!(!page.contains(never), "{words}: {never}: {page}");
+            }
+        }
+    }
+    for words in ["shop", "app-1", "web", ""] {
+        let page = find(&mut auditor, words, OURS);
+        assert!(
+            !page.contains("href=\"/apps") && !page.contains("href=\"/servers"),
+            "{words}: {page}"
+        );
+        assert!(!page.contains("<option value=\"shop\""), "{words}");
+    }
+}

@@ -86,7 +86,25 @@ main:focus { outline: none; }
 .crumbs a:hover { color: #fff; }
 .crumbs i { color: #7a7a7a; font-style: normal; }
 .crumbs b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-.bell { margin-left: auto; }
+.crumb { display: inline-flex; align-items: center; gap: 5px; min-width: 0; margin-left: -5px; padding: 4px 5px 4px 7px; border: 0; border-radius: 7px; background: none; }
+.crumb:is(:hover, :focus-visible, :has(+ :popover-open)) { background: var(--surf3); }
+.crumb .ic { width: 14px; height: 14px; flex: none; color: var(--dim); }
+.pop.switch { width: 310px; max-width: calc(100vw - 24px); max-height: min(60vh, 520px); overflow-y: auto; position-area: block-end span-inline-end; }
+.switch .it > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switch .it small { display: block; color: var(--dim); line-height: 1.3; }
+.switch [aria-current] { background: var(--surf2); }
+.switch .ai { width: 26px; height: 26px; }
+.find.top { flex: none; width: 300px; margin: 0 10px 0 auto; font-size: 13.5px; }
+/* What a search found. */
+.res { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 10px; margin: 0 -10px; border-radius: 9px; }
+.res + .res { margin-top: 1px; }
+.res:is(:hover, :focus) { background: var(--surf2); }
+.res > span:nth-child(2) { flex: 1; min-width: 0; }
+.res b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.res small { display: block; color: var(--dim); overflow-wrap: anywhere; }
+.sure { max-width: 62ch; color: var(--mut); }
+.sure + .acts { margin-top: 20px; }
+.enter { color: var(--dim); font-size: 13px; }
 .bell b { position: absolute; top: 0; right: -1px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: #fff; color: #000; font: 600 10.5px/16px var(--sans); text-align: center; }
 .bell b.bad { background: var(--red); }
 .short { width: 340px; max-width: calc(100vw - 32px); max-height: 60vh; overflow-y: auto; }
@@ -274,7 +292,8 @@ h2 .num { margin-left: 8px; font-weight: 400; color: var(--dim); }
 .find:hover { border-color: var(--line3); }
 .find:focus-within { border-color: #777; background: #000; color: #fff; }
 .find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--fg); font-size: 13.5px; text-overflow: ellipsis; }
-.find input::-webkit-search-cancel-button { filter: grayscale(1) invert(1); opacity: .5; }
+.find input::-webkit-search-cancel-button { filter: grayscale(1); opacity: .7; }
+.find input::-webkit-calendar-picker-indicator { display: none !important; }
 ::placeholder { color: var(--dim); opacity: 1; }
 .btn.drop { font-weight: 400; }
 .btn.drop .ic { width: 14px; height: 14px; margin-right: -3px; color: var(--dim); }
@@ -676,6 +695,11 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
   .shell { display: block; }
   .menu { display: none; }
   .bar { height: 50px; }
+  .crumbs { flex: 1; }
+  a.find.top { width: 40px; height: 40px; justify-content: center; margin-right: 2px; padding: 0; border: 0; background: none; }
+  a.find.top span, .enter { display: none; }
+  .crumbs:has(~ form.find.top) { display: none; }
+  form.find.top { flex: 1; width: auto; margin-left: 0; }
   main { padding-top: 20px; padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
   .thumbs { position: fixed; inset: auto 0 0; z-index: 30; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line2); background: rgba(5, 5, 5, .95); backdrop-filter: blur(14px); }
   .thumbs :is(a, button) { position: relative; display: grid; justify-items: center; gap: 3px; padding: 6px 0 4px; border: 0; background: none; font-size: 11px; line-height: 1.3; color: var(--dim); }

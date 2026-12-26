@@ -195,6 +195,8 @@ fn sheet(ctx: &Ctx<'_>, status: StatusCode, name: Option<&str>, title: &str, bod
         active: "users",
         crumbs: &crumbs,
         live: false,
+        switch: None,
+        typed: None,
     };
     scene.page(&sheet, &scene.needs(), body)
 }

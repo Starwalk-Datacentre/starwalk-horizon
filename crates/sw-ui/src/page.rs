@@ -173,6 +173,45 @@ pub struct Told {
     pub again: bool,
 }
 
+/// What the top bar has of the search. The pages look again by themselves, which would take away what is being typed.
+/// So the field is on the page of the search alone, which never does, and every other page has a link in its place.
+#[derive(Clone, Copy, Debug)]
+pub struct Search<'a> {
+    /// What it finds, for this role.
+    pub say: &'a str,
+    pub typed: Option<Typed<'a>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Typed<'a> {
+    pub text: &'a str,
+    /// The names that the browser suggests.
+    pub names: &'a [String],
+    pub focus: bool,
+}
+
+/// Another app or server, to go to from the page of one.
+#[derive(Clone, Debug)]
+pub struct Choice {
+    pub mark: Html,
+    pub name: String,
+    pub under: String,
+    pub state: Html,
+    pub to: String,
+    /// It is the one of this page.
+    pub here: bool,
+}
+
+/// What opens at the last word of the way to a page.
+#[derive(Clone, Debug)]
+pub struct Switch {
+    /// `Switch app`.
+    pub say: &'static str,
+    pub list: Vec<Choice>,
+    /// The page with all of them, when the list is not whole.
+    pub all: Option<(&'static str, &'static str)>,
+}
+
 /// A page in the new look.
 #[derive(Debug)]
 pub struct Frame<'a> {
@@ -183,6 +222,8 @@ pub struct Frame<'a> {
     pub menu: &'a [Entry],
     /// The way to this page. The last one is the page itself.
     pub crumbs: &'a [(&'a str, &'a str)],
+    pub switch: Option<&'a Switch>,
+    pub search: Search<'a>,
     pub account: &'a Account<'a>,
     /// For each server, whether it is online.
     pub servers: &'a [bool],
@@ -296,6 +337,53 @@ impl Frame<'_> {
         }
     }
 
+    fn way(&self) -> Html {
+        let switch = self
+            .switch
+            .filter(|switch| switch.list.iter().any(|choice| !choice.here));
+        html! {
+            nav class="crumbs" aria-label="Breadcrumb" {
+                @for (at, (word, to)) in self.crumbs.iter().enumerate() {
+                    @if at > 0 { i { "/" } }
+                    @if at + 1 < self.crumbs.len() {
+                        a href=(to) { (word) }
+                    } @else if let Some(switch) = switch {
+                        button type="button" class="crumb" popovertarget="p-switch" aria-label=(format!("{word}: {}", switch.say)) { b { (word) } (icon(Icon::UpDown)) }
+                    } @else {
+                        b { (word) }
+                    }
+                }
+            }
+            @if let Some(switch) = switch {
+                div popover id="p-switch" class="pop switch" {
+                    @for choice in &switch.list {
+                        a class="it" href=(choice.to) aria-current=[choice.here.then_some("page")] {
+                            (choice.mark)
+                            span { (choice.name) @if !choice.under.is_empty() { small { (choice.under) } } }
+                            (choice.state)
+                        }
+                    }
+                    @if let Some((word, to)) = switch.all { hr; a class="it" href=(to) { (word) } }
+                }
+            }
+        }
+    }
+
+    fn search(&self) -> Html {
+        let say = self.search.say;
+        html! {
+            @if let Some(typed) = self.search.typed {
+                form class="find top" role="search" action="/search" {
+                    (icon(Icon::Search))
+                    input type="search" name="q" value=(typed.text) placeholder=(say) aria-label="Search" maxlength="60" autocomplete="off" autocapitalize="none" spellcheck="false" list="names" autofocus[typed.focus];
+                    datalist id="names" { @for name in typed.names { option value=(name) {} } }
+                }
+            } @else {
+                a class="find top" href="/search" aria-label="Search" { (icon(Icon::Search)) span { (say) } }
+            }
+        }
+    }
+
     fn bell(&self) -> Html {
         let open = self.needs.len();
         html! {
@@ -368,12 +456,8 @@ impl Frame<'_> {
                         (self.side())
                         div class="side" {
                             header class="bar" {
-                                nav class="crumbs" aria-label="Breadcrumb" {
-                                    @for (at, (word, to)) in self.crumbs.iter().enumerate() {
-                                        @if at > 0 { i { "/" } }
-                                        @if at + 1 == self.crumbs.len() { b { (word) } } @else { a href=(to) { (word) } }
-                                    }
-                                }
+                                (self.way())
+                                (self.search())
                                 (self.bell())
                             }
                             main id="main" tabindex="-1" class=[self.open.then_some("open")] {
@@ -423,6 +507,16 @@ pub fn block(title: &str, right: Html, inner: Html) -> Html {
         section class="block" {
             header { h2 { (title) } div class="right" { (right) } }
             (inner)
+        }
+    }
+}
+
+/// One of the things that a search found: what it is, a line below its name, and how it is.
+#[must_use]
+pub fn found(mark: Html, name: &str, under: &str, right: Html, to: &str, first: bool) -> Html {
+    html! {
+        a class="res" href=(to) autofocus[first] {
+            (mark) span { b { (name) } @if !under.is_empty() { small { (under) } } } (right)
         }
     }
 }

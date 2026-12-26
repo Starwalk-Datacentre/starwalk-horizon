@@ -13,7 +13,7 @@ use crate::views::activity::Asked;
 use crate::views::app;
 use crate::views::apps::{self as view, Filter};
 use crate::views::events::Decided;
-use crate::views::scene::{Placed, Scene, Sheet};
+use crate::views::scene::{Placed, Scene, Sheet, Switching};
 
 /// The most receipts that one app's page shows, and that its activity does.
 pub(crate) const MOST_SHOWN: u32 = 30;
@@ -54,6 +54,7 @@ pub(crate) fn page(
     ctx: &Ctx<'_>,
     node: &str,
     name: &str,
+    tab: &'static str,
     most: u32,
     draw: impl FnOnce(&Scene<'_>, Placed<'_>, &[Decided]) -> sw_ui::Html,
 ) -> Reply {
@@ -92,7 +93,10 @@ pub(crate) fn page(
     };
     let here = format!("/apps/{node}/{name}");
     scene.page(
-        &Sheet::live(name, "apps", &[("Apps", "/apps"), (name, &here)]),
+        &Sheet {
+            switch: Some(Switching::App(node, name, tab)),
+            ..Sheet::live(name, "apps", &[("Apps", "/apps"), (name, &here)])
+        },
         &scene.needs(),
         body,
     )
@@ -103,7 +107,7 @@ pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str, query: &Form) -> Reply
     let here =
         (ctx.app.config.node.as_deref() == Some(node)).then_some(ctx.app.config.address.as_str());
     let range = Range::of(query.get("range"));
-    page(ctx, node, name, MOST_SHOWN, |scene, at, decided| {
+    page(ctx, node, name, "", MOST_SHOWN, |scene, at, decided| {
         app::one(scene, at, decided, range, here)
     })
 }
@@ -111,7 +115,12 @@ pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str, query: &Form) -> Reply
 /// `GET /apps/{node}/{app}/activity`.
 pub(crate) fn activity(ctx: &Ctx<'_>, node: &str, name: &str, query: &Form) -> Reply {
     let asked = Asked::read(query);
-    page(ctx, node, name, MOST_ACTIVITY, |scene, at, decided| {
-        app::activity(scene, at, decided, &asked)
-    })
+    page(
+        ctx,
+        node,
+        name,
+        "/activity",
+        MOST_ACTIVITY,
+        |scene, at, decided| app::activity(scene, at, decided, &asked),
+    )
 }

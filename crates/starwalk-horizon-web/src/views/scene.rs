@@ -8,7 +8,8 @@ use sw_docs::v2::Action;
 use sw_store::{Role, View};
 use sw_ui::library;
 use sw_ui::page::{
-    Account, Entry, Frame, Need, Sign, face, many, picture, state, state_pill, tile,
+    Account, Choice, Entry, Frame, Need, Search, Sign, Switch, Typed, face, many, picture, state,
+    state_pill, tile,
 };
 use sw_ui::press::{Act, Ask, Form, Look, asks, go, held, press};
 use sw_ui::{Html, Icon, html};
@@ -22,6 +23,8 @@ use crate::seen::App;
 use crate::state::lock;
 use crate::time::{ago, day, span};
 
+/// The most apps or servers that the switcher lists.
+const MOST_SWITCH: usize = 60;
 /// From this share of its disk on, a server needs somebody.
 const DISK_WARN: u32 = 85;
 /// A server's certificate lasts 90 days and is renewed at half of that (C5 13), so one that ends this soon is not being
@@ -101,6 +104,18 @@ impl Placed<'_> {
         format!("/apps/{}/{}", self.node.name, self.app.name)
     }
 }
+
+/// Whether something can be done from here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum May {
+    /// The role, the agent or the rules of the server do not allow it.
+    Never,
+    NotNow(String),
+    Yes,
+}
+
+/// What will be missing.
+pub(crate) const STOPS: &str = "It goes offline until somebody starts it again. Its data is kept.";
 
 /// Everything that a page is made from.
 pub(crate) struct Scene<'a> {
@@ -295,43 +310,85 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// A button for an app, or nothing when the role, the agent or the rules of the server never allow it.
-    pub(crate) fn button(&self, at: Placed<'_>, act: Act, look: Look, back: &str) -> Option<Html> {
-        let (node, app) = (&at.node.name, at.app);
+    /// Whether an action on an app can be sent now.
+    pub(crate) fn may(&self, at: Placed<'_>, act: Act) -> May {
+        let app = at.app;
         let verb = match act {
             Act::Start => Action::Start,
             Act::Stop => Action::Stop,
             Act::Restart => Action::Restart,
-            _ => return None,
+            _ => return May::Never,
         };
         if !self.writer || !app.clicks.contains(&verb) {
-            return None;
+            return May::Never;
         }
-        let why = self.closed(at.node).or_else(|| {
-            if self.app(at).sign == Sign::Busy && app.state != "starting" {
-                Some("An action is in progress".to_owned())
-            } else if !app.fits && act != Act::Stop {
-                Some(format!("{} no longer fits the policy of {node}", app.name))
-            } else {
-                None
+        if let Some(why) = self.closed(at.node) {
+            May::NotNow(why)
+        } else if self.app(at).sign == Sign::Busy && app.state != "starting" {
+            May::NotNow("An action is in progress".to_owned())
+        } else if !app.fits && act != Act::Stop {
+            May::NotNow(format!(
+                "{} no longer fits the policy of {}",
+                app.name, at.node.name
+            ))
+        } else {
+            May::Yes
+        }
+    }
+
+    /// Whether a server can be locked now.
+    pub(crate) fn may_lock(&self, node: &Node) -> May {
+        let more = node.report.as_ref().map(|r| &r.more);
+        if !self.writer || !more.is_some_and(|more| more.can_lock && more.locked.is_none()) {
+            return May::Never;
+        }
+        match self.closed(node) {
+            Some(why) => May::NotNow(why),
+            None if self.pressed(&node.name, None).is_some() => {
+                May::NotNow("It is being locked".to_owned())
             }
-        });
-        if let Some(why) = why {
-            return Some(held(act, look, &app.name, &why));
+            None => May::Yes,
         }
-        let to = at.address();
-        let form = Form {
-            to: &to,
+    }
+
+    /// What a lock means for a server.
+    pub(crate) fn locks(node: &Node) -> String {
+        format!(
+            "Nobody can start, stop or restart {} from Horizon until root unlocks it on the server. What runs keeps running.",
+            match node.report.as_ref().map_or(0, |r| r.apps.len()) {
+                0 => "an app on it".to_owned(),
+                1 => "its app".to_owned(),
+                n => format!("its {n} apps"),
+            }
+        )
+    }
+
+    /// The form of an action on what has this address.
+    pub(crate) fn form<'b>(&'b self, to: &'b str, back: &'b str) -> Form<'b> {
+        Form {
+            to,
             csrf: &self.csrf,
             back,
-        };
+        }
+    }
+
+    /// A button for an app, or nothing when the role, the agent or the rules of the server never allow it.
+    pub(crate) fn button(&self, at: Placed<'_>, act: Act, look: Look, back: &str) -> Option<Html> {
+        let (node, app) = (&at.node.name, at.app);
+        match self.may(at, act) {
+            May::Never => return None,
+            May::NotNow(why) => return Some(held(act, look, &app.name, &why)),
+            May::Yes => {}
+        }
+        let to = at.address();
+        let form = self.form(&to, back);
         Some(if act == Act::Stop {
             asks(
                 &Ask {
                     id: &format!("stop_{node}_{}", app.name),
                     act,
                     of: &app.name,
-                    what: "It goes offline until somebody starts it again. Its data is kept.",
+                    what: STOPS,
                     form,
                 },
                 look,
@@ -343,36 +400,19 @@ impl<'a> Scene<'a> {
 
     /// The button that locks a server, or nothing when it cannot be locked from here.
     pub(crate) fn lock(&self, node: &Node, look: Look, back: &str) -> Option<Html> {
-        let more = node.report.as_ref().map(|r| &r.more)?;
-        if !self.writer || !more.can_lock || more.locked.is_some() {
-            return None;
+        match self.may_lock(node) {
+            May::Never => return None,
+            May::NotNow(why) => return Some(held(Act::Lock, look, &node.name, &why)),
+            May::Yes => {}
         }
-        if let Some(why) = self.closed(node).or_else(|| {
-            self.pressed(&node.name, None)
-                .map(|_| "It is being locked".to_owned())
-        }) {
-            return Some(held(Act::Lock, look, &node.name, &why));
-        }
-        let apps = node.report.as_ref().map_or(0, |r| r.apps.len());
-        let what = format!(
-            "Nobody can start, stop or restart {} from Horizon until root unlocks it on the server. What runs keeps running.",
-            match apps {
-                0 => "an app on it".to_owned(),
-                1 => "its app".to_owned(),
-                n => format!("its {n} apps"),
-            }
-        );
+        let to = format!("/servers/{}", node.name);
         Some(asks(
             &Ask {
                 id: &format!("lock_{}", node.name),
                 act: Act::Lock,
                 of: &node.name,
-                what: &what,
-                form: Form {
-                    to: &format!("/servers/{}", node.name),
-                    csrf: &self.csrf,
-                    back,
-                },
+                what: &Self::locks(node),
+                form: self.form(&to, back),
             },
             look,
         ))
@@ -640,6 +680,55 @@ impl<'a> Scene<'a> {
                 .any(|at| at.node.reporting(self.now) && at.app.doing.is_some())
     }
 
+    /// The other apps or servers, by name. With very many apps, those of the same server.
+    fn switch(&self, of: Switching<'_>) -> Switch {
+        match of {
+            Switching::App(node, name, tab) => {
+                let mut apps = self.apps();
+                let all = apps.len() > MOST_SWITCH;
+                if all {
+                    apps.retain(|at| at.node.name == node);
+                    apps.truncate(MOST_SWITCH);
+                }
+                apps.sort_by(|a, b| (&a.app.name, &a.node.name).cmp(&(&b.app.name, &b.node.name)));
+                let list = apps.into_iter().map(|at| {
+                    let is = self.app(at);
+                    Choice {
+                        mark: self.app_tile(at, false),
+                        name: at.app.name.clone(),
+                        under: at.node.name.clone(),
+                        state: state(is.sign, is.word),
+                        to: format!("{}{tab}", at.address()),
+                        here: at.node.name == node && at.app.name == name,
+                    }
+                });
+                Switch {
+                    say: "switch app",
+                    list: list.collect(),
+                    all: all.then_some(("All apps", "/apps")),
+                }
+            }
+            Switching::Server(name, tab) => {
+                let list = self.nodes.iter().take(MOST_SWITCH).map(|node| {
+                    let is = self.server(node);
+                    Choice {
+                        mark: self.server_tile(node, false),
+                        name: node.name.clone(),
+                        under: String::new(),
+                        state: state(is.sign, is.word),
+                        to: format!("/servers/{}{tab}", node.name),
+                        here: node.name == name,
+                    }
+                });
+                Switch {
+                    say: "switch server",
+                    list: list.collect(),
+                    all: (self.nodes.len() > MOST_SWITCH).then_some(("All servers", "/servers")),
+                }
+            }
+        }
+    }
+
     /// A whole page. `live` is false for one where something is typed.
     pub(crate) fn page(&self, sheet: &Sheet<'_>, needs: &[Need], body: Html) -> Reply {
         let body = body.into_string();
@@ -720,12 +809,22 @@ impl<'a> Scene<'a> {
         );
         let online: Vec<bool> = self.nodes.iter().map(|n| n.reporting(self.now)).collect();
         let told = lock(&app.pressed).show(&self.ctx.signed.token, self.now);
+        let switch = sheet.switch.map(|of| self.switch(of));
         let frame = Frame {
             title: sheet.title,
             org: &app.config.org,
             active: sheet.active,
             menu: if self.sees { &menu } else { &audits },
             crumbs: sheet.crumbs,
+            switch: switch.as_ref(),
+            search: Search {
+                say: match client.role {
+                    Role::Admin => "Search apps, servers, users",
+                    Role::Auditor => "Search pages",
+                    Role::Operator | Role::Viewer => "Search apps and servers",
+                },
+                typed: sheet.typed,
+            },
             account: &Account {
                 name: &client.person,
                 role: role_word(client.role),
@@ -753,6 +852,16 @@ pub(crate) struct Sheet<'a> {
     pub crumbs: &'a [(&'a str, &'a str)],
     /// It is loaded again by itself.
     pub live: bool,
+    pub switch: Option<Switching<'a>>,
+    /// Only the page of the search has it.
+    pub typed: Option<Typed<'a>>,
+}
+
+/// The app or the server of a page and the tab that is open, which stays open on the page of another one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Switching<'a> {
+    App(&'a str, &'a str, &'static str),
+    Server(&'a str, &'static str),
 }
 
 impl<'a> Sheet<'a> {
@@ -763,6 +872,8 @@ impl<'a> Sheet<'a> {
             active,
             crumbs,
             live: true,
+            switch: None,
+            typed: None,
         }
     }
 }
