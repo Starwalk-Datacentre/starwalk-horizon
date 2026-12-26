@@ -114,12 +114,12 @@ What a person approves is said in full sentences as before, in StarWalk's own wi
 2. A StarWalk icon that fits the name of the app: a cart for `shop`, a calendar for `calendar`.
 3. The first two letters.
 
-**Everybody can change it.** The icon at the top of an app's page opens the choice, and so do its settings and its menu. It is one page: a search over everything, a few suggestions for this app first, then the libraries. A press sets the icon at once. **Reset to automatic** goes back.
+**Everybody who may press the daily buttons can change it,** so an Admin and an Operator. The icon at the top of an app's page opens the choice, and so do its settings and its menu. It is one page: a search over everything, a few suggestions for this app first, then the libraries. A press sets the icon at once. **Reset to automatic** goes back.
 
 | Library | Number | Licence |
 |---|---|---|
 | Logos, from Simple Icons 16.41.0 | 3,360 of 3,478 | CC0 1.0 for the collection. 226 logos name a licence of their own: those under Apache 2.0 and CC BY are in, with credits. 43 under share alike terms are in too, in a folder of their own, where they keep their licence. 96 with other terms are out, and 22 that are too long. The marks belong to their owners |
-| Symbols, from Lucide 1.96.0 | 2,212 | ISC, and MIT for those from Feather. They come with the choice of an icon |
+| Symbols, from Lucide 1.96.0 | 2,212 | ISC, and MIT for those from Feather. The licence text ships with Horizon |
 | StarWalk icons, drawn for this | 60 | Ours |
 | Letters | Any two | |
 
@@ -409,7 +409,7 @@ Two logs stay smaller than in the drawing. That of a container in Docker has no 
 | What the drawing shows | What is missing |
 |---|---|
 | Load, memory, disk and status over time | Horizon keeps only the newest report of each server. Point J of revision 24: one value a minute for a day, and one each quarter of an hour for 30 days. For 24 apps on 4 servers that is about 260,000 numbers |
-| An icon for each app and each server | The choice, a library and a name, is one row for each. The libraries ship with Horizon |
+| An icon for each app and each server | The choice, a library and a name, is one row for each. It is forgotten when the server is disconnected. The libraries ship with Horizon |
 | A description of an app and of a server | A line of your own words. It is a note for people and never part of an approval |
 | Full names, and names for keys | A person has one short name today, and a key has none |
 | From where somebody signed in | Not kept today |

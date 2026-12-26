@@ -129,7 +129,13 @@ pub(crate) async fn revoke_node(app: &Arc<App>, node: &str) -> Result<(), Fail> 
                 Fail::Rate(retry.unwrap_or(60))
             }
             other => internal(app, &other),
-        })
+        })?;
+    // Another machine may get this name. The server is cut off by now, so a problem here is only logged.
+    let forgotten = app.people().forget_icons(node);
+    if let Err(why) = forgotten {
+        (app.log)(&format!("the icons of {node} are still there: {why}"));
+    }
+    Ok(())
 }
 
 /// A node enrolled again loses its earlier certificates, so that keys that were lost or taken open nothing.

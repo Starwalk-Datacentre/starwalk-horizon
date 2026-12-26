@@ -5,7 +5,9 @@
 //! the app always stands beside its icon. Everything ships with Horizon, and no page asks an outside service.
 //!
 //! `assets/icons/logos.txt` is written by `cargo xtask icons`: name, title, colour and path, one logo a line, sorted
-//! by name. Those under share alike licences are in a folder of their own beside it. `build.rs` packs both. `assets/icons/own.txt` is drawn by hand, nine by nine dots each.
+//! by name. Those under share alike licences are in a folder of their own beside it. `symbols.txt` comes from there too:
+//! name, words to find it by, and path. `build.rs` packs them. `assets/icons/own.txt` is drawn by hand, nine by nine
+//! dots each.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -25,6 +27,16 @@ pub struct Logo {
     path: &'static [u8],
 }
 
+/// A symbol, from Lucide. It is drawn with a line, in the colour of the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: &'static str,
+    /// What else it stands for.
+    words: &'static str,
+    /// Its path, packed.
+    path: &'static [u8],
+}
+
 /// One of our own icons.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Own {
@@ -38,8 +50,43 @@ pub struct Own {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Picture {
     Logo(Logo),
+    Symbol(Symbol),
     Own(&'static Own),
     Letters(String),
+}
+
+/// Where an icon can be chosen from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Library {
+    Logos,
+    Symbols,
+    StarWalk,
+    Letters,
+}
+
+impl Library {
+    pub const ALL: [Library; 4] = [
+        Library::Logos,
+        Library::Symbols,
+        Library::StarWalk,
+        Library::Letters,
+    ];
+
+    /// How an address and the choice that is kept name it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Library::Logos => "logos",
+            Library::Symbols => "symbols",
+            Library::StarWalk => "starwalk",
+            Library::Letters => "letters",
+        }
+    }
+
+    #[must_use]
+    pub fn of(word: &str) -> Option<Library> {
+        Library::ALL.into_iter().find(|l| l.as_str() == word)
+    }
 }
 
 static LOGOS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
@@ -49,6 +96,14 @@ static LOGOS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 });
 
 static PATHS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/logos.bin"));
+
+static SYMBOLS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    include_str!(concat!(env!("OUT_DIR"), "/symbols.txt"))
+        .lines()
+        .collect()
+});
+
+static LINES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/symbols.bin"));
 
 static OWN: LazyLock<Vec<Own>> = LazyLock::new(|| {
     include_str!("../assets/icons/own.txt")
@@ -163,25 +218,53 @@ const BUILDERS: [&str; 6] = [
     "google-containers",
 ];
 
-/// The logo of this name.
-#[must_use]
-pub fn logo(name: &str) -> Option<Logo> {
-    let field = |line: &'static str| line.split_once('\t');
-    let at = LOGOS
-        .binary_search_by_key(&name, |line| field(line).map_or("", |(name, _)| name))
-        .ok()?;
-    let (name, rest) = field(LOGOS.get(at)?)?;
-    let (title, rest) = field(rest)?;
-    let (colour, place) = field(rest)?;
-    let (start, long) = field(place)?;
+/// Where a packed path is: its start and its length.
+fn packed(paths: &'static [u8], place: &str) -> Option<&'static [u8]> {
+    let (start, long) = place.split_once('\t')?;
     let start: usize = start.parse().ok()?;
-    let path = PATHS.get(start..start.checked_add(long.parse().ok()?)?)?;
+    paths.get(start..start.checked_add(long.parse().ok()?)?)
+}
+
+/// The line of this name in a list that is sorted by name.
+fn line_of(list: &[&'static str], name: &str) -> Option<&'static str> {
+    let at = list
+        .binary_search_by_key(&name, |line| line.split('\t').next().unwrap_or(""))
+        .ok()?;
+    list.get(at).copied()
+}
+
+fn read_logo(line: &'static str) -> Option<Logo> {
+    let (name, rest) = line.split_once('\t')?;
+    let (title, rest) = rest.split_once('\t')?;
+    let (colour, place) = rest.split_once('\t')?;
     Some(Logo {
         name,
         title,
         colour,
-        path,
+        path: packed(PATHS, place)?,
     })
+}
+
+fn read_symbol(line: &'static str) -> Option<Symbol> {
+    let (name, rest) = line.split_once('\t')?;
+    let (words, place) = rest.split_once('\t')?;
+    Some(Symbol {
+        name,
+        words,
+        path: packed(LINES, place)?,
+    })
+}
+
+/// The logo of this name.
+#[must_use]
+pub fn logo(name: &str) -> Option<Logo> {
+    line_of(&LOGOS, name).and_then(read_logo)
+}
+
+/// The symbol of this name.
+#[must_use]
+pub fn symbol(name: &str) -> Option<Symbol> {
+    line_of(&SYMBOLS, name).and_then(read_symbol)
 }
 
 /// Our own icon of this name.
@@ -254,7 +337,7 @@ pub fn of_app(name: &str, image: Option<(&str, &str)>) -> Picture {
     image
         .and_then(|(registry, path)| by_image(registry, path))
         .or_else(|| own_for(name).map(Picture::Own))
-        .unwrap_or_else(|| Picture::Letters(crate::page::letters(name)))
+        .unwrap_or_else(|| Picture::letters(name))
 }
 
 /// The icon of a server, by what it says of its system, such as `Ubuntu 24.04.3 LTS`.
@@ -290,7 +373,326 @@ pub fn of_system(system: &str) -> Option<Picture> {
     found.or_else(|| logo("linux")).map(Picture::Logo)
 }
 
+/// The icon that somebody chose, by its library and its name there. Nothing for one that is not there (any more).
+#[must_use]
+pub fn chosen(library: Library, name: &str) -> Option<Picture> {
+    match library {
+        Library::Logos => logo(name).map(Picture::Logo),
+        Library::Symbols => symbol(name).map(Picture::Symbol),
+        Library::StarWalk => own(name).map(Picture::Own),
+        Library::Letters => (matches!(name.len(), 1 | 2)
+            && name.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| Picture::Letters(name.to_owned())),
+    }
+}
+
+/// How well a name and the words beside it fit what is looked for. Every word of it has to be somewhere.
+fn fits(looked: &str, name: &str, words: &str) -> Option<u8> {
+    let name = name.to_lowercase();
+    if name == looked {
+        return Some(4);
+    }
+    looked
+        .split_whitespace()
+        .map(|word| {
+            if name.split([' ', '-']).any(|part| part == word) {
+                Some(3)
+            } else if name.starts_with(word) || name.split([' ', '-']).any(|p| p.starts_with(word))
+            {
+                Some(2)
+            } else if name.contains(word) || words.split(' ').any(|part| part.starts_with(word)) {
+                Some(1)
+            } else {
+                None
+            }
+        })
+        .try_fold(3, |least, fit| fit.map(|fit| least.min(fit)))
+}
+
+/// The icons of a library that fit what is looked for, the best first. All of them, sorted by name, when that is
+/// nothing.
+#[must_use]
+pub fn find(library: Library, looked: &str) -> Vec<Picture> {
+    let looked = looked.trim().to_lowercase();
+    let all: Vec<Picture> = match library {
+        Library::Logos => LOGOS
+            .iter()
+            .filter_map(|line| read_logo(line).map(Picture::Logo))
+            .collect(),
+        Library::Symbols => SYMBOLS
+            .iter()
+            .filter_map(|line| read_symbol(line).map(Picture::Symbol))
+            .collect(),
+        Library::StarWalk => OWN.iter().map(Picture::Own).collect(),
+        Library::Letters => Vec::new(),
+    };
+    if looked.is_empty() {
+        return all;
+    }
+    let mut found: Vec<(u8, usize, Picture)> = all
+        .into_iter()
+        .filter_map(|icon| {
+            let fit = match &icon {
+                Picture::Logo(logo) => {
+                    fits(&looked, logo.title, "").max(fits(&looked, logo.name, ""))
+                }
+                Picture::Symbol(symbol) => fits(&looked, symbol.name, symbol.words),
+                Picture::Own(own) => fits(&looked, own.name, &own.words.join(" ")),
+                Picture::Letters(_) => None,
+            }?;
+            Some((fit, icon.name().len(), icon))
+        })
+        .collect();
+    // The order of the names stays among those that fit as well and are as long.
+    found.sort_by_key(|(fit, long, _)| (std::cmp::Reverse(*fit), *long));
+    found.into_iter().map(|(_, _, icon)| icon).collect()
+}
+
+/// The logos of what many people run, for a page that nothing was typed into yet.
+const POPULAR: [&str; 61] = [
+    "adguard",
+    "appwrite",
+    "audiobookshelf",
+    "authentik",
+    "baserow",
+    "bitwarden",
+    "bookstack",
+    "caddy",
+    "clickhouse",
+    "directus",
+    "discourse",
+    "docker",
+    "elasticsearch",
+    "element",
+    "emby",
+    "esphome",
+    "forgejo",
+    "freshrss",
+    "ghost",
+    "gitea",
+    "gitlab",
+    "grafana",
+    "homeassistant",
+    "immich",
+    "influxdb",
+    "jellyfin",
+    "jenkins",
+    "joplin",
+    "mariadb",
+    "matomo",
+    "matrix",
+    "mattermost",
+    "minio",
+    "mongodb",
+    "mysql",
+    "n8n",
+    "nextcloud",
+    "nginx",
+    "nodedotjs",
+    "nodered",
+    "ollama",
+    "paperlessngx",
+    "pihole",
+    "plausibleanalytics",
+    "plex",
+    "postgresql",
+    "prometheus",
+    "python",
+    "qbittorrent",
+    "rabbitmq",
+    "redis",
+    "rocketdotchat",
+    "sqlite",
+    "strapi",
+    "supabase",
+    "syncthing",
+    "traefikproxy",
+    "uptimekuma",
+    "vaultwarden",
+    "wireguard",
+    "wordpress",
+];
+
+/// The same for servers: systems, and who rents servers out.
+const SYSTEMS: [&str; 18] = [
+    "almalinux",
+    "alpinelinux",
+    "archlinux",
+    "debian",
+    "digitalocean",
+    "freebsd",
+    "hetzner",
+    "linux",
+    "nixos",
+    "opensuse",
+    "ovh",
+    "proxmox",
+    "raspberrypi",
+    "redhat",
+    "rockylinux",
+    "truenas",
+    "ubuntu",
+    "vultr",
+];
+
+#[must_use]
+pub fn popular(server: bool) -> Vec<Picture> {
+    let names: &[&str] = if server { &SYSTEMS } else { &POPULAR };
+    names
+        .iter()
+        .filter_map(|name| logo(name).map(Picture::Logo))
+        .collect()
+}
+
+/// The most logos, icons of our own and symbols that are suggested for an app.
+const MOST_SUGGESTED: [usize; 3] = [3, 4, 4];
+
+/// What fits an app: the logos of its images, what its name stands for, and its letters.
+#[must_use]
+pub fn suggest_app(name: &str, images: &[(&str, &str)]) -> Vec<Picture> {
+    let mut words: Vec<&str> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| word.len() > 2)
+        .collect();
+    let first = own_for(name).or_else(|| {
+        images
+            .first()
+            .and_then(|(_, path)| own_for(path.rsplit('/').next().unwrap_or(path)))
+    });
+    if let Some(first) = first {
+        words.push(first.name);
+        words.extend(&first.words);
+    }
+    let one = |word: &str| word.strip_suffix('s').unwrap_or(word).to_owned();
+    let logos = images
+        .iter()
+        .filter_map(|(registry, path)| by_image(registry, path))
+        .filter(|icon| matches!(icon, Picture::Logo(_)));
+    let ours = first.into_iter().chain(OWN.iter().filter(|own| {
+        words
+            .iter()
+            .any(|word| own.name == one(word) || own.words.contains(word))
+    }));
+    let symbols = words
+        .iter()
+        .filter_map(|word| symbol(word).or_else(|| symbol(&one(word))));
+    let [a, b, c] = MOST_SUGGESTED;
+    let mut list = Vec::new();
+    few(&mut list, logos, a);
+    few(&mut list, ours.map(Picture::Own), b);
+    few(&mut list, symbols.map(Picture::Symbol), c);
+    list.push(Picture::letters(name));
+    list
+}
+
+/// What fits a server: the logo of its system, what a server can be, and its letters.
+#[must_use]
+pub fn suggest_server(name: &str, system: &str) -> Vec<Picture> {
+    let mut list = Vec::new();
+    few(&mut list, of_system(system), 1);
+    let ours = ["server", "house", "cloud", "network", "globe"];
+    few(
+        &mut list,
+        ours.iter().filter_map(|name| own(name)).map(Picture::Own),
+        5,
+    );
+    let symbols = ["server", "hard-drive", "cpu", "house"];
+    few(
+        &mut list,
+        symbols
+            .iter()
+            .filter_map(|name| symbol(name))
+            .map(Picture::Symbol),
+        4,
+    );
+    list.push(Picture::letters(name));
+    list
+}
+
+/// Adds the first few that are not there yet.
+fn few(list: &mut Vec<Picture>, more: impl IntoIterator<Item = Picture>, most: usize) {
+    let full = list.len() + most;
+    for icon in more {
+        if list.len() < full && !list.contains(&icon) {
+            list.push(icon);
+        }
+    }
+}
+
+/// `hard-drive` as people write it.
+fn spoken(name: &str) -> String {
+    const SHORT: [&str; 13] = [
+        "api", "cctv", "cpu", "css", "dna", "gpu", "hd", "html", "id", "nfc", "qr", "tv", "usb",
+    ];
+    let words: Vec<String> = name
+        .split('-')
+        .map(|word| {
+            if SHORT.contains(&word) {
+                word.to_ascii_uppercase()
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect();
+    let words = words.join(" ");
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 impl Picture {
+    /// The letters of an app or a server.
+    #[must_use]
+    pub fn letters(name: &str) -> Picture {
+        Picture::Letters(crate::page::letters(name))
+    }
+
+    #[must_use]
+    pub const fn library(&self) -> Library {
+        match self {
+            Picture::Logo(_) => Library::Logos,
+            Picture::Symbol(_) => Library::Symbols,
+            Picture::Own(_) => Library::StarWalk,
+            Picture::Letters(_) => Library::Letters,
+        }
+    }
+
+    /// Its name in its library.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Picture::Logo(logo) => logo.name,
+            Picture::Symbol(symbol) => symbol.name,
+            Picture::Own(own) => own.name,
+            Picture::Letters(letters) => letters,
+        }
+    }
+
+    /// Its name for people.
+    #[must_use]
+    pub fn title(&self) -> String {
+        match self {
+            Picture::Logo(logo) => logo.title.to_owned(),
+            Picture::Symbol(symbol) => spoken(symbol.name),
+            Picture::Own(own) => spoken(own.name),
+            Picture::Letters(letters) => format!("Letters {letters}"),
+        }
+    }
+
+    /// The same with its library, since two of them can have a camera.
+    #[must_use]
+    pub fn full_title(&self) -> String {
+        let title = self.title();
+        match self {
+            Picture::Logo(_) => format!("{title} logo"),
+            Picture::Symbol(_) => format!("{title} symbol"),
+            Picture::Own(_) => format!("{title}, StarWalk icon"),
+            Picture::Letters(_) => title,
+        }
+    }
+
     pub(crate) fn draw(&self) -> Html {
         html! {
             @match self {
@@ -298,6 +700,7 @@ impl Picture {
                 Picture::Logo(logo) => svg class="logo" viewBox="0 0 24 24" color=[Some(logo.colour).filter(|c| !c.is_empty())] {
                     path d=(unpack(logo.path)) {}
                 },
+                Picture::Symbol(symbol) => svg class="ic" viewBox="0 0 24 24" { path d=(unpack(symbol.path)) {} },
                 Picture::Own(own) => svg class="own" viewBox="0 0 9 9" { path d=(own.path) {} },
                 Picture::Letters(letters) => (letters),
             }
@@ -308,16 +711,120 @@ impl Picture {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{KNOWN, LOGOS, OWN, Picture, logo, of_app, of_system, own};
+    use super::{
+        KNOWN, LOGOS, Library, OWN, POPULAR, Picture, SYMBOLS, SYSTEMS, chosen, find, logo, of_app,
+        of_system, own, popular, suggest_app, suggest_server, symbol,
+    };
     use crate::strokes::unpack;
 
     fn named(name: &str, image: &str) -> String {
         let image = (!image.is_empty()).then(|| image.split_once('/').unwrap());
         match of_app(name, image) {
             Picture::Logo(logo) => logo.name.to_owned(),
+            Picture::Symbol(symbol) => format!("symbol {}", symbol.name),
             Picture::Own(own) => format!("our {}", own.name),
             Picture::Letters(letters) => letters,
         }
+    }
+
+    fn names(list: &[Picture]) -> Vec<String> {
+        list.iter()
+            .map(|icon| format!("{}:{}", icon.library().as_str(), icon.name()))
+            .collect()
+    }
+
+    #[test]
+    fn every_symbol_is_a_plain_path() {
+        assert_eq!(SYMBOLS.len(), 2212);
+        assert!(SYMBOLS.is_sorted_by(|a, b| a.split('\t').next() < b.split('\t').next()));
+        for line in SYMBOLS.iter() {
+            let name = line.split('\t').next().unwrap();
+            let held = symbol(name).unwrap();
+            let path = unpack(held.path);
+            assert!(path.starts_with('M'), "{name}");
+            assert!(
+                path.bytes()
+                    .all(|b| b"MmLlHhVvCcSsQqTtAaZz0123456789eE ,.+-".contains(&b)),
+                "{name}"
+            );
+        }
+        assert!(symbol("").is_none() && symbol("no-such-symbol").is_none());
+    }
+
+    #[test]
+    fn a_choice_is_an_icon_that_is_there() {
+        for library in Library::ALL {
+            assert_eq!(Library::of(library.as_str()), Some(library));
+        }
+        assert_eq!(Library::of("image"), None);
+        for (library, name) in [
+            (Library::Logos, "immich"),
+            (Library::Symbols, "hard-drive"),
+            (Library::StarWalk, "camera"),
+            (Library::Letters, "a1"),
+        ] {
+            let icon = chosen(library, name).unwrap();
+            assert_eq!((icon.library(), icon.name()), (library, name));
+        }
+        for (library, name) in [
+            (Library::Logos, "camera"),
+            (Library::Symbols, "immich"),
+            (Library::StarWalk, ""),
+            (Library::Letters, ""),
+            (Library::Letters, "abc"),
+            (Library::Letters, "<b"),
+            (Library::Letters, "é"),
+        ] {
+            assert_eq!(chosen(library, name), None, "{name}");
+        }
+        assert_eq!(chosen(Library::Symbols, "cpu").unwrap().title(), "CPU");
+        assert_eq!(
+            chosen(Library::Symbols, "hard-drive").unwrap().title(),
+            "Hard drive"
+        );
+    }
+
+    #[test]
+    fn a_search_gives_the_best_first() {
+        let first = |library, text| names(&find(library, text)).into_iter().next();
+        for (library, text, icon) in [
+            (Library::Logos, "Home Assistant", "logos:homeassistant"),
+            (Library::Logos, "homeassistant", "logos:homeassistant"),
+            (Library::Logos, "node.js", "logos:nodedotjs"),
+            (Library::Logos, " GIT ", "logos:git"),
+            (Library::Symbols, "camera", "symbols:camera"),
+            (Library::Symbols, "hard drive", "symbols:hard-drive"),
+            (Library::StarWalk, "camera", "starwalk:camera"),
+        ] {
+            assert_eq!(first(library, text).as_deref(), Some(icon), "{text}");
+        }
+        // By what it stands for, too.
+        assert!(names(&find(Library::Symbols, "photo")).contains(&"symbols:camera".to_owned()));
+        assert!(find(Library::Symbols, "camera zzz").is_empty());
+        assert_eq!(find(Library::Logos, "").len(), LOGOS.len());
+        assert!(find(Library::Letters, "a").is_empty());
+    }
+
+    #[test]
+    fn what_is_suggested_fits() {
+        let photos = names(&suggest_app(
+            "photos",
+            &[
+                ("ghcr.io", "immich-app/immich-server"),
+                ("docker.io", "library/postgres"),
+            ],
+        ));
+        assert_eq!(
+            photos[..3],
+            ["logos:immich", "logos:postgresql", "starwalk:camera"]
+        );
+        assert_eq!(photos.last().unwrap(), "letters:Ph");
+        assert!(photos.contains(&"symbols:camera".to_owned()), "{photos:?}");
+        let web = names(&suggest_server("web-1", "Debian GNU/Linux 13 (trixie)"));
+        assert_eq!(web[..2], ["logos:debian", "starwalk:server"]);
+        assert_eq!(names(&suggest_app("x", &[])), ["letters:X"]);
+        assert_eq!(popular(false).len(), POPULAR.len());
+        assert_eq!(popular(true).len(), SYSTEMS.len());
     }
 
     #[test]

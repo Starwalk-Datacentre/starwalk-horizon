@@ -33,6 +33,10 @@ pub enum Act {
     RemoveKey,
     /// Of settings.
     Save,
+    /// Of what was typed, at once.
+    Apply,
+    /// Back to the icon that Horizon finds by itself.
+    Automatic,
     SignOut,
 }
 
@@ -52,6 +56,8 @@ impl Act {
             Act::AddKey => "Add security key",
             Act::RemoveKey => "Remove",
             Act::Save => "Save changes",
+            Act::Apply => "Apply",
+            Act::Automatic => "Reset to automatic",
             Act::SignOut => "Sign out",
         }
     }
@@ -72,6 +78,8 @@ impl Act {
             Act::AddKey => "add-key",
             Act::RemoveKey => "remove-key",
             Act::Save => "save",
+            Act::Apply => "apply",
+            Act::Automatic => "automatic",
             Act::SignOut => "sign-out",
         }
     }
@@ -90,7 +98,8 @@ impl Act {
             Act::Revoke => Icon::Ban,
             Act::AddKey => Icon::Key,
             Act::RemoveKey => Icon::Trash,
-            Act::Save => Icon::Check,
+            Act::Save | Act::Apply => Icon::Check,
+            Act::Automatic => Icon::Refresh,
             Act::SignOut => Icon::Out,
         }
     }
@@ -98,9 +107,14 @@ impl Act {
     #[must_use]
     pub const fn risk(self) -> Risk {
         match self {
-            Act::Start | Act::SignOut | Act::Invite | Act::Renew | Act::AddKey | Act::Save => {
-                Risk::None
-            }
+            Act::Start
+            | Act::SignOut
+            | Act::Invite
+            | Act::Renew
+            | Act::AddKey
+            | Act::Save
+            | Act::Apply
+            | Act::Automatic => Risk::None,
             Act::Restart | Act::Lock | Act::Reset => Risk::Interrupts,
             Act::Stop | Act::Disconnect | Act::Revoke | Act::RemoveKey => Risk::Removes,
         }

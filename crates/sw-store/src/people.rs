@@ -9,8 +9,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
 use crate::{Error, harden, open_to_write, resolved, signed, unsigned};
 
-/// The version of `app.db` that this program writes. It takes one of 2 to 4 up to it.
-pub const PEOPLE_VERSION: i64 = 6;
+/// The version of `app.db` that this program writes. It takes one from version 2 on up to it.
+pub const PEOPLE_VERSION: i64 = 7;
 const VERSION: i64 = PEOPLE_VERSION;
 /// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
 macro_rules! version_4 {
@@ -78,6 +78,22 @@ CREATE INDEX person_event_at ON person_event (at);
     };
 }
 const TO_VERSION_6: &str = version_6!();
+/// What version 7 adds to version 6: the icons that people chose, of a server and, with a name in `app`, of an app on
+/// it. An icon is a picture on the pages of Horizon and nothing else.
+macro_rules! version_7 {
+    () => {
+        "
+CREATE TABLE icon (
+    node TEXT NOT NULL,
+    app TEXT NOT NULL,
+    library TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (node, app)
+) STRICT;
+"
+    };
+}
+const TO_VERSION_7: &str = version_7!();
 const SCHEMA: &str = concat!(
     "
 CREATE TABLE person (
@@ -147,7 +163,8 @@ CREATE TABLE proposal_signature (
 ",
     version_4!(),
     version_5!(),
-    version_6!()
+    version_6!(),
+    version_7!()
 );
 
 /// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
@@ -183,6 +200,15 @@ CREATE TABLE proposal_signature (
     PRIMARY KEY (proposal, key)
 ) STRICT;
 ";
+
+/// The icon that somebody chose for an app, or for a server when `app` is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChosenIcon {
+    pub node: String,
+    pub app: String,
+    pub library: String,
+    pub name: String,
+}
 
 /// How long a session of the pages lasts (C7 7.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -742,6 +768,7 @@ impl People {
                     (3, TO_VERSION_4),
                     (4, TO_VERSION_5),
                     (5, TO_VERSION_6),
+                    (6, TO_VERSION_7),
                 ],
             )?,
         })
@@ -1395,6 +1422,61 @@ impl People {
         Ok(())
     }
 
+    /// The icons that people chose.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn icons(&self) -> Result<Vec<ChosenIcon>, Error> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT node, app, library, name FROM icon ORDER BY node, app")?;
+        let rows = statement.query_map([], |r| {
+            Ok(ChosenIcon {
+                node: r.get(0)?,
+                app: r.get(1)?,
+                library: r.get(2)?,
+                name: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Keeps the icon of an app, or of a server without `app`: its library and its name there. Without them the
+    /// choice is forgotten.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn set_icon(
+        &mut self,
+        node: &str,
+        app: Option<&str>,
+        icon: Option<(&str, &str)>,
+    ) -> Result<(), Error> {
+        let app = app.unwrap_or("");
+        match icon {
+            Some((library, name)) => self.connection.execute(
+                "INSERT INTO icon (node, app, library, name) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (node, app) DO UPDATE SET library = ?3, name = ?4",
+                params![node, app, library, name],
+            )?,
+            None => self.connection.execute(
+                "DELETE FROM icon WHERE node = ?1 AND app = ?2",
+                params![node, app],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// Forgets the icons of a server that was disconnected, and of its apps.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn forget_icons(&mut self, node: &str) -> Result<(), Error> {
+        self.connection
+            .execute("DELETE FROM icon WHERE node = ?1", [node])?;
+        Ok(())
+    }
+
     /// Registers a signing key for a person (C8 4).
     ///
     /// # Errors
@@ -1851,7 +1933,7 @@ mod tests {
             .unwrap();
         assert_eq!(people.api_session(&[5; 32]).unwrap().unwrap().expires, 3610);
         drop(people);
-        for version in [1, 7] {
+        for version in [1, super::PEOPLE_VERSION + 1] {
             let other = rusqlite::Connection::open(&path).unwrap();
             other
                 .execute_batch(&format!("PRAGMA user_version = {version};"))
@@ -2243,6 +2325,40 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn an_icon_is_kept_changed_and_forgotten() {
+        let (dir, mut people) = open("icons");
+        let logo = Some(("logos", "immich"));
+        people.set_icon("web-1", Some("photos"), logo).unwrap();
+        people
+            .set_icon("web-1", None, Some(("letters", "W1")))
+            .unwrap();
+        people.set_icon("edge-1", Some("photos"), logo).unwrap();
+        people
+            .set_icon("web-1", Some("photos"), Some(("symbols", "camera")))
+            .unwrap();
+        let held = |people: &People| -> Vec<String> {
+            let list = people.icons().unwrap();
+            list.iter()
+                .map(|i| format!("{} {} {} {}", i.node, i.app, i.library, i.name))
+                .collect()
+        };
+        assert_eq!(
+            held(&people),
+            [
+                "edge-1 photos logos immich",
+                "web-1  letters W1",
+                "web-1 photos symbols camera"
+            ]
+        );
+        people.set_icon("web-1", Some("photos"), None).unwrap();
+        assert_eq!(people.icons().unwrap().len(), 2);
+        people.forget_icons("web-1").unwrap();
+        assert_eq!(held(&people), ["edge-1 photos logos immich"]);
+        drop(people);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// An upgraded database has the tables of a new one.
     #[test]
     fn a_version_3_database_takes_the_step_to_the_same_tables() {
@@ -2261,7 +2377,7 @@ mod tests {
         let (dir, old) = open("from-3");
         old.connection
             .execute_batch(
-                "DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
+                "DROP TABLE icon; DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
             )
             .unwrap();
         drop(old);

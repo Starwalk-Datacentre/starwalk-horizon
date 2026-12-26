@@ -5,5 +5,6 @@ tests/vectors/** -text
 crates/sw-ui/assets/geist/*.woff2 binary
 crates/sw-ui/assets/geist/OFL.txt -text
 crates/sw-password/data/** -text
-# Written by `cargo xtask icons`: one logo a line, thousands of characters long. Nobody reads its changes.
+# Written by `cargo xtask icons`: one icon a line, some thousands of characters long. Nobody reads their changes.
 crates/sw-ui/assets/icons/**/logos.txt -text -diff
+crates/sw-ui/assets/icons/symbols.txt -text -diff

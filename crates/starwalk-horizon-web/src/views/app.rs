@@ -247,7 +247,7 @@ pub(super) fn top(scene: &Scene<'_>, at: Placed<'_>, here: &str) -> Html {
         "Version " code { (app.version()) } " on " a href=(format!("/servers/{}", at.node.name)) { (at.node.name) }
     };
     html! {
-        (thing(scene.app_tile(at, true), &app.name, is.pill(), line, acts))
+        (thing(scene.changeable(scene.app_tile(at, true), at.node, &at.address()), &app.name, is.pill(), line, acts))
         (sections(scene, &at.address(), here))
     }
 }
@@ -318,8 +318,11 @@ pub(crate) fn activity(
 /// An app that its server does not report any more. What happened to it is kept.
 pub(crate) fn gone(scene: &Scene<'_>, node: &str, name: &str, decided: &[Decided]) -> Html {
     let line = html! { "Was on " a href=(format!("/servers/{node}")) { (node) } };
+    let which = scene
+        .chosen(node, name)
+        .unwrap_or_else(|| sw_ui::library::of_app(name, None));
     html! {
-        (thing(picture(&sw_ui::library::of_app(name, None), true, true), name, sw_ui::page::state_pill(Sign::Unknown, "Not reported"), line, html! {}))
+        (thing(picture(&which, true, true), name, sw_ui::page::state_pill(Sign::Unknown, "Not reported"), line, html! {}))
         (note(Weight::Plain, "This app is not there now", html! { p { (node) " does not report it. It was removed, or never ran." } }, html! {}))
         @if decided.is_empty() { (empty("No activity yet", html! {})) }
         @else { (block("Activity", html! {}, events::list(decided, scene.now))) }

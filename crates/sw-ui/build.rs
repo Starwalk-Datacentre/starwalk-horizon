@@ -1,5 +1,5 @@
-//! Packs the logos of `assets/icons/` for the program: a list with name, title and colour of each and where its path
-//! is, and all paths in one file. It reads nothing else and runs nothing.
+//! Packs the logos and the symbols of `assets/icons/` for the program: for each a list with the name and what else is
+//! known of it and where its path is, and all paths in one file. It reads nothing else and runs nothing.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -8,21 +8,27 @@ use std::{env, fs, io};
 #[path = "src/strokes.rs"]
 mod strokes;
 
-const LISTS: [&str; 2] = [
+const LOGOS: [&str; 2] = [
     "assets/icons/logos.txt",
     "assets/icons/share-alike/logos.txt",
 ];
+const SYMBOLS: [&str; 1] = ["assets/icons/symbols.txt"];
 
 fn wrong(line: &str) -> io::Error {
     let start: String = line.chars().take(60).collect();
-    io::Error::other(format!("not a logo: {start}"))
+    io::Error::other(format!("not an icon: {start}"))
 }
 
 fn main() -> io::Result<()> {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=src/strokes.rs");
+    pack(&LOGOS, "logos")?;
+    pack(&SYMBOLS, "symbols")
+}
+
+fn pack(lists: &[&str], name: &str) -> io::Result<()> {
     let mut text = String::new();
-    for list in LISTS {
+    for list in lists {
         println!("cargo::rerun-if-changed={list}");
         text.push_str(&fs::read_to_string(list)?);
     }
@@ -39,6 +45,6 @@ fn main() -> io::Result<()> {
         paths.extend(packed);
     }
     let out = env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("no OUT_DIR"))?;
-    fs::write(Path::new(&out).join("logos.txt"), list)?;
-    fs::write(Path::new(&out).join("logos.bin"), paths)
+    fs::write(Path::new(&out).join(format!("{name}.txt")), list)?;
+    fs::write(Path::new(&out).join(format!("{name}.bin")), paths)
 }

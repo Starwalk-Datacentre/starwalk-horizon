@@ -2,14 +2,16 @@
 //! what needs somebody. Each state has one word, one shape and one colour here, so that all pages agree
 //! (docs/ui-plan.md section 9).
 
+use std::collections::BTreeMap;
+
 use hyper::StatusCode;
 use sw_docs::config::Mode;
 use sw_docs::v2::Action;
 use sw_store::{Role, View};
-use sw_ui::library;
+use sw_ui::library::{self, Library, Picture};
 use sw_ui::page::{
-    Account, Choice, Entry, Frame, Need, Search, Sign, Switch, Typed, face, many, picture, state,
-    state_pill, tile,
+    Account, Choice, Entry, Frame, Need, Search, Sign, Switch, Typed, change, face, many, picture,
+    state, state_pill, tile,
 };
 use sw_ui::press::{Act, Ask, Form, Look, asks, go, held, press};
 use sw_ui::{Html, Icon, html};
@@ -136,6 +138,8 @@ pub(crate) struct Scene<'a> {
     pub admin: bool,
     /// The others whose access ends soon, and the days that are left, for an Admin.
     ending: Vec<(String, u64)>,
+    /// The icons that people chose, by server and app. The app is empty for the server itself.
+    icons: BTreeMap<(String, String), Picture>,
     csrf: String,
 }
 
@@ -175,6 +179,16 @@ impl<'a> Scene<'a> {
         } else {
             Vec::new()
         };
+        let icons = ctx.app.people().icons();
+        let icons = icons
+            .map_err(|why| ctx.failed(&format!("the people: {why}")))?
+            .into_iter()
+            // One that is not in this version is as if nobody had chosen.
+            .filter_map(|held| {
+                let which = library::chosen(Library::of(&held.library)?, &held.name)?;
+                Some(((held.node, held.app), which))
+            })
+            .collect();
         Ok(Scene {
             now: ctx.app.now(),
             nodes,
@@ -186,6 +200,7 @@ impl<'a> Scene<'a> {
             sees,
             admin,
             ending,
+            icons,
             csrf: ctx.signed.csrf(),
             ctx,
         })
@@ -248,21 +263,57 @@ impl<'a> Scene<'a> {
             .collect()
     }
 
-    /// The icon of an app. It has its colour while the app runs, or should.
-    pub(crate) fn app_tile(&self, at: Placed<'_>, big: bool) -> Html {
+    pub(crate) fn csrf(&self) -> &str {
+        &self.csrf
+    }
+
+    /// The icon that somebody chose.
+    pub(crate) fn chosen(&self, node: &str, app: &str) -> Option<Picture> {
+        self.icons.get(&(node.to_owned(), app.to_owned())).cloned()
+    }
+
+    /// The icon of an app, and whether somebody chose it.
+    pub(crate) fn app_picture(&self, at: Placed<'_>) -> (Picture, bool) {
+        if let Some(which) = self.chosen(&at.node.name, &at.app.name) {
+            return (which, true);
+        }
         let image = at.app.image.as_ref();
         let which = library::of_app(
             &at.app.name,
             image.map(|image| (image.registry.as_str(), image.path.as_str())),
         );
+        (which, false)
+    }
+
+    /// The icon of a server, and whether somebody chose it. Without a choice it is the logo of its system, once it has
+    /// reported.
+    pub(crate) fn server_picture(&self, node: &Node) -> (Option<Picture>, bool) {
+        if let Some(which) = self.chosen(&node.name, "") {
+            return (Some(which), true);
+        }
+        let system = node.report.as_ref().map_or("", |report| &report.os);
+        (library::of_system(system), false)
+    }
+
+    /// A big tile as the way to another icon, for those who may choose one.
+    pub(crate) fn changeable(&self, mark: Html, node: &Node, page: &str) -> Html {
+        if self.writer && !node.cut {
+            change(mark, &format!("{page}/icon"))
+        } else {
+            mark
+        }
+    }
+
+    /// The icon of an app. It has its colour while the app runs, or should.
+    pub(crate) fn app_tile(&self, at: Placed<'_>, big: bool) -> Html {
+        let (which, _) = self.app_picture(at);
         let pale = matches!(self.app(at).sign, Sign::Off | Sign::Unknown);
         picture(&which, big, pale)
     }
 
-    /// The icon of a server: the logo of its system, once it has reported.
+    /// The icon of a server. It has its colour while the server reports.
     pub(crate) fn server_tile(&self, node: &Node, big: bool) -> Html {
-        let system = node.report.as_ref().map_or("", |report| &report.os);
-        match library::of_system(system) {
+        match self.server_picture(node).0 {
             Some(which) => picture(&which, big, !node.reporting(self.now)),
             None => tile(Icon::Server, big),
         }

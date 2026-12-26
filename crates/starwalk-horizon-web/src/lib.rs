@@ -17,6 +17,7 @@ pub mod door;
 mod handover;
 mod history;
 mod http;
+mod icons;
 mod limits;
 mod login;
 mod logs;

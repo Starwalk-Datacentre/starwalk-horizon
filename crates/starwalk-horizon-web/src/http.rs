@@ -18,8 +18,8 @@ use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
 use crate::{
-    activity, apps, audit, login, logs, members, overview, pressed, proposals, search, servers,
-    settings, signing,
+    activity, apps, audit, icons, login, logs, members, overview, pressed, proposals, search,
+    servers, settings, signing,
 };
 use sw_horizon::form::Form;
 
@@ -333,6 +333,16 @@ async fn signed_in(
         }
         (None, ["apps", node, name, "logs", "download"]) if *method == Method::GET => {
             logs::download(&ctx, node, name, query).await
+        }
+        (None, ["apps", node, name, "icon"]) => {
+            icons::show(&ctx, icons::Of::App(node, name), query)
+        }
+        (Some(form), ["apps", node, name, "icon"]) => {
+            icons::choose(&ctx, icons::Of::App(node, name), &form)
+        }
+        (None, ["servers", name, "icon"]) => icons::show(&ctx, icons::Of::Server(name), query),
+        (Some(form), ["servers", name, "icon"]) => {
+            icons::choose(&ctx, icons::Of::Server(name), &form)
         }
         (None, ["activity"]) => activity::show(&ctx, query),
         (None, ["activity", "export"]) => activity::export(&ctx, query),

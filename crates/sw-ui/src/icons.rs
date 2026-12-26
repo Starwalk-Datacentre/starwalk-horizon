@@ -51,6 +51,7 @@ pub enum Icon {
     Out,
     Ban,
     Trash,
+    Pencil,
 }
 
 fn paths(icon: Icon) -> &'static str {
@@ -138,6 +139,7 @@ fn paths(icon: Icon) -> &'static str {
         }
         Icon::Out => r#"<path d="M14 5H6v14h8M10.5 12H20M16.5 8.5 20 12l-3.5 3.5"/>"#,
         Icon::Ban => r#"<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>"#,
+        Icon::Pencil => r#"<path d="M4.5 19.5l1-4.2L16.6 4.2a2 2 0 0 1 2.9 2.9L8.6 18.4z"/>"#,
         Icon::Trash => {
             r#"<path d="M5 7h14M9.5 7V4.5h5V7M7 7l.8 12.5h8.4L17 7M10.5 10.5v5.5M13.5 10.5v5.5"/>"#
         }

@@ -21,6 +21,10 @@ with their source in crates/sw-ui/assets/icons/CREDITS.txt, which also says what
 ShareAlike licences are in crates/sw-ui/assets/icons/share-alike/. They stay under those licences, also as changed here,
 and the CREDITS.txt there names each of them.
 
+The symbols that one can choose for an app or a server come from Lucide, https://github.com/lucide-icons/lucide
+(release 1.96.0), under the ISC licence, and under the MIT licence for those from Feather. The licence text is in
+crates/sw-ui/assets/icons/LUCIDE.txt, which also says how they were changed.
+
 The list of common passwords that sign in refuses is Pwdb_top-10000 from SecLists by Daniel Miessler,
 https://github.com/danielmiessler/SecLists, under the MIT licence. The copy is
 crates/sw-password/data/common-passwords.txt, unmodified, with the licence beside it.

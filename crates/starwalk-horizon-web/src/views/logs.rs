@@ -5,7 +5,7 @@ use sw_docs::v2::LogPlace;
 use sw_horizon::form::Form;
 use sw_text::{Scalar, Value};
 use sw_ui::chart::{Amount, Counts, flow};
-use sw_ui::page::{Weight, choose, empty, many, note};
+use sw_ui::page::{Weight, choose, empty, grouped, many, note};
 use sw_ui::press::{Look, go};
 use sw_ui::{Html, Icon, html, icon};
 
@@ -239,19 +239,6 @@ pub(crate) fn logs(scene: &Scene<'_>, at: Placed<'_>, asked: &Asked, plan: Optio
             }
         }
     }
-}
-
-/// `1,204`.
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut out = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 fn lines_of(number: u64) -> String {

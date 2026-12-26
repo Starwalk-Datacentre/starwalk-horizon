@@ -30,7 +30,7 @@ const USAGE: &str = "usage: cargo xtask <command>
   release-verify <dir> [--unsigned]  the files of a release, checked as a person would check them
   deps                             the second reader stays independent, and the node programs
                                    gain no crates
-  icons <dir>                      the logos of apps, from an unpacked release of Simple Icons
+  icons <dir>                      the icons of apps, from an unpacked release of Simple Icons or lucide-static
   fuzz [--seconds N] [target...]   every fuzz target for N seconds each (60), seeded from the
                                    test vectors. Needs the pinned nightly and cargo-fuzz, so it
                                    is not part of ci";

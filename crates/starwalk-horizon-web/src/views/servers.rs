@@ -323,7 +323,7 @@ fn top(scene: &Scene<'_>, node: &Node, here: &str) -> Html {
     };
     let activity = format!("{base}/activity");
     html! {
-        (thing(scene.server_tile(node, true), &node.name, pill, line, acts))
+        (thing(scene.changeable(scene.server_tile(node, true), node, &base), &node.name, pill, line, acts))
         (tabs(&[
             ("Overview", &base, here == "Overview"),
             ("Activity", &activity, here == "Activity"),

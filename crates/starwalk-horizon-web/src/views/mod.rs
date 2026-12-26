@@ -8,6 +8,7 @@ pub(crate) mod audit;
 pub(crate) mod errors;
 pub(crate) mod events;
 pub(crate) mod front;
+pub(crate) mod icon;
 pub(crate) mod logs;
 pub(crate) mod overview;
 pub(crate) mod proposals;

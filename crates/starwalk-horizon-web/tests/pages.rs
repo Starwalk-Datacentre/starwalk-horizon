@@ -2962,3 +2962,205 @@ fn the_line_that_says_why_an_app_fails() {
     );
     assert!(page.contains(mail), "{page}");
 }
+
+/// docs/ui-plan.md section 5: whoever may press the daily buttons chooses the icon of an app or of a server, from a
+/// library that ships with Horizon. It is a picture and nothing else: no server hears of it.
+#[test]
+fn the_icon_of_an_app_and_of_a_server_is_chosen() {
+    let (world, web, mut admin, _, _) = horizon("icon");
+    let (mut operator, _) = visitor_of(&world, web.address(), "ops-lee", Role::Operator);
+    let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    let (mut auditor, _) = visitor_of(&world, web.address(), "audit-sam", Role::Auditor);
+    enrolled(&world, &["app-1", "web-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|_| {});
+    let icon = "/apps/app-1/blog/icon";
+    let chosen = |page: &str| -> Vec<String> {
+        parts(page, "<button type=\"submit\" name=\"icon\"", "</button>")
+            .iter()
+            .filter(|button| button.contains("aria-pressed=\"true\""))
+            .map(|button| button.split('"').nth(1).unwrap().to_owned())
+            .collect()
+    };
+    let icons = |page: &str| page.matches("name=\"icon\"").count();
+
+    // Every kind of page keeps the rules, for an app and for a server, also for one that has not reported.
+    let mut looks = std::collections::BTreeMap::new();
+    for of in [icon, "/servers/app-1/icon", "/servers/web-1/icon"] {
+        for query in [
+            "",
+            "?set=logos",
+            "?set=logos&page=21",
+            "?set=logos&page=9999",
+            "?set=symbols&page=2",
+            "?set=starwalk",
+            "?set=letters",
+            "?set=nothing&page=x",
+            "?q=camera",
+            "?q=camera&set=symbols",
+            "?q=zzzz",
+            "?q=zzzz&set=logos",
+            "?q=%3Cb%3E%22",
+        ] {
+            let path = format!("{of}{query}");
+            let answer = operator.get(&path);
+            assert_eq!(answer.status, 200, "{path}");
+            let page = answer.text();
+            follows_the_rules(&path, &page, &mut looks);
+            // Something is typed here, so it never looks again by itself.
+            assert!(!page.contains("http-equiv=\"refresh\""), "{path}");
+            assert!(!page.contains("Reset to automatic"), "{path}");
+        }
+    }
+    let first = operator.get(&format!("{icon}?set=logos")).text();
+    assert_eq!(icons(&first), 160);
+    assert!(first.contains("1 to 160 of 3,360"), "{first}");
+    let last = operator.get(&format!("{icon}?set=logos&page=9999")).text();
+    assert_eq!(icons(&last), 160);
+    assert!(last.contains("3,201 to 3,360 of 3,360"), "{last}");
+    let none = operator.get(&format!("{icon}?q=%3Cb%3E")).text();
+    assert!(none.contains("No icons found for “&lt;b&gt;”"), "{none}");
+    assert!(
+        operator
+            .get(&format!("{icon}?q=photo"))
+            .text()
+            .contains("value=\"symbols:camera\"")
+    );
+
+    // The big icon leads there, for those who may change it.
+    let link = "aria-label=\"Change icon\"";
+    for path in ["/apps/app-1/blog", "/servers/app-1"] {
+        assert!(admin.get(path).text().contains(link), "{path}");
+        assert!(operator.get(path).text().contains(link), "{path}");
+        assert!(!viewer.get(path).text().contains(link), "{path}");
+    }
+
+    // A press takes it at once and comes back to the same place. Every page has it.
+    let csrf = hidden(&operator.get(icon).text(), "csrf");
+    let press = |visitor: &mut Visitor, path: &str, fields: &[(&str, &str)]| {
+        let csrf = hidden(&visitor.get("/apps").text(), "csrf");
+        let mut all = vec![("csrf", csrf.as_str())];
+        all.extend(fields);
+        visitor.post(path, &all)
+    };
+    let answer = press(
+        &mut operator,
+        icon,
+        &[
+            ("q", "cam era"),
+            ("set", "symbols"),
+            ("icon", "symbols:camera"),
+        ],
+    );
+    assert_eq!(answer.status, 303);
+    assert_eq!(
+        answer.header("location").as_deref(),
+        Some("/apps/app-1/blog/icon?q=cam%20era&set=symbols")
+    );
+    let page = operator.get(&format!("{icon}?q=camera&set=symbols")).text();
+    assert!(page.contains("Icon of blog changed."), "{page}");
+    assert!(page.contains("Camera symbol, selected manually"), "{page}");
+    assert_eq!(chosen(&page), ["symbols:camera"]);
+    assert!(page.contains("Reset to automatic"), "{page}");
+    let drawn = parts(&page, "<svg class=\"ic\"", "</svg>")
+        .into_iter()
+        .find(|svg| svg.contains("M13.997"))
+        .expect("the camera")
+        .to_owned();
+    for path in ["/", "/apps", "/apps/app-1/blog", "/search?q=blog"] {
+        assert!(viewer.get(path).text().contains(&drawn), "{path}");
+    }
+    let other = viewer.get("/apps/app-1/mail").text();
+    let big = parts(&other, "class=\"ai big", "</span>");
+    assert!(!big[0].contains(&drawn), "{big:?}");
+
+    // A server, with letters.
+    let server = "/servers/app-1/icon";
+    let answer = press(&mut admin, server, &[("set", "letters"), ("letters", "Z9")]);
+    assert_eq!(
+        answer.header("location").as_deref(),
+        Some("/servers/app-1/icon?set=letters")
+    );
+    let page = admin.get(&format!("{server}?set=letters")).text();
+    assert!(page.contains("Letters Z9, selected manually"), "{page}");
+    assert!(
+        viewer
+            .get("/servers")
+            .text()
+            .contains("aria-hidden=\"true\">Z9</span>")
+    );
+
+    // What does not exist changes nothing.
+    let held = || {
+        let list = world.people().icons().unwrap();
+        list.into_iter()
+            .map(|i| format!("{}/{} {}:{}", i.node, i.app, i.library, i.name))
+            .collect::<Vec<_>>()
+    };
+    let before = ["app-1/ letters:Z9", "app-1/blog symbols:camera"];
+    assert_eq!(held(), before);
+    for (fields, words) in [
+        (
+            vec![("icon", "symbols:no-such")],
+            "This icon does not exist",
+        ),
+        (vec![("icon", "image:camera")], "This icon does not exist"),
+        (vec![("icon", "camera")], "This icon does not exist"),
+        (vec![], "This icon does not exist"),
+        (vec![("letters", "abc")], "Use one or two letters or digits"),
+        (vec![("letters", "<b")], "Use one or two letters or digits"),
+        (vec![("icon", "letters:é")], "This icon does not exist"),
+    ] {
+        assert_eq!(press(&mut operator, icon, &fields).status, 303);
+        let page = operator.get(icon).text();
+        assert!(page.contains(words), "{fields:?}: {page}");
+        assert_eq!(held(), before);
+    }
+
+    // Who may not, and what is not there.
+    for visitor in [&mut viewer, &mut auditor] {
+        assert_eq!(visitor.get(icon).status, 403);
+        assert_eq!(visitor.get(server).status, 403);
+        let csrf = hidden(&visitor.get("/activity").text(), "csrf");
+        let answer = visitor.post(icon, &[("csrf", &csrf), ("icon", "logos:immich")]);
+        assert_eq!(answer.status, 403);
+    }
+    assert_eq!(operator.post(icon, &[("icon", "logos:immich")]).status, 403);
+    for path in [
+        "/apps/app-1/nothing/icon",
+        "/apps/web-1/blog/icon",
+        "/apps/edge-9/blog/icon",
+        "/servers/edge-9/icon",
+        "/servers/%3Cb/icon",
+    ] {
+        assert_eq!(operator.get(path).status, 404, "{path}");
+        let answer = operator.post(path, &[("csrf", &csrf), ("icon", "logos:immich")]);
+        assert_eq!(answer.status, 404, "{path}");
+    }
+    assert_eq!(held(), before);
+    // No server was told anything.
+    assert!(
+        sw_horizon::outbox::list(&world.layout, "app-1")
+            .unwrap()
+            .is_empty()
+    );
+
+    // Back to what Horizon finds by itself.
+    let answer = press(&mut operator, icon, &[("verb", "automatic")]);
+    assert_eq!(answer.header("location").as_deref(), Some(icon));
+    let page = operator.get(icon).text();
+    assert!(
+        page.contains("blog has its automatic icon again."),
+        "{page}"
+    );
+    assert!(!page.contains("Reset to automatic") && !page.contains("selected manually"));
+    assert_eq!(held(), ["app-1/ letters:Z9"]);
+
+    // One that this version does not have counts as none.
+    world
+        .people()
+        .set_icon("app-1", None, Some(("logos", "no-such-logo")))
+        .unwrap();
+    let page = admin.get(server).text();
+    assert!(page.contains("matched from the operating system"), "{page}");
+}

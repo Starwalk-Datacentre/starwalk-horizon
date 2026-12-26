@@ -63,6 +63,20 @@ pub fn count(sign: Option<Sign>, number: usize, word: &str, to: &str) -> Html {
     }
 }
 
+/// A number with a comma after every three digits.
+#[must_use]
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// Two letters for a name: of its first two words, or the first two of one word.
 pub(crate) fn letters(name: &str) -> String {
     let mut words = name.split('-').filter(|w| !w.is_empty());
@@ -80,6 +94,22 @@ pub(crate) fn letters(name: &str) -> String {
 #[must_use]
 pub fn picture(which: &Picture, big: bool, pale: bool) -> Html {
     html! { span class={ "ai" @if big { " big" } @if pale { " pale" } } aria-hidden="true" { (which.draw()) } }
+}
+
+/// The same beside the title of its page, as the way to another icon. `mark` is the tile.
+#[must_use]
+pub fn change(mark: Html, to: &str) -> Html {
+    html! { a class="change" href=(to) aria-label="Change icon" { (mark) i { (icon(Icon::Pencil)) } } }
+}
+
+/// An icon that can be taken: a button in a form, with its library and its name as the value of `icon`.
+#[must_use]
+pub fn pick(which: &Picture, now: bool) -> Html {
+    html! {
+        button type="submit" name="icon" value=(format!("{}:{}", which.library().as_str(), which.name())) title=(which.full_title()) aria-pressed=(if now { "true" } else { "false" }) {
+            (picture(which, false, false)) small { (which.title()) }
+        }
+    }
 }
 
 /// A tile with one of our icons.
@@ -545,7 +575,7 @@ pub fn choose(say: &str, list: &[(&str, Option<usize>, String, bool)]) -> Html {
     html! {
         nav class="seg" aria-label=(say) {
             @for (word, number, to, here) in list {
-                a href=(to) aria-current=[here.then_some("true")] { (word) @if let Some(number) = number { span { (number) } } }
+                a href=(to) aria-current=[here.then_some("true")] { (word) @if let Some(number) = number { span { (grouped(u64::try_from(*number).unwrap_or(u64::MAX))) } } }
             }
         }
     }

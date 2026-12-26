@@ -1,5 +1,6 @@
-//! `cargo xtask icons <folder>`: makes the list of logos that Horizon shows for apps, from an unpacked release of
-//! Simple Icons (https://github.com/simple-icons/simple-icons). It downloads nothing and runs nothing of it.
+//! `cargo xtask icons <folder>`: makes the lists of icons that Horizon shows for apps, from an unpacked release of
+//! Simple Icons (https://github.com/simple-icons/simple-icons) for the logos, or of lucide-static
+//! (https://github.com/lucide-icons/lucide) for the symbols. It downloads nothing and runs nothing of them.
 //!
 //! The collection is CC0 1.0, and a part of its logos names a licence of its own. Only those come in that ask for
 //! nothing more than to be named, and, in files of their own, those that ask that a changed logo keeps its licence. A logo that is too long for a small picture stays out as well.
@@ -35,7 +36,9 @@ const LONGEST: usize = 12_000;
 
 pub(crate) fn run(args: &[String]) -> u8 {
     let [from] = args else {
-        warn("usage: cargo xtask icons <folder with an unpacked release of simple-icons>");
+        warn(
+            "usage: cargo xtask icons <folder with an unpacked release of simple-icons or lucide-static>",
+        );
         return 64;
     };
     match make(Path::new(from)) {
@@ -93,6 +96,9 @@ impl Shelf {
 fn make(from: &Path) -> Result<String, String> {
     let package = json(&read(&from.join("package.json"))?)?;
     let version = package.text("version").ok_or("no version")?.to_owned();
+    if package.text("name") == Some("lucide-static") {
+        return symbols(from, &version);
+    }
     let list = json(&read(&from.join("data/simple-icons.json"))?)?;
     let Json::List(list) = list else {
         return Err("the data is no list".to_owned());
@@ -172,6 +178,161 @@ fn make(from: &Path) -> Result<String, String> {
         "{free} logos of Simple Icons {version} and {alike} under share alike licences. Left out: {unfree} for their \
          licence, {long} for their length."
     ))
+}
+
+/// The most words that a symbol is found by, besides its name.
+const MOST_WORDS: usize = 12;
+
+/// The symbols of Lucide: name, words and path, one a line, sorted by name. Every shape becomes a part of one path.
+fn symbols(from: &Path, version: &str) -> Result<String, String> {
+    let shapes = json(&read(&from.join("icon-nodes.json"))?)?;
+    let tags = json(&read(&from.join("tags.json"))?)?;
+    let Json::Map(shapes) = shapes else {
+        return Err("the shapes are no map".to_owned());
+    };
+    let mut lines = Vec::new();
+    for (name, parts) in &shapes {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(format!("{name}: not a name"));
+        }
+        let Json::List(parts) = parts else {
+            return Err(format!("{name}: no list of shapes"));
+        };
+        let mut path = String::new();
+        for part in parts {
+            let shape = match part {
+                Json::List(two) => match &two[..] {
+                    [Json::Text(shape), Json::Map(values)] => outline(shape, values),
+                    _ => None,
+                },
+                _ => None,
+            };
+            path.push_str(&shape.ok_or_else(|| format!("{name}: a shape that is not known"))?);
+        }
+        let own: Vec<&str> = name.split('-').collect();
+        let mut words: Vec<String> = Vec::new();
+        if let Some(Json::List(list)) = tags.get(name) {
+            for tag in list {
+                let Json::Text(tag) = tag else { continue };
+                for word in tag.split(|c: char| !c.is_ascii_alphanumeric()) {
+                    let word = word.to_ascii_lowercase();
+                    if word.len() > 2 && !own.contains(&&*word) && !words.contains(&word) {
+                        words.push(word);
+                    }
+                }
+            }
+        }
+        words.truncate(MOST_WORDS);
+        lines.push(format!("{name}\t{}\t{path}\n", words.join(" ")));
+    }
+    lines.sort_unstable();
+    let count = lines.len();
+    let licence = read(&from.join("LICENSE"))?;
+    let about = format!(
+        "The symbols in symbols.txt come from Lucide {version}, https://github.com/lucide-icons/lucide. Every shape was\n\
+         written as a part of one path. Nothing else was changed. The licence of Lucide:\n\n{licence}"
+    );
+    for (name, text) in [("symbols.txt", lines.concat()), ("LUCIDE.txt", about)] {
+        let path = format!("{ICONS}/{name}");
+        fs::write(&path, text).map_err(|why| format!("{path}: {why}"))?;
+    }
+    Ok(format!("{count} symbols of Lucide {version}."))
+}
+
+/// A number as short as it can be, with at most four places.
+fn short(number: f64) -> String {
+    let text = format!("{number:.4}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" { "0" } else { text }.to_owned()
+}
+
+/// A shape of an SVG file as a part of a path. Nothing for a shape or a value that is not known.
+fn outline(shape: &str, values: &[(String, Json)]) -> Option<String> {
+    let known: &[&str] = match shape {
+        "path" => &["d"],
+        "circle" => &["cx", "cy", "r", "fill"],
+        "ellipse" => &["cx", "cy", "rx", "ry"],
+        "line" => &["x1", "x2", "y1", "y2"],
+        "polyline" => &["points"],
+        "rect" => &["x", "y", "width", "height", "rx", "ry"],
+        _ => return None,
+    };
+    if values.iter().any(|(name, _)| !known.contains(&&**name)) {
+        return None;
+    }
+    let text = |name: &str| {
+        values.iter().find_map(|(key, value)| match value {
+            Json::Text(text) if key == name => Some(text.as_str()),
+            _ => None,
+        })
+    };
+    let number = |name: &str| text(name)?.parse::<f64>().ok().filter(|n| n.is_finite());
+    let round = |cx: f64, cy: f64, rx: f64, ry: f64| {
+        let (rx2, ry2, wide) = (short(rx), short(ry), short(2.0 * rx));
+        format!(
+            "M{} {}a{rx2} {ry2} 0 1 0 {wide} 0a{rx2} {ry2} 0 1 0 -{wide} 0z",
+            short(cx - rx),
+            short(cy)
+        )
+    };
+    let path = match shape {
+        "path" => {
+            let d = text("d")?;
+            // A path that begins with `m` begins at 0 0, and must not begin where the one before it ends.
+            match d.as_bytes().first()? {
+                b'M' => d.to_owned(),
+                b'm' => format!("M0 0{d}"),
+                _ => return None,
+            }
+        }
+        "circle" => {
+            let (cx, cy, r) = (number("cx")?, number("cy")?, number("r")?);
+            match text("fill") {
+                None => round(cx, cy, r, r),
+                // A dot. The line is wide enough to fill it with a second circle inside.
+                Some("currentColor") if r <= 1.0 => {
+                    round(cx, cy, r, r) + &round(cx, cy, r / 2.0, r / 2.0)
+                }
+                Some(_) => return None,
+            }
+        }
+        "ellipse" => round(number("cx")?, number("cy")?, number("rx")?, number("ry")?),
+        "line" => format!(
+            "M{} {}L{} {}",
+            short(number("x1")?),
+            short(number("y1")?),
+            short(number("x2")?),
+            short(number("y2")?)
+        ),
+        "polyline" => format!("M{}", text("points")?),
+        _ => {
+            let (x, y) = (number("x")?, number("y")?);
+            let (wide, high) = (number("width")?, number("height")?);
+            let rx = number("rx").or(number("ry")).unwrap_or(0.0).min(wide / 2.0);
+            let ry = number("ry").or(number("rx")).unwrap_or(0.0).min(high / 2.0);
+            let (across, down) = (short(wide - 2.0 * rx), short(high - 2.0 * ry));
+            let (start, y) = (short(x + rx), short(y));
+            if rx == 0.0 || ry == 0.0 {
+                format!("M{start} {y}h{across}v{down}h-{across}z")
+            } else {
+                let (rx, ry) = (short(rx), short(ry));
+                let turn = |x: &str, y: &str| format!("a{rx} {ry} 0 0 1 {x} {y}");
+                format!(
+                    "M{start} {y}h{across}{}v{down}{}h-{across}{}v-{down}{}z",
+                    turn(&rx, &ry),
+                    turn(&format!("-{rx}"), &ry),
+                    turn(&format!("-{rx}"), &format!("-{ry}")),
+                    turn(&rx, &format!("-{ry}"))
+                )
+            }
+        }
+    };
+    let plain = |b: u8| b"MmLlHhVvCcSsQqTtAaZz0123456789eE ,.+-".contains(&b);
+    path.bytes().all(plain).then_some(path)
 }
 
 /// The path of a logo, when the file is one path and nothing else.
@@ -424,7 +585,7 @@ impl Reader<'_> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{json, path_of, readable};
+    use super::{Json, json, outline, path_of, readable};
 
     #[test]
     fn a_logo_is_one_path_and_nothing_else() {
@@ -441,6 +602,56 @@ mod tests {
     }
 
     #[test]
+    fn a_shape_becomes_a_part_of_a_path() {
+        let shape = |name: &str, values: &str| {
+            let Json::Map(values) = json(values).unwrap() else {
+                unreachable!()
+            };
+            outline(name, &values)
+        };
+        for (name, values, path) in [
+            ("path", r#"{"d": "M1 2h3"}"#, "M1 2h3"),
+            ("path", r#"{"d": "m1 2 3 4"}"#, "M0 0m1 2 3 4"),
+            (
+                "circle",
+                r#"{"cx": "12", "cy": "13", "r": "3"}"#,
+                "M9 13a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z",
+            ),
+            (
+                "line",
+                r#"{"x1": "6", "x2": "6.01", "y1": "-0", "y2": "9"}"#,
+                "M6 0L6.01 9",
+            ),
+            ("polyline", r#"{"points": "1 2 3 4"}"#, "M1 2 3 4"),
+            (
+                "rect",
+                r#"{"x": "2", "y": "3", "width": "20", "height": "14"}"#,
+                "M2 3h20v14h-20z",
+            ),
+            (
+                "rect",
+                r#"{"x": "2", "y": "3", "width": "20", "height": "14", "rx": "2"}"#,
+                "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2z",
+            ),
+        ] {
+            assert_eq!(shape(name, values).as_deref(), Some(path), "{name}");
+        }
+        for (name, values) in [
+            ("path", r#"{"d": "M1 2\" onload=\"x"}"#),
+            ("path", r#"{"d": "h3"}"#),
+            ("path", r#"{"d": "M1 2", "style": "x"}"#),
+            ("circle", r#"{"cx": "1", "cy": "1", "r": "x"}"#),
+            (
+                "circle",
+                r#"{"cx": "1", "cy": "1", "r": "1", "fill": "url(#a)"}"#,
+            ),
+            ("script", r#"{}"#),
+        ] {
+            assert_eq!(shape(name, values), None, "{name} {values}");
+        }
+    }
+
+    #[test]
     fn a_dark_colour_becomes_lighter_and_a_grey_one_the_text() {
         assert_eq!(readable("4169E1").unwrap(), "#517cf6");
         assert_eq!(readable("00A4DC").unwrap(), "#00a4dc");
@@ -453,7 +664,7 @@ mod tests {
     #[test]
     fn json_is_read_or_refused() {
         let read = json(r#" [{"a": "x\u0041\"", "b": {"c": [1, true, null]}}, []] "#).unwrap();
-        let super::Json::List(list) = read else {
+        let Json::List(list) = read else {
             unreachable!()
         };
         assert_eq!(list[0].text("a"), Some("xA\""));
