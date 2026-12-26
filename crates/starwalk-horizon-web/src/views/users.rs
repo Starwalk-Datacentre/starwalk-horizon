@@ -1,6 +1,6 @@
 //! The users (docs/ui-plan.md section 8): all of them, one with their access and their signing keys, how to invite one,
-//! and what is handed over (C7 5, 6 and 9). Everybody sees who has access. Only an Admin changes it, and only the owner
-//! of a key adds or removes it.
+//! and what is handed over (C7 5, 6 and 9). Only an Admin sees who has access and changes it. Everybody has their own
+//! page, and only the owner of a key adds or removes it.
 
 use sw_store::{Role, State};
 use sw_text::KeyKind;
@@ -340,7 +340,7 @@ pub(crate) fn one(scene: &Scene<'_>, user: &User, events: &[Event<'_>]) -> Html 
         div class="split" {
             div {
                 (keys(scene, user))
-                (block("Recent activity", html! { @if !events.is_empty() { (view_all(&page, &format!("activity of {}", user.name))) } }, short(events, scene.sees, now)))
+                (block("Recent activity", html! { @if !events.is_empty() { (view_all(&page, &format!("activity of {}", user.name))) } }, short(events, scene.opens(), now)))
             }
             aside {
                 (block("Access", html! {}, access(scene, user)))

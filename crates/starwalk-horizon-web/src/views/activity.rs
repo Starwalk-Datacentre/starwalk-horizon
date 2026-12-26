@@ -187,7 +187,7 @@ fn exact(at: u64, now: u64) -> String {
 }
 
 /// All that a receipt says.
-fn inside(done: &Decided, sees: bool, now: u64) -> Html {
+fn inside(done: &Decided, sees: Sees, now: u64) -> Html {
     let mut list: Vec<(&str, Html)> = vec![("Time", html! { (exact(done.time, now)) })];
     // It came later when the server was offline. A server whose clock is wrong is seen here too.
     if done.received.abs_diff(done.time) > 120 {
@@ -238,7 +238,7 @@ fn inside(done: &Decided, sees: bool, now: u64) -> Html {
         let short: String = id.chars().take(8).collect();
         list.push((
             "ID",
-            html! { @if sees && done.about == About::Approval { a href=(format!("/proposals/{short}")) { code { (id) } } } @else { code { (id) } } },
+            html! { @if sees.apps && done.about == About::Approval { a href=(format!("/proposals/{short}")) { code { (id) } } } @else { code { (id) } } },
         ));
     }
     list.push((
@@ -256,9 +256,21 @@ fn inside(done: &Decided, sees: bool, now: u64) -> Html {
     }
 }
 
+/// What of the things in a sentence the reader may open.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sees {
+    /// Apps and servers. An Auditor does not.
+    pub apps: bool,
+    /// The other users. Only an Admin does.
+    pub users: bool,
+}
+
 /// What was changed about a user, in a sentence.
-fn changed(event: &PersonEvent) -> Html {
-    let person = html! { a href=(format!("/users/{}", event.person)) { (event.person) } };
+fn changed(event: &PersonEvent, sees: Sees) -> Html {
+    let person = html! {
+        @if sees.users { a href=(format!("/users/{}", event.person)) { (event.person) } }
+        @else { b { (event.person) } }
+    };
     let own = event.by.as_deref() == Some(&event.person);
     let by = match &event.by {
         Some(by) => html! { b { (by) } },
@@ -281,11 +293,11 @@ fn changed(event: &PersonEvent) -> Html {
 }
 
 /// Whose sign stands before an event, and what happened in a sentence.
-fn line(event: Event<'_>, sees: bool) -> (Html, Html) {
+fn line(event: Event<'_>, sees: Sees) -> (Html, Html) {
     match event {
         Event::Done(done) => {
             let (sign, by) = who(done);
-            (sign, said(done, by, sees))
+            (sign, said(done, by, sees.apps))
         }
         Event::SignIn(s) => (
             face(&s.person),
@@ -304,13 +316,13 @@ fn line(event: Event<'_>, sees: bool) -> (Html, Html) {
                 .by
                 .as_ref()
                 .map_or_else(|| face_of(Icon::Term), |by| face(by)),
-            changed(event),
+            changed(event, sees),
         ),
     }
 }
 
 /// The newest events in short, for the page of one user.
-pub(crate) fn short(events: &[Event<'_>], sees: bool, now: u64) -> Html {
+pub(crate) fn short(events: &[Event<'_>], sees: Sees, now: u64) -> Html {
     html! {
         @if events.is_empty() {
             p class="none" { "No activity yet." }
@@ -328,7 +340,7 @@ pub(crate) fn short(events: &[Event<'_>], sees: bool, now: u64) -> Html {
     }
 }
 
-fn row(event: Event<'_>, sees: bool, now: u64) -> Html {
+fn row(event: Event<'_>, sees: Sees, now: u64) -> Html {
     let (sign, line) = line(event, sees);
     let (mark, word) = how(event);
     html! {
@@ -366,12 +378,12 @@ fn row(event: Event<'_>, sees: bool, now: u64) -> Html {
 }
 
 /// The filters and the days. `page` is the address without them. Without `users`, there is no group for them.
-/// `sees` is whether this person sees apps and servers. `right` stands at the right end of the filters.
+/// `right` stands at the right end of the filters.
 pub(crate) fn list(
     events: &[Event<'_>],
     asked: &Asked,
     page: &str,
-    (users, sees): (bool, bool),
+    (users, sees): (bool, Sees),
     right: Html,
     now: u64,
 ) -> Html {
@@ -481,7 +493,7 @@ fn hours(events: &[Event<'_>], now: u64) -> Html {
 pub(crate) fn page(
     events: &[Event<'_>],
     asked: &Asked,
-    sees: bool,
+    sees: Sees,
     most: Option<u32>,
     now: u64,
 ) -> Html {

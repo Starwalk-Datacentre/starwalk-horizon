@@ -638,28 +638,31 @@ fn only_an_admin_changes_people_and_revoking_cuts_off() {
         "href=\"/users/admin-kim/renew\"",
         "Revoke access of admin-kim?",
         "action=\"/users/admin-kim/revoke\"",
-        "in 364 days",
+        // 365 days in the first second, 364 after it.
+        ">Expires ",
     ] {
         assert!(list.contains(words), "{words}: {list}");
     }
     // Nobody is offered to cut themselves off.
     assert!(!list.contains("/users/admin-ops/re"), "{list}");
-    // A Viewer looks and changes nothing.
-    for page in ["/users", "/users/admin-ops"] {
-        let seen = kim.get(page);
-        assert_eq!(seen.status, 200);
-        let seen = seen.text();
-        assert!(seen.contains("admin-ops"));
-        for words in [
-            "/invite-user",
-            "/renew\"",
-            "/revoke\"",
-            "/reset\"",
-            "/keys/add",
-        ] {
-            assert!(!seen.contains(words), "{page} {words}: {seen}");
-        }
+    // Nobody else sees who has access, or learns whether there is such a person. Their own page is theirs.
+    for page in ["/users", "/users/admin-ops", "/users/admin-none"] {
+        let refused = kim.get(page);
+        assert_eq!(refused.status, 403, "{page}");
+        assert!(!refused.text().contains("admin-ops"), "{page}");
     }
+    let own = kim.get("/users/admin-kim").text();
+    assert!(own.contains("This is you.") && own.contains("href=\"/keys/add\""));
+    for words in ["href=\"/users\"", "/invite-user", "/users/admin-kim/re"] {
+        assert!(!own.contains(words), "{words}: {own}");
+    }
+    // The activity names who did it, and offers no page that is not theirs.
+    let all = kim.get("/activity?kind=users").text();
+    assert!(
+        all.contains("<b>admin-ops</b> invited <b>admin-kim</b> as Viewer"),
+        "{all}"
+    );
+    assert!(!all.contains("href=\"/users/admin-ops\"") && !all.contains("href=\"/users\""));
     for (path, fields) in [
         (
             "/invite-user",
@@ -676,7 +679,7 @@ fn only_an_admin_changes_people_and_revoking_cuts_off() {
     }
     assert_eq!(kim.get("/users/admin-kim/renew").status, 403);
     assert_eq!(kim.get("/invite-user").status, 403);
-    assert_eq!(kim.get("/users/admin-none").status, 404);
+    assert_eq!(admin.get("/users/admin-none").status, 404);
     // Where they were in 0.1.0.
     for (old, new) in [("/people", "/users"), ("/keys", "/users/admin-kim")] {
         assert_eq!(kim.get(old).header("location").as_deref(), Some(new));
@@ -789,7 +792,7 @@ fn an_admin_is_told_when_the_access_of_somebody_ends() {
     }
     let words = "Access of operator-lee expires in 4 days";
     let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
-    assert!(!viewer.get("/users").text().contains(words));
+    assert!(!viewer.get("/").text().contains(words));
     let list = admin.get("/users").text();
     assert!(
         list.contains(words) && list.contains("class=\"amber\""),
@@ -889,11 +892,14 @@ fn people_register_their_own_keys() {
     let fifth = put(&mut admin, "", &made_up(4));
     assert!(fifth.text().contains("You have 4 keys"), "{}", fifth.text());
 
-    // Somebody else sees them and cannot take one away.
+    // Somebody else neither sees them nor takes one away. An Admin sees them only.
     let first = id(&full);
     let (mut viewer, theirs) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
-    let seen = viewer.get(own).text();
-    assert!(seen.contains("Spare") && seen.contains("Only admin-ops can change them"));
+    assert_eq!(viewer.get(own).status, 403);
+    let line = made_up(9);
+    world.people().add_key("viewer-kim", &line, now()).unwrap();
+    let seen = admin.get("/users/viewer-kim").text();
+    assert!(seen.contains("SHA256:") && seen.contains("Only viewer-kim can change them"));
     assert!(!seen.contains("action=\"/keys/"));
     let remove = |id: &str| format!("/keys/{id}/remove");
     assert_eq!(
@@ -1687,6 +1693,7 @@ fn app_and_audit_pages() {
         "href=\"/apps",
         "href=\"/servers",
         "href=\"/proposals",
+        "href=\"/users\"",
         "online",
         "outdated agent",
     ] {

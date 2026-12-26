@@ -312,7 +312,7 @@ pub(crate) fn activity(
 ) -> Html {
     let events: Vec<Event<'_>> = decided.iter().map(Event::Done).collect();
     let page = format!("{}/activity", at.address());
-    html! { (top(scene, at, "Activity")) (activity::list(&events, asked, &page, (false, true), html! {}, scene.now)) }
+    html! { (top(scene, at, "Activity")) (activity::list(&events, asked, &page, (false, scene.opens()), html! {}, scene.now)) }
 }
 
 /// An app that its server does not report any more. What happened to it is kept.

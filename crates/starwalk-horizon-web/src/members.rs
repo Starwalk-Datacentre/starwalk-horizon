@@ -171,6 +171,15 @@ pub(crate) fn ending(ctx: &Ctx<'_>, days: u64) -> Result<Vec<(String, u64)>, Rep
     read().map_err(|why| ctx.failed(&format!("the people: {why}")))
 }
 
+/// What stands above a page of the users: the list, for those who may open it.
+fn above(ctx: &Ctx<'_>) -> Vec<(&'static str, &'static str)> {
+    if ctx.client.role == Role::Admin {
+        vec![("Users", "/users")]
+    } else {
+        Vec::new()
+    }
+}
+
 /// A page of the users. One where something is typed or shown once is never loaded again by itself.
 fn sheet(ctx: &Ctx<'_>, status: StatusCode, name: Option<&str>, title: &str, body: Html) -> Reply {
     let scene = match Scene::of(ctx) {
@@ -178,7 +187,7 @@ fn sheet(ctx: &Ctx<'_>, status: StatusCode, name: Option<&str>, title: &str, bod
         Err(reply) => return reply,
     };
     let of = name.map(|name| format!("/users/{name}"));
-    let mut crumbs = vec![("Users", "/users")];
+    let mut crumbs = above(ctx);
     if let (Some(name), Some(of)) = (name, &of) {
         crumbs.push((name, of));
     }
@@ -217,8 +226,11 @@ pub(crate) fn note(app: &App, by: &str, person: &str, what: Change, detail: &str
     }
 }
 
-/// `GET /users`. Everybody who is signed in sees who has access.
+/// `GET /users`. Only an Admin sees who has access (Rohan, 26 Dec 2026).
 pub(crate) fn list(ctx: &Ctx<'_>) -> Reply {
+    if let Err(reply) = ctx.admin() {
+        return reply;
+    }
     let read = || -> Result<Vec<users::User>, sw_store::Error> {
         let store = ctx.app.people();
         store
@@ -259,8 +271,13 @@ fn person(ctx: &Ctx<'_>, name: &str) -> Result<(Person, users::User), Reply> {
     }
 }
 
-/// `GET /users/{name}`.
+/// `GET /users/{name}`: your own page, or any for an Admin. Nobody else learns whether there is such a person.
 pub(crate) fn show(ctx: &Ctx<'_>, name: &str) -> Reply {
+    if name != ctx.client.person
+        && let Err(reply) = ctx.admin()
+    {
+        return reply;
+    }
     let (_, user) = match person(ctx, name) {
         Ok(found) => found,
         Err(reply) => return reply,
@@ -277,12 +294,10 @@ pub(crate) fn show(ctx: &Ctx<'_>, name: &str) -> Reply {
     events.retain(|event| event.people().contains(&user.name.as_str()));
     events.truncate(MOST_SHOWN);
     let address = format!("/users/{}", user.name);
+    let mut crumbs: Vec<(&str, &str)> = above(ctx);
+    crumbs.push((&user.name, &address));
     scene.page(
-        &Sheet::live(
-            &user.name,
-            "users",
-            &[("Users", "/users"), (&user.name, &address)],
-        ),
+        &Sheet::live(&user.name, "users", &crumbs),
         &scene.needs(),
         users::one(&scene, &user, &events),
     )

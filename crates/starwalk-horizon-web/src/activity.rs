@@ -73,7 +73,7 @@ pub(crate) fn show(ctx: &Ctx<'_>, query: &Form) -> Reply {
     let body = view::page(
         &read.events(),
         &Asked::read(query),
-        scene.sees,
+        scene.opens(),
         read.full.then_some(MOST_READ),
         scene.now,
     );

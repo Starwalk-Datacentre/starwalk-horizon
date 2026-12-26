@@ -298,6 +298,12 @@ pub(crate) fn app_page(
             href: "/users",
         },
     ];
+    // Only an Admin sees who has access, so the last entry is for them.
+    let trust = if client.role == Role::Admin {
+        &trust[..]
+    } else {
+        trust.split_last().map_or(&trust[..], |(_, others)| others)
+    };
     let mut nav = vec![
         NavGroup {
             label: "Platform",
@@ -309,7 +315,7 @@ pub(crate) fn app_page(
         },
         NavGroup {
             label: "Trust",
-            items: &trust,
+            items: trust,
         },
     ];
     // An Auditor does not see apps or servers (C7 8), so the menu does not offer them.

@@ -125,6 +125,14 @@ pub(crate) struct Scene<'a> {
 }
 
 impl<'a> Scene<'a> {
+    /// What the reader of a page may open from a sentence of the activity.
+    pub(crate) const fn opens(&self) -> super::activity::Sees {
+        super::activity::Sees {
+            apps: self.sees,
+            users: self.admin,
+        }
+    }
+
     pub(crate) fn of(ctx: &'a Ctx<'a>) -> Result<Scene<'a>, Reply> {
         let view = super::view(ctx.app);
         let sees = ctx.client.role != Role::Auditor;
@@ -680,8 +688,12 @@ impl<'a> Scene<'a> {
                 None,
                 false,
             ),
-            entry("users", Icon::Users, "Users", "/users", None, true),
         ];
+        let mut menu = menu.to_vec();
+        // Only an Admin sees who has access. Everybody opens their own page from the foot of the menu.
+        if self.admin {
+            menu.push(entry("users", Icon::Users, "Users", "/users", None, true));
+        }
         let audits = [
             entry(
                 "activity",
@@ -692,7 +704,6 @@ impl<'a> Scene<'a> {
                 false,
             ),
             entry("policy", Icon::Shield, "Policy", "/policy", None, true),
-            entry("users", Icon::Users, "Users", "/users", None, true),
         ];
         let days = client_days(app, client);
         let access = format!(
