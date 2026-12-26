@@ -672,7 +672,7 @@ impl<'a> Scene<'a> {
                 title: format!("{} is offline", node.name),
                 what: format!(
                     "No report since {}. {what}",
-                    crate::time::when(at, self.now)
+                    crate::time::since(at, self.now)
                 ),
                 more: html! {},
                 since: ago(at, self.now),

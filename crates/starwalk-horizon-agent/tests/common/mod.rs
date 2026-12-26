@@ -181,7 +181,7 @@ impl World {
         };
         let reply = self.ask(
             issuer::Door::Clients,
-            issuer::Who::Agent,
+            issuer::Who::Web,
             Op::IssueNode,
             &call,
         );
@@ -195,15 +195,16 @@ impl World {
     }
 
     pub fn record(&self, name: &str, report: &TestKey, state: RecordState) {
+        let time = u64::try_from(issuer::Clock::unix(&*self.clock)).unwrap();
         registry::write(
             &self.layout,
             &NodeRecord {
                 node: name.to_owned(),
                 report_key: report.software().unwrap(),
                 state,
-                enrolled: now(),
+                enrolled: time,
                 by: "admin-ops".to_owned(),
-                changed: now(),
+                changed: time,
             },
         )
         .unwrap();

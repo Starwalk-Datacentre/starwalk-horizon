@@ -24,7 +24,7 @@ sudo apt update
 sudo apt install curl podman uidmap dbus-user-session passt slirp4netns
 ```
 
-This is for Debian and Ubuntu. [Fedora, RHEL, Rocky, Alma and Arch](files-and-ports.md#podman-on-other-systems) have a line of their own.
+This is for Debian and Ubuntu 24.04. [Ubuntu 22.04, Fedora, RHEL, Rocky, Alma and Arch](files-and-ports.md#podman-on-other-systems) have lines of their own.
 
 **On the server**, install Horizon:
 

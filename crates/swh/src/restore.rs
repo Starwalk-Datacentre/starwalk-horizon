@@ -19,6 +19,7 @@ use sw_pki::{Kind as CaKind, check_key, inspect, pem_decode, pem_decode_secret};
 use sw_store::{PEOPLE_VERSION, VIEW_OLDEST, VIEW_VERSION};
 use zeroize::Zeroizing;
 
+use crate::HERE;
 use crate::backup::size;
 use crate::data::{self, Interruptible, failed};
 use crate::golive::{UP_WITHIN, seal_keys, wait_for};
@@ -26,8 +27,8 @@ use crate::host::{Host, systemctl};
 use crate::install::{self, numbers};
 use crate::paths::Paths;
 use crate::report::Report;
-use crate::version::{HERE, Version};
 use crate::{Fail, confirm, doctor, enrol, files};
+use sw_release::Version;
 
 /// The start of a database or a frame that is read to check it.
 const HEAD: u64 = 100;

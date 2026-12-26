@@ -399,6 +399,8 @@ fn rate_limits() {
     listener.stop();
 }
 
+const DAY: u64 = 86_400;
+
 /// A renewal request for `node` with the key of `seed`, signed by the key of `signer`.
 fn renew_request(node: &str, seed: u8, signer: u8, time: u64) -> Vec<Vec<u8>> {
     let public = Signer::from_seed(&[seed; 32]).unwrap().public().clone();
@@ -419,9 +421,10 @@ fn renew_request(node: &str, seed: u8, signer: u8, time: u64) -> Vec<Vec<u8>> {
 
 #[test]
 fn renew() {
-    let mut world = World::new("renew");
+    let mut world = World::at("renew", now() - 45 * DAY);
     world.serve_issuer();
     let web = world.enrol("web-1", 1);
+    world.clock.advance(45 * DAY);
     let listener = world.listener(quick());
     let mut node = web.session(&world, &listener);
     node.send(Kind::Renew, renew_request("web-1", 60, 60, now()))
@@ -892,4 +895,135 @@ fn sw_pkcs12_open(reply: &starwalk_horizon_issuer::Reply) -> (String, Vec<u8>) {
         sw_pki::pem_encode("CERTIFICATE", &opened.leaf_cert),
         sw_pki::pem_encode("PRIVATE KEY", &opened.key_pkcs8).into_bytes(),
     )
+}
+
+/// Asks for a renewal with the key of `seed`, and gives the certificate if one comes.
+fn renewed(
+    world: &World,
+    listener: &starwalk_horizon_agent::Handle,
+    with: &Identity,
+    seed: u8,
+) -> Option<Identity> {
+    let mut node = with.session(world, listener);
+    node.send(Kind::Renew, renew_request(&with.name, seed, seed, now()))
+        .unwrap();
+    // A pong without a certificate before it: the renewal was refused, and the session goes on.
+    node.send(Kind::Ping, Vec::new()).unwrap();
+    loop {
+        let Came::Frame(frame) = node.next(SOON).unwrap() else {
+            panic!("the session ended");
+        };
+        if frame.ftype == Kind::Cert.byte() {
+            return Some(Identity {
+                name: with.name.clone(),
+                certificate: String::from_utf8(frame.parts[0].clone()).unwrap(),
+                serial: String::new(),
+                key: sw_sig::private_key_pem(&[seed; 32]),
+                report: TestKey::new(101).unwrap(),
+            });
+        }
+        if frame.ftype == Kind::Pong.byte() {
+            return None;
+        }
+    }
+}
+
+/// Whether a certificate opens a session.
+fn opens(world: &World, listener: &starwalk_horizon_agent::Handle, with: &Identity) -> bool {
+    let Ok(mut node) = Node::connect(listener.address(), with.config(world)) else {
+        return false;
+    };
+    let _ = node.send(Kind::Hello, vec![hello_text(&with.name, "1")]);
+    node.expect(Kind::Welcome, SOON).is_ok()
+}
+
+/// What Horizon does for `sw node add --replace`: the old certificates go, and the server gets a new one.
+fn enrol_again(world: &World, seed: u8) -> Identity {
+    world.ask(
+        starwalk_horizon_issuer::Door::Clients,
+        starwalk_horizon_issuer::Who::Web,
+        Op::Revoke,
+        &Icall {
+            kind: Some("node".to_owned()),
+            who: Some("web-1".to_owned()),
+            reason: Some("replaced".to_owned()),
+            ..Icall::default()
+        },
+    );
+    world.enrol("web-1", seed)
+}
+
+/// Somebody copied the key of a server and renews with it as often as they like. After the server was enrolled
+/// again, neither the copy nor anything made with it opens a session.
+#[test]
+fn copied_certificate_ends_with_replace() {
+    let mut world = World::at("copied", now() - 45 * DAY);
+    world.serve_issuer();
+    let copied = world.enrol("web-1", 1);
+    world.clock.advance(41 * DAY);
+    let listener = world.listener(quick());
+    let mut made = Vec::new();
+    // The copy renews once a day. The first renewal with a new certificate is refused, because it is too young.
+    for (day, seed) in [60, 61, 62].into_iter().enumerate() {
+        let new = renewed(&world, &listener, &copied, seed).expect("a certificate");
+        assert!(renewed(&world, &listener, &new, 70).is_none(), "day {day}");
+        assert!(
+            renewed(&world, &listener, &copied, 71).is_none(),
+            "day {day}"
+        );
+        made.push(new);
+        world.clock.advance(DAY);
+    }
+    world.clock.advance(DAY);
+    // Each that was forgotten is cut off already, and the newest two still work.
+    std::thread::sleep(Duration::from_millis(500));
+    let works: Vec<bool> = made
+        .iter()
+        .chain([&copied])
+        .map(|with| opens(&world, &listener, with))
+        .collect();
+    assert_eq!(works, [false, false, true, true]);
+
+    let fresh = enrol_again(&world, 2);
+    std::thread::sleep(Duration::from_millis(500));
+    for old in made.iter().chain([&copied]) {
+        assert!(!opens(&world, &listener, old));
+    }
+    assert!(opens(&world, &listener, &fresh), "at once");
+    listener.stop();
+}
+
+/// The registry alone keeps out what is older than the enrolment, as after an update from a Horizon that has
+/// forgotten a certificate: nothing of it is on the denylist.
+#[test]
+fn certificate_from_before_the_enrolment_is_refused() {
+    let world = World::at("before", now() - 2 * DAY);
+    let forgotten = world.certificate("web-1", 1);
+    world.clock.advance(301);
+    // The record of serials knows nothing of it.
+    std::fs::remove_file(world.layout.state.join("issuer/nodes/web-1")).unwrap();
+    let fresh = world.enrol("web-1", 2);
+    let listener = world.listener(quick());
+    assert!(opens(&world, &listener, &fresh));
+    let mut node = Node::connect(listener.address(), forgotten.config(&world)).unwrap();
+    hello(&mut node, "web-1");
+    assert_eq!(bye(&mut node), "denied");
+    listener.stop();
+}
+
+/// A server asks for a renewal once in a session. When it was refused, the session ends later, so that it asks again.
+#[test]
+fn refused_renewal_is_asked_again_in_a_new_session() {
+    let mut world = World::new("again");
+    world.serve_issuer();
+    let web = world.enrol("web-1", 1);
+    assert!(Timing::default().renew_again > Duration::from_secs(DAY));
+    let mut timing = quick();
+    timing.renew_again = Duration::from_millis(600);
+    let listener = world.listener(timing);
+    let mut node = web.session(&world, &listener);
+    node.send(Kind::Renew, renew_request("web-1", 60, 60, now()))
+        .unwrap();
+    assert_eq!(bye(&mut node), "timeout");
+    listener.stop();
 }

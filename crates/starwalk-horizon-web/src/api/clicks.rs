@@ -14,7 +14,7 @@ use sw_sig::new_id;
 use super::journal::view;
 use super::{Answer, from_refusal, internal, text};
 use crate::door::Client;
-use crate::state::App;
+use crate::state::{App, lock};
 use crate::views;
 
 /// How often the view is looked at while an answer is awaited.
@@ -23,14 +23,23 @@ const LOOK: Duration = Duration::from_millis(50);
 /// `POST /api/v1/nodes/<name>/clicks`.
 pub(super) async fn click(app: &Arc<App>, client: &Client, node: &str, asked: &[u8]) -> Answer {
     let ask = Ask::parse(asked).map_err(from_refusal)?;
-    let said = send(app, &client.person, node, ask).await?;
+    let said = send(app, &client.person, node, ask, None).await?;
     Ok(text(said.to_bytes().map_err(from_refusal)?))
 }
 
 /// Makes a click for a person, sends it once, and waits for what the server says. The pages click this way too.
 ///
 /// A click that is not answered in time may have been carried out all the same: only its receipt says so.
-pub(crate) async fn send(app: &App, person: &str, node: &str, ask: Ask) -> Result<Said, Fail> {
+///
+/// `session` is that of the page it was pressed on. Wherever a click came from, the pages show it while it goes on, and
+/// ask the server for a report when it has ended.
+pub(crate) async fn send(
+    app: &App,
+    person: &str,
+    node: &str,
+    ask: Ask,
+    session: Option<[u8; 32]>,
+) -> Result<Said, Fail> {
     if !matches!(registry::look(&app.layout, node), Lookup::Active(_)) {
         return Err(Fail::NotFound);
     }
@@ -100,6 +109,9 @@ pub(crate) async fn send(app: &App, person: &str, node: &str, ask: Ask) -> Resul
     // A server with a fault of its own has not carried it out, and is not said to be busy.
     if refused.as_deref() == Some("internal") {
         return Err(Fail::Internal);
+    }
+    if refused.is_none() {
+        lock(&app.pressed).taken(&click, session);
     }
     Ok(Said { id, refused })
 }

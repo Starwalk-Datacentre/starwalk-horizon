@@ -34,6 +34,12 @@ const RENEW_DAYS: i64 = 30;
 const DAY: i64 = 86_400;
 /// How long a node's certificate lasts, and a little more: an older serial has ended (C10 8).
 const NODE_KEPT: u64 = 91 * 86_400;
+/// How long a node's certificate lasts (C7 4).
+const NODE_LIFE: u64 = 90 * 86_400;
+/// A node's certificate that is younger than this renews nothing. A node asks after 45 days (C5 9).
+const NODE_YOUNG: u64 = 30 * 86_400;
+/// The least time between two renewals of one node, so that a copied certificate cannot fill the denylist.
+const NODE_AGAIN: u64 = 86_400;
 
 /// What went wrong, as the code of the `ERROR` answer (C10 8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,7 +365,7 @@ impl Issuer {
         let reply = match op {
             Op::Init => self.init(&mut inner, call, now, mono),
             Op::IssuePerson => self.issue_person(&mut inner, call, now, mono),
-            Op::IssueNode => self.issue_node(&mut inner, call, now, mono),
+            Op::IssueNode => self.issue_node(&mut inner, who, call, now, mono),
             Op::Revoke => self.revoke(&mut inner, call, now, mono),
             Op::ServerCerts => self.server_certs(&inner, now),
             Op::ExportKeys => self.export_keys(&mut inner, call, mono),
@@ -576,23 +582,59 @@ impl Issuer {
     fn issue_node(
         &self,
         inner: &mut Inner,
+        who: Who,
         call: &Icall,
         now: i64,
         mono: u64,
     ) -> Result<Reply, Fail> {
-        let Inner { keys, rates, .. } = inner;
+        let Inner {
+            keys,
+            rates,
+            denylist,
+            ..
+        } = inner;
         let ready = ready_of(keys)?;
-        rates.take("issue-node", 60, mono).map_err(Fail::rate)?;
         let node = call.node.as_deref().ok_or(Fail::BAD_FORMAT)?;
         let public = call.public_key.as_ref().ok_or(Fail::BAD_FORMAT)?;
+        let time = unsigned(now);
+        let known = self.known_serials(node);
+        // The listener renews for the certificate of a session and names it. The others enrol, and name none.
+        let previous = match (who, call.serial.as_deref()) {
+            (Who::Agent, Some(asks)) => Some(renewable(known.as_ref(), denylist, asks, time)?),
+            (Who::Agent, None) | (_, Some(_)) => return Err(Fail::BAD_FORMAT),
+            (_, None) => known.as_ref().map(|record| record.current.clone()),
+        };
+        rates.take("issue-node", 60, mono).map_err(Fail::rate)?;
         // Built from these two values and nothing else (C5 9).
         let issued = ready
             .agent
             .node(node, public.key(), now)
             .map_err(pki_fail)?;
         let serial = issued.serial.to_hex();
+        // What falls out of the record can no longer be revoked by name, so it is cut off now: a node never has
+        // more than two certificates that open anything.
+        let forgotten = known
+            .into_iter()
+            .flat_map(|record| [Some(record.current), record.previous])
+            .flatten()
+            .filter(|old| {
+                previous
+                    .as_ref()
+                    .is_none_or(|kept| kept.serial != old.serial)
+            })
+            .filter(|old| time.saturating_sub(old.issued) < NODE_LIFE)
+            .map(|old| old.serial)
+            .collect();
+        self.deny(
+            denylist,
+            forgotten,
+            EntryKind::Node,
+            node,
+            Reason::Replaced,
+            time,
+        )?;
         // The record first: a certificate that cannot be revoked by name must not leave.
-        self.record_node(node, &serial, now)?;
+        self.record_node(node, &serial, previous, time)?;
         (self.log)(&format!("issue-node: a certificate for {node}"));
         Ok(Reply {
             call: Icall {
@@ -603,14 +645,12 @@ impl Issuer {
         })
     }
 
-    /// Writes `nodes/<node>`: the new serial, and the one that was the newest before it as `previous`. A
-    /// record that cannot be read is replaced by one with the new serial alone, because the node must be
-    /// able to renew; a revoke of the old serial by name is then not possible, and that is logged.
-    fn record_node(&self, node: &str, serial: &str, now: i64) -> Result<(), Fail> {
-        let path = self.layout.node(node);
-        let previous = match sw_files::read(&path, 512) {
+    /// The record of a node's serials. One that cannot be read counts as none, because the node must be able to
+    /// renew: it is replaced by the next certificate, and that is logged.
+    fn known_serials(&self, node: &str) -> Option<NodeSerials> {
+        match sw_files::read(&self.layout.node(node), 512) {
             Ok(Some(bytes)) => match NodeSerials::parse(&bytes) {
-                Ok(old) if old.check_file_name(node).is_ok() => Some(old.current),
+                Ok(old) if old.check_file_name(node).is_ok() => Some(old),
                 _ => {
                     (self.log)(&format!("the record of {node} was damaged and is replaced"));
                     None
@@ -623,12 +663,24 @@ impl Issuer {
                 ));
                 None
             }
-        };
+        }
+    }
+
+    /// Writes `nodes/<node>`: the new serial, and as `previous` the certificate that asked for it, or for an
+    /// enrolment the one that was the newest.
+    fn record_node(
+        &self,
+        node: &str,
+        serial: &str,
+        previous: Option<IssuedSerial>,
+        time: u64,
+    ) -> Result<(), Fail> {
+        let path = self.layout.node(node);
         let record = NodeSerials {
             node: node.to_owned(),
             current: IssuedSerial {
                 serial: serial.to_owned(),
-                issued: unsigned(now),
+                issued: time,
             },
             previous,
         };
@@ -666,7 +718,29 @@ impl Issuer {
                     .collect()
             }
         };
-        // All of them or none: the next list is made on a copy, and replaces the list only once it is written.
+        self.deny(denylist, serials, kind, who, reason, time)?;
+        (self.log)(&format!(
+            "revoke: {} {who}, {}",
+            kind.as_str(),
+            reason.as_str()
+        ));
+        Ok(Reply {
+            call: Icall::default(),
+            parts: Vec::new(),
+        })
+    }
+
+    /// Puts serials on the denylist. All of them or none: the next list is made on a copy, and replaces the list
+    /// only once it is written.
+    fn deny(
+        &self,
+        denylist: &mut Denylist,
+        serials: Vec<String>,
+        kind: EntryKind,
+        who: &str,
+        reason: Reason,
+        time: u64,
+    ) -> Result<(), Fail> {
         let mut next = denylist.clone();
         for serial in serials {
             next.add(
@@ -686,15 +760,7 @@ impl Issuer {
                 .map_err(|e| io_fail(self.log, "the denylist", &e))?;
             *denylist = next;
         }
-        (self.log)(&format!(
-            "revoke: {} {who}, {}",
-            kind.as_str(),
-            reason.as_str()
-        ));
-        Ok(Reply {
-            call: Icall::default(),
-            parts: Vec::new(),
-        })
+        Ok(())
     }
 
     /// The record of a node's serials, or `not_ready`: a record that is missing or damaged says nothing
@@ -771,6 +837,41 @@ impl Issuer {
             parts: vec![key_pem(&access).to_vec(), key_pem(&agent).to_vec()],
         })
     }
+}
+
+/// Whether the certificate `asks` may renew (C10 8), and the entry that stays in the record for it.
+///
+/// A copied certificate must not live on where nobody can cut it off, so only one that is on record renews. Without a
+/// readable record there is nothing to compare with, and the node must be able to renew.
+fn renewable(
+    known: Option<&NodeSerials>,
+    denylist: &Denylist,
+    asks: &str,
+    time: u64,
+) -> Result<IssuedSerial, Fail> {
+    if denylist.contains(asks) {
+        return Err(Fail::DENIED);
+    }
+    let Some(record) = known else {
+        // When it was made is not known here. The later date keeps it on the denylist long enough if it goes there.
+        return Ok(IssuedSerial {
+            serial: asks.to_owned(),
+            issued: time,
+        });
+    };
+    let age = |of: &IssuedSerial| time.saturating_sub(of.issued);
+    let held = [Some(&record.current), record.previous.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|held| held.serial == asks)
+        .ok_or(Fail::DENIED)?;
+    let wait = NODE_YOUNG
+        .saturating_sub(age(held))
+        .max(NODE_AGAIN.saturating_sub(age(&record.current)));
+    if wait > 0 {
+        return Err(Fail::rate(u32::try_from(wait).unwrap_or(u32::MAX)));
+    }
+    Ok(held.clone())
 }
 
 /// The ready state, or `not_ready`.

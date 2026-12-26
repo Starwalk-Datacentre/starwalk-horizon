@@ -7,7 +7,7 @@ What is where, what the machines need, and what you can change.
 | | |
 |---|---|
 | System | Debian 12 or later, Ubuntu 22.04 or later, RHEL, Rocky or Alma 9 or later, a current Fedora, or Arch |
-| Tested by us | Debian 13 and Ubuntu 24.04. The others should work, and we would like to hear if they do |
+| Tested by us | Debian 12 and 13, Ubuntu 22.04 and 24.04, Rocky 9, and Arch with a current Podman. Ubuntu 22.04 and the RHEL 9 family need [one more step](#ubuntu-2204-and-the-rhel-9-family) before they run apps |
 | Processor | x86_64 or aarch64 |
 | Memory | 1 GiB for Horizon, and what your apps need |
 | Disk | 1 GiB free in `/opt` and in `/var`, and what your images need |
@@ -32,6 +32,26 @@ sudo dnf install podman shadow-utils passt
 
 ```sh
 sudo pacman -S podman passt
+```
+
+### Ubuntu 22.04 and the RHEL 9 family
+
+These systems do not let an app's user limit its own memory and processor time. A machine for Horizon alone does not need that. On a server for apps, allow it once, before you add the server.
+
+**On the server**:
+
+```sh
+sudo mkdir -p /etc/systemd/system/user@.service.d
+printf '[Service]\nDelegate=cpu memory pids\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf
+sudo systemctl daemon-reload
+```
+
+Ubuntu 22.04 also has no package `passt`, and does not need it.
+
+**On the server**, Ubuntu 22.04:
+
+```sh
+sudo apt install curl podman uidmap dbus-user-session slirp4netns
 ```
 
 ## Ports

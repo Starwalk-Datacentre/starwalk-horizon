@@ -19,8 +19,8 @@ const NAME: &str = concat!("starwalk-", env!("CARGO_PKG_VERSION"), "-x86_64");
 const HUB: &str = "https://github.com/Starwalk-Datacentre/starwalk-horizon";
 
 /// What `get.sh` uses besides the made up tools.
-const REAL: [&str; 9] = [
-    "awk", "basename", "cp", "dirname", "gzip", "mktemp", "rm", "sh", "tar",
+const REAL: [&str; 10] = [
+    "awk", "basename", "chmod", "cp", "dirname", "gzip", "mktemp", "rm", "sh", "tar",
 ];
 
 /// What sums a file: Linux has the first, and a Mac may have only the second.

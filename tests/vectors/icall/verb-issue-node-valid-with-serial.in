@@ -1,0 +1,5 @@
+format = starwalk-icall
+version = 1
+node = app-3
+public_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILuzMYltmBY1OIbmW8lqVJZ5ffUDnWEGXHCWigqCHfIX
+serial = 5c1e7b4d0a93f2e86d1b3c5a7f409a02

@@ -1,6 +1,6 @@
 # C2 Intent
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 29 of 27 Dec 2026, points A, B, C, D, G and H, was approved by Rohan on 27 Dec 2026: asked "Release 0.1.2 now, including the six small contract changes it needs?", he answered "Yes, release it". See `conventions.md` section 11.
 
 **Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does, with version 1 of the format, is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/intent.md).
 
@@ -568,8 +568,9 @@ There is no verb for all apps. Horizon makes a fresh click for each one. An app 
 | 7 | The app or the container is there | `unknown_app` |
 | 8 | The environment's `clicks` have this verb. For Docker it is the environment that the policy's `docker` names. For `update`: the approval does not say `updates = touch`, and the app has neither `server-docker` nor `server-network` | `click_denied` |
 | 9 | The approval in force still fits the rules of today. Not asked for `stop` and `backup` | `policy_denied` |
-| 10 | There is something to do, and space for it | `no_filter`, `nothing_ready`, `nothing_to_undo`, `nothing_to_do`, `no_space`, `copies_full` |
-| 11 | No other action runs for this app, and fewer than 4 on the server | `busy` |
+| 10 | No other action runs for this app | `busy` |
+| 11 | There is something to do, and space for it | `no_filter`, `nothing_ready`, `nothing_to_undo`, `nothing_to_do`, `no_space`, `copies_full` |
+| 12 | Fewer than 4 actions run on the server | `busy` |
 
 A click that acts gets a receipt. A click that does not gets an answer with its code, and is counted in the report.
 

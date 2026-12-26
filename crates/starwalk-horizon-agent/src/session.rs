@@ -14,6 +14,7 @@ use sw_frame::{Decoder, Frame, Kind, Reject};
 use sw_horizon::inbox::{Carries, Refused};
 use sw_horizon::outbox::{Asks, Name};
 use sw_horizon::{issuer, outbox, registry};
+use sw_pki::ClientCert;
 use sw_sig::{Namespace, Require, verify};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -38,6 +39,9 @@ enum End {
     /// The connection is gone, or the node said `BYE`.
     Closed,
 }
+
+/// An enrolment takes this long at most, in seconds, from the certificate to the registry's record (C5 3).
+const ENROLLING: u64 = 300;
 
 /// The codes of frames that count against a node (C5 10).
 fn counts_against(code: &str) -> bool {
@@ -89,6 +93,8 @@ struct Session {
     stream: TlsStream<TcpStream>,
     node: String,
     serial: String,
+    /// When the node's certificate was made, in seconds.
+    made: u64,
     shared: Arc<Shared>,
     /// `None` until `HELLO` has passed, then the registry's record of the node.
     record: Option<Box<NodeRecord>>,
@@ -113,13 +119,15 @@ struct Session {
     looked_outbox: Option<Instant>,
     looked_registry: Instant,
     looked_denylist: Instant,
+    /// When a renewal was refused.
+    renewal_refused: Option<Instant>,
 }
 
 /// Runs a session until it ends, and takes it off the list of sessions.
 pub(crate) async fn run(
     stream: TlsStream<TcpStream>,
     node: String,
-    serial: String,
+    client: &ClientCert,
     shared: Arc<Shared>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -128,7 +136,8 @@ pub(crate) async fn run(
     let mut session = Session {
         stream,
         node,
-        serial,
+        serial: client.serial.to_hex(),
+        made: u64::try_from(client.made).unwrap_or(0),
         number: shared.next_number(),
         shared,
         record: None,
@@ -147,6 +156,7 @@ pub(crate) async fn run(
         looked_outbox: None,
         looked_registry: now,
         looked_denylist: now,
+        renewal_refused: None,
     };
     let mut buffer = vec![0u8; 16 * 1024];
     let mut tick = tokio::time::interval(session.shared.timing.tick);
@@ -293,6 +303,13 @@ impl Session {
     /// The registry's record of this node, or the `BYE` that a node without one gets.
     fn enrolled(&self) -> Result<Box<NodeRecord>, End> {
         match registry::look(&self.shared.layout, &self.node) {
+            // A certificate from before the enrolment opens nothing, whatever the issuer remembers of it (C5 3).
+            registry::Lookup::Active(record)
+                if self.made.saturating_add(ENROLLING) < record.changed =>
+            {
+                self.log("its certificate is from before it was enrolled");
+                Err(End::Bye("denied"))
+            }
             registry::Lookup::Active(record) => Ok(record),
             registry::Lookup::Damaged(why) => {
                 self.log(&format!("its record is damaged: {why}"));
@@ -448,6 +465,7 @@ impl Session {
         let call = Icall {
             node: Some(self.node.clone()),
             public_key: Some(csr.public_key.clone()),
+            serial: Some(self.serial.clone()),
             ..Icall::default()
         };
         let asked =
@@ -460,9 +478,13 @@ impl Session {
                 }
                 None => Err(End::Bye("internal")),
             },
-            // The node asks again on a later session.
+            // The node asks once in a session, so this one ends in a day.
             Ok(Err(why)) => {
                 self.log(&format!("no new certificate: {why}"));
+                if matches!(&why, issuer::Error::Refused { code, .. } if code == "denied") {
+                    self.log("Horizon does not know its certificate: add the server again");
+                }
+                self.renewal_refused = Some(Instant::now());
                 Ok(())
             }
             Err(_) => Err(End::Bye("internal")),
@@ -572,6 +594,12 @@ impl Session {
         if self.record.is_some() && !self.pinged && quiet > timing.ping {
             self.pinged = true;
             self.send(Kind::Ping, Vec::new()).await?;
+        }
+        if self
+            .renewal_refused
+            .is_some_and(|at| since(at) > timing.renew_again)
+        {
+            return Err(End::Bye("timeout"));
         }
         if since(self.looked_denylist) >= timing.denylist {
             self.looked_denylist = now;

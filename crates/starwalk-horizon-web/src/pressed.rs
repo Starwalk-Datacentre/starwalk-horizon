@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use sw_api::Fail;
 use sw_docs::v2::Action;
-use sw_docs::v2::click::{Ask, Target};
+use sw_docs::v2::click::{Ask, Click, Target};
 use sw_docs::v2::wire::{Lines, Read, ReadKind};
 use sw_frame::{Frame, Kind};
 use sw_horizon::form::Form;
@@ -40,13 +40,13 @@ pub(crate) struct Waiting {
     pub verb: Action,
     id: String,
     since: u64,
-    /// Who pressed it, to say how it ended.
-    session: [u8; 32],
+    /// The session of the page it was pressed on, to say how it ended. `None` when it came from `sw`.
+    session: Option<[u8; 32]>,
     /// The server's receipt.
     ended: Option<seen::Receipt>,
 }
 
-/// What the pages remember of presses. It is in memory only: after a restart the next report says how things are.
+/// What the pages remember of clicks, their own and those of `sw`. It is in memory only: after a restart the next report says how things are.
 #[derive(Debug, Default)]
 pub(crate) struct Pressed {
     waiting: VecDeque<Waiting>,
@@ -55,6 +55,28 @@ pub(crate) struct Pressed {
 }
 
 impl Pressed {
+    /// A server took a click.
+    pub(crate) fn taken(&mut self, click: &Click, session: Option<[u8; 32]>) {
+        let app = match &click.target {
+            Target::App(name) => Some(name.clone()),
+            Target::Server => None,
+            // The pages do not show the containers of Docker yet.
+            Target::Docker(_) => return,
+        };
+        if self.waiting.len() >= MOST {
+            self.waiting.pop_front();
+        }
+        self.waiting.push_back(Waiting {
+            node: click.node.clone(),
+            app,
+            verb: click.verb,
+            id: click.id.clone(),
+            since: click.created,
+            session,
+            ended: None,
+        });
+    }
+
     fn tell(&mut self, session: [u8; 32], now: u64, told: Told) {
         self.told.retain(|(held, _, _)| *held != session);
         if self.told.len() >= MOST {
@@ -151,14 +173,14 @@ pub(crate) fn waiting(
     pressed.waiting.extend(left.iter().cloned());
     // A lock was done at once, and the page said so.
     for w in &over {
-        if let (Some(app), Some(end)) = (&w.app, &w.ended) {
+        if let (Some(app), Some(end), Some(session)) = (&w.app, &w.ended, w.session) {
             let (good, words) = events::outcome(w.verb, app, &w.node, end);
             let told = Told {
                 good,
                 words,
                 again: false,
             };
-            pressed.tell(w.session, now, told);
+            pressed.tell(session, now, told);
         }
     }
     drop(pressed);
@@ -261,8 +283,8 @@ async fn press(ctx: &Ctx<'_>, node: &str, app: Option<&str>, verb: Action, to: &
         verb,
         target: app.map_or(Target::Server, |app| Target::App(app.to_owned())),
     };
-    let now = state.now();
-    let said = send(state, &ctx.client.person, node, ask).await;
+    let session = ctx.signed.token;
+    let said = send(state, &ctx.client.person, node, ask, Some(session)).await;
     let told = result(
         verb,
         node,
@@ -271,25 +293,7 @@ async fn press(ctx: &Ctx<'_>, node: &str, app: Option<&str>, verb: Action, to: &
             .map(|said| said.refused.clone())
             .map_err(|why| *why),
     );
-    let mut pressed = lock(&state.pressed);
-    if let Ok(said) = said
-        && said.refused.is_none()
-    {
-        if pressed.waiting.len() >= MOST {
-            pressed.waiting.pop_front();
-        }
-        pressed.waiting.push_back(Waiting {
-            node: node.to_owned(),
-            app: app.map(str::to_owned),
-            verb,
-            id: said.id,
-            since: now,
-            session: ctx.signed.token,
-            ended: None,
-        });
-    }
-    pressed.tell(ctx.signed.token, state.now(), told);
-    drop(pressed);
+    lock(&state.pressed).tell(session, state.now(), told);
     redirect(to)
 }
 
@@ -334,7 +338,9 @@ pub(crate) async fn server(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{Action, Fail, Form, MOST, Pressed, SHOWN, TOLD, Told, back, result};
+    use super::{
+        Action, Click, Fail, Form, MOST, Pressed, SHOWN, TOLD, Target, Told, back, result,
+    };
 
     #[test]
     fn a_form_leads_only_to_our_pages() {
@@ -373,6 +379,36 @@ mod tests {
             pressed.tell(session, 30, told(n));
         }
         assert_eq!(pressed.told.len(), MOST);
+    }
+
+    /// A click of `sw` is waited for as one of a page, so that the pages show it and ask for a report after it.
+    #[test]
+    fn a_click_of_sw_is_waited_for_too() {
+        let click = |target| Click {
+            id: "3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned(),
+            node: "app-1".to_owned(),
+            created: 100,
+            verb: Action::Stop,
+            target,
+            by: "admin-ops".to_owned(),
+        };
+        let mut pressed = Pressed::default();
+        pressed.taken(&click(Target::App("shop".to_owned())), None);
+        pressed.taken(&click(Target::Server), Some([1; 32]));
+        pressed.taken(&click(Target::Docker([7; 32])), None);
+        let held: Vec<_> = pressed
+            .waiting
+            .iter()
+            .map(|w| (w.app.as_deref(), w.since, w.session))
+            .collect();
+        assert_eq!(
+            held,
+            [(Some("shop"), 100, None), (None, 100, Some([1; 32]))]
+        );
+        for _ in 0..MOST {
+            pressed.taken(&click(Target::Server), None);
+        }
+        assert_eq!(pressed.waiting.len(), MOST);
     }
 
     #[test]

@@ -299,11 +299,13 @@ fn call_rules() {
                 for key in I_ORDER.iter().filter(|k| !required.contains(k)) {
                     let mut keys = required.clone();
                     keys.push(key);
-                    c.refuse(
-                        &format!("{name}: extra {key}"),
-                        i_verdict(&text(&keys), op, direction),
-                        Refusal::BadFormat,
-                    );
+                    let got = i_verdict(&text(&keys), op, direction);
+                    // A renewal names the certificate that asks (C10 8).
+                    if (op, direction, *key) == (Op::IssueNode, IDirection::Request, "serial") {
+                        c.accept(&format!("{name}: with {key}"), got);
+                    } else {
+                        c.refuse(&format!("{name}: extra {key}"), got, Refusal::BadFormat);
+                    }
                 }
             }
         }

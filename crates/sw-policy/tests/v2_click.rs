@@ -13,7 +13,7 @@ use sw_docs::v2::policy::{Environment, Policy, Set};
 use sw_docs::v2::{Action, CopyReason, DataCopy, Running, Step, Used};
 use sw_policy::Code;
 use sw_policy::v2::click::{
-    self, Accepted, Decision, InForce, Look, Minute, SERVER_DAY, Server, decide, ended,
+    self, Accepted, Decision, InForce, Look, Minute, SERVER_DAY, Server, by_root, decide, ended,
 };
 use sw_sig::sha256;
 use sw_text::Source;
@@ -120,6 +120,22 @@ impl World {
             },
             by: "admin-lead".to_owned(),
         }
+    }
+
+    /// What root's own command on the server says of `shop`.
+    fn root(&self, verb: Action) -> Result<(), Code> {
+        let look = self.look;
+        let server = Server {
+            name: "app-1",
+            policy: self.policy.as_ref(),
+            state: &self.state,
+            apps: &self.apps,
+            damaged: &self.damaged,
+            running: &self.running,
+            newest: 41,
+            look: &move |_: &str| look,
+        };
+        by_root(&server, "shop", verb)
     }
 
     fn decide(&mut self, bytes: &[u8]) -> Result<Accepted, Code> {
@@ -657,6 +673,21 @@ fn one_action_for_an_app_and_four_at_once() {
     assert!(world.press(Action::Stop, "old").is_ok());
 }
 
+/// An app that is being started still counts as stopped. The answer is that something runs, and not that it is stopped.
+#[test]
+fn busy_comes_before_nothing_to_do() {
+    let mut world = World::new();
+    world.app("shop").stopped = true;
+    world.app("shop").open = Some(open(Action::Start));
+    world.look.up = Some(false);
+    for verb in [Action::Restart, Action::Stop, Action::Start] {
+        assert_eq!(world.press(verb, "shop"), Err(Code::Busy), "{verb:?}");
+        assert_eq!(world.root(verb), Err(Code::Busy), "{verb:?}");
+    }
+    world.app("shop").open = None;
+    assert_eq!(world.press(Action::Restart, "shop"), Err(Code::NothingToDo));
+}
+
 #[test]
 fn a_damaged_app_can_only_be_stopped() {
     let mut world = World::new();
@@ -693,13 +724,14 @@ fn a_container_in_docker_is_not_known_yet() {
 #[test]
 fn the_order_of_the_checks() {
     let mut world = World::new();
-    world.app("shop").open = Some(open(Action::Restart));
+    // The last one: four others are at work on the server.
+    world.running = ["a", "b", "c", "d"].map(str::to_owned).into();
     let click = world.click(Action::Start, "shop");
     let mut reached = vec![world.say(&click).unwrap_err()];
-    world.app("shop").open = Some(open(Action::Restart));
     type Break = fn(&mut World);
     // From the last check to the first. Each is broken on top of those after it.
-    let breaks: [Break; 7] = [
+    let breaks: [Break; 8] = [
+        |w| w.app("shop").open = Some(open(Action::Restart)),
         |w| w.look.in_force = None,
         |w| w.environment().clicks = Vec::new(),
         |w| {
@@ -750,6 +782,7 @@ fn the_order_of_the_checks() {
             Code::UnknownApp,
             Code::ClickDenied,
             Code::PolicyDenied,
+            Code::Busy,
             Code::NothingToDo,
         ]
     );

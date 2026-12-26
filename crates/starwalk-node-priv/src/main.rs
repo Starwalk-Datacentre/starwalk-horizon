@@ -6,9 +6,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
-use starwalk_node_priv::health;
 use starwalk_node_priv::logs;
 use starwalk_node_priv::swn::{self, Server};
+use starwalk_node_priv::{fresh, health};
 use sw_docs::hcall::Direction;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::Policy;
@@ -20,7 +20,7 @@ const POLICY: &str = "/etc/starwalk-node/policy";
 
 const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> | \
 enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
-reload | version | health <port> <uid> <check> <seconds> | \
+reload | version | health <port> <uid> <check> <seconds> | fresh <folder> | \
 read-log <form> <home> <container>...";
 
 fn say(line: &str) {
@@ -145,6 +145,16 @@ fn run(args: &[String]) -> Result<(), String> {
         ["check"] => install::check(),
         ["health", port, uid, check, seconds] => healthy(port, uid, check, seconds),
         ["read-log", form, home, containers @ ..] => read_log(form, home, containers),
+        // As the app's user, from the unit of an app.
+        ["fresh", runtime] => {
+            let uid = sw_files::Owner::current().uid;
+            if fresh::clear(Path::new(runtime), Path::new("/proc"), uid)
+                .map_err(|e| format!("clearing what Podman kept: {e}"))?
+            {
+                say("everything of this app was killed: Podman begins anew");
+            }
+            Ok(())
+        }
         ["install", folder] => install::install(Path::new(folder)),
         ["version"] => {
             out(format!("starwalk-node-priv {}\n", env!("CARGO_PKG_VERSION")).as_bytes())

@@ -278,10 +278,13 @@ fn accept(
     let fits = look.in_force.is_some_and(|approval| approval.fits);
     deny(asked && !fits, Code::PolicyDenied)?;
 
-    // 10. There is something to do.
+    // 10. Nothing else runs for the app. Before the next check: what an app is while it starts is not what it will be.
+    deny(at_work(server, &name, Some(&app)), Code::Busy)?;
+
+    // 11. There is something to do.
     something_to_do(verb, &app, &look, now)?;
 
-    // 11. Nothing else runs for the app, and there is room.
+    // 12. There is room on the server.
     not_busy(server, &name, Some(&app), room)?;
 
     if counts {
@@ -368,9 +371,13 @@ fn not_busy(
     app: Option<&AppState>,
     room: bool,
 ) -> Result<(), Code> {
-    let open = app.is_some_and(|app| app.open.is_some());
-    let runs = server.running.contains(name) || server.running.len() >= AT_ONCE;
-    deny(open || runs || !room, Code::Busy)
+    let full = server.running.len() >= AT_ONCE;
+    deny(at_work(server, name, app) || full || !room, Code::Busy)
+}
+
+/// Whether an action runs for this app.
+fn at_work(server: &Server<'_>, name: &str, app: Option<&AppState>) -> bool {
+    app.is_some_and(|app| app.open.is_some()) || server.running.contains(name)
 }
 
 /// Whether an app is there for a click (C2 9.3, check 7). One whose first deploy failed has its name and nothing that
@@ -388,6 +395,7 @@ pub fn by_root(server: &Server<'_>, name: &str, verb: Action) -> Result<(), Code
     let verb = verb_of(verb).ok_or(Code::BadFormat)?;
     let known = server.apps.get(name).filter(|app| is_here(app));
     let look = (server.look)(name);
+    deny(at_work(server, name, known), Code::Busy)?;
     match known {
         Some(app) => something_to_do(verb, app, &look, 0)?,
         None => {

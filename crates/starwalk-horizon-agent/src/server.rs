@@ -65,6 +65,8 @@ pub struct Timing {
     pub ban: Duration,
     /// How long work that a busy node refused waits before it is sent again.
     pub retry: Duration,
+    /// After a renewal that was refused: when the session ends, so that the node asks again (C5 9).
+    pub renew_again: Duration,
 }
 
 impl Default for Timing {
@@ -89,6 +91,8 @@ impl Default for Timing {
             bad_window: seconds(600),
             ban: seconds(900),
             retry: seconds(30),
+            // A little more than the day that the issuer wants between two renewals (C10 8).
+            renew_again: seconds(86_400 + 600),
         }
     }
 }
@@ -434,7 +438,7 @@ async fn connection(
     } else if count >= most_sessions {
         refuse(stream, "busy").await;
     } else {
-        session::run(stream, node, client.serial.to_hex(), shared.clone(), stop).await;
+        session::run(stream, node, &client, shared.clone(), stop).await;
     }
     shared.connections.fetch_sub(1, Ordering::SeqCst);
 }

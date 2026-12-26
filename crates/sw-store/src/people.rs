@@ -1540,6 +1540,15 @@ impl People {
         Ok(changed > 0)
     }
 
+    /// Ends every session of `sw`, whoever has it: `swh software-keys off` cannot tell which began with a software
+    /// key. Says how many there were.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn end_api_sessions(&mut self) -> Result<usize, Error> {
+        Ok(self.connection.execute("DELETE FROM api_session", [])?)
+    }
+
     /// Opens the session of a token that `sw` signed in for. `token` is the SHA-256 of the token.
     ///
     /// # Errors

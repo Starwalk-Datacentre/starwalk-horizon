@@ -21,7 +21,7 @@ use crate::read::inspect;
 use crate::serial::Serial;
 
 /// `notBefore` is the time of issue less this, for clocks that are a little behind (C7 section 4).
-const BEFORE: i64 = 300;
+pub(crate) const BEFORE: i64 = 300;
 const ROOT_DAYS: i64 = 3652;
 const PERSON_DAYS: i64 = 365;
 const LISTENER_DAYS: i64 = 90;

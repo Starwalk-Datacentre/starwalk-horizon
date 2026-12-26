@@ -606,6 +606,15 @@ fn the_doctor_names_what_is_wrong() {
         said.contains("chmod 644") && said.contains("chown swh-web:swh-web"),
         "{said}"
     );
+    // Told to load the CA keys, and they did not reach it.
+    drop(issuer);
+    let _without = Issuer::start(&paths);
+    let (_, said) = printed(|out| doctor::doctor(&paths, &machine, out));
+    assert!(
+        said.contains("wrong   the CA keys for the issuer")
+            && said.contains("systemctl restart starwalk-horizon-issuer"),
+        "{said}"
+    );
     // The issuer's unit not told to load the CA keys: it runs, and can issue nothing.
     std::fs::remove_file(paths.issuer_drop_in()).unwrap();
     let (result, said) = printed(|out| doctor::doctor(&paths, &machine, out));
@@ -747,9 +756,16 @@ fn software_keys() {
         let why = on("admin-lee", &pasted, "yes").0.unwrap_err().to_string();
         assert!(why.contains("admin-ops's already"), "{why}");
 
-        // Off, twice. The key stays registered.
+        // Off, twice. The key stays registered, and no session of sw goes on.
+        let ends = now() + 3600;
         for _ in 0..2 {
+            People::open(&paths.layout.app_db())
+                .unwrap()
+                .open_api_session(&[7; 32], "admin-ops", &[8; 32], now(), ends)
+                .unwrap();
             off().0.unwrap();
+            let people = People::open(&paths.layout.app_db()).unwrap();
+            assert!(people.api_session(&[7; 32]).unwrap().is_none());
             assert!(!config().software_keys);
             assert_eq!(registered(), ["admin-ops"]);
             if single {

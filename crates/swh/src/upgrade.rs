@@ -11,13 +11,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use sw_backup::{Kind, SnapshotHeader, read_header};
 use sw_release::{MOST_ARCHIVE, PROCESSORS, Signature, Tools};
 
+use crate::HERE;
 use crate::data::{self, failed};
 use crate::host::{Host, must};
 use crate::paths::Paths;
 use crate::report::Report;
 use crate::restore::{self, Staging};
-use crate::version::{HERE, Version};
 use crate::{Fail, confirm, doctor, install};
+use sw_release::Version;
 
 /// What `swh apply <release folder>` does, which the `swh` of that release runs: its users, folders, programs
 /// and units take the place of those in use, and it starts.

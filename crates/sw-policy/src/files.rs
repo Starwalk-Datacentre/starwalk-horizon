@@ -243,7 +243,16 @@ pub fn explain<P: Form>(node: &str, file: Option<&Opened>) -> Option<String> {
         };
         return Some(words.to_owned());
     }
-    let bytes = &file.bytes;
+    explain_text::<P>(&file.bytes).or_else(|| {
+        let policy = P::examine(&file.bytes).ok()?.0;
+        (!policy.applies_to().contains(node))
+            .then(|| format!("applies_to does not name this server, {node}"))
+    })
+}
+
+/// Why these bytes are no policy, or `None` when they are one. The words are ours, as in [`explain`].
+#[must_use]
+pub fn explain_text<P: Form>(bytes: &[u8]) -> Option<String> {
     let schema = P::schema(bytes);
     if let Some(number) = sw_text::refused_at(bytes, schema) {
         return Some(format!(
@@ -258,13 +267,7 @@ pub fn explain<P: Form>(node: &str, file: Option<&Opened>) -> Option<String> {
             Some("the last line has no end: press Enter after it".to_owned())
         }
         Err(_) => Some("it has a line that is too long".to_owned()),
-        Ok((policy, broken)) => match broken {
-            Some(rule) => Some(rule.to_owned()),
-            None if !policy.applies_to().contains(node) => {
-                Some(format!("applies_to does not name this server, {node}"))
-            }
-            None => None,
-        },
+        Ok((_, broken)) => broken.map(str::to_owned),
     }
 }
 

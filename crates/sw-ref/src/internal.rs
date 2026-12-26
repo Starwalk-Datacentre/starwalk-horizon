@@ -50,7 +50,7 @@ pub static HELPER_VERBS: [VerbRule; 10] = [
 pub static ISSUER_VERBS: [VerbRule; 6] = [
     verb("init", &["org", "address"], &[]),
     verb("issue-person", &["name"], &[]),
-    verb("issue-node", &["node", "public_key"], &[]),
+    verb("issue-node", &["node", "public_key"], &["serial"]),
     verb("revoke", &["kind", "who", "reason"], &["serial"]),
     verb("server-certs", &[], &[]),
     verb("export-keys", &["reason"], &[]),

@@ -49,6 +49,7 @@ After a restore:
 - Everyone signs in again.
 - A person or server that you removed after the backup is back. Remove them again.
 - A server that you added after the backup must be added again, with `--replace`.
+- On a new machine, do the same with a server that renewed its certificate after the backup. Servers do that every 45 days. It works at first, and is cut off when that certificate ends, within 90 days.
 - Someone who renewed their certificate after the backup needs a new one: `sudo swh recover NAME`.
 - If you moved to a new machine, turn the old one off. Its certificate is still good.
 
