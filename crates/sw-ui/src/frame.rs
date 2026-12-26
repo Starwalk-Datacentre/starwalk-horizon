@@ -2,7 +2,7 @@
 
 use maud::{DOCTYPE, Html, html};
 
-use crate::icons::{Icon, icon, icon_sm, logo};
+use crate::icons::{Icon, icon, logo};
 
 fn head(title: &str, refresh: Option<u32>) -> Html {
     html! {
@@ -143,95 +143,4 @@ pub fn app(shell: &AppShell<'_>, body: Html) -> Html {
             }
         }
     }
-}
-
-/// The frame of the front door and of setup: no menu.
-#[derive(Debug)]
-pub struct Door<'a> {
-    pub title: &'a str,
-    /// Beside the mark: `Sign in`, `Setup`.
-    pub label: &'a str,
-    /// Small facts on the right of the header.
-    pub chips: &'a [&'a str],
-    pub foot: &'a str,
-    /// Seconds after which the page loads again, for a page that waits.
-    pub refresh: Option<u32>,
-}
-
-#[must_use]
-pub fn door(frame: &Door<'_>, body: Html) -> Html {
-    html! {
-        (DOCTYPE)
-        html lang="en" {
-            (head(frame.title, frame.refresh))
-            body {
-                div class="door" {
-                    header class="door-head" {
-                        span class="brand" { (logo()) "STARWALK" }
-                        span class="sep" {}
-                        span class="mut" { (frame.label) }
-                        div class="chips" { @for chip in frame.chips { span class="chip chip-head" { (chip) } } }
-                    }
-                    main class="door-body" { (body) }
-                    footer class="door-foot" { (icon_sm(Icon::Lock)) (frame.foot) }
-                }
-            }
-        }
-    }
-}
-
-const STEPS: [&str; 6] = [
-    "Organisation",
-    "Login",
-    "Address",
-    "Apps",
-    "Access",
-    "Finish",
-];
-
-/// Six stars joined by a line: the walk from the first star to the sign in.
-#[must_use]
-pub fn stepper(current: usize) -> Html {
-    html! {
-        ol class="stepper" {
-            @for (at, name) in STEPS.iter().enumerate() {
-                @let step = at + 1;
-                li class=(if step < current { "done" } else if step == current { "now" } else { "" })
-                    aria-current=[(step == current).then_some("step")] {
-                    svg class="star" viewBox="-14 -14 28 28" aria-hidden="true" {
-                        path d="M0,-10 L2.6,-2.6 L10,0 L2.6,2.6 L0,10 L-2.6,2.6 L-10,0 L-2.6,-2.6 Z" {}
-                    }
-                    div { small { "STEP " (step) } span { (name) } }
-                }
-            }
-        }
-    }
-}
-
-/// A card beside a step: what the page is, in a few words.
-#[must_use]
-pub fn note_card(title: &str, which: Icon, rows: &[(&str, &str)]) -> Html {
-    html! {
-        div class="note-card" {
-            div class="note-title" { (icon_sm(which)) (title) }
-            @for (head, text) in rows {
-                div { @if !head.is_empty() { b { (head) } } p { (text) } }
-            }
-        }
-    }
-}
-
-/// A step of setup: the stepper, the step's panel and the cards beside it.
-#[must_use]
-pub fn setup_page(frame: &Door<'_>, current: usize, main: Html, aside: Html) -> Html {
-    door(
-        frame,
-        html! {
-            (stepper(current))
-            div class="walk" {
-                (main)
-                div class="aside" { (aside) }
-            }
-        },
-    )
 }

@@ -600,6 +600,38 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 .part h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 500; }
 .rules + h3 { margin-top: 18px; }
 .rules small { display: block; color: var(--dim); }
+/* The first setup: its steps on the left, one of them on the right. */
+.walk { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.walk main { max-width: 824px; padding-top: 40px; }
+.walk h1.px { font: 400 44px/1.1 "Geist Pixel", var(--sans); letter-spacing: -.035em; }
+.steps { position: sticky; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding: 14px 12px 20px; border-right: 1px solid var(--line); }
+.steps ol { display: grid; gap: 2px; counter-reset: s; }
+.steps li { counter-increment: s; }
+.steps li > * { display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 9px; border-radius: 8px; color: var(--dim); }
+.steps li > *::before { content: counter(s); width: 20px; height: 20px; flex: none; border: 1px solid var(--line3); border-radius: 50%; font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.steps .done > * { color: var(--mut); }
+.steps .done > *::before { content: "✓"; border-color: var(--mut); }
+.steps li > a:hover { color: #fff; background: var(--surf2); }
+.steps [aria-current] { color: #fff; background: var(--surf3); font-weight: 500; }
+.steps [aria-current]::before { border-color: #fff; background: #fff; color: #000; font-weight: 600; }
+.steps > p { margin-top: auto; padding: 0 10px; font-size: 12.5px; color: var(--dim); }
+.walk .acts.low { margin-top: 26px; }
+.pair-in { display: grid; grid-template-columns: repeat(2, minmax(0, 200px)); gap: 0 20px; }
+.pair-in .field { min-width: 0; align-content: start; }
+.pair-in input { width: 100%; }
+.gap-up { margin-top: 22px; }
+.walk .facts div { grid-template-columns: 172px minmax(0, 1fr); }
+.found li { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 2px 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.found.wide li { grid-template-columns: 210px minmax(0, 1fr); }
+.found li:first-child { border-top: 0; }
+.found b { font-weight: 400; color: var(--dim); }
+.found small { display: block; margin-top: 2px; color: var(--dim); }
+.where .opts { max-width: 560px; }
+.where .off { opacity: .5; cursor: default; }
+.where .note { max-width: 720px; }
+.lacks { margin-top: 8px; padding-left: 17px; color: var(--mut); font-size: 13.5px; list-style: disc; }
+.where:has([value=separate]:checked) .here { display: none; }
+
 /* What is handed over, shown once. */
 .give { border: 1px solid var(--line2); border-radius: 12px; background: var(--surf); padding: 4px 18px; }
 .give div { display: flex; align-items: center; gap: 6px 16px; min-height: 50px; padding: 6px 0; border-top: 1px solid var(--line2); }
@@ -621,8 +653,8 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 @media (max-width: 1279px) {
   :root { --menu: 60px; }
   .menu { padding: 14px 10px; }
-  .brand { padding: 6px 2px 18px; }
-  .brand > :not(.mk), .menu nav a span, .menu h2, .menu i.n, .beat span, .me > :not(.face) { display: none; }
+  .menu .brand { padding: 6px 2px 18px; }
+  .menu .brand > :not(.mk), .menu nav a span, .menu h2, .menu i.n, .beat span, .me > :not(.face) { display: none; }
   .menu nav a { justify-content: center; padding: 0; }
   .menu b.n { position: absolute; top: 2px; right: 1px; min-width: 14px; padding: 0 4px; font-size: 10px; line-height: 14px; }
   .beat, .me { justify-content: center; }
@@ -693,6 +725,17 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
   .give div { flex-wrap: wrap; }
   .give dt { width: 100%; }
   .systems { grid-template-columns: minmax(0, 1fr); }
+  .walk { display: block; }
+  .walk main { padding-top: 22px; }
+  .walk h1.px { font-size: 36px; }
+  .steps { position: static; height: auto; padding: 14px 16px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .steps .brand { padding: 0 0 12px; }
+  .steps .brand small, .steps > p { display: none; }
+  /* The marks of all steps, and the word of this one. */
+  .steps ol { display: flex; gap: 2px; margin-left: -4px; }
+  .steps li > * { height: 34px; padding: 0 4px; font-size: 0; gap: 0; }
+  .steps li > [aria-current] { padding-right: 11px; gap: 9px; font-size: 13.5px; }
+  .found.wide li, .walk .facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }

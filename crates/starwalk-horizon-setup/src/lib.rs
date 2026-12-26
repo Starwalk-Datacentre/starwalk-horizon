@@ -136,7 +136,6 @@ pub fn start(options: Options) -> Result<Handle, String> {
         probes,
         wizard: Mutex::new(Wizard::new(code)),
         log,
-        port: address.port(),
         making: tokio::sync::Mutex::new(()),
         over,
         body_wait: WAIT,

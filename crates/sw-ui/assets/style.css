@@ -193,40 +193,6 @@ code, .cmd, .secret, .mono, .input-mono, textarea.input { font-variant-ligatures
 .status .note { margin-left: auto; white-space: normal; }
 .drawer, .topbar { display: none; }
 
-/* the front door and the setup walk, without the app's menu */
-.door { min-height: 100vh; display: flex; flex-direction: column; }
-.door-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-height: 56px; padding: 8px 32px; border-bottom: 1px solid var(--line); }
-.door-head .sep { width: 1px; height: 18px; background: var(--line2); }
-.door-head .chips { margin-left: auto; display: flex; gap: 10px; flex-wrap: wrap; }
-.door-body { width: 100%; max-width: 1080px; margin: 0 auto; padding: 36px 32px 56px; display: flex; flex-direction: column; gap: 32px; }
-.door-narrow { width: 100%; max-width: 480px; margin: 0 auto; }
-.door-foot { margin-top: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 40px; padding: 8px 32px;
-  border-top: 1px solid var(--line); font: 400 12px var(--mono); color: var(--dim); }
-.panel { background: var(--surf); border: 1px solid var(--line); border-radius: 14px; padding: 32px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
-.panel h1 { font-size: 24px; letter-spacing: -.03em; line-height: 1.2; }
-.walk { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
-.walk > .panel { flex: 1 1 600px; }
-.aside { flex: 0 0 300px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.note-card { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; background: rgba(10,10,10,.7); display: flex; flex-direction: column; gap: 12px; }
-.note-card .note-title { display: flex; align-items: center; gap: 8px; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
-.note-card b { display: block; font-size: 13px; font-weight: 600; }
-.note-card p { font-size: 13px; color: var(--mut); margin-top: 2px; }
-
-/* the six stars of setup */
-.stepper { display: flex; max-width: 880px; width: 100%; margin: 0 auto; padding: 0; list-style: none; }
-.stepper > li { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; position: relative; }
-.stepper > li::before { content: ""; position: absolute; left: -50%; right: 50%; top: 14px; border-top: 1px dashed var(--line3); }
-.stepper > li:first-child::before { display: none; }
-.stepper > li.done::before, .stepper > li.now::before { border-top: 1px solid var(--fg); }
-.star { width: 28px; height: 28px; position: relative; background: var(--bg); fill: var(--bg); stroke: var(--line3); stroke-width: 1.3; }
-.done .star { fill: var(--fg); stroke: var(--fg); }
-.now .star { fill: var(--fg); stroke: var(--fg); }
-/* The glow follows the star's shape, not the square around it. */
-.now .star path { filter: drop-shadow(0 0 4px rgba(255,255,255,.55)); }
-.stepper small { display: block; font: 500 11px var(--mono); letter-spacing: .08em; color: var(--dim); }
-.stepper span { font-size: 13px; color: var(--mut); }
-.stepper .now span, .stepper .done span { color: var(--fg); }
-
 /* lists of steps and checks */
 .rail { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
 .rail li { display: flex; gap: 12px; }
@@ -242,15 +208,6 @@ code, .cmd, .secret, .mono, .input-mono, textarea.input { font-variant-ligatures
 .check .grow { flex: 1; min-width: 0; }
 .check .what { color: var(--mut); }
 
-/* the access package, drawn as a pass with a tear line */
-.pass { display: flex; border: 1px solid var(--line3); border-radius: 14px; background: var(--surf2); overflow: hidden; flex-wrap: wrap; }
-.pass-left { flex: 1 1 300px; min-width: 0; padding: 24px 26px; display: flex; flex-direction: column; gap: 16px;
-  background-image: radial-gradient(#262626 1px, transparent 1px); background-size: 14px 14px; }
-.pass-right { flex: 0 1 310px; min-width: 260px; padding: 24px 22px; display: flex; flex-direction: column; gap: 14px; border-left: 2px dashed var(--line3); }
-.pass .name { font-size: 28px; font-weight: 600; letter-spacing: -.03em; line-height: 1.1; }
-.facts { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: auto; }
-.facts small { display: block; font: 500 10px var(--mono); letter-spacing: .1em; color: var(--dim); }
-.facts span { font: 400 13px var(--mono); }
 .systems { display: flex; flex-wrap: wrap; gap: 12px; }
 .systems > div { flex: 1 1 170px; min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
 .systems ol { margin: 8px 0 0; padding-left: 18px; color: var(--mut); font-size: 13px; display: flex; flex-direction: column; gap: 8px; }

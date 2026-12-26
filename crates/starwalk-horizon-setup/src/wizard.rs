@@ -47,8 +47,6 @@ impl Default for Answers {
 /// The first person's package, made at step 5.
 pub(crate) struct Made {
     pub serial: String,
-    /// The size of the file.
-    pub size: usize,
     /// The file, until it is downloaded.
     pub package: Option<Zeroizing<Vec<u8>>>,
     /// The passphrase, until it has been shown.

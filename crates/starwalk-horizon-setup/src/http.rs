@@ -35,8 +35,6 @@ pub(crate) struct Setup {
     pub probes: Arc<dyn Probes>,
     pub wizard: Mutex<Wizard>,
     pub log: fn(&str),
-    /// The port this program listens on.
-    pub port: u16,
     /// One package is made at a time.
     pub making: tokio::sync::Mutex<()>,
     /// Set when the program is done, and how.
@@ -109,11 +107,21 @@ fn last(mut response: Reply) -> Reply {
 
 fn asset(name: &str) -> Reply {
     match sw_ui::asset(name) {
-        Some(asset) => respond(
-            StatusCode::OK,
-            asset.content_type,
-            Bytes::from_static(asset.bytes),
-        ),
+        Some(asset) => {
+            let mut response = respond(
+                StatusCode::OK,
+                asset.content_type,
+                Bytes::from_static(asset.bytes),
+            );
+            // The browser keeps them, so the last page has them when this program has ended.
+            if asset.forever {
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("private, max-age=31536000, immutable"),
+                );
+            }
+            response
+        }
         None => words(StatusCode::NOT_FOUND, "not found\n"),
     }
 }
@@ -188,7 +196,6 @@ pub(crate) async fn handle(setup: Arc<Setup>, request: Request<Incoming>) -> Rep
                 return page(
                     StatusCode::NOT_FOUND,
                     views::stop(
-                        setup.port,
                         "This page is not here",
                         "The link of a setup that has ended or started again does not work. Use the newest link the installer printed.",
                         None,
@@ -196,7 +203,6 @@ pub(crate) async fn handle(setup: Arc<Setup>, request: Request<Incoming>) -> Rep
                 );
             }
             let frame = Frame {
-                port: setup.port,
                 base: format!("/setup/{token}"),
             };
             match (rest, form) {
@@ -207,7 +213,7 @@ pub(crate) async fn handle(setup: Arc<Setup>, request: Request<Incoming>) -> Rep
                     Ok(step @ 1..=6) => show(&setup, &frame, step),
                     _ => words(StatusCode::NOT_FOUND, "not found\n"),
                 },
-                (["1"], Some(form)) => organisation(&setup, &frame, &form),
+                (["1"], Some(form)) => organization(&setup, &frame, &form),
                 (["2"], Some(form)) => login(&setup, &frame, &form).await,
                 (["3"], Some(form)) => reach(&setup, &frame, &form),
                 (["4"], Some(form)) => apps(&setup, &frame, &form).await,
@@ -224,7 +230,7 @@ fn enter(setup: &Setup, query: Option<&str>) -> Reply {
     let given = query.and_then(|q| Form::parse(q.as_bytes()));
     let code = given.as_ref().map(|f| f.get("code")).unwrap_or_default();
     if code.is_empty() {
-        return page(StatusCode::OK, views::enter_code(setup.port, ""));
+        return page(StatusCode::OK, views::enter_code(""));
     }
     let answer = setup.wizard().enter(code);
     match answer {
@@ -234,12 +240,11 @@ fn enter(setup: &Setup, query: Option<&str>) -> Reply {
             let error = format!(
                 "Not accepted. {left} tries left. After 5 wrong codes the setup program stops, and you run the installer again."
             );
-            page(StatusCode::FORBIDDEN, views::enter_code(setup.port, &error))
+            page(StatusCode::FORBIDDEN, views::enter_code(&error))
         }
         CodeAnswer::Used => page(
             StatusCode::FORBIDDEN,
             views::stop(
-                setup.port,
                 "This link was used already",
                 "The first browser that opened it goes on with setup. If that was not you, or you closed its page, start setup again for a new link:",
                 Some("sudo swh setup"),
@@ -251,7 +256,6 @@ fn enter(setup: &Setup, query: Option<&str>) -> Reply {
             last(page(
                 StatusCode::FORBIDDEN,
                 views::stop(
-                    setup.port,
                     "Setup stopped",
                     "Five wrong codes were given. Start setup again for a new link:",
                     Some("sudo swh setup"),
@@ -302,7 +306,7 @@ fn site(wizard: &Wizard) -> String {
 fn show(setup: &Setup, frame: &Frame, step: usize) -> Reply {
     // Going live is watched from step 5 whatever has changed since.
     if step == 5 && handover::pending(&setup.layout) {
-        return page(StatusCode::OK, views::going_live(frame, &units(setup)));
+        return page(StatusCode::OK, views::going_live(&units(setup)));
     }
     if !setup.wizard().reachable(step) {
         let furthest = setup.wizard().furthest();
@@ -311,7 +315,7 @@ fn show(setup: &Setup, frame: &Frame, step: usize) -> Reply {
     match step {
         1 => {
             let org = setup.wizard().answers.org.clone().unwrap_or_default();
-            page(StatusCode::OK, views::organisation(frame, &org, ""))
+            page(StatusCode::OK, views::organization(frame, &org, ""))
         }
         2 => {
             let (name, held) = {
@@ -327,7 +331,7 @@ fn show(setup: &Setup, frame: &Frame, step: usize) -> Reply {
             )
         }
         3 => {
-            let reach = {
+            let mut reach = {
                 let w = setup.wizard();
                 Reach {
                     address: w.answers.address.clone().unwrap_or_default(),
@@ -336,6 +340,8 @@ fn show(setup: &Setup, frame: &Frame, step: usize) -> Reply {
                     ..Reach::default()
                 }
             };
+            // Only the errors: nothing was chosen yet.
+            let _ = ports(setup, &mut reach);
             reach_page(setup, frame, reach, StatusCode::OK)
         }
         4 => {
@@ -390,11 +396,11 @@ fn made_page(setup: &Setup, frame: &Frame) -> Reply {
         w.made.as_mut().and_then(|made| {
             made.passphrase
                 .take()
-                .map(|passphrase| (name, org, made.serial.clone(), made.size, passphrase))
+                .map(|passphrase| (name, org, made.serial.clone(), passphrase))
         })
     };
     match shown {
-        Some((name, org, serial, size, passphrase)) => page(
+        Some((name, org, serial, passphrase)) => page(
             StatusCode::OK,
             views::package(
                 frame,
@@ -402,7 +408,6 @@ fn made_page(setup: &Setup, frame: &Frame) -> Reply {
                     name: &name,
                     org: &org,
                     serial: &serial,
-                    size,
                     passphrase: &passphrase,
                 },
             ),
@@ -449,13 +454,13 @@ fn going_back(setup: &Setup, frame: &Frame) -> Reply {
     }
 }
 
-fn organisation(setup: &Setup, frame: &Frame, form: &Form) -> Reply {
+fn organization(setup: &Setup, frame: &Frame, form: &Form) -> Reply {
     let org = form.get("org").trim();
     if Type::TEXT.check(org).is_err() {
         let error = "Use 1 to 200 characters of ASCII: letters, digits, spaces and punctuation.";
         return page(
             StatusCode::UNPROCESSABLE_ENTITY,
-            views::organisation(frame, org, error),
+            views::organization(frame, org, error),
         );
     }
     let mut w = setup.wizard();
@@ -561,6 +566,22 @@ fn port(setup: &Setup, text: &str) -> Result<u16, &'static str> {
     Ok(port)
 }
 
+/// The two ports if both can be used. What is wrong with one is written beside it.
+fn ports(setup: &Setup, reach: &mut Reach) -> Option<(u16, u16)> {
+    let people = port(setup, &reach.people_port);
+    let mut agent = port(setup, &reach.agent_port);
+    if people.is_ok() && people == agent {
+        agent = Err("Choose a port other than the one for users.");
+    }
+    if let Err(error) = people {
+        error.clone_into(&mut reach.people_error);
+    }
+    if let Err(error) = agent {
+        error.clone_into(&mut reach.agent_error);
+    }
+    people.ok().zip(agent.ok())
+}
+
 /// Why an address cannot be used, or `None`.
 fn address_error(address: &str) -> Option<&'static str> {
     if Type::HOST.check(address).is_err() {
@@ -588,24 +609,12 @@ fn reach(setup: &Setup, frame: &Frame, form: &Form) -> Reply {
     if let Some(error) = address_error(&reach.address) {
         error.clone_into(&mut reach.address_error);
     }
-    let people = port(setup, &reach.people_port);
-    let mut agent = port(setup, &reach.agent_port);
-    if let (Ok(a), Ok(b)) = (people, agent)
-        && a == b
-    {
-        agent = Err("Choose a port other than the one for people.");
-    }
-    if let Err(error) = people {
-        error.clone_into(&mut reach.people_error);
-    }
-    if let Err(error) = agent {
-        error.clone_into(&mut reach.agent_error);
-    }
+    let found_ports = ports(setup, &mut reach);
     if form.get("do") == "check" {
         return reach_page(setup, frame, reach, StatusCode::OK);
     }
     let found = checks(setup);
-    let (Ok(people), Ok(agent)) = (people, agent) else {
+    let Some((people, agent)) = found_ports else {
         return page(
             StatusCode::UNPROCESSABLE_ENTITY,
             views::address(frame, &reach, &found),
@@ -809,7 +818,6 @@ async fn make(setup: &Setup) -> Result<Made, String> {
         .map_err(|why| format!("the hand over: {why}"))?;
     Ok(Made {
         serial,
-        size: package.len(),
         package: Some(Zeroizing::new(package)),
         passphrase: Some(passphrase),
         at: now(),
@@ -835,10 +843,7 @@ fn finish(setup: &Setup, frame: &Frame) -> Reply {
     };
     (setup.log)("setup: finished");
     setup.over(Outcome::Finished);
-    last(page(
-        StatusCode::OK,
-        views::finished(setup.port, &site, &name),
-    ))
+    last(page(StatusCode::OK, views::finished(&site, &name)))
 }
 
 #[cfg(test)]

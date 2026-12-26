@@ -288,25 +288,6 @@ pub fn tabs(items: &[(&str, &str, bool)]) -> Html {
     }
 }
 
-/// The access package drawn as a pass with a tear line: the person on the left, the file on the right.
-#[must_use]
-pub fn access_pass(name: &str, detail: &str, facts: &[(&str, &str)], body: Html) -> Html {
-    html! {
-        div class="pass" {
-            div class="pass-left" {
-                span class="brand" { (crate::logo()) "ACCESS PASS" }
-                div { div class="name wrap" { (name) } div class="mut" { (detail) } }
-                div class="facts" {
-                    @for (label, value) in facts {
-                        div { small { (label) } span class="wrap" { (value) } }
-                    }
-                }
-            }
-            div class="pass-right" { (body) }
-        }
-    }
-}
-
 /// How the package is imported on each system.
 #[must_use]
 pub fn import_systems() -> Html {

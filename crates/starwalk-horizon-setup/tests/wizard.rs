@@ -4,170 +4,25 @@
 #![cfg(test)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::HashSet;
+mod common;
+
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use starwalk_horizon_issuer as issuer;
-use starwalk_horizon_setup::host::{Firewall, Probes};
-use starwalk_horizon_setup::{Handle, Options, Outcome, start};
+use common::Host;
+use starwalk_horizon_setup::{Handle, Outcome};
 use sw_docs::config::Mode;
 use sw_docs::{Config, Person};
-use sw_horizon::Layout;
 
 const PASSWORD: &str = "tulip-orbit-quartz-lamp";
 
-/// A machine that answers as the test says.
-#[derive(Default)]
-struct Machine {
-    units: Mutex<HashSet<String>>,
-    lacks: Mutex<Vec<String>>,
-    busy: Mutex<Vec<u16>>,
+fn read(host: &Host, name: &str) -> Vec<u8> {
+    std::fs::read(host.layout.bootstrap().join(name)).unwrap()
 }
 
-impl Machine {
-    /// What `swh golive` does: the request is taken and the units are up.
-    fn go_live(&self, layout: &Layout) {
-        std::fs::remove_file(layout.bootstrap().join("golive")).unwrap();
-        for unit in [
-            "starwalk-horizon-web.service",
-            "starwalk-horizon-agent.service",
-            "starwalk-horizon-parse.path",
-        ] {
-            self.units.lock().unwrap().insert(unit.to_owned());
-        }
-    }
-}
-
-impl Probes for Machine {
-    fn clock_synced(&self) -> bool {
-        true
-    }
-    fn free_bytes(&self, _path: &Path) -> Option<u64> {
-        Some(41 << 30)
-    }
-    fn port_free(&self, port: u16) -> bool {
-        !self.busy.lock().unwrap().contains(&port)
-    }
-    fn node_lacks(&self) -> Vec<String> {
-        self.lacks.lock().unwrap().clone()
-    }
-    fn install_command(&self) -> &'static str {
-        "sudo apt install podman uidmap dbus-user-session passt"
-    }
-    fn firewall(&self) -> Option<Firewall> {
-        Some(Firewall::Ufw)
-    }
-    fn address(&self) -> Option<String> {
-        Some("10.0.0.5".to_owned())
-    }
-    fn active(&self, unit: &str) -> bool {
-        self.units.lock().unwrap().contains(unit)
-    }
-}
-
-fn quiet(_: &str) {}
-
-/// A new Horizon host: its folders and an issuer that answers setup.
-struct Host {
-    base: PathBuf,
-    layout: Layout,
-    issuer: Option<issuer::Handle>,
-    machine: Arc<Machine>,
-}
-
-impl Host {
-    fn new(name: &str) -> Host {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
-        let base = std::env::temp_dir().join(format!(
-            "swh-s{}-{}-{name}",
-            std::process::id(),
-            COUNT.fetch_add(1, Ordering::SeqCst)
-        ));
-        let _ = std::fs::remove_dir_all(&base);
-        let layout = Layout::under(&base);
-        for folder in [
-            "issuer",
-            "public",
-            "issued/web",
-            "issued/agent",
-            "bootstrap",
-            "setup",
-        ] {
-            std::fs::create_dir_all(layout.state.join(folder)).unwrap();
-        }
-        std::fs::create_dir_all(&layout.run).unwrap();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let inner = issuer::Issuer::start(issuer::StartOptions {
-            layout: issuer::Layout::under(&layout.state),
-            credentials: None,
-            clock: Arc::new(issuer::ManualClock::new(i64::try_from(now).unwrap() - 5)),
-            words: Arc::new(issuer::Words::parse(issuer::words::EMBEDDED).unwrap()),
-            log: quiet,
-        })
-        .unwrap();
-        let me = std::fs::metadata(&base).unwrap().uid();
-        let users = issuer::Users {
-            root: me.wrapping_add(1),
-            web: me.wrapping_add(2),
-            agent: me.wrapping_add(3),
-            setup: me,
-        };
-        let socket = UnixListener::bind(layout.issuer_setup_socket()).unwrap();
-        let served = issuer::serve(
-            Arc::new(inner),
-            users,
-            Arc::new(issuer::FixedPeer::new(me)),
-            vec![(issuer::Door::Setup, socket)],
-            issuer::Timing::default(),
-            quiet,
-        )
-        .unwrap();
-        Host {
-            base,
-            layout,
-            issuer: Some(served),
-            machine: Arc::new(Machine::default()),
-        }
-    }
-
-    fn setup(&self) -> (Handle, String) {
-        let handle = start(Options {
-            layout: self.layout.clone(),
-            address: "127.0.0.1:0".parse().unwrap(),
-            probes: self.machine.clone(),
-            log: quiet,
-        })
-        .unwrap();
-        let code = std::fs::read_to_string(self.layout.setup().join("code")).unwrap();
-        (handle, code.trim().to_owned())
-    }
-
-    fn read(&self, name: &str) -> Vec<u8> {
-        std::fs::read(self.layout.bootstrap().join(name)).unwrap()
-    }
-
-    fn first_person(&self) -> Person {
-        Person::parse(&self.read("first-person")).unwrap()
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        if let Some(issuer) = self.issuer.take() {
-            issuer.stop();
-        }
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
+fn first_person(host: &Host) -> Person {
+    Person::parse(&read(host, "first-person")).unwrap()
 }
 
 struct Answer {
@@ -199,6 +54,21 @@ fn encode(value: &str) -> String {
         .collect()
 }
 
+/// What holds for every page (docs/ui-plan.md section 5).
+fn follows_the_rules(page: &str) {
+    assert_eq!(page.matches("<h1").count(), 1, "{page}");
+    assert!(page.matches("btn main").count() <= 1, "{page}");
+    for never in ["<script", " style=", "javascript:", " onclick"] {
+        assert!(!page.contains(never), "{never}: {page}");
+    }
+}
+
+/// The address of a page's stylesheet.
+fn sheet_of(page: &str) -> String {
+    let (_, rest) = page.split_once("rel=\"stylesheet\" href=\"").unwrap();
+    rest.split('"').next().unwrap().to_owned()
+}
+
 fn ask_as(address: SocketAddr, host: &str, method: &str, path: &str, body: Option<&str>) -> Answer {
     let mut socket = TcpStream::connect(address).unwrap();
     socket
@@ -217,6 +87,9 @@ fn ask_as(address: SocketAddr, host: &str, method: &str, path: &str, body: Optio
     socket.read_to_end(&mut got).unwrap();
     let at = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
     let head = String::from_utf8_lossy(&got[..at]).into_owned();
+    if got[at + 4..].starts_with(b"<!DOCTYPE") {
+        follows_the_rules(&String::from_utf8_lossy(&got[at + 4..]));
+    }
     Answer {
         status: head.split(' ').nth(1).unwrap().parse().unwrap(),
         head,
@@ -326,7 +199,7 @@ fn ended_within(handle: Handle, within: Duration) -> Outcome {
 #[test]
 fn setup_code() {
     let host = Host::new("code");
-    let (handle, code) = host.setup();
+    let (handle, code) = host.setup(0);
     let at = handle.address();
     assert_eq!(code.len(), 8);
     let page = ask_as(at, "localhost:7443", "GET", "/setup", None);
@@ -347,7 +220,7 @@ fn setup_code() {
     assert!(wrong.text().contains("4 tries left"), "{}", wrong.text());
 
     let wizard = Wizard::open(&handle, &code.to_lowercase());
-    assert!(wizard.get("1").text().contains("Name your organisation"));
+    assert!(wizard.get("1").text().contains("Set up Horizon"));
     // The code opens one session, and a step opens when the ones before are done.
     let again = ask_as(
         at,
@@ -382,7 +255,7 @@ fn setup_code() {
     assert!(!host.layout.setup().join("finish").exists());
 
     // Started again: a new code, and the old session's pages are gone.
-    let (handle, next) = host.setup();
+    let (handle, next) = host.setup(0);
     assert_ne!(next, code);
     let old = Wizard {
         address: handle.address(),
@@ -395,7 +268,7 @@ fn setup_code() {
 #[test]
 fn setup_golive() {
     let host = Host::new("golive");
-    let (handle, code) = host.setup();
+    let (handle, code) = host.setup(0);
     let wizard = Wizard::open(&handle, &code);
     wizard.onward(&wizard.post("1", &[("org", "  example-org ")]), "2");
     let mismatch = wizard.post(
@@ -432,7 +305,13 @@ fn setup_golive() {
     let reach = wizard.get("3").text();
     assert!(reach.contains("value=\"10.0.0.5\""), "{reach}");
     assert!(reach.contains("sudo ufw allow 8443/tcp"));
+    // Enter presses the first button of a form, and that one goes on.
+    let at = |button: &str| reach.find(&format!("value=\"{button}\"")).unwrap();
+    assert!(at("continue") < at("check"));
     host.machine.busy.lock().unwrap().push(8443);
+    // A port that is taken is said before anything is pressed.
+    let taken = wizard.get("3").text();
+    assert!(taken.contains("Another program uses this port"), "{taken}");
     let busy = wizard.post(
         "3",
         &[
@@ -448,7 +327,7 @@ fn setup_golive() {
     for (address, people, agent, why) in [
         ("127.0.0.1", "8443", "9443", "Other machines cannot reach"),
         ("10.0.0.5", "443", "9443", "Ports below 1024"),
-        ("10.0.0.5", "8443", "8443", "other than the one for people"),
+        ("10.0.0.5", "8443", "8443", "other than the one for users"),
         ("10.0.0.5", "7443", "9443", "Setup itself uses 7443"),
     ] {
         let refused = wizard.post(
@@ -500,7 +379,7 @@ fn setup_golive() {
     );
 
     // What root and the web process get.
-    let config = Config::parse(&host.read("config")).unwrap();
+    let config = Config::parse(&read(&host, "config")).unwrap();
     assert_eq!(
         (config.org.as_str(), config.address.as_str()),
         ("example-org", "10.0.0.5")
@@ -510,7 +389,7 @@ fn setup_golive() {
         (8443, 9443, Mode::Single)
     );
     assert_eq!(config.node.as_deref(), Some("this-machine"));
-    let first = host.first_person();
+    let first = first_person(&host);
     assert_eq!(
         (first.name.as_str(), first.role.as_str()),
         ("admin-ops", "admin")
@@ -519,13 +398,13 @@ fn setup_golive() {
     assert!(host.layout.bootstrap().join("golive").exists());
 
     let progress = wizard.get("5");
-    assert!(progress.text().contains("Making your access package"));
+    assert!(progress.text().contains("Horizon is starting"));
     assert!(progress.text().contains("http-equiv=\"refresh\""));
     host.machine.go_live(&host.layout);
     let page = wizard.get("5").text();
-    assert!(page.contains("Passphrase, shown once"), "{page}");
+    assert!(page.contains("Shown only once"), "{page}");
     let passphrase = page
-        .split("class=\"secret all\">")
+        .split("class=\"secret\">")
         .nth(1)
         .unwrap()
         .split('<')
@@ -541,18 +420,18 @@ fn setup_golive() {
     assert_eq!(certificate.digest, first.digest);
     // Offered once, and the passphrase shown once.
     assert_eq!(wizard.get("package").status, 404);
-    assert!(wizard.get("5").text().contains("offered once"));
+    assert!(wizard.get("5").text().contains("were shown once"));
     handle.stop();
 }
 
 #[test]
 fn setup_back() {
     let host = Host::new("back");
-    let (handle, code) = host.setup();
+    let (handle, code) = host.setup(0);
     let wizard = Wizard::open(&handle, &code);
     wizard.fill();
     host.machine.go_live(&host.layout);
-    let first = host.first_person();
+    let first = first_person(&host);
     let root = std::fs::read(host.layout.access_ca()).unwrap();
     // Going on without a change keeps the package.
     wizard.onward(
@@ -563,7 +442,7 @@ fn setup_back() {
         "5",
     );
     assert!(!host.layout.bootstrap().join("golive").exists());
-    assert_eq!(host.first_person().serial, first.serial);
+    assert_eq!(first_person(&host).serial, first.serial);
 
     std::fs::write(host.layout.bootstrap().join("first-signin"), b"").unwrap();
     assert!(
@@ -594,10 +473,10 @@ fn setup_back() {
         "5",
     );
     assert_eq!(
-        Config::parse(&host.read("config")).unwrap().address,
+        Config::parse(&read(&host, "config")).unwrap().address,
         "horizon.example.com"
     );
-    assert_ne!(host.first_person().serial, first.serial);
+    assert_ne!(first_person(&host).serial, first.serial);
     assert_ne!(std::fs::read(host.layout.access_ca()).unwrap(), root);
     assert!(host.layout.bootstrap().join("golive").exists());
     assert!(!host.layout.bootstrap().join("first-signin").exists());
@@ -607,15 +486,19 @@ fn setup_back() {
 #[test]
 fn setup_finish() {
     let host = Host::new("finish");
-    let (handle, code) = host.setup();
+    let (handle, code) = host.setup(0);
     let wizard = Wizard::open(&handle, &code);
     wizard.fill();
+    // The last page needs its stylesheet when this program has ended, so the browser keeps it.
+    let sheet = sheet_of(&wizard.get("1").text());
+    let kept = ask_as(wizard.address, "localhost:7443", "GET", &sheet, None);
+    assert!(kept.head.contains("immutable"), "{}", kept.head);
     // Not up yet: nothing to finish.
     wizard.onward(&wizard.post("6", &[]), "5");
     host.machine.go_live(&host.layout);
     let waiting = wizard.get("6").text();
     assert!(
-        waiting.contains("Waiting for your first sign in")
+        waiting.contains("Waiting for your first sign-in")
             && waiting.contains("https://10.0.0.5:8443"),
         "{waiting}"
     );
@@ -625,6 +508,7 @@ fn setup_finish() {
 
     let done = wizard.post("6", &[]);
     assert_eq!(done.status, 200);
+    assert_eq!(sheet_of(&done.text()), sheet);
     assert!(done.text().contains("Setup is finished and closed"));
     let at = handle.address();
     assert_eq!(
@@ -641,7 +525,7 @@ fn setup_finish() {
         .lock()
         .unwrap()
         .push("Podman: the package podman".to_owned());
-    let (handle, code) = host.setup();
+    let (handle, code) = host.setup(0);
     let wizard = Wizard::open(&handle, &code);
     wizard.onward(&wizard.post("1", &[("org", "example-org")]), "2");
     wizard.onward(
@@ -675,7 +559,7 @@ fn setup_finish() {
         &wizard.post("4", &[("mode", "single"), ("node", "this-machine")]),
         "5",
     );
-    let config = Config::parse(&host.read("config")).unwrap();
+    let config = Config::parse(&read(&host, "config")).unwrap();
     assert_eq!((config.mode, config.node), (Mode::Separate, None));
     assert_eq!(handle.stop(), Outcome::Stopped);
     assert!(!host.layout.setup().join("finish").exists());

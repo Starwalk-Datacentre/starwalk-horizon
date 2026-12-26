@@ -458,7 +458,7 @@ Two logs stay smaller than in the drawing. That of a container in Docker has no 
 - Whether **Continue in StarWalk** can open the window in one press. The browser first sends the form and then has to follow a link of another kind, and our own rule for forms may forbid that. If so, it is two presses.
 - A real screen reader, a real phone, Windows, the colors that a person forces in the system, a slow line.
 - More than 60 apps. From 100 on the list would have pages, and those are not drawn.
-- The installer and the steps of the first setup are not drawn yet. The error pages were made in the product itself: the mark, what happened, and one way on. They have no menu, because they have to be there when a database is not.
+- The installer is not drawn yet. The steps of the first setup were made in the product itself: the six steps on the left, one of them on the right, and large headlines on the first and the last page only. The error pages were made in the product itself: the mark, what happened, and one way on. They have no menu, because they have to be there when a database is not.
 
 **Weight.** The overview with 24 apps on 4 servers has 129 KB, and 45 of them are the short map. With 60 apps it has 164 KB, with one server 55. The page Network has 120, 179 and 45. The list of apps has 208 KB with 24 apps and 418 with 60. The stylesheet has 125 KB. Packed they would have 29, 21 and 13, then 24, 26 and 10, then 30 and 39, and 26. Horizon packs nothing today. Packing a page that holds a secret token beside words from outside has a known danger, so it is looked at on its own before anybody switches it on.
 

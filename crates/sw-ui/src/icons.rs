@@ -161,11 +161,6 @@ pub fn icon_sm(which: Icon) -> Html {
     svg(which, "ic ic-sm")
 }
 
-#[must_use]
-pub fn icon_lg(which: Icon) -> Html {
-    svg(which, "ic ic-lg")
-}
-
 /// The mark of Horizon: the dome over its ground, in the solid form for sizes below 48 px.
 #[must_use]
 pub(crate) fn dome() -> Html {
