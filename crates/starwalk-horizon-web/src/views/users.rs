@@ -9,7 +9,7 @@ use sw_ui::page::{
     note, state, state_pill, thing, view_all,
 };
 use sw_ui::press::{Act, Ask, Form, Look, adds, asks, go, submit};
-use sw_ui::{Html, Icon, html, import_systems};
+use sw_ui::{Html, Icon, html};
 
 use super::activity::{Event, short};
 use super::scene::Scene;
@@ -497,7 +497,7 @@ pub(crate) fn package(p: &Package<'_>) -> Html {
                 li { (last) }
             }
         }))
-        (block("How to import the file", html! {}, import_systems()))
+        (block("How to import the file", html! {}, sw_ui::page::import_systems()))
     }
 }
 

@@ -41,17 +41,20 @@ const NOT_OUT_YET: [&str; 10] = [
     "unlock",
 ];
 
-/// The codes of a click (C2 9.3). No program gives them yet, and the guide is about the release that people have. This
-/// list goes when the buttons come, and the page explains them then.
-const NOT_IN_USE_YET: [&str; 9] = [
+/// The codes that the next release brings: those of a click (C2 9.3) and of an update (C6). The guide is about the
+/// release that people have. This list goes with the next one, and the page explains them then.
+const NOT_IN_USE_YET: [&str; 12] = [
     "busy",
     "click_denied",
     "copies_full",
     "locked",
+    "no_space",
     "nothing_ready",
     "nothing_to_do",
     "nothing_to_undo",
     "rate",
+    "registry_limit",
+    "source_gone",
     "unknown_app",
 ];
 
@@ -147,9 +150,11 @@ fn entries() -> Result<Vec<String>, String> {
     );
 
     let mut codes = arrows_of(&read("crates/sw-policy/src/code.rs")?);
-    codes.extend(explained_by(&read(
-        "crates/starwalk-horizon-web/src/views/proposals.rs",
-    )?));
+    for page in ["events", "requests"] {
+        codes.extend(explained_by(&read(&format!(
+            "crates/starwalk-horizon-web/src/views/{page}.rs"
+        ))?));
+    }
     for code in NOT_REASONS.into_iter().chain(NOT_IN_USE_YET) {
         codes.remove(code);
     }

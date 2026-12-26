@@ -37,6 +37,8 @@ pub enum Act {
     Apply,
     /// Back to the icon that Horizon finds by itself.
     Automatic,
+    /// Of an approval that a server refused for now.
+    SendAgain,
     SignOut,
 }
 
@@ -58,6 +60,7 @@ impl Act {
             Act::Save => "Save changes",
             Act::Apply => "Apply",
             Act::Automatic => "Reset to automatic",
+            Act::SendAgain => "Send again",
             Act::SignOut => "Sign out",
         }
     }
@@ -80,6 +83,7 @@ impl Act {
             Act::Save => "save",
             Act::Apply => "apply",
             Act::Automatic => "automatic",
+            Act::SendAgain => "send-again",
             Act::SignOut => "sign-out",
         }
     }
@@ -99,7 +103,7 @@ impl Act {
             Act::AddKey => Icon::Key,
             Act::RemoveKey => Icon::Trash,
             Act::Save | Act::Apply => Icon::Check,
-            Act::Automatic => Icon::Refresh,
+            Act::Automatic | Act::SendAgain => Icon::Refresh,
             Act::SignOut => Icon::Out,
         }
     }
@@ -114,7 +118,8 @@ impl Act {
             | Act::AddKey
             | Act::Save
             | Act::Apply
-            | Act::Automatic => Risk::None,
+            | Act::Automatic
+            | Act::SendAgain => Risk::None,
             Act::Restart | Act::Lock | Act::Reset => Risk::Interrupts,
             Act::Stop | Act::Disconnect | Act::Revoke | Act::RemoveKey => Risk::Removes,
         }

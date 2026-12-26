@@ -187,7 +187,7 @@ fn exact(at: u64, now: u64) -> String {
 }
 
 /// All that a receipt says.
-fn inside(done: &Decided, sees: Sees, now: u64) -> Html {
+fn inside(done: &Decided, now: u64) -> Html {
     let mut list: Vec<(&str, Html)> = vec![("Time", html! { (exact(done.time, now)) })];
     // It came later when the server was offline. A server whose clock is wrong is seen here too.
     if done.received.abs_diff(done.time) > 120 {
@@ -235,11 +235,7 @@ fn inside(done: &Decided, sees: Sees, now: u64) -> Html {
         list.push(("Approval", html! { "Number " (generation) " of this app" }));
     }
     if let Some(id) = &done.reference {
-        let short: String = id.chars().take(8).collect();
-        list.push((
-            "ID",
-            html! { @if sees.apps && done.about == About::Approval { a href=(format!("/proposals/{short}")) { code { (id) } } } @else { code { (id) } } },
-        ));
+        list.push(("ID", html! { code { (id) } }));
     }
     list.push((
         "Policy",
@@ -355,7 +351,7 @@ fn row(event: Event<'_>, sees: Sees, now: u64) -> Html {
             }
             div class="inside" {
                 @match event {
-                    Event::Done(done) => (inside(done, sees, now)),
+                    Event::Done(done) => (inside(done, now)),
                     Event::SignIn(s) => {
                         (facts(&[
                             ("Time", html! { (exact(s.at, now)) }),

@@ -34,16 +34,16 @@ use sw_docs::v2::receipt::{Kind, Receipt};
 use sw_docs::v2::report::{App, Container, Doing, Report};
 use sw_docs::v2::wire::{Read, ReadKind};
 use sw_docs::v2::{Running, State};
-use sw_docs::{Icall, Op};
+use sw_docs::{Deploy, Icall, Intent, Op};
 use sw_horizon::{Layout, outbox};
 use sw_journal::lines;
 use sw_sig::Namespace;
 use sw_store::{
-    Answered, Bundle, Change, Health, How, PersonEvent, Reading, ReceiptRow, ReportRow, Role,
-    State as Stands, Usage, View,
+    Answered, Bundle, Change, Health, How, NewProposal, PersonEvent, Reading, ReceiptRow,
+    ReportRow, Role, State as Stands, Usage, View,
 };
 use sw_testkit::TestKey;
-use sw_text::Source;
+use sw_text::{Image, Source};
 
 const PASSWORD: &str = "tulip-orbit-quartz-lamp";
 const CODE: &str = "MADE-UPAB";
@@ -778,6 +778,67 @@ fn bundles(world: &World) {
     }
 }
 
+/// What waits for somebody: a new version of an app, and an app that is not there yet.
+fn requests(world: &World) {
+    let made = now() - 7 * MINUTE;
+    for (id, app, path, reason) in [
+        (
+            "4m8t2k6wa1b2c3d4e5f6g7h8j9",
+            "photos",
+            "photos/server",
+            "Version 3, after the backup",
+        ),
+        (
+            "2v7n5x1ca1b2c3d4e5f6g7h8j9",
+            "guestbook",
+            "guestbook/server",
+            "A guestbook for the new site",
+        ),
+    ] {
+        let bytes = Intent {
+            id: id.to_owned(),
+            node: "app-1".to_owned(),
+            app: app.to_owned(),
+            environment: "production".to_owned(),
+            generation: 9,
+            created: made,
+            expires: made + DAY,
+            proposer: "operator-kim".to_owned(),
+            action: sw_docs::Action::Deploy(Deploy {
+                image: Image {
+                    registry: "ghcr.io".to_owned(),
+                    path: path.to_owned(),
+                    digest: sha256(path.as_bytes()),
+                },
+                port: 8080,
+                health: sw_text::Health::Tcp,
+                health_wait: None,
+                memory_mb: None,
+                cpu_millis: None,
+            }),
+            reason: reason.to_owned(),
+        }
+        .to_bytes()
+        .unwrap();
+        world
+            .people()
+            .add_proposal(&NewProposal {
+                id,
+                node: "app-1",
+                app,
+                environment: "production",
+                action: "deploy",
+                proposer: "operator-kim",
+                created: made,
+                expires: made + DAY,
+                intent: &bytes,
+                digest: &sha256(&bytes),
+                generation: 9,
+            })
+            .unwrap();
+    }
+}
+
 /// The charts go back 30 days: points as far apart as each of them needs.
 fn past(server: &mut Server, view: &mut View) {
     let end = server.silent.unwrap_or_else(now);
@@ -1346,6 +1407,7 @@ fn main() {
     users(&world);
     visits(&world);
     bundles(&world);
+    requests(&world);
     std::fs::write(world.layout.setup_done(), b"").unwrap();
     let web = world.web(Timing {
         kept_open: Duration::from_secs(u64::from(number("--open", 300))),

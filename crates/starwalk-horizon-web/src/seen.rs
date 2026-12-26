@@ -74,7 +74,7 @@ impl App {
     pub(crate) fn version(&self) -> String {
         match (&self.tag, &self.image) {
             (Some(tag), _) => tag.clone(),
-            (_, Some(image)) => crate::views::proposals::short_digest(&hex(&image.digest)),
+            (_, Some(image)) => crate::views::short_digest(&hex(&image.digest)),
             _ => String::new(),
         }
     }

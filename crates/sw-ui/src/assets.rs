@@ -1,7 +1,7 @@
 //! The stylesheets and the fonts that Horizon serves itself, so that no page loads anything from outside.
 //!
-//! The files of the new pages carry a digest of their content in their name, so a browser keeps them for a year and
-//! still gets the new ones after an update. The old pages ask for the plain names until each of them is replaced.
+//! They carry a digest of their content in their name, so a browser keeps them for a year and still gets the new ones
+//! after an update.
 
 use std::sync::LazyLock;
 
@@ -15,7 +15,6 @@ pub struct Asset {
     pub forever: bool,
 }
 
-const STYLE: &[u8] = include_bytes!("../assets/style.css");
 const SANS: &[u8] = include_bytes!("../assets/geist/Geist-wght.woff2");
 const MONO: &[u8] = include_bytes!("../assets/geist/GeistMono-wght.woff2");
 const PIXEL: &[u8] = include_bytes!("../assets/geist/GeistPixel-Circle.woff2");
@@ -59,7 +58,7 @@ static NAMED: LazyLock<Named> = LazyLock::new(|| {
     }
 });
 
-/// The address of the stylesheet of the new pages.
+/// The address of the stylesheet.
 pub(crate) fn stylesheet() -> String {
     format!("/assets/{}", NAMED.sheet_name)
 }
@@ -70,9 +69,6 @@ pub fn asset(name: &str) -> Option<Asset> {
     let css = "text/css; charset=utf-8";
     let font = "font/woff2";
     let (content_type, bytes, forever) = match name {
-        "style.css" => (css, STYLE, false),
-        "geist.woff2" => (font, SANS, false),
-        "geist-mono.woff2" => (font, MONO, false),
         _ if name == NAMED.sheet_name => (css, NAMED.sheet.as_bytes(), true),
         _ => {
             let (_, bytes) = NAMED.fonts.iter().find(|(n, _)| n == name)?;
@@ -93,11 +89,6 @@ mod tests {
 
     #[test]
     fn the_stylesheet_names_the_fonts_it_is_served_with() {
-        let style = std::str::from_utf8(asset("style.css").unwrap().bytes).unwrap();
-        for name in ["geist.woff2", "geist-mono.woff2"] {
-            assert!(style.contains(name), "{name}");
-            assert_eq!(&asset(name).unwrap().bytes[..4], b"wOF2");
-        }
         let address = stylesheet();
         let held = asset(address.strip_prefix("/assets/").unwrap()).unwrap();
         assert!(held.forever);
@@ -111,9 +102,7 @@ mod tests {
         }
         assert_eq!(new.matches("url(").count(), 3);
         // Nothing from outside, and no script anywhere.
-        for sheet in [style, new] {
-            assert!(!sheet.contains("http://") && !sheet.contains("https://"));
-        }
+        assert!(!new.contains("http://") && !new.contains("https://"));
         assert!(asset("app.js").is_none() && asset("horizon.css").is_none());
     }
 }

@@ -1,5 +1,4 @@
-//! The pages, built from the parts of `sw-ui`. The overview, the apps, the servers and the activity have the new look
-//! (docs/ui-plan.md). The others still have the one of docs/mockup, and are replaced one after another.
+//! The pages, built from the parts of `sw-ui`. Their design is docs/ui-plan.md.
 
 pub(crate) mod activity;
 pub(crate) mod app;
@@ -11,7 +10,7 @@ pub(crate) mod icon;
 pub(crate) mod logs;
 pub(crate) mod overview;
 pub(crate) mod policy;
-pub(crate) mod proposals;
+pub(crate) mod requests;
 pub(crate) mod scene;
 pub(crate) mod search;
 pub(crate) mod servers;
@@ -20,14 +19,11 @@ pub(crate) mod users;
 
 use std::fmt::Write as _;
 
-use sw_docs::config::Mode;
 use sw_horizon::registry::Lookup;
 use sw_store::{Role, View};
-use sw_ui::{AppShell, Html, Icon, NavGroup, NavItem, Status, StatusItem, Tone, Who, banner, html};
 
 use crate::door::Client;
 use crate::seen::{self, Report};
-use crate::session::Signed;
 use crate::state::App;
 
 /// A certificate of a person ends after this long (C7 4).
@@ -170,46 +166,6 @@ pub(crate) fn node(view: Option<&View>, name: String, cut: bool) -> Node {
     }
 }
 
-fn status(app: &App, client: &Client, days: u64) -> Status {
-    let now = app.now();
-    let mut items = vec![
-        StatusItem {
-            dot: if days > RENEW_AT { "ok" } else { "warn" },
-            key: "mTLS",
-            value: format!("{} · cert {days} d", client.person),
-        },
-        StatusItem {
-            dot: "plain",
-            key: "Mode",
-            value: match app.config.mode {
-                Mode::Single => "single machine".to_owned(),
-                Mode::Separate => "own machine".to_owned(),
-            },
-        },
-        StatusItem {
-            dot: "dim",
-            key: "CA",
-            value: "not connected".to_owned(),
-        },
-    ];
-    let nodes = nodes(app);
-    let reporting = nodes.iter().filter(|n| n.reporting(now)).count();
-    items.push(StatusItem {
-        dot: match (reporting, nodes.len()) {
-            (_, 0) => "dim",
-            (r, n) if r == n => "ok",
-            _ => "warn",
-        },
-        key: "Servers",
-        value: if nodes.is_empty() {
-            "none yet".to_owned()
-        } else {
-            format!("{reporting} of {}", nodes.len())
-        },
-    });
-    Status { items }
-}
-
 /// A value for an address.
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -237,113 +193,11 @@ pub(crate) fn address(page: &str, values: &[(&str, String)]) -> String {
     }
 }
 
-/// Which link of the menu a page is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Section {
-    Proposals,
-}
-
-/// The app's frame around a page. Only pages that exist are in the menu.
-pub(crate) fn app_page(
-    app: &App,
-    client: &Client,
-    signed: &Signed,
-    section: Section,
-    title: &str,
-    crumbs: &[&str],
-    body: Html,
-) -> Html {
-    let days = client_days(app, client);
-    let platform = [
-        NavItem {
-            key: "home",
-            icon: Icon::Home,
-            label: "Home",
-            href: "/",
-        },
-        NavItem {
-            key: "apps",
-            icon: Icon::Play,
-            label: "Apps",
-            href: "/apps",
-        },
-        NavItem {
-            key: "proposals",
-            icon: Icon::Inbox,
-            label: "Proposals",
-            href: "/proposals",
-        },
-    ];
-    let infrastructure = [NavItem {
-        key: "servers",
-        icon: Icon::Server,
-        label: "Servers",
-        href: "/servers",
-    }];
-    let trust = [
-        NavItem {
-            key: "activity",
-            icon: Icon::Log,
-            label: "Activity",
-            href: "/activity",
-        },
-        NavItem {
-            key: "users",
-            icon: Icon::Users,
-            label: "Users",
-            href: "/users",
-        },
-    ];
-    // Only an Admin sees who has access, so the last entry is for them.
-    let trust = if client.role == Role::Admin {
-        &trust[..]
-    } else {
-        trust.split_last().map_or(&trust[..], |(_, others)| others)
-    };
-    let mut nav = vec![
-        NavGroup {
-            label: "Platform",
-            items: &platform,
-        },
-        NavGroup {
-            label: "Infrastructure",
-            items: &infrastructure,
-        },
-        NavGroup {
-            label: "Trust",
-            items: trust,
-        },
-    ];
-    // An Auditor does not see apps or servers (C7 8), so the menu does not offer them.
-    if client.role == Role::Auditor {
-        nav.retain(|group| group.label == "Trust");
+/// The first six and the last four characters of a digest.
+pub(crate) fn short_digest(full: &str) -> String {
+    let hex = full.strip_prefix("sha256:").unwrap_or(full);
+    match (hex.get(..6), hex.get(hex.len().saturating_sub(4)..)) {
+        (Some(head), Some(tail)) => format!("{head}…{tail}"),
+        _ => hex.to_owned(),
     }
-    let who = Who {
-        name: client.person.clone(),
-        detail: format!("{} · cert {days} d", app.config.org),
-    };
-    let mut all = vec![app.config.org.as_str()];
-    all.extend_from_slice(crumbs);
-    let csrf = signed.csrf();
-    let status = status(app, client, days);
-    sw_ui::app(
-        &AppShell {
-            title,
-            active: match section {
-                Section::Proposals => "proposals",
-            },
-            nav: &nav,
-            who: &who,
-            crumbs: &all,
-            status: &status,
-            csrf: &csrf,
-        },
-        html! {
-            // The narrower claim of one machine is said on every page (design 14.5, the setup board).
-            @if app.config.mode == Mode::Single {
-                (banner(Tone::Info, "Single machine mode", "Horizon and your apps share this server. Fine for trying it out and for small setups. For production, use another server."))
-            }
-            (body)
-        },
-    )
 }

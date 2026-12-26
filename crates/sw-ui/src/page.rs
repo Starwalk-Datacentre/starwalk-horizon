@@ -1,4 +1,4 @@
-//! The frame of the pages in the new look, and the parts that several of them have (docs/ui-plan.md sections 5 and 7).
+//! The frame of the pages, and the parts that several of them have (docs/ui-plan.md sections 5 and 7).
 //! The old frame stays beside it until the last old page is replaced.
 
 use maud::{DOCTYPE, Html, html};
@@ -245,7 +245,7 @@ pub struct Switch {
     pub all: Option<(&'static str, &'static str)>,
 }
 
-/// A page in the new look.
+/// A page.
 #[derive(Debug)]
 pub struct Frame<'a> {
     pub title: &'a str,
@@ -674,6 +674,44 @@ pub fn hidden(form: &Form<'_>) -> Html {
     html! {
         input type="hidden" name="csrf" value=(form.csrf);
         input type="hidden" name="back" value=(form.back);
+    }
+}
+
+/// How a certificate file is imported, on each system.
+#[must_use]
+pub fn import_systems() -> Html {
+    let steps: [(&str, [&str; 3]); 3] = [
+        (
+            "macOS",
+            [
+                "Open Keychain Access and choose login. iCloud refuses the file.",
+                "File, Import Items. Pick the file and enter the passphrase.",
+                "Open the access CA root and set it to Always Trust.",
+            ],
+        ),
+        (
+            "Windows",
+            [
+                "Double click the file.",
+                "Choose Current User and enter the passphrase.",
+                "Put the root in Trusted Root Certification Authorities.",
+            ],
+        ),
+        (
+            "Linux and Firefox",
+            [
+                "Open Settings, then Privacy and Security, then View Certificates.",
+                "Import the file under Your Certificates and the root under Authorities.",
+                "Restart the browser.",
+            ],
+        ),
+    ];
+    html! {
+        div class="systems" {
+            @for (name, lines) in steps {
+                div { b { (name) } ol { @for line in lines { li { (line) } } } }
+            }
+        }
     }
 }
 

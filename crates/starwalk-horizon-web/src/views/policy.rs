@@ -7,9 +7,9 @@ use sw_ui::press::{Look, go};
 use sw_ui::{Html, Icon, html, icon};
 
 use super::Node;
-use super::proposals::short_digest;
 use super::scene::{Scene, trouble};
 use super::servers::top;
+use super::short_digest;
 use crate::seen::{DockerRule, Report, Rules};
 use crate::session::hex;
 use crate::time::{ago, when};

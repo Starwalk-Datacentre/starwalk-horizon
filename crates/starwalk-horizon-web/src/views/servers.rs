@@ -338,6 +338,7 @@ pub(crate) fn one(scene: &Scene<'_>, s: &Shown<'_>, decided: &[Decided], range: 
     html! {
         (top(scene, node, "Overview"))
         (notes(scene, s))
+        (scene.requested(&node.name, None))
         div class="split" {
             div {
                 @if let Some(report) = &node.report {

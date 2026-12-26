@@ -18,7 +18,7 @@ use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
 use crate::{
-    activity, apps, icons, login, logs, members, overview, policy, pressed, proposals, search,
+    activity, apps, icons, login, logs, members, overview, policy, pressed, requests, search,
     servers, settings, signing,
 };
 use sw_horizon::form::Form;
@@ -316,13 +316,10 @@ async fn signed_in(
         (None, [""]) => overview::show(&ctx, query),
         (None, ["sign-in" | "activate"]) => redirect("/"),
         (Some(_), ["sign-out"]) => login::sign_out(app, signed),
-        (None, ["proposals"]) => proposals::list(&ctx),
-        (None, ["proposals", "new"]) => proposals::deploy_form(&ctx),
-        (Some(form), ["proposals", "new"]) => proposals::deploy(&ctx, &form).await,
-        (None, ["proposals", "remove"]) => proposals::removal_form(&ctx),
-        (Some(form), ["proposals", "remove"]) => proposals::removal(&ctx, &form).await,
-        (None, ["proposals", short]) => proposals::show(&ctx, short),
-        (Some(_), ["proposals", short, "send"]) => proposals::send_again(&ctx, short).await,
+        (Some(_), ["requests", short, "send"]) => requests::send_again(&ctx, short).await,
+        // Where they were in 0.1.0.
+        (None, ["proposals"]) => redirect("/"),
+        (None, ["proposals", short]) => requests::moved(&ctx, short),
         (None, ["apps"]) => apps::list(&ctx, query),
         (None, ["apps", node, name]) => apps::show(&ctx, node, name, query),
         (Some(form), ["apps", node, name]) => pressed::app(&ctx, node, name, &form).await,

@@ -493,7 +493,7 @@ pub fn approve(cx: &mut Cx<'_>, reference: &str, key: Option<String>) -> Result<
     )?;
     if sent.status != 200 {
         return Err(Fail::Failed(match sent.refusal() {
-            sw_api::Fail::Forbidden => "Horizon does not know that key as yours. Register its public key on the Keys page of Horizon, then sign again.".to_owned(),
+            sw_api::Fail::Forbidden => "Horizon does not know that key as yours. Add it in Horizon, on the page of your account, then sign again.".to_owned(),
             sw_api::Fail::Conflict => "That key has signed this proposal already, or it holds the most signatures it takes.".to_owned(),
             _ => net::explain(&sent),
         }));

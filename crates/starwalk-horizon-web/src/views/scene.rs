@@ -1,4 +1,4 @@
-//! What every page in the new look starts from: the servers with their newest reports, what is being done right now, and
+//! What every page starts from: the servers with their newest reports, what is being done right now, and
 //! what needs somebody. Each state has one word, one shape and one colour here, so that all pages agree
 //! (docs/ui-plan.md section 9).
 
@@ -16,6 +16,7 @@ use sw_ui::page::{
 use sw_ui::press::{Act, Ask, Form, Look, asks, go, held, press};
 use sw_ui::{Html, Icon, html};
 
+use super::requests::Request;
 use super::{Node, client_days, role_word};
 use crate::history::{self, Range};
 use crate::http::{CUT, Reply, page};
@@ -129,7 +130,7 @@ pub(crate) struct Scene<'a> {
     /// What was pressed and has not ended.
     waiting: Vec<Waiting>,
     /// How many proposals wait for signatures.
-    waits: usize,
+    requests: Vec<Request>,
     /// The servers that were disconnected.
     pub gone: Vec<String>,
     pub writer: bool,
@@ -166,11 +167,13 @@ impl<'a> Scene<'a> {
             .map(|node| node.name.clone())
             .collect();
         nodes.retain(|node| !node.cut);
-        let waits = if sees {
-            crate::proposals::waiting(ctx)?.len()
+        let mut requests = if sees {
+            crate::requests::waiting(ctx)?
         } else {
-            0
+            Vec::new()
         };
+        // Nothing reaches a server that was disconnected.
+        requests.retain(|one: &Request| nodes.iter().any(|node| node.name == one.node));
         let waiting = pressed::waiting(ctx.app, view.as_ref(), &nodes)
             .map_err(|why| ctx.failed(&format!("the view: {why}")))?;
         let admin = ctx.client.role == Role::Admin;
@@ -194,7 +197,7 @@ impl<'a> Scene<'a> {
             nodes,
             view,
             waiting,
-            waits,
+            requests,
             gone,
             writer: ctx.writer().is_ok(),
             sees,
@@ -485,6 +488,35 @@ impl<'a> Scene<'a> {
         ))
     }
 
+    /// The page of an app, or of its server while the server does not report it.
+    pub(crate) fn place(&self, node: &str, app: &str) -> String {
+        if self.reports(node, app) {
+            format!("/apps/{node}/{app}")
+        } else {
+            format!("/servers/{node}")
+        }
+    }
+
+    fn reports(&self, node: &str, app: &str) -> bool {
+        self.nodes
+            .iter()
+            .filter(|one| one.name == node)
+            .flat_map(on_server)
+            .any(|at| at.app.name == app)
+    }
+
+    /// What waits for an approval of this app, or on this server for an app that it does not report.
+    pub(crate) fn requested(&self, node: &str, app: Option<&str>) -> Html {
+        let of = self.requests.iter().filter(|request| {
+            request.node == node
+                && match app {
+                    Some(app) => request.app == app,
+                    None => !self.reports(node, &request.app),
+                }
+        });
+        html! { @for request in of { (request.note(self)) } }
+    }
+
     /// The link to the log of an app, for who may read it.
     pub(crate) fn logs(&self, at: Placed<'_>, look: Look) -> Option<Html> {
         let word = if look == Look::Row {
@@ -686,18 +718,12 @@ impl<'a> Scene<'a> {
         for node in self.nodes.iter().filter(|n| n.reporting(self.now)) {
             self.server_needs(node, &mut list);
         }
-        if self.waits > 0 && self.writer {
-            list.push(Need {
-                bad: false,
-                tag: "Approval",
-                mark: tile(Icon::Key, false),
-                title: format!("{} waiting for approval", many(self.waits, "request")),
-                what: "It is approved with a security key, in your terminal.".to_owned(),
-                more: html! {},
-                since: String::new(),
-                to: "/proposals".to_owned(),
-                acts: go("Review", None, "/proposals", Look::Outlined),
-            });
+        if self.writer {
+            for request in &self.requests {
+                if request.asks(&self.ctx.client.person) {
+                    list.push(request.need(self.place(&request.node, &request.app), self.now));
+                }
+            }
         }
         let days = client_days(self.ctx.app, self.ctx.client);
         if days <= ACCESS_WARN {

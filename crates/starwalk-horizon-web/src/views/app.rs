@@ -278,11 +278,15 @@ pub(crate) fn one(
         }
     }));
     if let Some(image) = &app.image {
-        list.push(("Image digest", html! { code { (super::proposals::short_digest(&crate::session::hex(&image.digest))) } }));
+        list.push((
+            "Image digest",
+            html! { code { (super::short_digest(&crate::session::hex(&image.digest))) } },
+        ));
     }
     html! {
         (top(scene, at, "Overview"))
         (trouble(scene, at))
+        (scene.requested(&node.name, Some(&app.name)))
         div class="split" {
             div {
                 @if measured { (usage(scene, at, range)) }

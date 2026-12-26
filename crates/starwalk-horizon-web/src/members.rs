@@ -23,7 +23,7 @@ use crate::session::Signed;
 use crate::signing;
 use crate::state::{App, lock};
 use crate::views::scene::{Scene, Sheet};
-use crate::views::{self, Section, errors, users};
+use crate::views::{self, errors, users};
 use sw_horizon::form::Form;
 
 /// How long an activation code is good (C7 6).
@@ -39,28 +39,6 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    pub(crate) fn view(
-        &self,
-        status: StatusCode,
-        section: Section,
-        title: &str,
-        crumbs: &[&str],
-        body: Html,
-    ) -> Reply {
-        page(
-            status,
-            views::app_page(
-                self.app,
-                self.client,
-                self.signed,
-                section,
-                title,
-                crumbs,
-                body,
-            ),
-        )
-    }
-
     pub(crate) fn failed(&self, why: &str) -> Reply {
         (self.app.log)(why);
         page(StatusCode::INTERNAL_SERVER_ERROR, errors::internal())

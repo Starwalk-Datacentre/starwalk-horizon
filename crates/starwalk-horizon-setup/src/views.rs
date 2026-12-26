@@ -7,7 +7,7 @@ use sw_ui::door::{self, Light, enter, said};
 use sw_ui::page::{Sign, Weight, block, command, facts, handed, note, state};
 use sw_ui::press::{Look, go};
 use sw_ui::steps::{Headline, StepLink, Steps};
-use sw_ui::{Html, Icon, html, icon, import_systems};
+use sw_ui::{Html, Icon, html, icon};
 
 use crate::host::Firewall;
 
@@ -426,7 +426,7 @@ pub(crate) fn package(frame: &Frame, p: &Package<'_>) -> Html {
                 ("Passphrase", html! { code class="secret" { (p.passphrase) } }, None),
             ]))
             p class="under" { "The file holds your certificate, its private key, and the root that lets your browser trust Horizon. This machine keeps the key in memory only and forgets it with the download. If the download fails, go back and make a new package." }
-            (block("Import the file", html! {}, import_systems()))
+            (block("Import the file", html! {}, sw_ui::page::import_systems()))
             (block("Your certificate", html! {}, facts(&[
                 ("User", html! { (p.name) ", Admin" }),
                 ("Issuer", html! { (p.org) " access CA" }),

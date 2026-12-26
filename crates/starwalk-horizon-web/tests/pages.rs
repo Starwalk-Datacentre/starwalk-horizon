@@ -1137,266 +1137,129 @@ fn visitor_of(world: &World, address: SocketAddr, name: &str, role: Role) -> (Vi
     (visitor, csrf)
 }
 
-/// The proposals pages: the list, the two forms with their refusals, one proposal with the command that signs it,
-/// who may see and who may propose, and sending the same signatures again.
-#[test]
-fn proposals_pages() {
-    use starwalk_horizon_web::nodes;
-    let (world, web, mut admin, csrf, _) = horizon("proposals");
-    let key = sw_testkit::TestKey::new(7).unwrap();
-    nodes::enrol(
-        &world.layout,
-        "app-1",
-        key.software().unwrap(),
-        "admin-ops",
-        now(),
-    )
+/// A request to deploy an app, as `sw` leaves it with Horizon.
+fn asked(world: &World, id: &str, node: &str, app: &str, lasts: u64) {
+    use sw_docs::{Action, Deploy, Intent};
+    let made = now();
+    let bytes = Intent {
+        id: id.to_owned(),
+        node: node.to_owned(),
+        app: app.to_owned(),
+        environment: "production".to_owned(),
+        generation: 43,
+        created: made,
+        expires: made + lasts,
+        proposer: "admin-dev".to_owned(),
+        action: Action::Deploy(Deploy {
+            image: sw_text::Image {
+                registry: "docker.io".to_owned(),
+                path: "traefik/whoami".to_owned(),
+                digest: [7; 32],
+            },
+            port: 8080,
+            health: sw_text::Health::Tcp,
+            health_wait: None,
+            memory_mb: None,
+            cpu_millis: None,
+        }),
+        reason: "Ship the <fix>".to_owned(),
+    }
+    .to_bytes()
     .unwrap();
-    let report = std::fs::read(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/contracts/examples/wire/report"),
-    )
-    .unwrap();
-    {
-        let parsed = sw_docs::Report::parse(&report).unwrap();
-        let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
-        view.put_report(&sw_store::ReportRow {
-            node: "app-1",
-            epoch: parsed.epoch,
-            seq: parsed.seq,
-            received: now(),
-            document: &report,
-            signature: b"signature",
-            readings: &[],
-        })
-        .unwrap();
-    }
-
-    // The list, empty, and a way to propose.
-    let list = admin.get("/proposals");
-    assert_eq!(list.status, 200);
-    for words in [
-        "Proposals",
-        "Nothing is waiting",
-        "Propose a deploy",
-        "Propose a removal",
-    ] {
-        assert!(list.text().contains(words), "{words}: {}", list.text());
-    }
-    let form = admin.get("/proposals/new");
-    assert_eq!(form.status, 200);
-    assert!(
-        form.text().contains("<option value=\"app-1\""),
-        "{}",
-        form.text()
-    );
-
-    // Refused values come back with what was typed, and what is wrong.
-    let image = "docker.io/traefik/whoami@sha256:1c7d4b2f9a8e6d3c5b7a9f1e0d2c4b6a8f0e1d3c5b7a9f2e4d6c8b0a1f3e5d7c";
-    let bad = admin.post(
-        "/proposals/new",
-        &[
-            ("csrf", &csrf),
-            ("node", "app-1"),
-            ("app", "Shop API"),
-            ("environment", "production"),
-            ("image", "docker.io/traefik/whoami:v1.10"),
-            ("port", "0"),
-            ("health", "http"),
-            ("path", "healthz"),
-            ("memory", "8"),
-            ("reason", ""),
-            ("lifetime", "3600"),
-        ],
-    );
-    assert_eq!(bad.status, 422);
-    for words in [
-        "Use lowercase letters, digits and hyphens, up to 40.",
-        "A tag can move.",
-        "A port from 1 to 65535.",
-        "A path that starts with a slash",
-        "A number from 16 to 65536",
-        "for the people who sign",
-    ] {
-        assert!(bad.text().contains(words), "{words}: {}", bad.text());
-    }
-    assert!(
-        bad.text().contains("value=\"Shop API\""),
-        "what was typed stays"
-    );
-    assert!(
-        admin
-            .get("/proposals")
-            .text()
-            .contains("Nothing is waiting")
-    );
-
-    // A good one is made, and its page has the command.
-    let made = admin.post(
-        "/proposals/new",
-        &[
-            ("csrf", &csrf),
-            ("node", "app-1"),
-            ("app", "shop"),
-            ("environment", "production"),
-            ("image", image),
-            ("port", "8080"),
-            ("health", "http"),
-            ("path", "/healthz"),
-            ("reason", "Ship the fix"),
-            ("lifetime", "3600"),
-        ],
-    );
-    assert_eq!(made.status, 303, "{}", made.text());
-    let at = made.header("location").unwrap();
-    let reference = at.strip_prefix("/proposals/").unwrap().to_owned();
-    assert_eq!(reference.len(), 8);
-    let page = admin.get(&at);
-    assert_eq!(page.status, 200);
-    for words in [
-        "Deploy shop",
-        "No one has signed yet",
-        &format!("sw approve {reference}"),
-        "Ship the fix",
-        "/healthz",
-        // The app runs at version 42 on the server, so this is 43.
-        ">43<",
-    ] {
-        assert!(page.text().contains(words), "{words}: {}", page.text());
-    }
-    let list = admin.get("/proposals");
-    assert!(list.text().contains("Deploy shop"), "{}", list.text());
-    assert!(list.text().contains("Waiting for signatures"));
-    // The same app again goes one version further. The server does not say how long an approval may live, so the
-    // form offers an hour. Once its report allows four, they are offered and taken (C6 6).
-    let again = [
-        ("csrf", csrf.as_str()),
-        ("node", "app-1"),
-        ("app", "shop"),
-        ("environment", "production"),
-        ("image", image),
-        ("port", "8080"),
-        ("health", "tcp"),
-        ("reason", "Again"),
-        ("lifetime", "14400"),
-    ];
-    assert!(!admin.get("/proposals/new").text().contains("In 4 hours"));
-    let long = admin.post("/proposals/new", &again);
-    assert_eq!(long.status, 422);
-    assert!(
-        long.text().contains("Choose when it expires."),
-        "{}",
-        long.text()
-    );
-    let mut allows = sw_docs::Report::parse(&report).unwrap();
-    allows.max_validity = Some(20_000);
-    allows.seq += 1;
-    sw_store::View::open(&world.layout.view_db())
-        .unwrap()
-        .put_report(&sw_store::ReportRow {
-            node: "app-1",
-            epoch: allows.epoch,
-            seq: allows.seq,
-            received: now(),
-            document: &allows.to_bytes().unwrap(),
-            signature: b"signature",
-            readings: &[],
-        })
-        .unwrap();
-    let form = admin.get("/proposals/new").text();
-    assert!(
-        form.contains("In 4 hours") && !form.contains("In 12 hours"),
-        "{form}"
-    );
-    let second = admin.post("/proposals/new", &again);
-    assert_eq!(second.status, 303);
-    assert!(
-        admin
-            .get(&second.header("location").unwrap())
-            .text()
-            .contains(">44<")
-    );
-
-    // A removal: the app is one the server reports, and its name is typed.
-    let form = admin.get("/proposals/remove");
-    assert!(
-        form.text().contains("shop on app-1 (production)"),
-        "{}",
-        form.text()
-    );
-    let wrong = admin.post(
-        "/proposals/remove",
-        &[
-            ("csrf", &csrf),
-            ("target", "app-1/shop"),
-            ("confirm", "shopp"),
-            ("reason", "Gone"),
-            ("lifetime", "3600"),
-        ],
-    );
-    assert_eq!(wrong.status, 422);
-    assert!(wrong.text().contains("Type the app's name exactly"));
-    let unknown = admin.post(
-        "/proposals/remove",
-        &[
-            ("csrf", &csrf),
-            ("target", "app-1/nothing"),
-            ("confirm", "nothing"),
-            ("reason", "Gone"),
-            ("lifetime", "3600"),
-        ],
-    );
-    assert_eq!(unknown.status, 422);
-    let removed = admin.post(
-        "/proposals/remove",
-        &[
-            ("csrf", &csrf),
-            ("target", "app-1/shop"),
-            ("confirm", "shop"),
-            ("reason", "Gone"),
-            ("lifetime", "3600"),
-        ],
-    );
-    assert_eq!(removed.status, 303);
-    let page = admin.get(&removed.header("location").unwrap());
-    assert!(page.text().contains("Remove shop"), "{}", page.text());
-
-    // Who sees and who proposes: a Viewer sees and cannot propose, an Auditor sees none of it.
-    let (mut viewer, viewer_csrf) = visitor_of(&world, web.address(), "viewer-one", Role::Viewer);
-    assert_eq!(viewer.get("/proposals").status, 200);
-    assert!(!viewer.get("/proposals").text().contains("Propose a deploy"));
-    assert_eq!(viewer.get(&at).status, 200);
-    assert_eq!(viewer.get("/proposals/new").status, 403);
-    assert_eq!(viewer.get("/proposals/remove").status, 403);
-    assert_eq!(
-        viewer
-            .post(
-                "/proposals/new",
-                &[("csrf", &viewer_csrf), ("node", "app-1")]
-            )
-            .status,
-        403
-    );
-    let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-one", Role::Auditor);
-    assert_eq!(auditor.get("/proposals").status, 403);
-    assert_eq!(auditor.get(&at).status, 403);
-    // A reference that names nothing.
-    assert_eq!(admin.get("/proposals/0aaaaaaa").status, 404);
-    assert_eq!(admin.get("/proposals/short").status, 404);
-
-    // A signature held makes "Send again" appear, and sending puts the file in the outbox.
-    let full = world
+    world
         .people()
-        .proposals(0, 10)
-        .unwrap()
-        .into_iter()
-        .find(|p| p.id.starts_with(&reference))
+        .add_proposal(&sw_store::NewProposal {
+            id,
+            node,
+            app,
+            environment: "production",
+            action: "deploy",
+            proposer: "admin-dev",
+            created: made,
+            expires: made + lasts,
+            intent: &bytes,
+            digest: &sha256(&bytes),
+            generation: 43,
+        })
         .unwrap();
-    assert!(!admin.get(&at).text().contains("Send again"));
+}
+
+/// A request that waits for people has no page of its own: it stands under Needs attention and with its app, or with
+/// its server while the app is not there. Who may approve gets the command, and nobody approves on a page.
+#[test]
+fn a_request_waits_where_it_belongs() {
+    let (world, web, mut admin, csrf, _) = horizon("requests");
+    enrolled(&world, &["app-1", "web-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|_| {});
+    let (known, new) = ("11111111aaaaaaaaaaaaaaaaaa", "22222222bbbbbbbbbbbbbbbbbb");
+    asked(&world, known, "app-1", "shop", 3000);
+    asked(&world, new, "app-1", "notes", 2000);
+
+    let home = admin.get("/").text();
+    for words in [
+        "Deploy of shop is waiting for approval",
+        "Deploy of notes is waiting for approval",
+        "Requested by admin-dev for app-1. Expires in",
+        "href=\"/apps/app-1/shop\"",
+    ] {
+        assert!(home.contains(words), "{words}: {home}");
+    }
+    let mut looks = std::collections::BTreeMap::new();
+    let app = admin.get("/apps/app-1/shop").text();
+    let server = admin.get("/servers/app-1").text();
+    follows_the_rules("the app", &app, &mut looks);
+    follows_the_rules("the server", &server, &mut looks);
+    for words in [
+        "sw approve 11111111<",
+        "Ship the &lt;fix&gt;",
+        "docker.io/traefik/whoami",
+    ] {
+        assert!(app.contains(words), "{words}: {app}");
+    }
+    assert!(!app.contains("sw approve 22222222"), "{app}");
+    assert!(server.contains("sw approve 22222222<"), "{server}");
+    assert!(!server.contains("sw approve 11111111"), "{server}");
+    assert!(!admin.get("/servers/web-1").text().contains("sw approve"));
+
+    // Its old addresses lead to where it is now. Nothing on a page makes one.
+    for (from, to) in [
+        ("/proposals", "/"),
+        ("/proposals/11111111", "/apps/app-1/shop"),
+        ("/proposals/22222222", "/servers/app-1"),
+    ] {
+        let away = admin.get(from);
+        assert_eq!(
+            (away.status, away.header("location").unwrap()),
+            (303, to.to_owned())
+        );
+    }
+    for gone in ["/proposals/0aaaaaaa", "/proposals/new", "/proposals/remove"] {
+        assert_eq!(admin.get(gone).status, 404, "{gone}");
+    }
+    assert_eq!(admin.post("/proposals/new", &[("csrf", &csrf)]).status, 404);
+
+    // A Viewer sees that it waits, without the command and without being asked. An Auditor sees nothing of it.
+    let (mut viewer, viewer_csrf) = visitor_of(&world, web.address(), "viewer-one", Role::Viewer);
+    let seen = viewer.get("/apps/app-1/shop").text();
+    assert!(
+        seen.contains("Deploy of shop is waiting for approval"),
+        "{seen}"
+    );
+    assert!(!seen.contains("sw approve"), "{seen}");
+    assert!(!viewer.get("/").text().contains("waiting for approval"));
+    let send = "/requests/11111111/send";
+    assert_eq!(viewer.post(send, &[("csrf", &viewer_csrf)]).status, 403);
+    let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-one", Role::Auditor);
+    assert_eq!(auditor.get("/proposals/11111111").status, 403);
+    assert!(!auditor.get("/").text().contains("waiting for approval"));
+
+    // Whoever approved it is not asked again, and the same signatures can be sent once more.
+    assert!(!app.contains("Send again"), "{app}");
     world
         .people()
         .add_signature(
-            &full.id,
+            known,
             &sw_store::StoredSignature {
                 key: "a key".to_owned(),
                 person: "admin-ops".to_owned(),
@@ -1405,20 +1268,44 @@ fn proposals_pages() {
             },
         )
         .unwrap();
-    assert!(
+    let app = admin.get("/apps/app-1/shop").text();
+    for words in [
+        "Deploy of shop was sent to app-1",
+        "Approved by admin-ops.",
+        "Send again",
+    ] {
+        assert!(app.contains(words), "{words}: {app}");
+    }
+    follows_the_rules("the app with a signature", &app, &mut looks);
+    assert!(!admin.get("/").text().contains("Deploy of shop"));
+    let box_of = || {
         sw_horizon::outbox::list(&world.layout, "app-1")
             .unwrap()
-            .is_empty()
-    );
-    let page = admin.get(&at);
-    assert!(page.text().contains("Send again"), "{}", page.text());
-    let sent = admin.post(&format!("{at}/send"), &[("csrf", &csrf)]);
-    assert_eq!(sent.status, 303);
+            .len()
+    };
+    assert_eq!(box_of(), 0);
+    assert_eq!(admin.post(send, &[("csrf", "wrong")]).status, 403);
+    assert_eq!(box_of(), 0);
+    let sent = admin.post(send, &[("csrf", &csrf)]);
     assert_eq!(
-        sw_horizon::outbox::list(&world.layout, "app-1")
-            .unwrap()
-            .len(),
-        1
+        (sent.status, sent.header("location").unwrap()),
+        (303, "/apps/app-1/shop".to_owned())
+    );
+    assert_eq!(box_of(), 1);
+    let app = admin.get("/apps/app-1/shop").text();
+    assert!(
+        app.contains("The approval of shop was sent to app-1 again"),
+        "{app}"
+    );
+    assert!(
+        !app.contains("action=\"/requests/"),
+        "it is on its way: {app}"
+    );
+    assert_eq!(
+        admin
+            .post("/requests/0aaaaaaa/send", &[("csrf", &csrf)])
+            .status,
+        404
     );
 }
 
@@ -1602,7 +1489,7 @@ fn servers_pages() {
 #[test]
 fn app_and_audit_pages() {
     use starwalk_horizon_web::nodes;
-    let (world, web, mut admin, csrf, _) = horizon("apps");
+    let (world, web, mut admin, _, _) = horizon("apps");
     let empty = admin.get("/apps");
     assert_eq!(empty.status, 200, "{}", empty.text());
     assert!(empty.text().contains("No apps yet"), "{}", empty.text());
@@ -1742,29 +1629,12 @@ fn app_and_audit_pages() {
     let quiet = admin.get("/").text();
     assert!(quiet.contains("app-1 has an outdated agent"), "{quiet}");
     assert!(!quiet.contains("Get started"), "{quiet}");
-    let image = "docker.io/traefik/whoami@sha256:1c7d4b2f9a8e6d3c5b7a9f1e0d2c4b6a8f0e1d3c5b7a9f2e4d6c8b0a1f3e5d7c";
-    let made = admin.post(
-        "/proposals/new",
-        &[
-            ("csrf", &csrf),
-            ("node", "app-1"),
-            ("app", "shop"),
-            ("environment", "production"),
-            ("image", image),
-            ("port", "8080"),
-            ("health", "tcp"),
-            ("reason", "Ship the fix"),
-            ("lifetime", "3600"),
-        ],
-    );
-    assert_eq!(made.status, 303, "{}", made.text());
-    let location = made.header("location").unwrap();
-    let approve = format!("sw approve {}", location.rsplit('/').next().unwrap());
-    assert!(admin.get(&location).text().contains(&approve));
+    asked(&world, "33333333cccccccccccccccccc", "app-1", "shop", 3000);
     let home = admin.get("/").text();
-    for words in ["1 request waiting for approval", "href=\"/proposals\""] {
-        assert!(home.contains(words), "{words}: {home}");
-    }
+    assert!(
+        home.contains("Deploy of shop is waiting for approval"),
+        "{home}"
+    );
 
     let audit = admin.get("/activity").text();
     for words in [
