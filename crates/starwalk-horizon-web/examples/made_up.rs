@@ -1271,6 +1271,7 @@ fn main() {
     std::fs::write(world.layout.setup_done(), b"").unwrap();
     let web = world.web(Timing {
         kept_open: Duration::from_secs(u64::from(number("--open", 300))),
+        trouble: Duration::from_secs(2),
         ..Timing::default()
     });
     let layout = world.layout.clone();

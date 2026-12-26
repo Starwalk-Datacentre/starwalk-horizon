@@ -88,7 +88,7 @@ pub(crate) fn fleet(app: &App) -> Vec<Node> {
 }
 
 /// The same with a view that is open already.
-fn fleet_of(app: &App, view: Option<&View>) -> Vec<Node> {
+pub(crate) fn fleet_of(app: &App, view: Option<&View>) -> Vec<Node> {
     let names =
         sw_horizon::files::names(&app.layout.registry(), MOST_NODES).unwrap_or_else(|why| {
             (app.log)(&format!("the registry: {why}"));

@@ -186,13 +186,13 @@ pub(super) fn trouble(scene: &Scene<'_>, at: Placed<'_>) -> Html {
                 "It ended or does not start, since " (time::since(app.since, scene.now)) "."
                 @if app.restarts > 0 { " The server restarted it " (many(usize::try_from(app.restarts).unwrap_or(0), "time")) "." }
                 " The log usually says why."
-            } },
+            } (scene.said(at)) },
             html! { @if let Some(logs) = scene.logs(at, Look::Outlined) { (logs) } },
         ),
         Sign::Ill => note(
             Weight::Warn,
             &format!("{} is unhealthy", app.name),
-            html! { p { "It runs, but its health check fails since " (time::since(app.since, scene.now)) "." } },
+            html! { p { "It runs, but its health check fails since " (time::since(app.since, scene.now)) "." } (scene.said(at)) },
             html! { @if let Some(logs) = scene.logs(at, Look::Outlined) { (logs) } },
         ),
         _ if scene.writer && !apps::pressable(at) => note(

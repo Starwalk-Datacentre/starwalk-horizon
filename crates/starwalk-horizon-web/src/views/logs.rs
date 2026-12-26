@@ -267,7 +267,7 @@ fn clock((seconds, _): (u64, u16)) -> String {
 }
 
 /// What a line is, by its words.
-fn kind(text: &str) -> Option<&'static str> {
+pub(crate) fn kind(text: &str) -> Option<&'static str> {
     let text = text.to_ascii_lowercase();
     let mut found = MARKS.iter().filter(|mark| text.contains(*mark));
     match found.next() {

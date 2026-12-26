@@ -203,6 +203,22 @@ impl<'a> Scene<'a> {
             .map(|w| w.verb)
     }
 
+    /// The line of the log of an app that fails, for those who may read logs (C7 8).
+    pub(crate) fn said(&self, at: Placed<'_>) -> Html {
+        let said = self
+            .writer
+            .then(|| lock(&self.ctx.app.trouble).said(&at.node.name, &at.app.name))
+            .flatten();
+        html! {
+            @if let Some(said) = said {
+                p class="said" {
+                    span { "From the log" @if let Some(moment) = said.at { ", " (ago(moment, self.now)) } ":" }
+                    " " code { (said.text) }
+                }
+            }
+        }
+    }
+
     pub(crate) fn log(&self, line: &str) {
         (self.ctx.app.log)(line);
     }
@@ -446,6 +462,7 @@ impl<'a> Scene<'a> {
                 mark: tile(icon, false),
                 title,
                 what,
+                more: html! {},
                 since,
                 to: to.clone(),
                 acts: details(),
@@ -572,6 +589,7 @@ impl<'a> Scene<'a> {
                     "No report since {}. {what}",
                     crate::time::when(at, self.now)
                 ),
+                more: html! {},
                 since: ago(at, self.now),
                 acts: go("Troubleshoot", None, &to, Look::Outlined),
                 to,
@@ -607,6 +625,7 @@ impl<'a> Scene<'a> {
                     } else {
                         format!("It runs on {}, but its health check fails.{restarts}", at.node.name)
                     },
+                    more: self.said(*at),
                     since: ago(at.app.since, self.now),
                     to: at.address(),
                     acts: html! { @if let Some(logs) = self.logs(*at, Look::Plain) { (logs) } @if let Some(button) = button { (button) } },
@@ -623,6 +642,7 @@ impl<'a> Scene<'a> {
                 mark: tile(Icon::Key, false),
                 title: format!("{} waiting for approval", many(self.waits, "request")),
                 what: "It is approved with a security key, in your terminal.".to_owned(),
+                more: html! {},
                 since: String::new(),
                 to: "/proposals".to_owned(),
                 acts: go("Review", None, "/proposals", Look::Outlined),
@@ -642,6 +662,7 @@ impl<'a> Scene<'a> {
                     ),
                 },
                 what: "Without a new certificate you can no longer sign in.".to_owned(),
+                more: html! {},
                 since: String::new(),
                 to: "/renew".to_owned(),
                 acts: go("Renew access", None, "/renew", Look::Outlined),
@@ -661,6 +682,7 @@ impl<'a> Scene<'a> {
                     ),
                 },
                 what: "After that they can no longer sign in.".to_owned(),
+                more: html! {},
                 since: String::new(),
                 acts: go("Renew access", None, &format!("{to}/renew"), Look::Outlined),
                 to,

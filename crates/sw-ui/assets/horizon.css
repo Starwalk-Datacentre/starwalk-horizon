@@ -373,6 +373,8 @@ mark { border-radius: 2px; background: #fff; color: #000; }
 .need .what a { font-weight: 500; }
 .need .what a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .need p { font-size: 13.5px; color: var(--mut); }
+.said { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.said code { min-width: 0; font-size: 12.5px; color: var(--fg); overflow-wrap: anywhere; }
 .need time { font-size: 12.5px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .need .acts { justify-content: flex-end; flex-wrap: nowrap; }
 .tag { padding: 0 7px; border-radius: 5px; background: var(--surf3); color: var(--mut); font: 500 11.5px/19px var(--sans); }

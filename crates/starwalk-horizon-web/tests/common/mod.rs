@@ -213,6 +213,11 @@ impl World {
         clock: Clock,
         config: Config,
     ) -> starwalk_horizon_web::Handle {
+        // Horizon reads the log of an app that fails by itself. Only a test that names a time for it wants that.
+        let mut timing = timing;
+        if timing.trouble == Timing::default().trouble {
+            timing.trouble = Duration::from_secs(3600);
+        }
         start(Options {
             layout: self.layout.clone(),
             config,

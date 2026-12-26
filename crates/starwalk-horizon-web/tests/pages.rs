@@ -2872,3 +2872,93 @@ fn the_search_finds_and_only_a_press_acts() {
         assert!(!page.contains("<option value=\"shop\""), "{words}");
     }
 }
+
+/// docs/ui-plan.md section 12: Horizon reads the log of an app that fails once, by itself. The line that says why stands on
+/// the overview and on the app's page, and only for those who may read logs.
+#[test]
+fn the_line_that_says_why_an_app_fails() {
+    let (world, web, mut admin, _, _) = horizon_with(
+        "trouble",
+        Timing {
+            trouble: Duration::from_millis(100),
+            ..Timing::default()
+        },
+    );
+    let (mut operator, _) = visitor_of(&world, web.address(), "ops-lee", Role::Operator);
+    let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    enrolled(&world, &["app-1", "web-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    // One is silent, so nobody asks it.
+    reported(&mut view, "web-1", 1, now() - 900, &|_| {});
+    reported(&mut view, "app-1", 1, now(), &|_| {});
+
+    let key = sw_testkit::TestKey::new(1).unwrap();
+    let asked = std::sync::Mutex::new(Vec::new());
+    for (ago, text) in [
+        (60, "error: no <b>mail</b> server"),
+        (45, "Error: too slow"),
+    ] {
+        let file = log_file(&[(90, "starting"), (ago, text), (30, "GET /health 200")]);
+        answer_logs_2(&world.layout, "app-1", &key, &file, &|read, body| {
+            // It is called again with the answer.
+            if body.is_empty() {
+                asked.lock().unwrap().push(read.clone());
+            }
+        });
+    }
+    let asked = asked.into_inner().unwrap();
+    let names: Vec<_> = asked.iter().map(|read| read.app.as_deref()).collect();
+    assert_eq!(names, [Some("blog"), Some("mail")]);
+    assert_eq!(asked[0].lines.lines, Some(200));
+
+    let blog = "<code>error: no &lt;b&gt;mail&lt;/b&gt; server</code>";
+    let mail = "<code>Error: too slow</code>";
+    let until = Instant::now() + Duration::from_secs(10);
+    while !admin.get("/").text().contains(mail) {
+        let page = admin.get("/").text();
+        assert!(Instant::now() < until, "the line did not come: {page}");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let mut looks = std::collections::BTreeMap::new();
+    for visitor in [&mut admin, &mut operator] {
+        for (path, line) in [
+            ("/", blog),
+            ("/", mail),
+            ("/apps/app-1/blog", blog),
+            ("/apps/app-1/mail", mail),
+        ] {
+            let page = visitor.get(path).text();
+            follows_the_rules(path, &page, &mut looks);
+            assert!(
+                page.contains(line) && page.contains("From the log, "),
+                "{path}: {page}"
+            );
+        }
+    }
+    for path in ["/", "/apps/app-1/blog", "/apps/app-1/mail"] {
+        let page = viewer.get(path).text();
+        assert!(page.contains("blog") || page.contains("mail"), "{path}");
+        for never in ["From the log", "too slow", "&lt;b&gt;"] {
+            assert!(!page.contains(never), "{path}: {never}");
+        }
+    }
+
+    // Once is enough, and what has recovered is forgotten.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(
+        sw_horizon::outbox::list(&world.layout, "app-1")
+            .unwrap()
+            .is_empty()
+    );
+    reported(&mut view, "app-1", 2, now(), &|report| {
+        report.apps.retain(|app| app.name != "blog");
+    });
+    std::thread::sleep(Duration::from_millis(400));
+    reported(&mut view, "app-1", 3, now(), &|_| {});
+    let page = admin.get("/").text();
+    assert!(
+        page.contains("blog is down") && !page.contains(blog),
+        "{page}"
+    );
+    assert!(page.contains(mail), "{page}");
+}

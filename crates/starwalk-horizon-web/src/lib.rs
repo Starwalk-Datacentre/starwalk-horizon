@@ -35,6 +35,7 @@ mod settings;
 mod signing;
 mod state;
 mod time;
+mod trouble;
 mod views;
 
 use std::sync::Arc;

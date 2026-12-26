@@ -414,7 +414,7 @@ Two logs stay smaller than in the drawing. That of a container in Docker has no 
 | Full names, and names for keys | A person has one short name today, and a key has none |
 | From where somebody signed in | Not kept today |
 | The time zone, and how long one stays signed in | Both are fixed today: UTC, and 12 hours. A shorter time can be a choice, a longer one cannot (point K of revision 24) |
-| The last line of the log of an unhealthy app, under Needs attention | Horizon asks for the log once when an app becomes unhealthy, and shows the line only to people who may read logs |
+| The last line of the log of an unhealthy app, under Needs attention | Horizon asks for the log once when an app becomes unhealthy or fails, and shows the line only to people who may read logs. It takes the newest line that speaks of an error, or else the newest one, and says how old it is. It keeps that one line in memory, until the app has recovered |
 
 **From the CA.** Its page needs the signed list, the way it is sent, and the fetching of requests. Those are requests 1, 2 and 4 in `docs/core-contract.md`, and none of them is agreed yet.
 
@@ -493,7 +493,7 @@ After his yes, and in the order of `docs/plan-0.2.0.md`. The pages come first, a
 | A draft that was changed on the way | A person who approves more than they chose. The window reads the draft anew, shows each change beside the old value, and signs only what it shows |
 | Search that acts | An app that stops because somebody followed a link. A link only leads to the question. The press after it is a form with a token. The button has the focus only when a page of Horizon led there, so that nobody is led to it by another site while they press Enter. An app on a neighbouring domain counts as another site |
 | A description in somebody's own words | A sentence that sounds like the product. Descriptions are plain text, short, and never stand where a page says what is true |
-| The last line of a log on the overview | A secret that an app printed, in front of somebody who may not read logs. The line is shown only to those who may |
+| The last line of a log on the overview | A secret that an app printed, in front of somebody who may not read logs. The line is shown only to those who may. Horizon now reads the log of a failing app without anybody asking, so what that app printed last is on its host for a while, as after any other reading of a log |
 | The age of the CA's list | Certificates that look fine and are not, because the list is a week old. The page says when the list came, and a CA that has gone silent stands under Needs attention |
 | Kept numbers | A disk that a server fills with reports. Each server and each app has a fixed number of rows |
 | The limit of pages that are kept open | One browser that takes all connections, so that nobody else reaches the lock |

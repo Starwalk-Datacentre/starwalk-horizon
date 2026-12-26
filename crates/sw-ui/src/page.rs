@@ -116,6 +116,8 @@ pub struct Need {
     pub title: String,
     /// What is the case and what follows from it, in one sentence.
     pub what: String,
+    /// What else is known about it, below the sentence, or nothing.
+    pub more: Html,
     /// Since when, in words, or nothing.
     pub since: String,
     pub to: String,
@@ -133,6 +135,7 @@ pub fn needs(list: &[Need]) -> Html {
                     div class="what" {
                         div { a href=(need.to) { (need.title) } span class="tag" { (need.tag) } }
                         p { (need.what) }
+                        (need.more)
                     }
                     time { (need.since) }
                     div class="acts" { (need.acts) }

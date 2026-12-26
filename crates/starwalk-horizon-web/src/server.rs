@@ -24,7 +24,7 @@ use tokio_rustls::TlsAcceptor;
 use crate::door::{Client, Door};
 use crate::limits::{Downloads, Limits};
 use crate::state::{App, lock};
-use crate::{Clock, api, handover, http, queue};
+use crate::{Clock, api, handover, http, queue, trouble};
 
 /// The most connections at once.
 const MOST_CONNECTIONS: usize = 256;
@@ -53,6 +53,8 @@ pub struct Timing {
     pub logs: Duration,
     /// How long a node has to answer a click (C5 7.1).
     pub click: Duration,
+    /// How often Horizon looks for an app that began to fail, to read one line of its log.
+    pub trouble: Duration,
     /// How long a page is kept open, before it goes on as a fresh one (docs/ui-plan.md 11.1).
     pub kept_open: Duration,
 }
@@ -70,6 +72,7 @@ impl Default for Timing {
             handover: seconds(1),
             logs: seconds(15),
             click: seconds(2),
+            trouble: seconds(10),
             kept_open: seconds(300),
         }
     }
@@ -173,6 +176,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
         limits: Mutex::new(Limits::default()),
         downloads: Mutex::new(Downloads::default()),
         pressed: Mutex::new(crate::pressed::Pressed::default()),
+        trouble: Mutex::new(trouble::Trouble::default()),
         challenges: Mutex::new(Vec::new()),
         signing_in: tokio::sync::Mutex::new(()),
         changing: tokio::sync::Mutex::new(()),
@@ -232,6 +236,7 @@ async fn serve(
     };
     let room = Arc::new(Semaphore::new(MOST_CONNECTIONS));
     let mut tasks = JoinSet::new();
+    tasks.spawn(trouble::watch(app.clone(), timing.trouble));
     let mut tidy = tokio::time::interval(timing.clean);
     let mut setup = tokio::time::interval(timing.handover);
     let mut sweep = tokio::time::interval(Duration::from_secs(60));
