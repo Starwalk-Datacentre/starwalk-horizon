@@ -14,6 +14,7 @@ pub mod library;
 pub mod page;
 mod parts;
 pub mod press;
+mod strokes;
 
 pub use assets::{Asset, asset};
 pub use frame::{

@@ -5,12 +5,14 @@
 //! the app always stands beside its icon. Everything ships with Horizon, and no page asks an outside service.
 //!
 //! `assets/icons/logos.txt` is written by `cargo xtask icons`: name, title, colour and path, one logo a line, sorted
-//! by name. Those under share alike licences are in a folder of their own beside it. `assets/icons/own.txt` is drawn by hand, nine by nine dots each.
+//! by name. Those under share alike licences are in a folder of their own beside it. `build.rs` packs both. `assets/icons/own.txt` is drawn by hand, nine by nine dots each.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use maud::{Html, html};
+
+use crate::strokes::unpack;
 
 /// The logo of a product, from Simple Icons. The marks belong to their owners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +21,8 @@ pub struct Logo {
     pub title: &'static str,
     /// Empty when it takes the colour of the text.
     colour: &'static str,
-    path: &'static str,
+    /// Its path, packed.
+    path: &'static [u8],
 }
 
 /// One of our own icons.
@@ -40,13 +43,12 @@ pub enum Picture {
 }
 
 static LOGOS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-    let mut logos: Vec<&str> = include_str!("../assets/icons/logos.txt")
+    include_str!(concat!(env!("OUT_DIR"), "/logos.txt"))
         .lines()
-        .chain(include_str!("../assets/icons/share-alike/logos.txt").lines())
-        .collect();
-    logos.sort_unstable();
-    logos
+        .collect()
 });
+
+static PATHS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/logos.bin"));
 
 static OWN: LazyLock<Vec<Own>> = LazyLock::new(|| {
     include_str!("../assets/icons/own.txt")
@@ -170,7 +172,10 @@ pub fn logo(name: &str) -> Option<Logo> {
         .ok()?;
     let (name, rest) = field(LOGOS.get(at)?)?;
     let (title, rest) = field(rest)?;
-    let (colour, path) = field(rest)?;
+    let (colour, place) = field(rest)?;
+    let (start, long) = field(place)?;
+    let start: usize = start.parse().ok()?;
+    let path = PATHS.get(start..start.checked_add(long.parse().ok()?)?)?;
     Some(Logo {
         name,
         title,
@@ -291,7 +296,7 @@ impl Picture {
             @match self {
                 // The colour is an attribute, so that the style of an app that is stopped can take it away.
                 Picture::Logo(logo) => svg class="logo" viewBox="0 0 24 24" color=[Some(logo.colour).filter(|c| !c.is_empty())] {
-                    path d=(logo.path) {}
+                    path d=(unpack(logo.path)) {}
                 },
                 Picture::Own(own) => svg class="own" viewBox="0 0 9 9" { path d=(own.path) {} },
                 Picture::Letters(letters) => (letters),
@@ -304,6 +309,7 @@ impl Picture {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::{KNOWN, LOGOS, OWN, Picture, logo, of_app, of_system, own};
+    use crate::strokes::unpack;
 
     fn named(name: &str, image: &str) -> String {
         let image = (!image.is_empty()).then(|| image.split_once('/').unwrap());
@@ -321,11 +327,13 @@ mod tests {
         assert!(LOGOS.is_sorted_by(|a, b| name(a) < name(b)));
         for line in LOGOS.iter() {
             let fields: Vec<&str> = line.split('\t').collect();
-            let [name, title, colour, path] = fields[..] else {
+            let [name, title, colour, _, _] = fields[..] else {
                 unreachable!("{line:.60}")
             };
-            assert_eq!(logo(name).unwrap().title, title);
-            assert!(!title.is_empty());
+            let held = logo(name).unwrap();
+            assert_eq!(held.title, title);
+            let path = unpack(held.path);
+            assert!(!title.is_empty() && path.starts_with(['M', 'm']));
             assert!(
                 colour.is_empty()
                     || colour.len() == 7
