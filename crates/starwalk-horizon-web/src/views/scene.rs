@@ -6,7 +6,8 @@ use hyper::StatusCode;
 use sw_docs::config::Mode;
 use sw_docs::v2::Action;
 use sw_store::{Role, View};
-use sw_ui::page::{Account, Entry, Frame, Need, Sign, app_tile, many, state, state_pill, tile};
+use sw_ui::library;
+use sw_ui::page::{Account, Entry, Frame, Need, Sign, many, picture, state, state_pill, tile};
 use sw_ui::press::{Act, Ask, Form, Look, asks, go, held, press};
 use sw_ui::{Html, Icon, html};
 
@@ -183,6 +184,26 @@ impl<'a> Scene<'a> {
                     .max()
             })
             .collect()
+    }
+
+    /// The icon of an app. It has its colour while the app runs, or should.
+    pub(crate) fn app_tile(&self, at: Placed<'_>, big: bool) -> Html {
+        let image = at.app.image.as_ref();
+        let which = library::of_app(
+            &at.app.name,
+            image.map(|image| (image.registry.as_str(), image.path.as_str())),
+        );
+        let pale = matches!(self.app(at).sign, Sign::Off | Sign::Unknown);
+        picture(&which, big, pale)
+    }
+
+    /// The icon of a server: the logo of its system, once it has reported.
+    pub(crate) fn server_tile(&self, node: &Node, big: bool) -> Html {
+        let system = node.report.as_ref().map_or("", |report| &report.os);
+        match library::of_system(system) {
+            Some(which) => picture(&which, big, !node.reporting(self.now)),
+            None => tile(Icon::Server, big),
+        }
     }
 
     /// How a server is.
@@ -474,7 +495,7 @@ impl<'a> Scene<'a> {
             list.push(Need {
                 bad: true,
                 tag: "Critical",
-                mark: tile(Icon::Server, false),
+                mark: self.server_tile(node, false),
                 title: format!("{} is offline", node.name),
                 what: format!(
                     "No report since {}. {what}",
@@ -508,7 +529,7 @@ impl<'a> Scene<'a> {
                 list.push(Need {
                     bad,
                     tag: if bad { "Critical" } else { "Warning" },
-                    mark: app_tile(name, false),
+                    mark: self.app_tile(*at, false),
                     title: if bad { format!("{name} is down") } else { format!("{name} is unhealthy") },
                     what: if bad {
                         format!("It ended or does not start on {}.{restarts}", at.node.name)

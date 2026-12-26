@@ -5,6 +5,7 @@ use maud::{DOCTYPE, Html, html};
 
 use crate::assets::stylesheet;
 use crate::icons::{Icon, dome, icon};
+use crate::library::Picture;
 use crate::press::{Act, Form};
 
 /// How something is: a shape, a colour and a word (docs/ui-plan.md section 9).
@@ -63,7 +64,7 @@ pub fn count(sign: Option<Sign>, number: usize, word: &str, to: &str) -> Html {
 }
 
 /// Two letters for a name: of its first two words, or the first two of one word.
-fn letters(name: &str) -> String {
+pub(crate) fn letters(name: &str) -> String {
     let mut words = name.split('-').filter(|w| !w.is_empty());
     let first = words.next().unwrap_or(name);
     let mut out: String = first.chars().take(1).collect::<String>().to_uppercase();
@@ -74,10 +75,11 @@ fn letters(name: &str) -> String {
     out
 }
 
-/// The tile of an app.
+/// The tile of an app or a server. Its name stands beside it, so it says nothing to a screen reader. `pale` takes the
+/// colour away: it does not run, or nobody knows.
 #[must_use]
-pub fn app_tile(name: &str, big: bool) -> Html {
-    html! { span class=(if big { "ai big" } else { "ai" }) aria-hidden="true" { (letters(name)) } }
+pub fn picture(which: &Picture, big: bool, pale: bool) -> Html {
+    html! { span class={ "ai" @if big { " big" } @if pale { " pale" } } aria-hidden="true" { (which.draw()) } }
 }
 
 /// A tile with one of our icons.

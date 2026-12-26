@@ -10,6 +10,7 @@ pub mod chart;
 mod frame;
 mod headers;
 mod icons;
+pub mod library;
 pub mod page;
 mod parts;
 pub mod press;

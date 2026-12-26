@@ -118,8 +118,8 @@ What a person approves is said in full sentences as before, in StarWalk's own wi
 
 | Library | Number | Licence |
 |---|---|---|
-| Logos, from Simple Icons | 3,446 | CC0 1.0. The marks belong to their owners |
-| Symbols, from Lucide | 1,541 | ISC |
+| Logos, from Simple Icons 16.41.0 | 3,317 of 3,478 | CC0 1.0 for the collection. 226 logos name a licence of their own: those under Apache 2.0 and CC BY are in, with credits. 140 with stricter terms are out, and 21 that are too long. The marks belong to their owners |
+| Symbols, from Lucide 1.96.0 | 2,212 | ISC, and MIT for those from Feather. They come with the choice of an icon |
 | StarWalk icons, drawn for this | 60 | Ours |
 | Letters | Any two | |
 

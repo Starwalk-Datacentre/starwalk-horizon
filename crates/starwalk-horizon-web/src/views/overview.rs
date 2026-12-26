@@ -1,9 +1,7 @@
 //! The first page after the sign in (docs/ui-plan.md section 8.1): what needs somebody, the servers, and what happened.
 
 use sw_ui::chart::{Chart, gauge, part};
-use sw_ui::page::{
-    Need, Sign, Weight, app_tile, block, command, count, head, many, needs, note, tile, view_all,
-};
+use sw_ui::page::{Need, Sign, Weight, block, command, count, head, many, needs, note, view_all};
 use sw_ui::press::{Look, adds};
 use sw_ui::{Html, Icon, html, icon};
 
@@ -73,7 +71,7 @@ fn rack(scene: &Scene<'_>, node: &Node, range: Range, axis: &[String]) -> Html {
     html! {
         div class=(format!("rack {}", is.sign.class())) {
             header {
-                a href=(format!("/servers/{}", node.name)) { (tile(Icon::Server, false)) b { (node.name) } }
+                a href=(format!("/servers/{}", node.name)) { (scene.server_tile(node, false)) b { (node.name) } }
                 (sw_ui::page::state(is.sign, is.word))
             }
             @if let Some(report) = &node.report {
@@ -133,7 +131,7 @@ fn most_memory(scene: &Scene<'_>, apps: &[(Placed<'_>, Sign)]) -> Html {
         html! {
             @if list.is_empty() { p class="none" { "No app reports its memory." } }
             ol class="most" { @for (at, memory) in &list { li {
-                a href=(at.address()) { (app_tile(&at.app.name, false)) span { (at.app.name) } }
+                a href=(at.address()) { (scene.app_tile(*at, false)) span { (at.app.name) } }
                 (part(*memory, largest))
                 b { (size(*memory)) }
             } } }

@@ -14,6 +14,11 @@ The web pages use the Geist and Geist Mono typefaces, published by the Geist Pro
 https://github.com/vercel/geist-font (release v1.10.0) and licensed under the SIL Open Font License 1.1. The files
 in crates/sw-ui/assets/geist/ are unmodified, and the licence text is beside them.
 
+The logos of apps and servers in the web pages come from Simple Icons, https://github.com/simple-icons/simple-icons
+(release 16.41.0), a collection dedicated to the public domain under CC0 1.0. The marks belong to their owners, and
+showing one says nothing about a connection with them. Logos that name a licence of their own are listed with it and
+with their source in crates/sw-ui/assets/icons/CREDITS.txt, which also says what was changed.
+
 The list of common passwords that sign in refuses is Pwdb_top-10000 from SecLists by Daniel Miessler,
 https://github.com/danielmiessler/SecLists, under the MIT licence. The copy is
 crates/sw-password/data/common-passwords.txt, unmodified, with the licence beside it.

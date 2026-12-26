@@ -4,7 +4,7 @@ use sw_docs::v2::Action;
 use sw_horizon::form::Form;
 use sw_text::Scalar;
 use sw_ui::chart::spark;
-use sw_ui::page::{Sign, app_tile, choose, empty, head, many};
+use sw_ui::page::{Sign, choose, empty, head, many};
 use sw_ui::press::{Act, Look, go};
 use sw_ui::{Html, Icon, html, icon};
 
@@ -210,7 +210,7 @@ fn row(scene: &Scene<'_>, at: Placed<'_>, back: &str) -> Html {
         tr role="row" class=(format!("row {}", is.sign.class())) {
             th role="rowheader" scope="row" class="c-name" {
                 a href=(at.address()) {
-                    (app_tile(&app.name, false))
+                    (scene.app_tile(at, false))
                     span { b { (app.name) } small { (app.environment) } }
                 }
             }

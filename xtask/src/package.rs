@@ -17,13 +17,17 @@ const OUT: &str = "target/package";
 
 /// What the release archive holds besides its programs: where it is in the repository and where it goes.
 /// The programs carry their own copies of the lists and templates. These are for people to read.
-const FILES: [(&str, &str); 11] = [
+const FILES: [(&str, &str); 12] = [
     ("LICENSE", "LICENSE"),
     ("NOTICE", "NOTICE"),
     ("README.md", "README.md"),
     ("SECURITY.md", "SECURITY.md"),
     ("docs/verifying-releases.md", "docs/verifying-releases.md"),
     ("crates/sw-ui/assets/geist/OFL.txt", "licenses/OFL.txt"),
+    (
+        "crates/sw-ui/assets/icons/CREDITS.txt",
+        "licenses/logos.txt",
+    ),
     (
         "crates/sw-password/data/LICENSE-SecLists",
         "licenses/LICENSE-SecLists",

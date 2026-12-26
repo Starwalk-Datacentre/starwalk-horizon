@@ -4,8 +4,7 @@
 use sw_store::Usage;
 use sw_ui::chart::{Chart, meter, spark};
 use sw_ui::page::{
-    Sign, Weight, block, command, empty, facts, head, many, note, tabs, thing, tile, typed,
-    view_all,
+    Sign, Weight, block, command, empty, facts, head, many, note, tabs, thing, typed, view_all,
 };
 use sw_ui::press::{Act, Look, adds, go, submit};
 use sw_ui::{Html, Icon, html};
@@ -31,7 +30,7 @@ fn row(scene: &Scene<'_>, node: &Node) -> Html {
     html! {
         tr role="row" class=(format!("row {}", is.sign.class())) {
             th role="rowheader" scope="row" class="c-name" {
-                a href=(format!("/servers/{}", node.name)) { (tile(Icon::Server, false)) span { b { (node.name) } } }
+                a href=(format!("/servers/{}", node.name)) { (scene.server_tile(node, false)) span { b { (node.name) } } }
             }
             td role="cell" class="c-state" { (is.cell()) }
             @if let Some(report) = &node.report {
@@ -323,7 +322,7 @@ fn top(scene: &Scene<'_>, node: &Node, here: &str) -> Html {
     };
     let activity = format!("{base}/activity");
     html! {
-        (thing(tile(Icon::Server, true), &node.name, pill, line, acts))
+        (thing(scene.server_tile(node, true), &node.name, pill, line, acts))
         (tabs(&[
             ("Overview", &base, here == "Overview"),
             ("Activity", &activity, here == "Activity"),

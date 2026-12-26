@@ -1,0 +1,156 @@
+The logos of apps in the pages of StarWalk Horizon come from Simple Icons 16.41.0,
+https://github.com/simple-icons/simple-icons, a collection under CC0 1.0. The marks belong to their owners, and
+showing one says nothing about a connection with them. Colours that cannot be read on a dark ground were made
+lighter, and black became white. Nothing else was changed.
+
+These logos name a licence of their own:
+
+30 seconds of code, CC-BY-4.0
+  https://github.com/Chalarangelo/30-seconds-of-code/blob/44c0ba94857a7796026c6795c47e964126876d5a/logo/logo-resources/logo.svg
+AB Download Manager, Apache-2.0
+  https://abdownloadmanager.com
+AIOHTTP, Apache-2.0
+  https://github.com/aio-libs/aiohttp/blob/fb5fe72b1bca3b899af579d376f5fe45745410e4/docs/aiohttp-plain.svg
+Airbrake, Apache-2.0
+  https://github.com/airbrake/slate/blob/c116f2968bcf4dfda126511de0a2d0f0dc8b6a8e/source/images/logo.svg
+Alacritty, Apache-2.0
+  https://github.com/alacritty/alacritty/blob/6d8db6b9dfadd6164c4be7a053f25db8ef6b7998/extra/logo/alacritty-simple.svg
+Android, CC-BY-3.0
+  https://partnermarketinghub.withgoogle.com/brands/android/visual-identity/visual-identity/logo-lock-ups
+Angular, CC-BY-4.0
+  https://angular.dev/press-kit
+Apache Airflow, Apache-2.0
+  https://apache.org/logos
+Apache Ant, Apache-2.0
+  https://apache.org/logos
+Apache Arrow, Apache-2.0
+  https://arrow.apache.org/visual_identity
+Apache Avro, Apache-2.0
+  https://apache.org/logos
+Apache Cassandra, Apache-2.0
+  https://www.apache.org/logos
+Apache CloudStack, Apache-2.0
+  https://apache.org/logos
+Apache Cordova, Apache-2.0
+  https://cordova.apache.org/artwork
+Apache CouchDB, Apache-2.0
+  https://apache.org/logos
+Apache DolphinScheduler, Apache-2.0
+  https://apache.org/logos
+Apache Doris, Apache-2.0
+  https://apache.org/logos
+Apache Druid, Apache-2.0
+  https://apache.org/logos
+Apache ECharts, Apache-2.0
+  https://apache.org/logos
+Apache Flink, Apache-2.0
+  https://apache.org/logos
+Apache FreeMarker, Apache-2.0
+  https://www.apache.org/logos
+Apache Groovy, Apache-2.0
+  https://apache.org/logos
+Apache Guacamole, Apache-2.0
+  https://apache.org/logos
+Apache Hadoop, Apache-2.0
+  https://apache.org/logos
+Apache HBase, Apache-2.0
+  https://apache.org/logos
+Apache Hive, Apache-2.0
+  https://apache.org/logos
+Apache JMeter, Apache-2.0
+  https://apache.org/logos
+Apache Kafka, Apache-2.0
+  https://apache.org/logos
+Apache Kylin, Apache-2.0
+  https://apache.org/logos
+Apache Lucene, Apache-2.0
+  https://apache.org/logos
+Apache Maven, Apache-2.0
+  https://apache.org/logos
+Apache NetBeans IDE, Apache-2.0
+  https://apache.org/logos
+Apache NiFi, Apache-2.0
+  https://apache.org/logos
+Apache OpenOffice, Apache-2.0
+  https://apache.org/logos
+Apache Parquet, Apache-2.0
+  https://apache.org/logos
+Apache PDFBox, Apache-2.0
+  https://apache.org/logos
+Apache Pulsar, Apache-2.0
+  https://apache.org/logos
+Apache RocketMQ, Apache-2.0
+  https://apache.org/logos
+Apache Solr, Apache-2.0
+  https://apache.org/logos
+Apache Spark, Apache-2.0
+  https://apache.org/logos
+Apache Storm, Apache-2.0
+  https://apache.org/logos
+Apache Superset, Apache-2.0
+  https://apache.org/logos
+Apache Tomcat, Apache-2.0
+  https://apache.org/logos
+Apache, Apache-2.0
+  https://www.apache.org/foundation/press/kit
+Authelia, Apache-2.0
+  https://github.com/authelia/authelia/blob/8316cd4eb7a6f0778c8f480c61ad76a88416fc3a/docs/static/images/branding/logo.svg
+Development Containers, CC-BY-4.0
+  https://github.com/microsoft/fluentui-system-icons/blob/3e1e525f4499a22d46039ef54e9b9a86b809bc66/assets/Cube/SVG/ic_fluent_cube_24_regular.svg
+Exercism, CC-BY-3.0
+  https://github.com/exercism/website-icons/blob/2ad12baa465acfaa74efc5da27a6a12f8b05e3d0/exercism/logo-icon.svg
+Flatpak, CC-BY-3.0
+  https://flatpak.org/press
+Fluentd, Apache-2.0
+  https://docs.fluentd.org/quickstart/logo
+Gin, CC-BY-4.0
+  https://github.com/gin-gonic/logo/blob/eecb3150aa7ce5a77b97fd834276b2b6958eaa9d/wb.svg
+Git, CC-BY-3.0
+  https://git-scm.com/community/logos
+Gleam, Apache-2.0
+  https://gleam.run
+Godot Engine, CC-BY-4.0
+  https://godotengine.org/press
+Jabber, CC-BY-2.5
+  https://commons.wikimedia.org/wiki/File:Jabber-bulb.svg
+Jekyll, CC-BY-4.0
+  https://github.com/jekyll/brand/blob/8302ad3ecf045054a095020729a8d2cc7005faf8/jekyll-logo-black.svg
+JHipster, Apache-2.0
+  https://github.com/jhipster/jhipster-artwork/blob/1085d85ab6d819b9ef7f6cc710ec8a4977b95e90/logos/JHipster%20bowtie.svg
+Kando, CC-BY-4.0
+  https://github.com/kando-menu/design/blob/6506e2656f791b710b49a4774e7ebeaf419a1236/icons/source/blossom_tiny.svg
+Material Design Icons, Apache-2.0
+  https://materialdesignicons.com/icon/vector-square
+NgRx, CC-BY-4.0
+  https://ngrx.io
+NixOS, CC-BY-4.0
+  https://brand.nixos.org/logos/nixos-logomark-black-flat-minimal.svg
+OpenTelemetry, CC-BY-4.0
+  https://cncf-branding.netlify.app/projects/opentelemetry/
+OWASP Dependency-Check, Apache-2.0
+  https://github.com/jeremylong/DependencyCheck/blob/8ee82149179c6faeca78727e57039e987c387e26/src/site/resources/images/logo.svg
+Pelican, CC-BY-4.0
+  https://blog.getpelican.com/pages/gratitude.html
+PureScript, CC-BY-4.0
+  https://github.com/purescript/logo/tree/1e7a57affdaeaf88ff594c08bd2b5a78fe2ed13c
+Radiant Earth, CC-BY-4.0
+  https://radiant.earth
+RocksDB, CC-BY-4.0
+  https://github.com/facebook/rocksdb/blob/9ed96703d11a1cf4af0e1c1db0e4a6057a8e5d42/docs/static/logo.svg
+Rook, Apache-2.0
+  https://github.com/rook/artwork/blob/d252db9f43753e6abf64db0ce12d38916a5de464/logo/Rook_Icon.svg
+ROOT, CC-BY-4.0
+  https://root.cern/assets/images/logos/svg/ROOT.svg
+Salt Project, Apache-2.0
+  https://saltproject.io
+Solidity, CC-BY-4.0
+  https://docs.soliditylang.org/en/v0.8.6/brand-guide.html
+Vivaldi, CC-BY-4.0
+  https://vivaldi.com/press
+WebGPU, CC-BY-4.0
+  https://www.w3.org/2023/02/webgpu-logos.html
+Yarn, CC-BY-4.0
+  https://github.com/yarnpkg/assets/blob/76d30ca2aebed5b73ea8131d972218fb860bd32d/yarn-kitten-circle.svg
+
+The licences: https://www.apache.org/licenses/LICENSE-2.0 and https://creativecommons.org/licenses/by/
+followed by the version, such as 4.0.

@@ -9,6 +9,7 @@ mod deps;
 mod docs_style;
 mod fuzz;
 mod guide;
+mod icons;
 mod names;
 mod out;
 mod package;
@@ -29,6 +30,7 @@ const USAGE: &str = "usage: cargo xtask <command>
   release-verify <dir> [--unsigned]  the files of a release, checked as a person would check them
   deps                             the second reader stays independent, and the node programs
                                    gain no crates
+  icons <dir>                      the logos of apps, from an unpacked release of Simple Icons
   fuzz [--seconds N] [target...]   every fuzz target for N seconds each (60), seeded from the
                                    test vectors. Needs the pinned nightly and cargo-fuzz, so it
                                    is not part of ci";
@@ -58,6 +60,7 @@ fn main() -> ExitCode {
         "release-version" => release_checks::version(rest),
         "release-verify" => release_checks::verify(rest),
         "deps" => deps::run(),
+        "icons" => icons::run(rest),
         "fuzz" => fuzz::run(rest),
         _ => {
             out::warn(USAGE);

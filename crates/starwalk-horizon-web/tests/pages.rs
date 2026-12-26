@@ -1805,6 +1805,24 @@ fn pages_keep_the_rules_of_the_design() {
         assert!(page.contains(words), "{path}: {words}: {page}");
     }
 
+    // The icon of an app comes from its image. It loses its colour when the app is stopped or nobody knows.
+    reported(&mut view, "app-1", 2, now() + 1, &|report| {
+        for app in &mut report.apps {
+            for container in &mut app.containers {
+                container.source.registry = "docker.io".to_owned();
+                container.source.path = "library/redis".to_owned();
+            }
+        }
+        report.os = "Ubuntu 24.04.3 LTS".to_owned();
+    });
+    let icon = |page: &str| page.split("class=\"ai big").nth(1).unwrap()[..200].to_owned();
+    let running = icon(&admin.get("/apps/app-1/photos").text());
+    assert!(running.contains("class=\"logo\"") && running.contains("color=\"#"));
+    assert!(!running.starts_with(" pale"), "{running}");
+    assert!(icon(&admin.get("/apps/app-1/wiki").text()).starts_with(" pale"));
+    assert!(icon(&admin.get("/servers/app-1").text()).contains("class=\"logo\""));
+    follows_the_rules("/apps", &admin.get("/apps").text(), &mut looks);
+
     // An Operator acts and does not manage servers. A Viewer only looks.
     let (mut operator, _) = visitor_of(&world, web.address(), "operator-kim", Role::Operator);
     let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);

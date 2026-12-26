@@ -2,7 +2,7 @@
 
 use sw_ui::chart::{Chart, month, upper_edge};
 use sw_ui::page::{
-    Sign, Weight, app_tile, block, choose, command, empty, facts, many, note, state, tabs, thing,
+    Sign, Weight, block, choose, command, empty, facts, many, note, picture, state, tabs, thing,
     view_all,
 };
 use sw_ui::press::{Act, Look, go};
@@ -246,7 +246,7 @@ fn top(scene: &Scene<'_>, at: Placed<'_>, here: &str) -> Html {
         "Version " code { (app.version()) } " on " a href=(format!("/servers/{}", at.node.name)) { (at.node.name) }
     };
     html! {
-        (thing(app_tile(&app.name, true), &app.name, is.pill(), line, acts))
+        (thing(scene.app_tile(at, true), &app.name, is.pill(), line, acts))
         (sections(scene, &at.address(), here))
     }
 }
@@ -311,7 +311,7 @@ pub(crate) fn activity(scene: &Scene<'_>, at: Placed<'_>, decided: &[Decided]) -
 pub(crate) fn gone(scene: &Scene<'_>, node: &str, name: &str, decided: &[Decided]) -> Html {
     let line = html! { "Was on " a href=(format!("/servers/{node}")) { (node) } };
     html! {
-        (thing(app_tile(name, true), name, sw_ui::page::state_pill(Sign::Unknown, "Not reported"), line, html! {}))
+        (thing(picture(&sw_ui::library::of_app(name, None), true, true), name, sw_ui::page::state_pill(Sign::Unknown, "Not reported"), line, html! {}))
         (note(Weight::Plain, "This app is not there now", html! { p { (node) " does not report it. It was removed, or never ran." } }, html! {}))
         @if decided.is_empty() { (empty("No activity yet", html! {})) }
         @else { (block("Activity", html! {}, events::list(decided, scene.now))) }

@@ -5,7 +5,9 @@
 //! a small door on 127.0.0.1 holds the admin's certificate and session and passes requests on. That door is why this is
 //! an example and nothing that is installed: whoever reaches it is the admin of the made up servers.
 //!
-//! Options: `--port N`, by default 8787. `--apps N` puts that many apps on the first server.
+//! Options: `--port N`, by default 8787. `--apps N` puts that many apps on the first server. `--images FILE` shows the
+//! icons that real images get. A line is an app and its image, such as `notes registry.example.com/notes`, or a server
+//! and its system after an equals sign, such as `web-1 = Linux 6`. An app that is not there yet is added.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 #[path = "../tests/common/mod.rs"]
@@ -613,6 +615,40 @@ fn past(server: &mut Server, view: &mut View) {
     server.report(view, end);
 }
 
+/// Gives apps and servers the images and systems of a file, one a line.
+fn dress(servers: &mut [Server], lines: &str) {
+    for (n, line) in lines.lines().filter(|line| !line.is_empty()).enumerate() {
+        if let Some((name, system)) = line.split_once(" = ") {
+            let server = servers.iter_mut().find(|s| s.name == name);
+            server.expect("a server").report.os = system.to_owned();
+            continue;
+        }
+        let (name, image) = line.split_once(' ').expect("an app and an image");
+        let (registry, path) = image.split_once('/').expect("a registry and a path");
+        let there = servers
+            .iter_mut()
+            .flat_map(|server| server.apps.iter_mut())
+            .find(|play| play.app.name == name);
+        let source = Source {
+            registry: registry.to_owned(),
+            path: path.to_owned(),
+        };
+        if let Some(play) = there {
+            play.app.containers[0].source = source;
+        } else {
+            let port = 22_000 + u16::try_from(n).unwrap();
+            let parts = [("main", path, "1.0.0", 30, 60)];
+            let mut play = app(name, State::Running, now() - DAY, &parts, port);
+            play.app.containers[0].source = source;
+            let place = n % servers.len();
+            servers[place].apps.push(play);
+            servers[place]
+                .apps
+                .sort_by(|a, b| a.app.name.cmp(&b.app.name));
+        }
+    }
+}
+
 fn history(servers: &mut [Server], view: &mut View) {
     let t = now();
     let did = |action, by, result| Did {
@@ -829,6 +865,10 @@ fn main() {
     );
     let mut view = View::open(&world.layout.view_db()).unwrap();
     let mut servers = fleet(number("--apps", 0));
+    if let Some(two) = options.windows(2).find(|w| w[0] == "--images") {
+        let lines = std::fs::read_to_string(&two[1]).expect("a file to read");
+        dress(&mut servers, &lines);
+    }
     for server in &mut servers {
         // Its certificate, so that it can be disconnected. Its key is needed by nobody here.
         world.root(
