@@ -87,6 +87,12 @@ It must reach Horizon's address on port 9443. A wrong clock on either side stops
 sudo systemctl restart starwalk-horizon-parse.path
 ```
 
+## An app does not start again
+
+On Debian 12, before 0.1.2, an app that crashed or got a new version could not start: its journal says `container id file exists`. [Update the server](upgrade.md#upgrade).
+
+On Debian 13, before 0.1.2, an app did not come back when all of its processes were killed at once, as when the memory runs out. Its journal says `invalid internal status`. The same update helps, and so does a restart of the server.
+
 ## A server refused a change
 
 The proposal's page says why. [Why was my change refused?](refusals.md) explains every reason.

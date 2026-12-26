@@ -18,7 +18,7 @@
 set -eu
 umask 022
 
-release=0.1.1
+release=0.1.2
 repository=Starwalk-Datacentre/starwalk-horizon
 issuer=https://token.actions.githubusercontent.com
 

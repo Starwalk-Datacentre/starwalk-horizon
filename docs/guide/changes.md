@@ -2,6 +2,27 @@
 
 What is new in each release, for the people who use it. The newest is first.
 
+## 0.1.2, 27 December 2026
+
+Eight fixes, one of them for security. **Update Horizon first, and soon. If one of your servers runs Debian 12, update that soon too.**
+
+- **Security: a copied server key is shut out when you add the server again.** Somebody who had copied the connection key of a server could renew its certificate until Horizon forgot the first one. That one then still connected to Horizon as your server after `sw node add --replace`, and could push the real server out. It could not run or change anything on a server, and could not sign reports. `sw node revoke` always worked. Updating Horizon is enough for this fix. If you ever added a server again because somebody had been in it, do it once more after the update.
+- **Apps start again on Debian 12.** With the Podman of Debian 12, an app that crashed did not come back, and a new version of an app was refused. The old version kept running. Podman 4.3 leaves a small file behind and then refuses to start because of it. The server now removes that file. The update also brings back an app that is stuck because of it.
+- **Apps come back on Debian 13 when all of an app was killed at once**, as when the memory runs out. Before, such an app stayed down until the server restarted. The update brings it back.
+- **`sw node add --replace` updates the server's software.** The guide said so, but `sw` left the old software in place.
+- **Ubuntu 22.04 and the RHEL 9 family can run apps**, after [one more step](files-and-ports.md#ubuntu-2204-and-the-rhel-9-family). They were refused before, whatever you had set.
+- **The installer works where nothing may run from `/tmp`.**
+- **`sudo swh software-keys off` ends the open sessions of `sw`.** One that began with a software key went on until its hour was over. Everybody who uses `sw` signs in again.
+- **Two answers say more.** `sw bundle submit` names the line of a policy that is wrong. `sudo swh doctor` sees when Horizon's part that makes certificates runs without its keys.
+
+[Upgrade](upgrade.md#upgrade) Horizon, then install `sw` again, then update your servers.
+
+Can't update a server today? **On the server**, a restart brings a stuck app back:
+
+```sh
+sudo reboot
+```
+
 ## 0.1.1, 26 December 2026
 
 One fix, for Horizon's machine only. `sw` and your servers can stay on 0.1.0.
