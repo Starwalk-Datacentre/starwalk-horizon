@@ -117,6 +117,30 @@ pub(crate) struct More {
     pub locked: Option<u64>,
     /// It can be locked.
     pub can_lock: bool,
+    /// What its policy says.
+    pub rules: Option<Rules>,
+}
+
+/// What the policy of a server says, as far as it reports it. Who may approve is not in a report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Rules {
+    pub environments: Vec<v2::policy::Environment>,
+    pub registries: Vec<String>,
+    /// The registries that give trouble.
+    pub trouble: Vec<v2::report::RegistryTrouble>,
+    /// The kinds of device, and what root named besides.
+    pub devices: Vec<String>,
+    pub docker: DockerRule,
+}
+
+/// Whether the server shows what runs in its Docker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DockerRule {
+    /// There is none.
+    None,
+    Hidden,
+    /// With the rules of this environment.
+    Shown(String),
 }
 
 /// The fields that have the same name and the same meaning in both versions.
@@ -236,6 +260,14 @@ fn app_2(app: v2::report::App, rules: &[v2::policy::Environment]) -> App {
     }
 }
 
+const fn device(kind: v2::policy::DeviceKind) -> &'static str {
+    match kind {
+        v2::policy::DeviceKind::Graphics => "GPU",
+        v2::policy::DeviceKind::Serial => "USB serial ports",
+        v2::policy::DeviceKind::Tuner => "TV tuners",
+    }
+}
+
 /// Whether the second line says version 1, as 0.1.0 writes it. Each parser then checks the whole document, and
 /// refuses any version but its own.
 fn is_version_1(document: &[u8]) -> bool {
@@ -250,14 +282,33 @@ pub(crate) fn report(document: &[u8]) -> Option<Report> {
         Some(common!(report, true, More::default(), apps))
     } else {
         let report = v2::report::Report::parse(document).ok()?;
+        let rules = report.environments;
+        let devices = report.devices.unwrap_or_default();
+        let named = report.more_devices.into_iter().map(|device| device.name);
         let more = More {
             cores: report.cores,
             memory_mb: report.memory_mb,
             disk_free_mb: report.disk_free_mb,
             locked: report.locked,
             can_lock: report.can.contains(&v2::report::Ability::Lock),
+            rules: Some(Rules {
+                environments: rules.clone(),
+                registries: report.registries,
+                trouble: report.trouble,
+                devices: devices
+                    .iter()
+                    .map(|kind| device(*kind).to_owned())
+                    .chain(named)
+                    .collect(),
+                docker: match (report.docker, report.docker_environment) {
+                    (v2::report::Docker::None, _) => DockerRule::None,
+                    (v2::report::Docker::Shown, Some(environment)) => {
+                        DockerRule::Shown(environment)
+                    }
+                    _ => DockerRule::Hidden,
+                },
+            }),
         };
-        let rules = report.environments;
         let apps = report
             .apps
             .into_iter()

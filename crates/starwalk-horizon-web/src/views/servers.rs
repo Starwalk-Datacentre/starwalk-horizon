@@ -286,7 +286,7 @@ fn details(s: &Shown<'_>, now: u64) -> Html {
         list.push((
             "Policy",
             html! {
-                "Version " (report.policy_version)
+                a href=(format!("/servers/{}/policy", s.node.name)) { "Version " (report.policy_version) }
                 (match report.policy_source.as_str() {
                     "bundle" => ", from a signed bundle",
                     "local" => ", set on the server",
@@ -300,7 +300,7 @@ fn details(s: &Shown<'_>, now: u64) -> Html {
     facts(&list)
 }
 
-fn top(scene: &Scene<'_>, node: &Node, here: &str) -> Html {
+pub(super) fn top(scene: &Scene<'_>, node: &Node, here: &str) -> Html {
     let is = scene.server(node);
     let base = format!("/servers/{}", node.name);
     let line = html! {
@@ -321,11 +321,12 @@ fn top(scene: &Scene<'_>, node: &Node, here: &str) -> Html {
     } else {
         is.pill()
     };
-    let activity = format!("{base}/activity");
+    let (policy, activity) = (format!("{base}/policy"), format!("{base}/activity"));
     html! {
         (thing(scene.changeable(scene.server_tile(node, true), node, &base), &node.name, pill, line, acts))
         (tabs(&[
             ("Overview", &base, here == "Overview"),
+            ("Policy", &policy, here == "Policy"),
             ("Activity", &activity, here == "Activity"),
         ]))
     }

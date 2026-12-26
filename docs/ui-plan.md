@@ -273,7 +273,7 @@ The second step stands there whenever the file has any value. What cannot be rea
 | Home | Overview |
 | Apps, one app, its logs | Apps, one app, its tab Logs |
 | Proposals, and the forms for a deploy and a removal | Gone. What waits for a second person stands on the overview and at the app. Your computer writes the approvals (C8 5) |
-| Servers, one server, adding and removing one | The same. Its policy is a tab there, so the page Node policy goes |
+| Servers, one server, adding and removing one | The same. Its policy is a tab there, so the page Node policy goes. An Auditor sees no servers, and has a list of the policies instead |
 | Audit log | Activity |
 | People, adding a person, a new package, a new password, removing a person | Users |
 | Keys | With each user, and under your own name |

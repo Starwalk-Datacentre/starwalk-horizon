@@ -29,7 +29,7 @@ use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Timing, nodes};
 use sw_docs::v2::Action;
 use sw_docs::v2::click::{Click, Target};
-use sw_docs::v2::policy::{Environment, Set};
+use sw_docs::v2::policy::{Access, Environment, Set};
 use sw_docs::v2::receipt::{Kind, Receipt};
 use sw_docs::v2::report::{App, Container, Doing, Report};
 use sw_docs::v2::wire::{Read, ReadKind};
@@ -39,7 +39,7 @@ use sw_horizon::{Layout, outbox};
 use sw_journal::lines;
 use sw_sig::Namespace;
 use sw_store::{
-    Answered, Change, Health, How, PersonEvent, Reading, ReceiptRow, ReportRow, Role,
+    Answered, Bundle, Change, Health, How, PersonEvent, Reading, ReceiptRow, ReportRow, Role,
     State as Stands, Usage, View,
 };
 use sw_testkit::TestKey;
@@ -213,6 +213,9 @@ impl Server {
         report.docker = sw_docs::v2::report::Docker::None;
         report.docker_environment = None;
         report.cut = false;
+        report.registries = vec!["docker.io".to_owned(), "ghcr.io".to_owned()];
+        report.more_devices.clear();
+        report.policy_digest = sha256(name.as_bytes());
         report.environments = vec![Environment::new("production", Set::Normal)];
         Server {
             name,
@@ -694,11 +697,85 @@ fn fleet(many: u32) -> Vec<Server> {
     )];
     let mut edge = Server::new("edge-1", 13, (2, 4096), (12, 38, 27), third);
     edge.silent = Some(t - 14 * MINUTE);
-    vec![
-        Server::new("app-1", 11, (8, 32_768), (21, 46, 34), first),
-        Server::new("web-1", 12, (4, 16_384), (33, 61, 88), second),
-        edge,
-    ]
+    // Root switched one thing on there.
+    if let Some(of) = edge.report.environments.first_mut() {
+        of.accesses.push(Access::ServerNetwork);
+        of.accesses.sort_unstable();
+    }
+    let mut apps = Server::new("app-1", 11, (8, 32_768), (21, 46, 34), first);
+    apps.report
+        .environments
+        .push(Environment::new("staging", Set::Strict));
+    let mut web = Server::new("web-1", 12, (4, 16_384), (33, 61, 88), second);
+    let policy = bundle(4);
+    web.report.policy_version = 4;
+    web.report.policy_digest = sha256(policy.as_bytes());
+    web.report.policy_source = "bundle".to_owned();
+    web.report.environments = vec![Environment::new("production", Set::Careful)];
+    vec![apps, web, edge]
+}
+
+/// A policy that the owners of web-1 signed.
+fn bundle(version: u32) -> String {
+    let clicks = match version {
+        4 => "backup,restart,start,stop,undo",
+        _ => "backup,restart,start,stop,undo,update",
+    };
+    format!(
+        "format = starwalk-policy
+version = 2
+policy_version = {version}
+applies_to = web-1
+max_validity = 3600
+registries = docker.io,ghcr.io
+docker = none
+devices = graphics
+power_config = no
+power_self_update = no
+power_server_docker = no
+power_server_network = no
+power_software_keys = no
+
+[environment production]
+signers = 1
+verify_required = no
+clicks = {clicks}
+accesses = all-rights,containers,device,docker,home,vpn
+rights = usual
+lend = /media,/mnt,/srv
+wait_days_min = 0
+memory_named = no
+
+[signer admin-lead]
+key_1 = {}
+apps = *
+actions = deploy,remove
+",
+        made_up_key(1)
+    )
+}
+
+/// The bundles that Horizon was given for web-1.
+fn bundles(world: &World) {
+    for (version, by, ago) in [(3, "admin-lead", 40), (4, "admin-ops", 9)] {
+        let policy = bundle(version).into_bytes();
+        world
+            .people()
+            .add_bundle(
+                &Bundle {
+                    id: format!("bundle-{version}"),
+                    digest: sha256(&policy),
+                    version,
+                    applies_to: "web-1".to_owned(),
+                    policy,
+                    signatures: Vec::new(),
+                    submitter: by.to_owned(),
+                    created: now() - ago * DAY,
+                },
+                &["web-1".to_owned()],
+            )
+            .unwrap();
+    }
 }
 
 /// The charts go back 30 days: points as far apart as each of them needs.
@@ -1268,6 +1345,7 @@ fn main() {
     history(&mut servers, &mut view);
     users(&world);
     visits(&world);
+    bundles(&world);
     std::fs::write(world.layout.setup_done(), b"").unwrap();
     let web = world.web(Timing {
         kept_open: Duration::from_secs(u64::from(number("--open", 300))),

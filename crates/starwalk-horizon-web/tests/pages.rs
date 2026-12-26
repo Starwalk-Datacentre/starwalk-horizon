@@ -1521,7 +1521,7 @@ fn servers_pages() {
         "Debian GNU/Linux 13 (trixie)",
         "Podman 5.4.0, rootless",
         "href=\"/apps/app-1/shop\"",
-        "Version 7, from a signed bundle",
+        "Version 7</a>, from a signed bundle",
         "SHA256:",
         "Verify its reports",
         "sw node pin app-1",
@@ -1598,7 +1598,7 @@ fn servers_pages() {
     assert!(!admin.get("/").text().contains("href=\"/servers/app-1\""));
 }
 
-/// The Apps, App, Logs, Activity and Node policy pages, and what each role sees of them (C7 8).
+/// The Apps, App, Logs and Activity pages, the policy, and what each role sees of them (C7 8).
 #[test]
 fn app_and_audit_pages() {
     use starwalk_horizon_web::nodes;
@@ -1606,14 +1606,8 @@ fn app_and_audit_pages() {
     let empty = admin.get("/apps");
     assert_eq!(empty.status, 200, "{}", empty.text());
     assert!(empty.text().contains("No apps yet"), "{}", empty.text());
-    for (path, words) in [
-        ("/activity", "<b>admin-ops</b> signed in"),
-        ("/policy", "No server yet."),
-    ] {
-        let page = admin.get(path);
-        assert_eq!(page.status, 200);
-        assert!(page.text().contains(words), "{words}: {}", page.text());
-    }
+    let page = admin.get("/activity").text();
+    assert!(page.contains("<b>admin-ops</b> signed in"), "{page}");
 
     // A server with one app, two receipts and a bundle that was sent to it.
     let key = sw_testkit::TestKey::new(7).unwrap();
@@ -1785,17 +1779,24 @@ fn app_and_audit_pages() {
     ] {
         assert!(audit.contains(words), "{words}: {audit}");
     }
-    let held = admin.get("/policy").text();
+    // The page of all policies is gone: each stands with its server. 0.1.0 does not report what is in it.
+    let away = admin.get("/policy");
+    assert_eq!(
+        (away.status, away.header("location").unwrap()),
+        (303, "/servers".to_owned())
+    );
+    let held = admin.get("/servers/app-1/policy").text();
     for words in [
-        "Reported by each server",
-        "v7",
-        "a bundle",
-        "Policy bundle, version 9",
+        "The rules are not reported",
+        "From a signed bundle",
+        "Version 9",
+        "Sent by admin-ops",
+        "<em>In force</em>",
         "format = starwalk-policy",
-        "for app-1",
     ] {
         assert!(held.contains(words), "{words}: {held}");
     }
+    assert!(!held.contains("Policy level"), "{held}");
 
     // A Viewer sees apps and the activity, and no logs.
     let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
@@ -1805,7 +1806,7 @@ fn app_and_audit_pages() {
     assert_eq!(viewer.get("/apps/app-1/shop/logs").status, 403);
     let download = "/apps/app-1/shop/logs/download";
     assert_eq!(viewer.get(download).status, 403);
-    assert_eq!(viewer.get("/policy").status, 200);
+    assert_eq!(viewer.get("/servers/app-1/policy").status, 200);
     let home = viewer.get("/").text();
     for words in ["waiting for approval", "href=\"/add-server\"", "verb"] {
         assert!(!home.contains(words), "{words}: {home}");
@@ -1836,7 +1837,25 @@ fn app_and_audit_pages() {
     assert!(file.text().contains("\"admin-dev admin-lead\""));
     let held = auditor.get("/policy");
     assert_eq!(held.status, 200);
-    assert!(!held.text().contains("href=\"/servers"), "{}", held.text());
+    assert!(held.text().contains("href=\"/servers/app-1/policy\""));
+    assert!(
+        !held.text().contains("href=\"/servers\""),
+        "{}",
+        held.text()
+    );
+    let one = auditor.get("/servers/app-1/policy");
+    assert_eq!(one.status, 200);
+    assert!(one.text().contains("Version 9"), "{}", one.text());
+    for words in [
+        "href=\"/servers\"",
+        "href=\"/servers/app-1\"",
+        "/activity\"",
+        "verb",
+    ] {
+        let page = one.text().replace("href=\"/activity\"", "");
+        assert!(!page.contains(words), "{words}: {page}");
+    }
+    assert_eq!(auditor.get("/servers/app-1").status, 403);
 }
 
 /// The activity: receipts and sign-ins together, day by day, with its filters, its parts and its file.
@@ -2211,6 +2230,7 @@ fn pages_keep_the_rules_of_the_design() {
     for node in nodes {
         paths.push(format!("/servers/{node}"));
         paths.push(format!("/servers/{node}/activity"));
+        paths.push(format!("/servers/{node}/policy"));
     }
     for node in ["app-1", "edge-1", "web-1"] {
         for app in ["blog", "import", "mail", "photos", "wiki"] {
@@ -3163,4 +3183,157 @@ fn the_icon_of_an_app_and_of_a_server_is_chosen() {
         .unwrap();
     let page = admin.get(server).text();
     assert!(page.contains("matched from the operating system"), "{page}");
+}
+
+/// The policy of a server as its report gives it: a tab that shows and changes nothing (docs/ui-plan.md section 8).
+#[test]
+fn the_policy_is_a_tab_of_the_server() {
+    use sw_docs::v2::policy::{Access, Environment, Set};
+    use sw_docs::v2::report::{Docker, RegistryTrouble, Trouble};
+    let (world, web, mut admin, _, _) = horizon("policy");
+    let (mut auditor, _) = visitor_of(&world, web.address(), "audit-sam", Role::Auditor);
+    let empty = auditor.get("/policy").text();
+    assert!(empty.contains("No servers yet"), "{empty}");
+    enrolled(&world, &["app-1", "db-1", "web-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|report| {
+        let mut own = Environment::new("lab", Set::Normal);
+        own.accesses.push(Access::ServerNetwork);
+        own.accesses.sort_unstable();
+        own.verify_required = true;
+        report.environments = vec![
+            own,
+            Environment::new("production", Set::Careful),
+            Environment::new("vault", Set::Strict),
+        ];
+        report.registries = vec!["docker.io".to_owned(), "ghcr.io".to_owned()];
+        report.trouble = vec![RegistryTrouble {
+            registry: "ghcr.io".to_owned(),
+            trouble: Trouble::Timeout,
+        }];
+        report.docker = Docker::Shown;
+        report.docker_environment = Some("lab".to_owned());
+    });
+    reported(&mut view, "web-1", 1, now(), &|report| {
+        report.state = "policy_invalid".to_owned();
+    });
+
+    let on = |page: &str| -> Vec<String> {
+        parts(page, "<li class=\"on\"", "</b>")
+            .iter()
+            .map(|level| level.rsplit('>').next().unwrap().to_owned())
+            .collect()
+    };
+    let refused = |page: &str| -> Vec<String> {
+        parts(page, "Not allowed: </span>", "<small>")
+            .iter()
+            .map(|rule| rule.rsplit('>').next().unwrap().trim().to_owned())
+            .collect()
+    };
+    let lab = admin.get("/servers/app-1/policy").text();
+    assert_eq!(on(&lab), ["Custom"]);
+    assert_eq!(refused(&lab), ["Docker socket"]);
+    for words in [
+        "One approval, each with a PIN or a fingerprint",
+        "From docker.io and ghcr.io",
+        "ghcr.io does not answer this server.",
+        "Inside /media, /mnt and /srv",
+        "Shown, with the rules of lab",
+        "sudo swn rules set lab normal",
+        "Set on the server",
+        "/servers/app-1/policy?environment=production",
+    ] {
+        assert!(lab.contains(words), "{words}: {lab}");
+    }
+    let careful = admin
+        .get("/servers/app-1/policy?environment=production")
+        .text();
+    assert_eq!(on(&careful), ["Careful"]);
+    assert_eq!(
+        refused(&careful),
+        ["Update", "Host network", "Docker socket"]
+    );
+    let strict = admin.get("/servers/app-1/policy?environment=vault").text();
+    assert_eq!(on(&strict), ["Strict"]);
+    // The lock is the only thing that a click can still do there.
+    assert!(!refused(&strict).contains(&"Lock the server".to_owned()));
+    for words in [
+        "2 approvals, from different users",
+        "Every app needs a memory limit.",
+    ] {
+        assert!(strict.contains(words), "{words}: {strict}");
+    }
+    // An environment that is not there is the first one, and nothing of the address is on the page.
+    let other = admin
+        .get("/servers/app-1/policy?environment=%3Cb%3Enone")
+        .text();
+    assert_eq!(on(&other), ["Custom"]);
+    assert!(
+        !other.contains("none&lt;") && !other.contains("&lt;b&gt;"),
+        "{other}"
+    );
+    // Horizon shows it. Nothing on the page sends a change of it.
+    assert!(!lab.contains("action=\"/servers/app-1/policy"), "{lab}");
+
+    // Two bundles were sent to app-1, whose policy is of version 1 and of neither of them.
+    for version in [1, 2] {
+        let policy = format!("policy {version} <b>").into_bytes();
+        let bundle = sw_store::Bundle {
+            id: format!("bundle-{version}"),
+            digest: sha256(&policy),
+            version,
+            applies_to: "app-1".to_owned(),
+            policy,
+            signatures: Vec::new(),
+            submitter: "admin-ops".to_owned(),
+            created: now(),
+        };
+        let to = ["app-1".to_owned()];
+        world.people().add_bundle(&bundle, &to).unwrap();
+    }
+    let sent = admin.get("/servers/app-1/policy").text();
+    for words in [
+        "<em>Not in force yet</em>",
+        "<em>Not in force</em>",
+        "policy 2 &lt;b&gt;",
+    ] {
+        assert_eq!(sent.matches(words).count(), 1, "{words}: {sent}");
+    }
+    assert!(
+        !admin
+            .get("/servers/web-1/policy")
+            .text()
+            .contains("Signed bundles")
+    );
+
+    let broken = admin.get("/servers/web-1/policy").text();
+    assert!(
+        broken.contains("web-1 has a policy file that is not valid"),
+        "{broken}"
+    );
+    let silent = admin.get("/servers/db-1/policy").text();
+    assert!(silent.contains("No report yet"), "{silent}");
+    assert_eq!(admin.get("/servers/none/policy").status, 404);
+
+    // An Auditor reads the policies, and is told nothing else of the servers.
+    let mut looks = std::collections::BTreeMap::new();
+    let list = auditor.get("/policy").text();
+    for words in [
+        "Custom (lab), Careful (production), Strict (vault)",
+        "Never",
+    ] {
+        assert!(list.contains(words), "{words}: {list}");
+    }
+    let one = auditor.get("/servers/app-1/policy").text();
+    assert_eq!(on(&one), ["Custom"]);
+    for (path, page) in [("/policy", &list), ("one policy", &one)] {
+        follows_the_rules(path, page, &mut looks);
+        for words in [
+            "href=\"/servers\"",
+            "href=\"/servers/app-1\"",
+            "/servers/app-1/activity",
+        ] {
+            assert!(!page.contains(words), "{words}: {page}");
+        }
+    }
 }

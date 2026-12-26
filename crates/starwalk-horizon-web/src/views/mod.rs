@@ -4,13 +4,13 @@
 pub(crate) mod activity;
 pub(crate) mod app;
 pub(crate) mod apps;
-pub(crate) mod audit;
 pub(crate) mod errors;
 pub(crate) mod events;
 pub(crate) mod front;
 pub(crate) mod icon;
 pub(crate) mod logs;
 pub(crate) mod overview;
+pub(crate) mod policy;
 pub(crate) mod proposals;
 pub(crate) mod scene;
 pub(crate) mod search;
@@ -241,7 +241,6 @@ pub(crate) fn address(page: &str, values: &[(&str, String)]) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     Proposals,
-    Policy,
 }
 
 /// The app's frame around a page. Only pages that exist are in the menu.
@@ -289,12 +288,6 @@ pub(crate) fn app_page(
             href: "/activity",
         },
         NavItem {
-            key: "policy",
-            icon: Icon::Shield,
-            label: "Node policy",
-            href: "/policy",
-        },
-        NavItem {
             key: "users",
             icon: Icon::Users,
             label: "Users",
@@ -338,7 +331,6 @@ pub(crate) fn app_page(
             title,
             active: match section {
                 Section::Proposals => "proposals",
-                Section::Policy => "policy",
             },
             nav: &nav,
             who: &who,

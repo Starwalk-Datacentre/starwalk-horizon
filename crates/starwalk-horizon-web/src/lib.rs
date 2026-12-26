@@ -12,7 +12,6 @@
 mod activity;
 mod api;
 mod apps;
-mod audit;
 pub mod door;
 mod handover;
 mod history;
@@ -24,6 +23,7 @@ mod logs;
 mod members;
 pub mod nodes;
 mod overview;
+mod policy;
 mod pressed;
 mod proposals;
 pub mod queue;

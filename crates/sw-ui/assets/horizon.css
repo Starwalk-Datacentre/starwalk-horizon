@@ -642,6 +642,27 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 .part h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 500; }
 .rules + h3 { margin-top: 18px; }
 .rules small { display: block; color: var(--dim); }
+.rules .no { color: var(--mut); }
+.rules .no .ic { color: #6b6b70; }
+.cmd + .mut { margin-top: 14px; }
+.lead { margin-bottom: 14px; font-size: 13.5px; }
+.sets li { margin-top: -1px; padding: 9px 12px; border: 1px solid var(--line); }
+.sets li:first-child { border-radius: 10px 10px 0 0; }
+.sets li:last-child { border-radius: 0 0 10px 10px; }
+.sets b { font-weight: 500; color: var(--mut); }
+.sets small { display: block; line-height: 1.4; color: var(--dim); }
+.sets .on { position: relative; border-color: #8a8a8a; background: #101010; }
+.sets .on b { color: #fff; }
+.doc { border-top: 1px solid var(--line); }
+.doc:first-of-type { border-top: 0; }
+.doc summary { display: flex; align-items: center; gap: 14px; padding: 10px 0; cursor: pointer; list-style: none; }
+.doc summary::-webkit-details-marker { display: none; }
+.doc summary > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.doc summary small { display: block; color: var(--dim); }
+.doc em { font-style: normal; font-size: 13px; color: var(--mut); }
+.doc summary .ic { color: #6b6b70; transition: rotate .2s; }
+.doc[open] summary .ic { rotate: 180deg; }
+.doc pre { max-height: 420px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); overflow: auto; font: 400 12.5px/1.6 var(--mono); }
 /* The first setup: its steps on the left, one of them on the right. */
 .walk { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
 .walk main { max-width: 824px; padding-top: 40px; }

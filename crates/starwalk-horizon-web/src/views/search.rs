@@ -174,7 +174,7 @@ fn pages(scene: &Scene<'_>) -> Vec<Page> {
             "",
             "/servers",
             Icon::Server,
-            "machines nodes",
+            "machines nodes policy rules",
         ));
     }
     list.push(page(

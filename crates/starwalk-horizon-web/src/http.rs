@@ -18,7 +18,7 @@ use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
 use crate::{
-    activity, apps, audit, icons, login, logs, members, overview, pressed, proposals, search,
+    activity, apps, icons, login, logs, members, overview, policy, pressed, proposals, search,
     servers, settings, signing,
 };
 use sw_horizon::form::Form;
@@ -349,7 +349,8 @@ async fn signed_in(
         // Where it was in 0.1.0.
         (None, ["audit"]) => redirect("/activity"),
         (None, ["search"]) => search::show(&ctx, query, from_here(&head.headers)),
-        (None, ["policy"]) => audit::policy(&ctx),
+        (None, ["policy"]) => policy::list(&ctx),
+        (None, ["servers", name, "policy"]) => policy::show(&ctx, name, query),
         (None, ["servers"]) => servers::list(&ctx),
         (Some(form), ["servers", name]) => pressed::server(&ctx, name, &form).await,
         (None, ["servers", name, "activity"]) => servers::activity(&ctx, name, query),
