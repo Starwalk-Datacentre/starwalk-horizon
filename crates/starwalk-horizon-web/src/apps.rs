@@ -1,6 +1,6 @@
-//! The app pages (step 1.5c): every app that a server reports, one app with what was proposed for it and what
-//! the server decided, and its newest log lines. Whoever sees servers sees apps (C7 8). Only an Admin and an
-//! Operator read logs, since an app can print a secret into them (C6 7).
+//! The app pages: every app that a server reports, one app with what the server did with it, and its newest log lines.
+//! Whoever sees servers sees apps (C7 8). Only an Admin and an Operator read logs, since an app can print a secret into
+//! them (C6 7).
 
 use hyper::StatusCode;
 use sw_api::{DEFAULT_LINES, Fail, MOST_LINES};
@@ -13,44 +13,40 @@ use sw_horizon::registry::{self, Lookup};
 use sw_text::Scalar;
 
 use crate::api::journal;
+use crate::history::Range;
 use crate::http::Reply;
 use crate::members::Ctx;
-use crate::proposals;
 use crate::seen::{self, Lines};
-use crate::views::apps::{self as view, Listed, LogsPage, SINCE, Shown};
+use crate::views::app;
+use crate::views::apps::{self as view, Filter};
 use crate::views::audit::Decided;
+use crate::views::logs::{self as logs_page, LogsPage, SINCE};
+use crate::views::scene::{Placed, Scene, Sheet};
 use crate::views::{self, Section};
 
-/// The most proposals and receipts that one app's page shows.
+/// The most receipts that one app's page shows, and that its activity does.
 const MOST_SHOWN: u32 = 30;
+const MOST_ACTIVITY: u32 = 200;
 
 /// `GET /apps`.
-pub(crate) fn list(ctx: &Ctx<'_>) -> Reply {
+pub(crate) fn list(ctx: &Ctx<'_>, query: &Form) -> Reply {
     if let Err(reply) = ctx.sees_apps() {
         return reply;
     }
-    let now = ctx.app.now();
-    let nodes = views::nodes(ctx.app);
-    let mut apps: Vec<Listed<'_>> = nodes
-        .iter()
-        .flat_map(|node| {
-            node.report
-                .iter()
-                .flat_map(|report| &report.apps)
-                .map(move |app| Listed {
-                    node: &node.name,
-                    app,
-                    live: node.reporting(now),
-                })
-        })
-        .collect();
-    apps.sort_by(|a, b| (&a.app.name, a.node).cmp(&(&b.app.name, b.node)));
-    let body = view::list(&apps, ctx.writer().is_ok(), now);
-    ctx.view(StatusCode::OK, Section::Apps, "Apps", &["Apps"], body)
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
+    };
+    let body = view::list(&scene, &Filter::read(query));
+    scene.page(
+        &Sheet::live("Apps", "apps", &[("Apps", "/apps")]),
+        &scene.needs(),
+        body,
+    )
 }
 
 /// Whether the two names are names, and the server is one that Horizon knows. `true` when it was cut off.
-fn known(ctx: &Ctx<'_>, node: &str, name: &str) -> Result<bool, Reply> {
+pub(crate) fn known(ctx: &Ctx<'_>, node: &str, name: &str) -> Result<bool, Reply> {
     if Scalar::Name.parse(node).is_err() || Scalar::Name.parse(name).is_err() {
         return Err(ctx.missing());
     }
@@ -62,8 +58,14 @@ fn known(ctx: &Ctx<'_>, node: &str, name: &str) -> Result<bool, Reply> {
     }
 }
 
-/// `GET /apps/{node}/{app}`.
-pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str) -> Reply {
+/// The page of one app: `draw` gets its place, when its server reports it, and what the server did with it.
+fn page(
+    ctx: &Ctx<'_>,
+    node: &str,
+    name: &str,
+    most: u32,
+    draw: impl FnOnce(&Scene<'_>, Placed<'_>, &[Decided]) -> sw_ui::Html,
+) -> Reply {
     if let Err(reply) = ctx.sees_apps() {
         return reply;
     }
@@ -71,47 +73,53 @@ pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str) -> Reply {
         Ok(cut) => cut,
         Err(reply) => return reply,
     };
-    let now = ctx.app.now();
-    let seen = views::view(ctx.app);
-    let found = views::node(seen.as_ref(), node.to_owned(), cut);
-    let running = found
-        .report
-        .as_ref()
-        .and_then(|report| report.apps.iter().find(|a| a.name == name))
-        .map(|app| (app, found.reporting(now) && !cut));
-    let stored = ctx.app.people().proposals_of(node, name, MOST_SHOWN);
-    let stored = match stored {
-        Ok(stored) => stored,
-        Err(why) => return ctx.failed(&format!("the proposals: {why}")),
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
     };
-    let mut rows = Vec::new();
-    for proposal in stored {
-        match proposals::row(ctx, proposal) {
-            Ok(row) => rows.push(row),
-            Err(reply) => return reply,
-        }
-    }
-    let held = match seen.map(|view| view.app_receipts(node, name, MOST_SHOWN)) {
+    let held = match scene
+        .view
+        .as_ref()
+        .map(|view| view.app_receipts(node, name, most))
+    {
         Some(Ok(held)) => held,
         Some(Err(why)) => return ctx.failed(&format!("the view: {why}")),
         None => Vec::new(),
     };
     let decided: Vec<Decided> = held.iter().filter_map(Decided::of).collect();
-    if running.is_none() && rows.is_empty() && decided.is_empty() {
+    let found = views::node(scene.view.as_ref(), node.to_owned(), cut);
+    let running = found
+        .report
+        .as_ref()
+        .and_then(|report| report.apps.iter().find(|a| a.name == name));
+    if running.is_none() && decided.is_empty() {
         return ctx.missing();
     }
-    let body = view::one(&Shown {
-        now,
-        node,
-        name,
-        running,
-        writer: ctx.writer().is_ok(),
-        here: (ctx.app.config.node.as_deref() == Some(node))
-            .then_some(ctx.app.config.address.as_str()),
-        proposals: &rows,
-        decided: &decided,
-    });
-    ctx.view(StatusCode::OK, Section::Apps, name, &["Apps", name], body)
+    let body = match running {
+        Some(app) => draw(&scene, Placed { node: &found, app }, &decided),
+        None => app::gone(&scene, node, name, &decided),
+    };
+    let here = format!("/apps/{node}/{name}");
+    scene.page(
+        &Sheet::live(name, "apps", &[("Apps", "/apps"), (name, &here)]),
+        &scene.needs(),
+        body,
+    )
+}
+
+/// `GET /apps/{node}/{app}`.
+pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str, query: &Form) -> Reply {
+    let here =
+        (ctx.app.config.node.as_deref() == Some(node)).then_some(ctx.app.config.address.as_str());
+    let range = Range::of(query.get("range"));
+    page(ctx, node, name, MOST_SHOWN, |scene, at, decided| {
+        app::one(scene, at, decided, range, here)
+    })
+}
+
+/// `GET /apps/{node}/{app}/activity`.
+pub(crate) fn activity(ctx: &Ctx<'_>, node: &str, name: &str) -> Reply {
+    page(ctx, node, name, MOST_ACTIVITY, app::activity)
 }
 
 /// What the logs page is asked to show.
@@ -125,7 +133,7 @@ struct Asked<'a> {
 }
 
 fn logs_view(ctx: &Ctx<'_>, status: StatusCode, asked: &Asked<'_>) -> Reply {
-    let body = view::logs(&LogsPage {
+    let body = logs_page::logs(&LogsPage {
         now: ctx.app.now(),
         node: asked.node,
         name: asked.name,

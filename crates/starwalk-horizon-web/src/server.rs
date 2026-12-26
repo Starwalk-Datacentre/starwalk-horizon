@@ -169,6 +169,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
         forms: hmac::Key::new(hmac::HMAC_SHA256, &secret),
         limits: Mutex::new(Limits::default()),
         downloads: Mutex::new(Downloads::default()),
+        pressed: Mutex::new(crate::pressed::Pressed::default()),
         challenges: Mutex::new(Vec::new()),
         signing_in: tokio::sync::Mutex::new(()),
         changing: tokio::sync::Mutex::new(()),

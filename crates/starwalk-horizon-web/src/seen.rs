@@ -2,12 +2,27 @@
 //! one sends version 2 (contract C6 6). Horizon reads both, so that no server goes missing while they are updated
 //! one after another. The same holds for receipts.
 //!
-//! These are the values that both versions have. What only version 2 has comes with the pages that show it.
+//! What only version 2 has is empty for a server with 0.1.0, and its apps take no click.
 
 use sw_docs::v2::click::Target;
 use sw_docs::{ReceiptKind, reports, v2};
 use sw_journal::lines;
 use sw_text::Image;
+
+/// A container of an app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub name: String,
+    pub state: String,
+    pub since: u64,
+    pub restarts: u32,
+    /// In thousandths of one core.
+    pub cpu: u32,
+    pub memory_mb: u32,
+    /// Where its image comes from, without the version.
+    pub image: String,
+    pub tag: Option<String>,
+}
 
 /// An app in a report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,16 +30,52 @@ pub(crate) struct App {
     pub name: String,
     pub environment: String,
     pub generation: u32,
-    /// Its first container's image. `None` when it has no container.
+    /// The image of its main container: the one that its first port leads to, or else its first. `None` when it has no
+    /// container.
     pub image: Option<Image>,
+    /// The tag of that container.
+    pub tag: Option<String>,
     pub state: String,
     pub since: u64,
     /// Of all its containers together.
     pub restarts: u32,
-    /// The names of its containers. An app of 0.1.0 has one, with its own name (C6 6).
-    pub containers: Vec<String>,
+    /// Its containers. An app of 0.1.0 has one, with its own name (C6 6).
+    pub containers: Vec<Part>,
     /// Its first port on the server.
     pub port: Option<u16>,
+    /// What the server is doing with it now.
+    pub doing: Option<v2::Action>,
+    /// It is still what the rules of the server allow. If not, it can only be stopped.
+    pub fits: bool,
+    /// The clicks that the rules of the server allow for its environment.
+    pub clicks: Vec<v2::Action>,
+    /// What its data takes on the disk, in MB.
+    pub data_mb: u32,
+}
+
+impl App {
+    pub(crate) fn cpu(&self) -> u32 {
+        self.containers
+            .iter()
+            .fold(0, |sum, c| sum.saturating_add(c.cpu))
+    }
+
+    pub(crate) fn memory_mb(&self) -> u32 {
+        self.containers
+            .iter()
+            .fold(0, |sum, c| sum.saturating_add(c.memory_mb))
+    }
+
+    /// The version that its main container runs, or the start of its content's digest.
+    pub(crate) fn version(&self) -> String {
+        match (&self.tag, &self.image) {
+            (Some(tag), _) => tag.clone(),
+            (_, Some(image)) => {
+                crate::views::proposals::short_digest(&crate::session::hex(&image.digest))
+            }
+            _ => String::new(),
+        }
+    }
 }
 
 /// The newest report of a server.
@@ -49,12 +100,26 @@ pub(crate) struct Report {
     pub cpu_percent: u32,
     pub memory_percent: u32,
     pub disk_percent: u32,
+    /// What only version 2 says of the server.
+    pub more: More,
     pub apps: Vec<App>,
+}
+
+/// What only version 2 says of a server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct More {
+    pub cores: u32,
+    pub memory_mb: u32,
+    pub disk_free_mb: u32,
+    /// Since when it takes no click.
+    pub locked: Option<u64>,
+    /// It can be locked.
+    pub can_lock: bool,
 }
 
 /// The fields that have the same name and the same meaning in both versions.
 macro_rules! common {
-    ($report:ident, $outdated:expr, $apps:expr) => {
+    ($report:ident, $outdated:expr, $more:expr, $apps:expr) => {
         Report {
             outdated: $outdated,
             time: $report.time,
@@ -74,6 +139,7 @@ macro_rules! common {
             cpu_percent: $report.cpu_percent,
             memory_percent: $report.memory_percent,
             disk_percent: $report.disk_percent,
+            more: $more,
             apps: $apps,
         }
     };
@@ -81,30 +147,84 @@ macro_rules! common {
 
 fn app_1(app: reports::ReportApp) -> App {
     App {
-        containers: vec![app.name.clone()],
+        containers: vec![Part {
+            name: app.name.clone(),
+            state: app.state.clone(),
+            since: app.since,
+            restarts: app.restarts,
+            cpu: 0,
+            memory_mb: 0,
+            image: format!("{}/{}", app.image.registry, app.image.path),
+            tag: None,
+        }],
         name: app.name,
         environment: app.environment,
         generation: app.generation,
         image: Some(app.image),
+        tag: None,
         state: app.state,
         since: app.since,
         restarts: app.restarts,
         port: app.port,
+        doing: None,
+        fits: true,
+        clicks: Vec::new(),
+        data_mb: 0,
     }
 }
 
-fn app_2(app: v2::report::App) -> App {
+/// The clicks of an environment as actions. Their words are the same.
+fn clicks(rules: &[v2::policy::Environment], environment: &str) -> Vec<v2::Action> {
+    rules
+        .iter()
+        .find(|rule| rule.name == environment)
+        .map(|rule| {
+            rule.clicks
+                .iter()
+                .filter_map(|click| v2::Action::from_word(click.as_str()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn app_2(app: v2::report::App, rules: &[v2::policy::Environment]) -> App {
+    let main = app
+        .ports
+        .first()
+        .and_then(|port| app.containers.iter().find(|c| c.name == port.container))
+        .or(app.containers.first());
     App {
+        tag: main.and_then(|c| c.tag.clone()),
+        image: main.map(|c| Image {
+            registry: c.source.registry.clone(),
+            path: c.source.path.clone(),
+            digest: c.digest,
+        }),
         restarts: app
             .containers
             .iter()
             .fold(0, |sum, c| sum.saturating_add(c.restarts)),
-        containers: app.containers.iter().map(|c| c.name.clone()).collect(),
-        image: app.containers.into_iter().next().map(|c| Image {
-            registry: c.source.registry,
-            path: c.source.path,
-            digest: c.digest,
-        }),
+        doing: app.doing.map(|doing| doing.action),
+        fits: app.fits,
+        clicks: clicks(rules, &app.environment),
+        data_mb: app
+            .data
+            .iter()
+            .fold(0, |sum, folder| sum.saturating_add(folder.mb)),
+        containers: app
+            .containers
+            .iter()
+            .map(|c| Part {
+                name: c.name.clone(),
+                state: c.state.as_str().to_owned(),
+                since: c.since,
+                restarts: c.restarts,
+                cpu: c.cpu_millis,
+                memory_mb: c.memory_mb,
+                image: format!("{}/{}", c.source.registry, c.source.path),
+                tag: c.tag.clone(),
+            })
+            .collect(),
         port: app.ports.first().map(|port| port.host),
         name: app.name,
         environment: app.environment,
@@ -125,11 +245,23 @@ pub(crate) fn report(document: &[u8]) -> Option<Report> {
     if is_version_1(document) {
         let report = reports::Report::parse(document).ok()?;
         let apps = report.apps.into_iter().map(app_1).collect();
-        Some(common!(report, true, apps))
+        Some(common!(report, true, More::default(), apps))
     } else {
         let report = v2::report::Report::parse(document).ok()?;
-        let apps = report.apps.into_iter().map(app_2).collect();
-        Some(common!(report, false, apps))
+        let more = More {
+            cores: report.cores,
+            memory_mb: report.memory_mb,
+            disk_free_mb: report.disk_free_mb,
+            locked: report.locked,
+            can_lock: report.can.contains(&v2::report::Ability::Lock),
+        };
+        let rules = report.environments;
+        let apps = report
+            .apps
+            .into_iter()
+            .map(|app| app_2(app, &rules))
+            .collect();
+        Some(common!(report, false, more, apps))
     }
 }
 

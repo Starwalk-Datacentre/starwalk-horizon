@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use common::{Browser, Person, TLS13, World, answer_read, now, sha256};
+use common::{Browser, Person, TLS13, World, answer_click, answer_read, now, sha256};
 use rustls::ClientConfig;
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Clock, Timing};
@@ -263,23 +263,43 @@ fn looking_again_is_no_use() {
     let (_world, _web, mut admin, _, offset) = horizon("looking-again");
     for _ in 0..29 {
         offset.fetch_add(60, Ordering::SeqCst);
-        assert!(admin.look_again("/").text().contains("Welcome"));
+        assert!(
+            admin
+                .look_again("/")
+                .text()
+                .contains("<title>Overview · Horizon")
+        );
     }
     offset.fetch_add(60, Ordering::SeqCst);
     assert!(admin.look_again("/").text().contains("You were signed out"));
 
     admin.signed_in();
     offset.fetch_add(20 * 60, Ordering::SeqCst);
-    assert!(admin.look_again("/").text().contains("Welcome"));
+    assert!(
+        admin
+            .look_again("/")
+            .text()
+            .contains("<title>Overview · Horizon")
+    );
     assert_eq!(admin.get("/people").status, 200);
     offset.fetch_add(20 * 60, Ordering::SeqCst);
-    assert!(admin.look_again("/").text().contains("Welcome"));
+    assert!(
+        admin
+            .look_again("/")
+            .text()
+            .contains("<title>Overview · Horizon")
+    );
     // A page that a person loads again, where the browser says so, counts.
     let by_hand = "Cache-Control: max-age=0\r\nSec-Fetch-User: ?1\r\n";
     let loaded = admin.send_with("GET", "/", by_hand, None).unwrap();
-    assert!(loaded.text().contains("Welcome"));
+    assert!(loaded.text().contains("<title>Overview · Horizon"));
     offset.fetch_add(20 * 60, Ordering::SeqCst);
-    assert!(admin.look_again("/").text().contains("Welcome"));
+    assert!(
+        admin
+            .look_again("/")
+            .text()
+            .contains("<title>Overview · Horizon")
+    );
     offset.fetch_add(10 * 60, Ordering::SeqCst);
     assert!(admin.look_again("/").text().contains("You were signed out"));
 }
@@ -294,7 +314,12 @@ fn shorter_sessions_hold_at_once() {
     };
     assert_eq!(world.people().session_rule().unwrap(), SessionRule::LONGEST);
     offset.fetch_add(6 * 60, Ordering::SeqCst);
-    assert!(admin.look_again("/").text().contains("Welcome"));
+    assert!(
+        admin
+            .look_again("/")
+            .text()
+            .contains("<title>Overview · Horizon")
+    );
     world.people().set_session_rule(rule(5, 1)).unwrap();
     assert!(admin.get("/").text().contains("You were signed out"));
 
@@ -302,7 +327,7 @@ fn shorter_sessions_hold_at_once() {
     admin.signed_in();
     for _ in 0..14 {
         offset.fetch_add(4 * 60, Ordering::SeqCst);
-        assert!(admin.get("/").text().contains("Welcome"));
+        assert!(admin.get("/").text().contains("<title>Overview · Horizon"));
     }
     offset.fetch_add(4 * 60, Ordering::SeqCst);
     assert!(admin.get("/").text().contains("You were signed out"));
@@ -360,7 +385,7 @@ fn login() {
     }
     let home = v.get("/");
     assert!(
-        home.text().contains("Welcome, admin-ops"),
+        home.text().contains("<title>Overview · Horizon"),
         "{}",
         home.text()
     );
@@ -380,7 +405,7 @@ fn login() {
         v.post("/sign-out", &[("csrf", &"0".repeat(64))]).status,
         403
     );
-    assert!(v.get("/").text().contains("Welcome"));
+    assert!(v.get("/").text().contains("<title>Overview · Horizon"));
     let out = v.post("/sign-out", &[("csrf", &csrf)]);
     assert_eq!(out.status, 303);
     assert!(v.cookie.is_none());
@@ -394,7 +419,7 @@ fn login() {
     v.signed_in();
     for _ in 0..24 {
         offset.fetch_add(29 * 60, Ordering::SeqCst);
-        assert!(v.get("/").text().contains("Welcome"));
+        assert!(v.get("/").text().contains("<title>Overview · Horizon"));
     }
     offset.fetch_add(29 * 60, Ordering::SeqCst);
     assert!(v.get("/").text().contains("You were signed out"));
@@ -497,7 +522,7 @@ fn activation() {
     let typed = code.to_lowercase().replace('-', "");
     let done = activate(&mut kim, &typed, PASSWORD);
     assert_eq!(done.status, 303, "{}", done.text());
-    assert!(kim.get("/").text().contains("Welcome, admin-kim"));
+    assert!(kim.get("/").text().contains("<title>Overview · Horizon"));
     // Used once: the person is active, and no code is taken.
     let mut again = Visitor::new(&world, web.address(), &kims);
     let token = again.token();
@@ -1098,7 +1123,7 @@ fn servers_pages() {
         "sw node add you@10.0.0.33 --name app-3<",
         "releases/tag/v",
         "SHA256SUMS",
-        "port 9443",
+        "127.0.0.1:9443",
     ] {
         assert!(add.text().contains(words), "{words}: {}", add.text());
     }
@@ -1161,12 +1186,11 @@ fn servers_pages() {
     let list = admin.get("/servers").text();
     for words in [
         "href=\"/servers/app-1\"",
-        "Reporting",
-        "Needs attention",
-        "Waiting for the first report",
+        "Online",
+        "No report yet",
         "22%",
         "63%",
-        "3 enrolled",
+        "of 3 servers online",
     ] {
         assert!(list.contains(words), "{words}: {list}");
     }
@@ -1175,11 +1199,10 @@ fn servers_pages() {
     for words in [
         "Debian GNU/Linux 13 (trixie)",
         "Podman 5.4.0, rootless",
-        "registry.example.com/shop",
-        "3f9a41…92a3",
-        "v7, from a bundle",
+        "href=\"/apps/app-1/shop\"",
+        "Version 7, from a signed bundle",
         "SHA256:",
-        "Checked by",
+        "Verify its reports",
         "sw node pin app-1",
         "href=\"/servers/app-1/remove\"",
     ] {
@@ -1189,7 +1212,7 @@ fn servers_pages() {
         admin
             .get("/servers/web-1")
             .text()
-            .contains("This server lost its state")
+            .contains("web-1 lost its records")
     );
     assert_eq!(admin.get("/servers/db-1").status, 404);
     assert_eq!(admin.get("/servers/..").status, 404);
@@ -1220,9 +1243,9 @@ fn servers_pages() {
     let form = admin.get("/servers/app-1/remove");
     assert_eq!(form.status, 200);
     for words in [
-        "Type the server name to confirm",
-        "swh node revoke app-1",
-        "sw node add you@&lt;address&gt; --name app-1 --replace",
+        "to confirm",
+        "sudo swh node revoke app-1",
+        "<code>--replace</code>",
     ] {
         assert!(form.text().contains(words), "{words}: {}", form.text());
     }
@@ -1243,15 +1266,15 @@ fn servers_pages() {
     assert!(denylist().contains(&serial), "{}", denylist());
 
     let after = admin.get("/servers/app-1").text();
-    assert!(after.contains("This server is cut off"), "{after}");
+    assert!(after.contains("Disconnected"), "{after}");
     assert!(!after.contains("/servers/app-1/remove"));
     let list = admin.get("/servers").text();
     assert!(
-        list.contains("Cut off") && list.contains("2 enrolled"),
+        list.contains("Disconnected") && list.contains("of 2 servers online"),
         "{list}"
     );
     assert_eq!(admin.get("/servers/app-1/remove").status, 303);
-    assert!(!admin.get("/").text().contains("app-1"));
+    assert!(!admin.get("/").text().contains("href=\"/servers/app-1\""));
 }
 
 /// The Apps, App, Logs, Audit log and Node policy pages, and what each role sees of them (C7 8).
@@ -1261,7 +1284,7 @@ fn app_and_audit_pages() {
     let (world, web, mut admin, csrf, _) = horizon("apps");
     let empty = admin.get("/apps");
     assert_eq!(empty.status, 200, "{}", empty.text());
-    assert!(empty.text().contains("No app runs yet"), "{}", empty.text());
+    assert!(empty.text().contains("No apps yet"), "{}", empty.text());
     for (path, words) in [
         ("/audit", "No server has decided anything yet."),
         ("/policy", "No server yet."),
@@ -1343,21 +1366,21 @@ fn app_and_audit_pages() {
     let list = admin.get("/apps").text();
     for words in [
         "href=\"/apps/app-1/shop\"",
-        "registry.example.com/shop",
-        "app-1 · production",
-        "New resource",
+        "production",
+        "3f9a41…92a3",
+        "Running",
     ] {
         assert!(list.contains(words), "{words}: {list}");
     }
     let page = admin.get("/apps/app-1/shop");
     assert_eq!(page.status, 200);
     for words in [
-        "What the server reports",
-        "sha256:3f9a41c21e7b05d4",
-        "What the server decided",
-        "Applied",
-        "admin-dev, admin-lead",
-        "sw receipts app-1",
+        "registry.example.com/shop",
+        "3f9a41…92a3",
+        "No data yet",
+        "Changed by admin-dev, admin-lead",
+        "Recent activity",
+        "<b>admin-dev</b> and <b>admin-lead</b> changed",
         "href=\"/apps/app-1/shop/logs\"",
         // C2 3.1: the page shows how to reach the app from one's own computer.
         "ssh -L 8080:127.0.0.1:20004 you@",
@@ -1424,8 +1447,8 @@ fn app_and_audit_pages() {
 
     // A change was carried out, so home leads with what waits, and the first steps are gone.
     let quiet = admin.get("/").text();
-    assert!(quiet.contains("Nothing is waiting."), "{quiet}");
-    assert!(!quiet.contains("From here to your first deploy"), "{quiet}");
+    assert!(quiet.contains("app-1 has an outdated agent"), "{quiet}");
+    assert!(!quiet.contains("Get started"), "{quiet}");
     let image = "docker.io/traefik/whoami@sha256:1c7d4b2f9a8e6d3c5b7a9f1e0d2c4b6a8f0e1d3c5b7a9f2e4d6c8b0a1f3e5d7c";
     let made = admin.post(
         "/proposals/new",
@@ -1444,12 +1467,11 @@ fn app_and_audit_pages() {
     assert_eq!(made.status, 303, "{}", made.text());
     let location = made.header("location").unwrap();
     let approve = format!("sw approve {}", location.rsplit('/').next().unwrap());
+    assert!(admin.get(&location).text().contains(&approve));
     let home = admin.get("/").text();
-    for words in ["Waiting for approval", "Deploy shop", approve.as_str()] {
+    for words in ["1 request waiting for approval", "href=\"/proposals\""] {
         assert!(home.contains(words), "{words}: {home}");
     }
-    let page = admin.get("/apps/app-1/shop").text();
-    assert!(page.contains("Waiting for signatures"), "{page}");
 
     let audit = admin.get("/audit").text();
     for words in [
@@ -1486,8 +1508,9 @@ fn app_and_audit_pages() {
     assert_eq!(fetch(&mut viewer, &viewers, "10", "0").status, 403);
     assert_eq!(viewer.get("/policy").status, 200);
     let home = viewer.get("/").text();
-    assert!(home.contains("Deploy shop"), "{home}");
-    assert!(!home.contains("sw approve"), "{home}");
+    for words in ["waiting for approval", "href=\"/add-server\"", "verb"] {
+        assert!(!home.contains(words), "{words}: {home}");
+    }
 
     // An Auditor gets the audit log and the node policy, and is offered nothing else.
     let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-lee", Role::Auditor);
@@ -1544,23 +1567,435 @@ fn servers_of_both_versions() {
     .unwrap();
     drop(view);
 
-    let update = "Update this server";
+    let update = "The agent is outdated";
     let page = admin.get("/servers/web-1").text();
     assert!(page.contains(update), "{page}");
     let page = admin.get("/servers/app-1").text();
     assert!(!page.contains(update), "{page}");
-    for words in ["photos", "docker.io/library/postgres", "0.2.0", "stopped"] {
+    for words in ["photos", "0.2.0", "Stopped"] {
         assert!(page.contains(words), "{words}: {page}");
     }
     let apps = admin.get("/apps").text();
     for words in ["/apps/web-1/shop", "/apps/app-1/shop", "/apps/app-1/photos"] {
         assert!(apps.contains(words), "{words}: {apps}");
     }
-    for path in ["/apps/app-1/photos", "/audit"] {
+    for (path, words) in [
+        ("/apps/app-1/photos", "<b>admin-lead</b> updated"),
+        ("/audit", "update, clicked by admin-lead"),
+        ("/apps/web-1/shop", "web-1 has an outdated agent"),
+    ] {
         let page = admin.get(path).text();
-        assert!(
-            page.contains("update, clicked by admin-lead"),
-            "{path}: {page}"
-        );
+        assert!(page.contains(words), "{path}: {page}");
+    }
+}
+
+/// An updated server with an app in each state, of which `change` can change more.
+fn reported(
+    view: &mut sw_store::View,
+    node: &str,
+    seq: u32,
+    received: u64,
+    change: &dyn Fn(&mut sw_docs::v2::report::Report),
+) {
+    use sw_docs::v2::{State, report};
+    let mut report = report::Report::parse(include_bytes!(
+        "../../../tests/vectors/report-2/valid-report.in"
+    ))
+    .unwrap();
+    let mut like = report.apps.remove(1);
+    like.environment = "lab".to_owned();
+    like.form = 2;
+    report.apps = [
+        ("blog", State::Failed),
+        ("import", State::Done),
+        ("mail", State::Unhealthy),
+        ("photos", State::Running),
+        ("shop", State::Running),
+        ("wiki", State::Stopped),
+    ]
+    .into_iter()
+    .map(|(name, state)| {
+        let mut app = like.clone();
+        app.name = name.to_owned();
+        app.state = state;
+        app.containers[0].state = state;
+        app
+    })
+    .collect();
+    report.node = node.to_owned();
+    report.epoch = 1;
+    report.seq = seq;
+    report.time = received;
+    report.locked = None;
+    report.cert_expires = received + 60 * 86_400;
+    change(&mut report);
+    view.put_report(&sw_store::ReportRow {
+        node,
+        epoch: 1,
+        seq,
+        received,
+        document: &report.to_bytes().unwrap(),
+        signature: b"signature",
+        readings: &[],
+    })
+    .unwrap();
+}
+
+fn enrolled(world: &World, nodes: &[&str]) {
+    for (n, node) in (1u8..).zip(nodes) {
+        let key = sw_testkit::TestKey::new(n).unwrap().software().unwrap();
+        starwalk_horizon_web::nodes::enrol(&world.layout, node, key, "admin-ops", now()).unwrap();
+    }
+}
+
+/// The parts of a page that begin with `from` and end with `to`.
+fn parts<'a>(page: &'a str, from: &str, to: &str) -> Vec<&'a str> {
+    page.split(from)
+        .skip(1)
+        .map(|rest| rest.split(to).next().unwrap())
+        .collect()
+}
+
+/// The rules of docs/ui-plan.md section 14, for one page.
+fn follows_the_rules(at: &str, page: &str, looks: &mut std::collections::BTreeMap<String, String>) {
+    assert_eq!(page.matches("<h1").count(), 1, "{at}: one title: {page}");
+    for never in [
+        "<script",
+        " style=\"",
+        " onclick",
+        "<img",
+        "src=\"http",
+        "<iframe",
+    ] {
+        assert!(!page.contains(never), "{at}: {never}");
+    }
+    for link in parts(page, "<link ", ">") {
+        assert!(link.contains("href=\"/assets/"), "{at}: {link}");
+    }
+    // The filled button in a question belongs to the question.
+    let filled = page.matches("class=\"btn main").count();
+    assert!(filled <= 1, "{at}: {filled} filled buttons: {page}");
+    for form in parts(page, "<form ", "</form>") {
+        if form.contains("method=\"post\"") {
+            assert_eq!(form.matches("name=\"csrf\"").count(), 1, "{at}: {form}");
+        }
+    }
+    for tag in ["button", "a"] {
+        for whole in parts(page, &format!("<{tag} "), &format!("</{tag}>")) {
+            let (head, inside) = whole.split_once('>').unwrap();
+            let words: String = inside
+                .split('<')
+                .map(|piece| piece.split_once('>').map_or(piece, |(_, text)| text))
+                .collect();
+            assert!(
+                head.contains("aria-label=") || words.chars().any(char::is_alphanumeric),
+                "{at}: nothing to read out: {whole}"
+            );
+        }
+    }
+    // An action has one icon and one colour, whatever page it is on.
+    for form in parts(page, "<form class=\"one\"", "</form>") {
+        // Signing out is no action of a server.
+        if !form.contains("name=\"verb\"") {
+            continue;
+        }
+        let verb = hidden(form, "verb");
+        let button = form.split("<button").nth(1).unwrap();
+        let colour = ["warn", "bad"]
+            .into_iter()
+            .find(|c| {
+                button
+                    .split('>')
+                    .next()
+                    .unwrap()
+                    .contains(&format!(" {c}\""))
+            })
+            .unwrap_or("none");
+        let icon = parts(button, "<svg", "</svg>").concat();
+        let look = format!("{colour} {}", icon.split_once('>').unwrap().1);
+        let known = looks.entry(verb.clone()).or_insert_with(|| look.clone());
+        assert_eq!(*known, look, "{at}: {verb}");
+    }
+}
+
+/// Every page of apps and servers in every state keeps the rules of the design, for each role.
+#[test]
+fn pages_keep_the_rules_of_the_design() {
+    let (world, web, mut admin, _, _) = horizon("rules");
+    let mut looks = std::collections::BTreeMap::new();
+    for path in ["/", "/apps", "/servers", "/add-server"] {
+        follows_the_rules(path, &admin.get(path).text(), &mut looks);
+    }
+    let nodes = ["app-1", "db-1", "edge-1", "web-1", "web-2"];
+    enrolled(&world, &nodes);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    let old = include_str!("../../../docs/contracts/examples/wire/report")
+        .replace("node = app-1", "node = web-2");
+    reported(&mut view, "app-1", 1, now(), &|_| {});
+    reported(&mut view, "edge-1", 1, now() - 900, &|_| {});
+    reported(&mut view, "web-1", 1, now(), &|report| {
+        report.locked = Some(report.time - 300);
+        report.state = "quarantine".to_owned();
+        report.disk_percent = 97;
+        report.clock_synced = false;
+        report.cert_expires = report.time + 86_400;
+    });
+    view.put_report(&sw_store::ReportRow {
+        node: "web-2",
+        epoch: 1,
+        seq: 1,
+        received: now(),
+        document: old.as_bytes(),
+        signature: b"signature",
+        readings: &[],
+    })
+    .unwrap();
+
+    let mut paths: Vec<String> = [
+        "/",
+        "/?range=30d",
+        "/apps",
+        "/apps?show=attention",
+        "/servers",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for node in nodes {
+        paths.push(format!("/servers/{node}"));
+        paths.push(format!("/servers/{node}/activity"));
+    }
+    for node in ["app-1", "edge-1", "web-1"] {
+        for app in ["blog", "import", "mail", "photos", "wiki"] {
+            paths.push(format!("/apps/{node}/{app}"));
+        }
+        paths.push(format!("/apps/{node}/blog/activity"));
+    }
+    paths.push("/apps/web-2/shop".to_owned());
+    for path in &paths {
+        let page = admin.get(path);
+        assert_eq!(page.status, 200, "{path}");
+        follows_the_rules(path, &page.text(), &mut looks);
+    }
+    follows_the_rules(
+        "/servers/app-1/remove",
+        &admin.get("/servers/app-1/remove").text(),
+        &mut looks,
+    );
+    for verb in ["start", "stop", "restart", "lock"] {
+        assert!(looks.contains_key(verb), "{verb}: {looks:?}");
+    }
+
+    // Each state in its words, and what to do about it.
+    for (path, words) in [
+        ("/", "edge-1 is offline"),
+        ("/", "blog is down"),
+        ("/", "mail is unhealthy"),
+        ("/", "web-1 lost its records"),
+        ("/", "web-1: disk 97% full"),
+        ("/servers/edge-1", "systemctl status starwalk-node"),
+        ("/servers/web-1", "sudo swn unlock"),
+        ("/servers/web-2", "--name web-2 --replace"),
+        ("/servers/db-1", "No report yet"),
+        ("/apps/edge-1/photos", "edge-1 is offline"),
+        ("/apps/web-1/photos", "web-1 is locked"),
+        ("/apps/app-1/import", "Completed"),
+        ("/apps/app-1/wiki", "Stopped"),
+    ] {
+        let page = admin.get(path).text();
+        assert!(page.contains(words), "{path}: {words}: {page}");
+    }
+
+    // An Operator acts and does not manage servers. A Viewer only looks.
+    let (mut operator, _) = visitor_of(&world, web.address(), "operator-kim", Role::Operator);
+    let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    for path in [
+        "/",
+        "/apps",
+        "/apps/app-1/photos",
+        "/servers",
+        "/servers/app-1",
+    ] {
+        let page = operator.get(path).text();
+        follows_the_rules(path, &page, &mut looks);
+        assert!(page.contains("name=\"verb\""), "{path}");
+        assert!(!page.contains("/remove\""), "{path}");
+        let page = viewer.get(path).text();
+        follows_the_rules(path, &page, &mut looks);
+        assert!(!page.contains("name=\"verb\""), "{path}");
+        assert!(!page.contains("/logs\""), "{path}");
+    }
+}
+
+/// The daily buttons of the pages: what is sent, what the page says at once, and how it ended.
+#[test]
+fn the_daily_buttons_of_the_pages() {
+    use sw_docs::v2::{Action, click::Target};
+    let (world, web, mut admin, csrf, _) = horizon("press");
+    enrolled(&world, &["app-1", "edge-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    let begun = now();
+    reported(&mut view, "app-1", 1, begun - 2, &|_| {});
+    reported(&mut view, "edge-1", 1, begun - 900, &|_| {});
+
+    let layout = world.layout.clone();
+    let press = |visitor: &mut Visitor, path: &str, fields: &[(&str, &str)], code: Option<&str>| {
+        std::thread::scope(|scope| {
+            let node = path.split('/').nth(2).unwrap();
+            let click = scope.spawn(|| answer_click(&layout, node, code));
+            let answer = visitor.post(path, fields);
+            (answer, click.join().unwrap())
+        })
+    };
+
+    // Restart from the list goes back to the list, as it was filtered.
+    let (answer, click) = press(
+        &mut admin,
+        "/apps/app-1/shop",
+        &[
+            ("csrf", &csrf),
+            ("verb", "restart"),
+            ("back", "apps?show=attention"),
+        ],
+        None,
+    );
+    assert_eq!(answer.status, 303, "{}", answer.text());
+    assert_eq!(answer.header("location").unwrap(), "/apps?show=attention");
+    assert_eq!(click.verb, Action::Restart);
+    assert_eq!(click.target, Target::App("shop".to_owned()));
+    assert_eq!(click.by, "admin-ops");
+    let page = admin.get("/apps/app-1/shop").text();
+    for words in ["Restarting shop on app-1.", "Restarting", "disabled"] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    // The page looks again soon, because something is being done.
+    assert!(page.contains("http-equiv=\"refresh\" content=\"3\""));
+
+    // The receipt and the report after it: the page says how it ended, once more to who pressed it.
+    let mut receipt = sw_docs::v2::receipt::Receipt::parse(include_bytes!(
+        "../../../tests/vectors/receipt-2/valid-click.in"
+    ))
+    .unwrap();
+    receipt.epoch = 1;
+    receipt.rseq = 1;
+    receipt.time = now();
+    receipt.action = Some(Action::Restart);
+    receipt.by = Some("admin-ops".to_owned());
+    receipt.reference = Some(click.id.clone());
+    receipt.target = Target::App("shop".to_owned());
+    receipt.result = "rolled_back".to_owned();
+    receipt.code = "health_failed".to_owned();
+    let document = receipt.to_bytes().unwrap();
+    view.put_receipt(&sw_store::ReceiptRow {
+        node: "app-1",
+        epoch: 1,
+        rseq: 1,
+        received: now(),
+        kind: "click",
+        reference: Some(&click.id),
+        app: Some("shop"),
+        item: &receipt.digest,
+        document: &document,
+        signature: b"signature",
+    })
+    .unwrap();
+    // Horizon asks for a report, so that the page is right without waiting for the next one.
+    let page = admin.get("/apps/app-1/shop").text();
+    assert!(page.contains("Restarting"), "{page}");
+    let asked = sw_horizon::outbox::list(&world.layout, "app-1").unwrap();
+    assert!(
+        asked
+            .iter()
+            .any(|name| name.asks == sw_horizon::outbox::Asks::Read),
+        "{asked:?}"
+    );
+    reported(&mut view, "app-1", 2, now() + 1, &|_| {});
+    let page = admin.get("/apps/app-1/shop").text();
+    let ended = "Could not restart shop on app-1: the health check failed. It was rolled back.";
+    assert!(page.contains(ended), "{page}");
+    assert!(page.contains("http-equiv=\"refresh\" content=\"30\""));
+
+    // What the server refuses is said in words, with its reason.
+    let (answer, _) = press(
+        &mut admin,
+        "/apps/app-1/shop",
+        &[("csrf", &csrf), ("verb", "stop"), ("back", "")],
+        Some("rate"),
+    );
+    assert_eq!(answer.header("location").unwrap(), "/apps/app-1/shop");
+    let page = admin.get("/apps/app-1/shop").text();
+    assert!(page.contains("Too many actions."), "{page}");
+
+    // The lock.
+    let (answer, click) = press(
+        &mut admin,
+        "/servers/app-1",
+        &[("csrf", &csrf), ("verb", "lock"), ("back", "servers")],
+        None,
+    );
+    assert_eq!(answer.header("location").unwrap(), "/servers");
+    assert_eq!(click.target, Target::Server);
+    let page = admin.get("/servers").text();
+    assert!(page.contains("app-1 is locked."), "{page}");
+    assert!(page.contains("Locking"), "{page}");
+    // As soon as the server reports the lock, that is what the page says.
+    reported(&mut view, "app-1", 3, now() + 2, &|report| {
+        report.locked = Some(report.time);
+    });
+    let page = admin.get("/servers/app-1").text();
+    assert!(page.contains("Locked since a moment ago"), "{page}");
+    assert!(!page.contains("Locking"), "{page}");
+    reported(&mut view, "app-1", 4, now() + 3, &|_| {});
+
+    // A server that is offline gets nothing.
+    let answer = admin.post(
+        "/apps/edge-1/shop",
+        &[("csrf", &csrf), ("verb", "stop"), ("back", "overview")],
+    );
+    assert_eq!(answer.header("location").unwrap(), "/");
+    let page = admin.get("/").text();
+    assert!(
+        page.contains("edge-1 is offline, so nothing was sent."),
+        "{page}"
+    );
+    assert!(
+        sw_horizon::outbox::list(&world.layout, "edge-1")
+            .unwrap()
+            .is_empty()
+    );
+
+    // Without the token, with another verb, or for something that is not there: no.
+    for (path, token, verb, status) in [
+        ("/apps/app-1/shop", "another", "stop", 403),
+        ("/apps/app-1/shop", csrf.as_str(), "remove", 400),
+        ("/apps/app-1/shop", csrf.as_str(), "lock", 400),
+        ("/servers/app-1", csrf.as_str(), "unlock", 400),
+        ("/apps/web-9/shop", csrf.as_str(), "stop", 404),
+    ] {
+        let answer = admin.post(path, &[("csrf", token), ("verb", verb), ("back", "")]);
+        assert_eq!(answer.status, status, "{path} {verb}");
+    }
+
+    // An Operator may, a Viewer may not.
+    let (mut operator, token) = visitor_of(&world, web.address(), "operator-kim", Role::Operator);
+    let (answer, click) = press(
+        &mut operator,
+        "/apps/app-1/wiki",
+        &[("csrf", &token), ("verb", "start"), ("back", "")],
+        None,
+    );
+    assert_eq!(answer.status, 303);
+    assert_eq!(click.by, "operator-kim");
+    // The result is told to who pressed, and to nobody else.
+    assert!(!admin.get("/").text().contains("Starting wiki on app-1."));
+    assert!(operator.get("/").text().contains("Starting wiki on app-1."));
+    let (mut viewer, token) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    for path in ["/apps/app-1/shop", "/servers/app-1"] {
+        let verb = if path.starts_with("/apps") {
+            "stop"
+        } else {
+            "lock"
+        };
+        let answer = viewer.post(path, &[("csrf", &token), ("verb", verb), ("back", "")]);
+        assert_eq!(answer.status, 403, "{path}");
     }
 }

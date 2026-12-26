@@ -12,6 +12,7 @@ use crate::Clock;
 use crate::api::Issued;
 use crate::door::Door;
 use crate::limits::{Downloads, Limits};
+use crate::pressed::Pressed;
 
 pub(crate) struct App {
     pub layout: Layout,
@@ -24,6 +25,8 @@ pub(crate) struct App {
     pub forms: hmac::Key,
     pub limits: Mutex<Limits>,
     pub downloads: Mutex<Downloads>,
+    /// The daily buttons that were pressed on the pages.
+    pub pressed: Mutex<Pressed>,
     /// The challenges that `sw` was given and has not answered (C8 4).
     pub challenges: Mutex<Vec<Issued>>,
     /// One sign in or activation at a time, so that every try is counted before the next is looked at. It also

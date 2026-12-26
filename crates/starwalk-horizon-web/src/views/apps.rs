@@ -1,255 +1,401 @@
-//! The app pages (the App and AppDeployments boards, thinned): every app that a server reports, one app with
-//! what was proposed for it and what the server decided, and its newest log lines. What they show of a server is
-//! its own signed report, which Horizon checked (C6 9).
+//! The list of all apps (docs/ui-plan.md section 8.2).
 
-use sw_ui::{
-    Button, Field, Html, Icon, Tone, banner, button, card, card_flush, cmd, dot_pill, field, html,
-    icon, kv, link, page_head, pill, table,
-};
+use sw_docs::v2::Action;
+use sw_horizon::form::Form;
+use sw_text::Scalar;
+use sw_ui::chart::spark;
+use sw_ui::page::{Sign, app_tile, choose, empty, head, many};
+use sw_ui::press::{Act, Look, go};
+use sw_ui::{Html, Icon, html, icon};
 
-use super::audit::{Decided, result, signers, what};
-use super::image;
-use super::people::csrf_field;
-use super::proposals::Row;
-use crate::seen::{App, Lines};
-use crate::session::hex;
-use crate::time;
+use super::scene::{Placed, Scene};
+use super::{load, size};
 
-fn state_pill(state: &str, live: bool) -> Html {
-    if !live {
-        return dot_pill("Server silent", Tone::Mute);
+/// Which apps the list shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Show {
+    #[default]
+    All,
+    Attention,
+    Stopped,
+}
+
+impl Show {
+    const ALL: [Show; 3] = [Show::All, Show::Attention, Show::Stopped];
+
+    const fn word(self) -> &'static str {
+        match self {
+            Show::All => "all",
+            Show::Attention => "attention",
+            Show::Stopped => "stopped",
+        }
     }
-    let tone = match state {
-        "running" => Tone::Ok,
-        "starting" => Tone::Info,
-        "unhealthy" => Tone::Warn,
-        "failed" => Tone::Bad,
-        _ => Tone::Mute,
+
+    const fn label(self) -> &'static str {
+        match self {
+            Show::All => "All",
+            Show::Attention => "Needs attention",
+            Show::Stopped => "Stopped",
+        }
+    }
+
+    const fn has(self, sign: Sign) -> bool {
+        match self {
+            Show::All => true,
+            Show::Attention => matches!(sign, Sign::Bad | Sign::Ill | Sign::Unknown),
+            Show::Stopped => matches!(sign, Sign::Off),
+        }
+    }
+}
+
+/// What the list is sorted by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Column {
+    Name,
+    State,
+    Version,
+    Server,
+    Cpu,
+    Memory,
+}
+
+impl Column {
+    /// The word in the address, the title, its class, and whether the largest comes first.
+    const ALL: [(Column, &'static str, &'static str, &'static str, bool); 6] = [
+        (Column::Name, "name", "Name", "c-name", false),
+        (Column::State, "state", "Status", "c-state", false),
+        (Column::Version, "version", "Version", "c-version", false),
+        (Column::Server, "server", "Server", "c-server", false),
+        (Column::Cpu, "cpu", "CPU", "c-cpu", true),
+        (Column::Memory, "memory", "Memory", "c-mem", true),
+    ];
+
+    fn word(self) -> &'static str {
+        Column::ALL
+            .iter()
+            .find(|column| column.0 == self)
+            .map_or("name", |column| column.1)
+    }
+}
+
+/// What the address of the list asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Filter {
+    show: Show,
+    server: Option<String>,
+    /// The column, and whether the largest comes first. Without one, what is wrong comes first.
+    sort: Option<(Column, bool)>,
+}
+
+impl Filter {
+    /// Only words that are known are taken, so an address made from it holds nothing else.
+    pub(crate) fn read(query: &Form) -> Filter {
+        let sort = query.get("sort");
+        let (word, down) = sort.strip_prefix('-').map_or((sort, false), |w| (w, true));
+        let server = query.get("server");
+        Filter {
+            show: Show::ALL
+                .into_iter()
+                .find(|show| show.word() == query.get("show"))
+                .unwrap_or_default(),
+            server: Scalar::Name
+                .parse(server)
+                .is_ok()
+                .then(|| server.to_owned()),
+            sort: Column::ALL
+                .iter()
+                .find(|column| column.1 == word)
+                .map(|column| (column.0, down)),
+        }
+    }
+
+    pub(crate) fn of(query: &str) -> Filter {
+        Form::parse(query.as_bytes())
+            .map(|form| Filter::read(&form))
+            .unwrap_or_default()
+    }
+
+    fn query(&self) -> String {
+        let mut parts = Vec::new();
+        if self.show != Show::All {
+            parts.push(format!("show={}", self.show.word()));
+        }
+        if let Some(server) = &self.server {
+            parts.push(format!("server={server}"));
+        }
+        if let Some((column, down)) = self.sort {
+            parts.push(format!(
+                "sort={}{}",
+                if down { "-" } else { "" },
+                column.word()
+            ));
+        }
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", parts.join("&"))
+        }
+    }
+
+    pub(crate) fn address(&self) -> String {
+        format!("/apps{}", self.query())
+    }
+
+    /// The word that leads back here after a press.
+    fn back(&self) -> String {
+        format!("apps{}", self.query())
+    }
+
+    fn with(&self, change: impl FnOnce(&mut Filter)) -> String {
+        let mut next = self.clone();
+        change(&mut next);
+        next.address()
+    }
+}
+
+/// The place of an app when nothing else is asked: what is down, what is unhealthy, the rest.
+const fn urgency(sign: Sign) -> u8 {
+    match sign {
+        Sign::Bad => 0,
+        Sign::Ill => 1,
+        _ => 2,
+    }
+}
+
+fn sort(list: &mut [(Placed<'_>, Sign)], by: Option<(Column, bool)>) {
+    // By name first, so that what is alike stays in that order.
+    list.sort_by(|(a, _), (b, _)| (&a.app.name, &a.node.name).cmp(&(&b.app.name, &b.node.name)));
+    let Some((column, down)) = by else {
+        list.sort_by_key(|(_, sign)| urgency(*sign));
+        return;
     };
-    pill(state, tone)
+    match column {
+        Column::Name => {}
+        Column::State => list.sort_by_key(|(_, sign)| (urgency(*sign), sign.class())),
+        Column::Version => list.sort_by_cached_key(|(at, _)| at.app.version()),
+        Column::Server => list.sort_by(|(a, _), (b, _)| a.node.name.cmp(&b.node.name)),
+        Column::Cpu => list.sort_by_key(|(at, _)| at.app.cpu()),
+        Column::Memory => list.sort_by_key(|(at, _)| at.app.memory_mb()),
+    }
+    if down {
+        list.reverse();
+    }
 }
 
-fn address(node: &str, app: &str) -> String {
-    format!("/apps/{node}/{app}")
+/// What can be done with an app from its row. The places stay the same, so that a row does not jump.
+fn acts(scene: &Scene<'_>, at: Placed<'_>, back: &str) -> Html {
+    let gone = || html! { span class="ib gone" {} };
+    let up = !matches!(at.app.state.as_str(), "stopped" | "done");
+    let first = if up { Act::Restart } else { Act::Start };
+    html! {
+        div {
+            @if let Some(logs) = scene.logs(at, Look::Row) { (logs) }
+            (scene.button(at, first, Look::Row, back).unwrap_or_else(gone))
+            @if up { (scene.button(at, Act::Stop, Look::Row, back).unwrap_or_else(gone)) } @else { (gone()) }
+        }
+    }
 }
 
-/// An app on a server, as the list shows it.
-#[derive(Debug)]
-pub(crate) struct Listed<'a> {
-    pub node: &'a str,
-    pub app: &'a App,
-    /// Whether the server is reporting now.
-    pub live: bool,
-}
-
-/// Every app that a server reports.
-pub(crate) fn list(apps: &[Listed<'_>], can_propose: bool, now: u64) -> Html {
-    let actions =
-        html! { @if can_propose { (link("New resource", "/proposals/new", Button::Primary)) } };
-    let head = page_head(
-        "Platform",
-        "Apps",
-        "What your servers report running, by server and environment. A change is proposed, signed in your terminal, and checked by the server.",
-        actions,
-    );
-    if apps.is_empty() {
-        return html! {
-            (head)
-            div class="empty" {
-                (icon(Icon::Play))
-                h2 { "No app runs yet" }
-                p { "Propose a container by digest. It runs once it is signed and its server has checked it." }
-                @if can_propose { (link("New resource", "/proposals/new", Button::Primary)) }
+fn row(scene: &Scene<'_>, at: Placed<'_>, back: &str) -> Html {
+    let (node, app) = (at.node, at.app);
+    let is = scene.app(at);
+    let live = node.reporting(scene.now) && !matches!(is.sign, Sign::Off);
+    // 0.1.0 does not measure its apps.
+    let measured = live && node.report.as_ref().is_some_and(|r| !r.outdated);
+    let locked = node
+        .report
+        .as_ref()
+        .is_some_and(|r| r.more.locked.is_some());
+    html! {
+        tr role="row" class=(format!("row {}", is.sign.class())) {
+            th role="rowheader" scope="row" class="c-name" {
+                a href=(at.address()) {
+                    (app_tile(&app.name, false))
+                    span { b { (app.name) } small { (app.environment) } }
+                }
             }
+            td role="cell" class="c-state" { (is.cell()) }
+            td role="cell" class="c-version" { code { (app.version()) } }
+            td role="cell" class="c-server" {
+                a href=(format!("/servers/{}", node.name)) { (node.name) }
+                @if locked { small class="warn" { "locked" } }
+            }
+            td role="cell" class="c-cpu" {
+                @if measured { (spark(&scene.recent(&node.name, Some(&app.name)), 200)) span { (load(app.cpu())) } }
+            }
+            td role="cell" class="c-mem" { @if measured { (size(app.memory_mb())) } }
+            td role="cell" class="c-acts" { (acts(scene, at, back)) }
+        }
+    }
+}
+
+fn title(filter: &Filter, column: &(Column, &str, &str, &str, bool)) -> Html {
+    let (which, _, word, class, largest) = *column;
+    let now = filter.sort.filter(|(sorted, _)| *sorted == which);
+    // The first press sorts, the second turns it round, the third takes it away.
+    let next = match now {
+        None => Some((which, largest)),
+        Some((_, down)) if down == largest => Some((which, !largest)),
+        Some(_) => None,
+    };
+    html! {
+        th role="columnheader" scope="col" class=(class)
+            aria-sort=[now.map(|(_, down)| if down { "descending" } else { "ascending" })] {
+            a href=(filter.with(|f| f.sort = next)) {
+                (word)
+                @if let Some((_, down)) = now { (icon(if down { Icon::Down } else { Icon::Up })) }
+            }
+        }
+    }
+}
+
+/// The table alone.
+fn table(scene: &Scene<'_>, list: &[(Placed<'_>, Sign)], filter: &Filter) -> Html {
+    let back = filter.back();
+    html! {
+        table class="tbl" role="table" {
+            thead role="rowgroup" { tr role="row" {
+                @for column in &Column::ALL { (title(filter, column)) }
+                th role="columnheader" class="c-acts" { span class="hid" { "Actions" } }
+            } }
+            tbody role="rowgroup" { @for (at, _) in list { (row(scene, *at, &back)) } }
+        }
+    }
+}
+
+pub(crate) fn list(scene: &Scene<'_>, filter: &Filter) -> Html {
+    let all: Vec<(Placed<'_>, Sign)> = scene
+        .apps()
+        .into_iter()
+        .map(|at| (at, scene.app(at).sign))
+        .collect();
+    let servers = scene
+        .nodes
+        .iter()
+        .filter(|n| n.report.as_ref().is_some_and(|r| !r.apps.is_empty()))
+        .count();
+    let facts = html! {
+        @if scene.nodes.is_empty() { "No apps yet. Add a server first, apps run on it." }
+        @else if all.is_empty() { "No server reports an app." }
+        @else { (many(all.len(), "app")) " on " (many(servers, "server")) "." }
+    };
+    let add = html! {
+        @if scene.nodes.is_empty() && scene.admin { (go("Add server", Some(Icon::Server), "/add-server", Look::Main)) }
+    };
+    if all.is_empty() {
+        return html! {
+            (head("Apps", facts, add))
+            (empty("No apps yet", html! { p { "An app is listed here as soon as its server reports it." } }))
         };
     }
-    let rows: Vec<Vec<Html>> = apps
-        .iter()
-        .map(|listed| {
-            let app = listed.app;
-            vec![
-                html! { a href=(address(listed.node, &app.name)) { b { (app.name) } } },
-                html! { span class="mono mut" { (listed.node) " · " (app.environment) } },
-                state_pill(&app.state, listed.live),
-                image(app),
-                html! { span class="mono" { (app.generation) } },
-                html! { span class="mono mut" { (time::when(app.since, now)) } },
-            ]
+    let here: Vec<(Placed<'_>, Sign)> = all
+        .into_iter()
+        .filter(|(at, _)| filter.server.as_ref().is_none_or(|s| *s == at.node.name))
+        .collect();
+    let shows: Vec<_> = Show::ALL
+        .into_iter()
+        .map(|show| {
+            let number = here.iter().filter(|(_, sign)| show.has(*sign)).count();
+            let to = filter.with(|f| f.show = show);
+            (show.label(), Some(number), to, show == filter.show)
         })
         .collect();
-    html! {
-        (head)
-        (card_flush("All apps", &format!("{}", apps.len()), Icon::Play, table(
-            &["App", "Where", "State", "Image", "Version", "Since"],
-            &rows,
-        )))
+    let mut servers = vec![(
+        "All servers",
+        None,
+        filter.with(|f| f.server = None),
+        filter.server.is_none(),
+    )];
+    // More than these are chosen on the page of the server.
+    if scene.nodes.len() <= 6 {
+        servers.extend(scene.nodes.iter().map(|node| {
+            let to = filter.with(|f| f.server = Some(node.name.clone()));
+            let chosen = filter.server.as_deref() == Some(node.name.as_str());
+            (node.name.as_str(), None, to, chosen)
+        }));
+    } else if let Some(server) = &filter.server {
+        servers.push((server, None, filter.address(), true));
     }
-}
-
-/// What one app's page shows.
-#[derive(Debug)]
-pub(crate) struct Shown<'a> {
-    pub now: u64,
-    pub node: &'a str,
-    pub name: &'a str,
-    /// What the server reports of it, and whether the server is reporting now.
-    pub running: Option<(&'a App, bool)>,
-    /// An Admin or an Operator proposes and reads logs.
-    pub writer: bool,
-    /// The server's address, when it is this machine. Horizon does not know where the others are.
-    pub here: Option<&'a str>,
-    /// What was proposed for it, newest first.
-    pub proposals: &'a [Row],
-    /// What the server decided about it, newest first.
-    pub decided: &'a [Decided],
-}
-
-fn proposals_table(rows: &[Row], now: u64) -> Html {
-    let body: Vec<Vec<Html>> = rows
-        .iter()
-        .map(|row| {
-            vec![
-                html! { a href=(format!("/proposals/{}", row.short)) { b { (if row.action == "remove" { "Remove" } else { "Deploy" }) } " " span class="mono dim" { (row.short) } } },
-                html! { span class="mut" { (row.proposer) } },
-                html! { span class="mono" { (row.signatures) } },
-                html! { span class="mono mut" { (if row.standing.open() { format!("ends in {} min", (row.expires.saturating_sub(now) / 60).max(1)) } else { String::new() }) } },
-                row.standing.pill(),
-            ]
-        })
+    let mut shown: Vec<_> = here
+        .into_iter()
+        .filter(|(_, sign)| filter.show.has(*sign))
         .collect();
-    table(&["Change", "Proposed by", "Signed", "Time", "State"], &body)
-}
-
-fn decided_table(decided: &[Decided], now: u64) -> Html {
-    let body: Vec<Vec<Html>> = decided
-        .iter()
-        .map(|d| {
-            vec![
-                html! { span class="mono mut" { (time::when(d.time, now)) } },
-                what(d, true),
-                result(d),
-                signers(d),
-            ]
-        })
-        .collect();
-    table(&["When", "What", "Result", "Signed by"], &body)
-}
-
-pub(crate) fn one(s: &Shown<'_>) -> Html {
-    let subtitle = match s.running {
-        Some((app, _)) => format!("On {}, {}.", s.node, app.environment),
-        None => format!("{} does not report it now.", s.node),
-    };
-    let actions = html! {
-        @if let Some((app, live)) = s.running { (state_pill(&app.state, live)) }
-        @if s.writer {
-            (link("Logs", &format!("{}/logs", address(s.node, s.name)), Button::Second))
-            (link("Propose a deploy", "/proposals/new", Button::Primary))
-        }
+    sort(&mut shown, filter.sort);
+    let none = match filter.show {
+        Show::All => ("No apps", "This server reports none."),
+        Show::Attention => (
+            "No apps need attention",
+            "Every app here is running as it should.",
+        ),
+        Show::Stopped => ("No stopped apps", "Every app here is running."),
     };
     html! {
-        (page_head("Apps", s.name, &subtitle, actions))
-        div class="row row-stretch" {
-            div class="grow-3 stack" {
-                @if let Some((app, _)) = s.running {
-                    (card("What the server reports", "From its own signed report", Some(Icon::Play), html! {}, "", kv(&[
-                        ("Image", html! { @match &app.image { Some(image) => { span class="mono" { (image.registry) "/" (image.path) } } None => { span class="dim" { "none" } } } }),
-                        ("Digest", html! { @match &app.image { Some(image) => { span class="mono" { "sha256:" (hex(&image.digest)) } } None => { span class="dim" { "none" } } } }),
-                        ("Version", html! { span class="mono" { (app.generation) } }),
-                        ("Port on the server", html! { @match app.port { Some(port) => { span class="mono" { (port) } } None => { span class="dim" { "none" } } } }),
-                        ("Restarts", html! { span class="mono" { (app.restarts) } }),
-                        ("In this state since", html! { (time::when(app.since, s.now)) }),
-                    ])))
-                } @else {
-                    div class="empty" {
-                        (icon(Icon::Play))
-                        p { "It may not have run yet, or it was removed. What happened to it is below." }
-                    }
-                }
-                @if !s.proposals.is_empty() {
-                    (card_flush("Proposed for it", "Newest first", Icon::Inbox, proposals_table(s.proposals, s.now)))
-                }
-                @if !s.decided.is_empty() {
-                    (card_flush("What the server decided", "Its receipts, newest first", Icon::Log, decided_table(s.decided, s.now)))
-                }
-            }
-            div class="grow-2 stack" {
-                @if let Some(port) = s.running.and_then(|(app, _)| app.port) {
-                    (card("Open it", "From your own computer", Some(Icon::Term), html! {}, "", html! {
-                        (cmd(&format!("ssh -L 8080:127.0.0.1:{port} you@{}", s.here.unwrap_or("<address>"))))
-                        p class="mut" { "Leave it running and open http://localhost:8080. The app listens on the server itself and not on the network. A reverse proxy on that server can use 127.0.0.1:" (port) "." }
-                    }))
-                }
-                (card("How it is checked", "", Some(Icon::Shield), html! {}, "", html! {
-                    p class="mut" { "The server signs each report and receipt with its own key, and Horizon checked it. To check them against your own copy of that key, run " span class="mono" { "sw receipts " (s.node) } "." }
-                }))
-            }
+        (head("Apps", facts, add))
+        div class="tools" {
+            (choose("Show", &shows))
+            @if servers.len() > 2 { (choose("Server", &servers)) }
+        }
+        @if shown.is_empty() {
+            (empty(none.0, html! { p { (none.1) } @if *filter != Filter::default() { (go("Show all apps", None, "/apps", Look::Outlined)) } }))
+        } @else {
+            (table(scene, &shown, filter))
         }
     }
 }
 
-/// How far back the logs page asks, as its buttons send it, in seconds. `0` is the newest lines of any age.
-pub(crate) const SINCE: [(&str, &str, u64); 4] = [
-    ("Newest lines", "0", 0),
-    ("Last 15 minutes", "900", 900),
-    ("Last hour", "3600", 3600),
-    ("Last day", "86400", 86_400),
-];
-
-/// What the logs page shows.
-#[derive(Debug)]
-pub(crate) struct LogsPage<'a> {
-    pub now: u64,
-    pub node: &'a str,
-    pub name: &'a str,
-    pub csrf: &'a str,
-    /// What the lines field holds.
-    pub lines: &'a str,
-    pub error: &'a str,
-    /// Why there are none, when the server could not be asked or did not answer.
-    pub problem: Option<&'a str>,
-    pub answer: Option<&'a Lines>,
+/// The apps of one server, on its page.
+pub(crate) fn of_server(scene: &Scene<'_>, list: Vec<Placed<'_>>) -> Html {
+    let mut list: Vec<_> = list.into_iter().map(|at| (at, scene.app(at))).collect();
+    list.sort_by(|(a, x), (b, y)| {
+        (urgency(x.sign), &a.app.name).cmp(&(urgency(y.sign), &b.app.name))
+    });
+    html! {
+        table class="tbl plain" {
+            thead { tr { th { "Name" } th { "Status" } th class="c-wide" { "Version" } th class="c-wide" { "Memory" } } }
+            tbody { @for (at, is) in &list { tr {
+                th scope="row" { a href=(at.address()) { (at.app.name) } }
+                td { (is.cell()) }
+                td class="c-wide" { code { (at.app.version()) } }
+                td class="c-wide" {
+                    @if is.sign != Sign::Off && is.sign != Sign::Unknown && at.app.memory_mb() > 0 { (size(at.app.memory_mb())) }
+                }
+            } } }
+        }
+    }
 }
 
-pub(crate) fn logs(p: &LogsPage<'_>) -> Html {
-    let base = format!("{}/logs", address(p.node, p.name));
-    html! {
-        (page_head(&format!("{} · {}", p.name, p.node), "Logs", "The server sends the newest lines when you ask. Only Admins and Operators read them, because an app can print a secret into its log.", link("Back to the app", &address(p.node, p.name), Button::Second)))
-        @if let Some(problem) = p.problem { (banner(Tone::Warn, "No lines came", problem)) }
-        (card("Ask the server", "", Some(Icon::Term), html! {}, "", html! {
-            form method="post" action=(base) class="stack-sm" {
-                (csrf_field(p.csrf))
-                (field(&Field {
-                    name: "lines",
-                    label: "How many lines, 1 to 1000",
-                    kind: "",
-                    value: p.lines,
-                    hint: "",
-                    error: p.error,
-                    mono: true,
-                    readonly: false,
-                    autofocus: false,
-                    autocomplete: "",
-                }))
-                div class="row" {
-                    @for (label, value, seconds) in SINCE {
-                        (button(label, if seconds == 0 { Button::Primary } else { Button::Second }, "since", value))
-                    }
-                }
-            }
-        }))
-        @if let Some(answer) = p.answer {
-            (card("From the server", &format!("Signed by {} {}, and checked by Horizon", p.node, time::when(answer.time, p.now)), Some(Icon::Log), html! { span class="mono dim" { (answer.lines) @if answer.lines == 1 { " line" } @else { " lines" } } }, "card-flush", html! {
-                @if answer.more {
-                    p class="small text-note" { "There is more than this. The newest is shown." }
-                }
-                @if answer.text.is_empty() {
-                    p class="small text-note" { "No lines in that time." }
-                } @else {
-                    pre class="text" { (answer.text) }
-                }
-            }))
-            p class="small" { "To check the lines against your own copy of the server's key, run " span class="mono" { "sw logs " (p.node) " " (p.name) } "." }
+/// Whether anything could be pressed in this environment at all, for the words on the page of the app.
+pub(crate) fn pressable(at: Placed<'_>) -> bool {
+    [Action::Start, Action::Stop, Action::Restart]
+        .iter()
+        .any(|verb| at.app.clicks.contains(verb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Column, Filter, Show};
+
+    #[test]
+    fn an_address_holds_only_words_that_are_known() {
+        for (query, address) in [
+            ("", "/apps"),
+            ("show=attention", "/apps?show=attention"),
+            (
+                "sort=-cpu&server=app-1&show=stopped",
+                "/apps?show=stopped&server=app-1&sort=-cpu",
+            ),
+            ("sort=--cpu&show=x&server=A%22%3E", "/apps"),
+            ("sort=nothing&other=1", "/apps"),
+            ("not a form", "/apps"),
+        ] {
+            assert_eq!(Filter::of(query).address(), address, "{query}");
         }
+        let filter = Filter {
+            show: Show::Attention,
+            server: Some("app-1".to_owned()),
+            sort: Some((Column::Memory, true)),
+        };
+        let query = filter.query();
+        assert_eq!(Filter::of(query.trim_start_matches('?')), filter);
     }
 }

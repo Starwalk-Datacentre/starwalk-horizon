@@ -1,12 +1,18 @@
 //! The parts of Horizon's pages, rebuilt from the approved design (docs/mockup) with classes and no inline
 //! styles, so that the content security policy can stay strict (docs/phase1-plan.md section 9). No script
 //! anywhere. Every text is escaped by `maud` when it is written; only our own icons are written as they are.
+//!
+//! [`page`], [`press`] and [`chart`] are the new look (docs/ui-plan.md). The other parts belong to the pages that still
+//! have the old one, and go with the last of them.
 
 mod assets;
+pub mod chart;
 mod frame;
 mod headers;
 mod icons;
+pub mod page;
 mod parts;
+pub mod press;
 
 pub use assets::{Asset, asset};
 pub use frame::{

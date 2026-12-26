@@ -12,7 +12,7 @@ use crate::door::Client;
 use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
-use crate::{apps, audit, login, members, proposals, servers, signing};
+use crate::{apps, audit, login, members, overview, pressed, proposals, servers, signing};
 use sw_horizon::form::Form;
 
 pub(crate) type Reply = Response<Full<Bytes>>;
@@ -52,6 +52,11 @@ fn words(status: StatusCode, text: &'static str) -> Reply {
         "text/plain; charset=utf-8",
         Bytes::from_static(text.as_bytes()),
     )
+}
+
+/// For a form that no page of ours sends.
+pub(crate) fn bad_request() -> Reply {
+    words(StatusCode::BAD_REQUEST, "bad request\n")
 }
 
 /// To another page of ours, after a form or in place of one.
@@ -95,7 +100,11 @@ fn asset(name: &str) -> Reply {
             );
             response.headers_mut().insert(
                 header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=300"),
+                HeaderValue::from_static(if asset.forever {
+                    "private, max-age=31536000, immutable"
+                } else {
+                    "private, max-age=300"
+                }),
             );
             response
         }
@@ -170,7 +179,15 @@ pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incom
         return response;
     }
     match session::find(&app, &client, &head.method, &head.headers) {
-        Found::Signed(signed) => signed_in(&app, &client, &signed, &head.method, path, form).await,
+        Found::Signed(signed) => {
+            // What the address asks for: a range of time, a filter. One that does not read asks for nothing.
+            let query = head
+                .uri
+                .query()
+                .and_then(|query| Form::parse(query.as_bytes()))
+                .unwrap_or_default();
+            signed_in(&app, &client, &signed, &head.method, path, &query, form).await
+        }
         found => signed_out(&app, &client, matches!(found, Found::Ended), path, form).await,
     }
 }
@@ -202,6 +219,7 @@ async fn signed_in(
     signed: &Signed,
     method: &Method,
     path: &str,
+    query: &Form,
     form: Option<Form>,
 ) -> Reply {
     // Every form carries the session's token (C7 7.2).
@@ -217,7 +235,7 @@ async fn signed_in(
     };
     let parts: Vec<&str> = path.strip_prefix('/').unwrap_or(path).split('/').collect();
     match (form, parts.as_slice()) {
-        (None, [""]) => members::home(&ctx),
+        (None, [""]) => overview::show(&ctx, query),
         (None, ["sign-in" | "activate"]) => redirect("/"),
         (Some(_), ["sign-out"]) => login::sign_out(app, signed),
         (None, ["proposals"]) => proposals::list(&ctx),
@@ -227,15 +245,19 @@ async fn signed_in(
         (Some(form), ["proposals", "remove"]) => proposals::removal(&ctx, &form).await,
         (None, ["proposals", short]) => proposals::show(&ctx, short),
         (Some(_), ["proposals", short, "send"]) => proposals::send_again(&ctx, short).await,
-        (None, ["apps"]) => apps::list(&ctx),
-        (None, ["apps", node, name]) => apps::show(&ctx, node, name),
+        (None, ["apps"]) => apps::list(&ctx, query),
+        (None, ["apps", node, name]) => apps::show(&ctx, node, name, query),
+        (Some(form), ["apps", node, name]) => pressed::app(&ctx, node, name, &form).await,
+        (None, ["apps", node, name, "activity"]) => apps::activity(&ctx, node, name),
         (None, ["apps", node, name, "logs"]) => apps::logs_form(&ctx, node, name),
         (Some(form), ["apps", node, name, "logs"]) => apps::logs(&ctx, node, name, &form).await,
         (None, ["audit"]) => audit::log(&ctx),
         (None, ["policy"]) => audit::policy(&ctx),
         (None, ["servers"]) => servers::list(&ctx),
+        (Some(form), ["servers", name]) => pressed::server(&ctx, name, &form).await,
+        (None, ["servers", name, "activity"]) => servers::activity(&ctx, name),
         (None, ["add-server"]) => servers::add(&ctx),
-        (None, ["servers", name]) => servers::show(&ctx, name),
+        (None, ["servers", name]) => servers::show(&ctx, name, query),
         (None, ["servers", name, "remove"]) => servers::removal_form(&ctx, name),
         (Some(form), ["servers", name, "remove"]) => servers::remove(&ctx, name, &form).await,
         (None, ["keys"]) => signing::page(&ctx, "", ""),

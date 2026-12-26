@@ -1,14 +1,18 @@
-//! The pages, built from the parts of `sw-ui` after the approved design (docs/mockup). They take what to show
-//! and write it: every decision is made before them.
+//! The pages, built from the parts of `sw-ui`. The overview, the apps and the servers have the new look
+//! (docs/ui-plan.md). The others still have the one of docs/mockup, and are replaced one after another.
 
+pub(crate) mod app;
 pub(crate) mod apps;
 pub(crate) mod audit;
 pub(crate) mod errors;
+pub(crate) mod events;
 pub(crate) mod front;
-pub(crate) mod home;
 pub(crate) mod keys;
+pub(crate) mod logs;
+pub(crate) mod overview;
 pub(crate) mod people;
 pub(crate) mod proposals;
+pub(crate) mod scene;
 pub(crate) mod servers;
 
 use sw_docs::config::Mode;
@@ -76,12 +80,16 @@ impl Node {
 /// The servers that are enrolled or cut off, with their last report, by name. A problem reading them is logged,
 /// and shows as no report.
 pub(crate) fn fleet(app: &App) -> Vec<Node> {
+    fleet_of(app, view(app).as_ref())
+}
+
+/// The same with a view that is open already.
+fn fleet_of(app: &App, view: Option<&View>) -> Vec<Node> {
     let names =
         sw_horizon::files::names(&app.layout.registry(), MOST_NODES).unwrap_or_else(|why| {
             (app.log)(&format!("the registry: {why}"));
             Vec::new()
         });
-    let view = view(app);
     let mut nodes: Vec<Node> = names
         .into_iter()
         .filter_map(|name| {
@@ -90,7 +98,7 @@ pub(crate) fn fleet(app: &App) -> Vec<Node> {
                 Lookup::Revoked(_) => true,
                 Lookup::Missing | Lookup::Damaged(_) => return None,
             };
-            Some(node(view.as_ref(), name, cut))
+            Some(node(view, name, cut))
         })
         .collect();
     nodes.sort_by(|a, b| a.name.cmp(&b.name));
@@ -117,13 +125,30 @@ pub(crate) fn view(app: &App) -> Option<View> {
         })
 }
 
-/// The image of an app, or a dash. The digest stands under it.
-pub(crate) fn image(app: &seen::App) -> Html {
-    html! {
-        @if let Some(image) = &app.image {
-            span class="mono" { (image.registry) "/" (image.path) }
-            div class="small mono dim" { (proposals::short_digest(&crate::session::hex(&image.digest))) }
-        } @else { span class="dim" { "none" } }
+/// A size in words, from MB.
+pub(crate) fn size(mb: u32) -> String {
+    // To the nearest tenth, and without it when it is none.
+    let tenths = |unit: u64, name: &str| {
+        let all = (u64::from(mb) * 10 + unit / 2) / unit;
+        match all % 10 {
+            0 => format!("{} {name}", all / 10),
+            tenth => format!("{}.{tenth} {name}", all / 10),
+        }
+    };
+    match mb {
+        0..1024 => format!("{mb} MB"),
+        1024..10_240 => tenths(1024, "GB"),
+        10_240..1_048_576 => format!("{} GB", (u64::from(mb) + 512) / 1024),
+        _ => tenths(1_048_576, "TB"),
+    }
+}
+
+/// A load in words, from thousandths of one core.
+pub(crate) fn load(millis: u32) -> String {
+    match millis {
+        0 => "0%".to_owned(),
+        1..10 => "<1%".to_owned(),
+        _ => format!("{}%", millis / 10),
     }
 }
 
@@ -186,7 +211,6 @@ pub(crate) enum Section {
     Home,
     Apps,
     Proposals,
-    Servers,
     Audit,
     Policy,
     Keys,
@@ -282,7 +306,6 @@ pub(crate) fn app_page(
                 Section::Home => "home",
                 Section::Apps => "apps",
                 Section::Proposals => "proposals",
-                Section::Servers => "servers",
                 Section::Audit => "audit",
                 Section::Policy => "policy",
                 Section::Keys => "keys",

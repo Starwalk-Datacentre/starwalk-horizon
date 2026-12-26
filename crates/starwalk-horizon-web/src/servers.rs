@@ -1,36 +1,44 @@
-//! The server pages (step 1.5b): the list, one server, how to add one, and cutting one off. Whoever sees apps
-//! sees servers (C7 8). Only an Admin adds and removes one. Removing takes access away, so it needs no hardware
-//! key, only the server's name, typed. Adding is not done here: it happens over the admin's own SSH.
+//! The server pages: the list, one server, how to add one, and disconnecting one. Whoever sees apps sees servers
+//! (C7 8). Only an Admin adds and disconnects one. Disconnecting takes access away, so it needs no hardware key, only the
+//! server's name, typed. Adding is not done here: it happens over the admin's own SSH.
 
 use hyper::StatusCode;
 use sw_api::Fail;
+use sw_docs::NodeRecord;
 use sw_horizon::form::Form;
 use sw_horizon::registry::{self, Lookup};
 use sw_store::Role;
+use sw_ui::page::Told;
 
 use crate::api::nodes::revoke_node;
+use crate::history::Range;
 use crate::http::{Reply, redirect};
 use crate::members::Ctx;
+use crate::pressed;
 use crate::signing::fingerprint;
-use crate::views::{self, Section, servers};
+use crate::views::audit::Decided;
+use crate::views::scene::{Scene, Sheet};
+use crate::views::{self, Node, servers};
+
+/// The most receipts of all servers that are looked through for those of one.
+const MOST_READ: u32 = 300;
+/// How many of them its page shows, and its activity.
+const MOST_SHOWN: usize = 6;
+const MOST_ACTIVITY: usize = 100;
 
 /// `GET /servers`.
 pub(crate) fn list(ctx: &Ctx<'_>) -> Reply {
     if let Err(reply) = ctx.sees_apps() {
         return reply;
     }
-    let nodes = views::fleet(ctx.app);
-    let body = servers::list(&servers::Fleet {
-        now: ctx.app.now(),
-        admin: ctx.client.role == Role::Admin,
-        nodes: &nodes,
-    });
-    ctx.view(
-        StatusCode::OK,
-        Section::Servers,
-        "Servers",
-        &["Servers"],
-        body,
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
+    };
+    scene.page(
+        &Sheet::live("Servers", "servers", &[("Servers", "/servers")]),
+        &scene.needs(),
+        servers::list(&scene),
     )
 }
 
@@ -39,18 +47,34 @@ pub(crate) fn add(ctx: &Ctx<'_>) -> Reply {
     if let Err(reply) = ctx.sees_apps() {
         return reply;
     }
-    let body = servers::add(ctx.client.role == Role::Admin, ctx.app.config.agent_port);
-    ctx.view(
-        StatusCode::OK,
-        Section::Servers,
-        "Add a server",
-        &["Servers", "Add a server"],
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
+    };
+    let config = &ctx.app.config;
+    let body = servers::add(
+        ctx.client.role == Role::Admin,
+        &config.address,
+        config.agent_port,
+    );
+    let crumbs = [("Servers", "/servers"), ("Add server", "/add-server")];
+    scene.page(
+        &Sheet {
+            live: false,
+            ..Sheet::live("Add server", "servers", &crumbs)
+        },
+        &scene.needs(),
         body,
     )
 }
 
-/// `GET /servers/{name}`.
-pub(crate) fn show(ctx: &Ctx<'_>, name: &str) -> Reply {
+/// The page of one server.
+fn page(
+    ctx: &Ctx<'_>,
+    name: &str,
+    most: usize,
+    draw: impl FnOnce(&Scene<'_>, &Node, &NodeRecord, &[Decided]) -> sw_ui::Html,
+) -> Reply {
     if let Err(reply) = ctx.sees_apps() {
         return reply;
     }
@@ -60,31 +84,81 @@ pub(crate) fn show(ctx: &Ctx<'_>, name: &str) -> Reply {
         Lookup::Missing => return ctx.missing(),
         Lookup::Damaged(why) => return ctx.failed(&format!("the record of {name}: {why}")),
     };
-    let node = views::node(views::view(ctx.app).as_ref(), name.to_owned(), cut);
-    let body = servers::one(&servers::Shown {
-        now: ctx.app.now(),
-        admin: ctx.client.role == Role::Admin,
-        node: &node,
-        key: &fingerprint(&record.report_key),
-        added_by: &record.by,
-        added: record.enrolled,
-    });
-    ctx.view(
-        StatusCode::OK,
-        Section::Servers,
-        name,
-        &["Servers", name],
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
+    };
+    let held = match scene
+        .view
+        .as_ref()
+        .map(|view| view.recent_receipts(MOST_READ))
+    {
+        Some(Ok(held)) => held,
+        Some(Err(why)) => return ctx.failed(&format!("the view: {why}")),
+        None => Vec::new(),
+    };
+    let decided: Vec<Decided> = held
+        .iter()
+        .filter(|held| held.node == name)
+        .filter_map(Decided::of)
+        .take(most)
+        .collect();
+    let node = views::node(scene.view.as_ref(), name.to_owned(), cut);
+    let body = draw(&scene, &node, &record, &decided);
+    let here = format!("/servers/{name}");
+    scene.page(
+        &Sheet::live(name, "servers", &[("Servers", "/servers"), (name, &here)]),
+        &scene.needs(),
         body,
     )
 }
 
+/// `GET /servers/{name}`.
+pub(crate) fn show(ctx: &Ctx<'_>, name: &str, query: &Form) -> Reply {
+    let range = Range::of(query.get("range"));
+    let config = &ctx.app.config;
+    page(ctx, name, MOST_SHOWN, |scene, node, record, decided| {
+        let shown = servers::Shown {
+            node,
+            key: &fingerprint(&record.report_key),
+            added_by: &record.by,
+            added: record.enrolled,
+            horizon: (&config.address, config.agent_port),
+            here: config.node.as_deref() == Some(name),
+        };
+        servers::one(scene, &shown, decided, range)
+    })
+}
+
+/// `GET /servers/{name}/activity`.
+pub(crate) fn activity(ctx: &Ctx<'_>, name: &str) -> Reply {
+    page(ctx, name, MOST_ACTIVITY, |scene, node, _, decided| {
+        servers::activity(scene, node, decided)
+    })
+}
+
 fn removal_page(ctx: &Ctx<'_>, name: &str, error: &str, status: StatusCode) -> Reply {
-    let body = servers::remove(name, &ctx.signed.csrf(), error);
-    ctx.view(
-        status,
-        Section::Servers,
-        "Remove a server",
-        &["Servers", name, "Remove"],
+    let scene = match Scene::of(ctx) {
+        Ok(scene) => scene,
+        Err(reply) => return reply,
+    };
+    // By its last report, also when a try before this one cut it off already.
+    let apps = scene
+        .nodes
+        .iter()
+        .find(|node| node.name == name)
+        .and_then(|node| node.report.as_ref())
+        .map(|report| report.apps.len());
+    let body = servers::remove(name, apps, &ctx.signed.csrf(), error);
+    let here = format!("/servers/{name}");
+    let crumbs = [("Servers", "/servers"), (name, &*here), ("Disconnect", "")];
+    scene.page(
+        &Sheet {
+            status,
+            live: false,
+            ..Sheet::live("Disconnect a server", "servers", &crumbs)
+        },
+        &scene.needs(),
         body,
     )
 }
@@ -126,6 +200,14 @@ pub(crate) async fn remove(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply {
     match revoke_node(ctx.app, name).await {
         Ok(()) => {
             (ctx.app.log)(&format!("removed: {name} by {}", ctx.client.person));
+            pressed::tell(
+                ctx,
+                Told {
+                    good: true,
+                    words: format!("{name} is disconnected. Its apps keep running."),
+                    again: false,
+                },
+            );
             redirect(&format!("/servers/{name}"))
         }
         Err(Fail::NotFound) => ctx.missing(),

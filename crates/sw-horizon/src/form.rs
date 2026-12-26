@@ -7,6 +7,7 @@ const MOST_FIELDS: usize = 16;
 const MOST_VALUE: usize = 4096;
 
 /// The fields of a form.
+#[derive(Default)]
 pub struct Form(Vec<(String, String)>);
 
 /// The names only: the values hold passwords.

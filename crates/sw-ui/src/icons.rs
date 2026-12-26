@@ -2,7 +2,7 @@
 
 use maud::{Html, html};
 
-/// The icons that the pages of step 1.4 use.
+/// The icons that the pages use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Home,
@@ -30,6 +30,23 @@ pub enum Icon {
     Inbox,
     Log,
     Sliders,
+    Overview,
+    Apps,
+    Activity,
+    Bell,
+    More,
+    UpDown,
+    Up,
+    Down,
+    Open,
+    Logs,
+    Start,
+    Stop,
+    Restart,
+    Unplug,
+    Disk,
+    Chip,
+    Out,
 }
 
 fn paths(icon: Icon) -> &'static str {
@@ -85,6 +102,33 @@ fn paths(icon: Icon) -> &'static str {
         Icon::Sliders => {
             r#"<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>"#
         }
+        Icon::Overview => r#"<path d="M4 5h7v8H4zM13 5h7v4h-7zM13 11h7v8h-7zM4 15h7v4H4z"/>"#,
+        Icon::Apps => {
+            r#"<path d="M12 4 20.5 8.2 12 12.4 3.5 8.2z"/><path d="m3.5 12.2 8.5 4.2 8.5-4.2M3.5 16.2l8.5 4.2 8.5-4.2"/>"#
+        }
+        Icon::Activity => r#"<path d="M3 12h4l3-7 4 14 3-7h4"/>"#,
+        Icon::Bell => r#"<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5h4"/>"#,
+        Icon::More => r#"<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="2.6"/>"#,
+        Icon::UpDown => r#"<path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4"/>"#,
+        Icon::Up => r#"<path d="m6 15 6-6 6 6"/>"#,
+        Icon::Down => r#"<path d="m6 9 6 6 6-6"/>"#,
+        Icon::Open => r#"<path d="M13 5h6v6M19 5l-9 9"/><path d="M17 14v5H5V7h5"/>"#,
+        Icon::Logs => {
+            r#"<path d="M4 6h.01M4 12h.01M4 18h.01M8.5 6h.01M8.5 12h.01M8.5 18h.01" stroke-width="2.2"/><path d="M13 6h7.5M13 12h7.5M13 18h7.5"/>"#
+        }
+        Icon::Start => r#"<path d="M8 5.5v13l10.5-6.5z"/>"#,
+        Icon::Stop => r#"<rect x="5.5" y="5.5" width="13" height="13" rx="2"/>"#,
+        Icon::Restart => r#"<path d="M20 11a8 8 0 1 0-2.3 6"/><path d="M20 5v6h-6"/>"#,
+        Icon::Unplug => {
+            r#"<path d="m19 5 2.5-2.5M2.5 21.5 5 19M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4zM7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0z"/>"#
+        }
+        Icon::Disk => {
+            r#"<path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>"#
+        }
+        Icon::Chip => {
+            r#"<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/>"#
+        }
+        Icon::Out => r#"<path d="M14 5H6v14h8M10.5 12H20M16.5 8.5 20 12l-3.5 3.5"/>"#,
     }
 }
 
@@ -108,6 +152,17 @@ pub fn icon_sm(which: Icon) -> Html {
 #[must_use]
 pub fn icon_lg(which: Icon) -> Html {
     svg(which, "ic ic-lg")
+}
+
+/// The mark of Horizon: the dome over its ground, in the solid form for sizes below 48 px.
+#[must_use]
+pub(crate) fn dome() -> Html {
+    html! {
+        svg class="mk" viewBox="124 192 752 448" aria-hidden="true" {
+            path class="dome" d="M 124.0 568.0 A 376.0 376.0 0 0 1 876.0 568.0 Z" {}
+            rect class="ground" x="124" y="600" width="752" height="40" rx="16" {}
+        }
+    }
 }
 
 /// The StarWalk mark: a seven by seven dot matrix sparkle.

@@ -329,9 +329,9 @@ impl Browser {
                 Ok(0) | Err(_) => break,
                 Ok(n) => got.extend_from_slice(&buffer[..n]),
             }
-            let text = String::from_utf8_lossy(&got);
-            if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                let length: usize = head
+            // Counted in bytes: a font or a package is no text.
+            if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                let length: usize = String::from_utf8_lossy(&got[..at])
                     .lines()
                     .find_map(|l| {
                         l.to_ascii_lowercase()
@@ -340,7 +340,7 @@ impl Browser {
                     })
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
-                if body.len() >= length {
+                if got.len() - at - 4 >= length {
                     break;
                 }
             }

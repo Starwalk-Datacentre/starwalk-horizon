@@ -24,6 +24,8 @@ pub(crate) struct Decided {
     pub about: About,
     /// What a click did, and the person that Horizon named for it.
     pub clicked: Option<(Action, Option<String>)>,
+    /// What was done. A receipt of 0.1.0 does not say.
+    pub action: Option<Action>,
     pub app: Option<String>,
     pub generation: Option<u32>,
     pub reference: Option<String>,
@@ -50,6 +52,7 @@ impl Decided {
             node: held.node.clone(),
             time: receipt.time,
             about: receipt.about,
+            action: receipt.action,
             clicked: receipt
                 .action
                 .filter(|_| receipt.about == About::Click)

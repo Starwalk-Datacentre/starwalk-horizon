@@ -109,7 +109,7 @@ pub(crate) async fn fetch(app: &App, node: &str, asked: &Read) -> Result<HeldLog
     if asked
         .container
         .as_ref()
-        .is_some_and(|c| !containers.contains(c))
+        .is_some_and(|c| containers.iter().all(|part| part.name != *c))
     {
         return Err(Fail::NotFound);
     }
