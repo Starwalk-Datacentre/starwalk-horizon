@@ -195,7 +195,7 @@ The menu has Overview, Apps, Servers and Activity, and below them Users and Sett
 | **Activity** | Everything, day by day: who, what, and how it came about: by a click, by an approval, or automatically. Each line opens to its receipt |
 | **Users** | The role of each, their security keys, and when their access expires. Invite, renew, revoke. On one's own page: add and remove security keys, up to four, each with a name of its own. A role is given with the invitation and cannot be changed yet. What is done to a user stands in Activity. Only an Admin sees the list and the pages of others. Everybody has their own page |
 | **StarWalk CA** | When the last list came. The expiry of the next 90 days in one strip: each certificate is renewed when it has 30 days left, so the first third stays empty, and what stands there needs somebody. The list, internal TLS, the CA's own keys and its own check. **Request certificate** |
-| **Settings** | General, notifications, off-site backups, registries, certificates, and the instance: its version, its health, and what an attacker could do who took it over |
+| **Settings** | General, notifications, off-site backups, registries, certificates, and the instance: its version, its health, and what an attacker could do who took it over. Admins only. A part is there once Horizon has what it is for |
 | **Add app** | From the catalog, from Docker, from a compose file, or a container image. A short form, then the window. Below |
 | **Search** | What the words in the search field fit, and what Enter would do |
 

@@ -45,7 +45,7 @@ pub(crate) fn config() -> Config {
         mode: Mode::Separate,
         node: None,
         software_keys: false,
-        created: 1,
+        created: 1_796_000_000,
     }
 }
 

@@ -690,9 +690,17 @@ impl<'a> Scene<'a> {
             ),
         ];
         let mut menu = menu.to_vec();
-        // Only an Admin sees who has access. Everybody opens their own page from the foot of the menu.
+        // Only an Admin sees who has access, and the settings. Everybody opens their own page from the foot of the menu.
         if self.admin {
             menu.push(entry("users", Icon::Users, "Users", "/users", None, true));
+            menu.push(entry(
+                "settings",
+                Icon::Sliders,
+                "Settings",
+                "/settings",
+                None,
+                true,
+            ));
         }
         let audits = [
             entry(

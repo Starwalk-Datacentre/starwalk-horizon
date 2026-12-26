@@ -464,10 +464,12 @@ pub enum Change {
     /// The detail is the name of the key.
     KeyAdded,
     KeyRemoved,
+    /// An Admin chose how long a session lasts. It is about nobody, so the person is who did it. The detail is the length.
+    Sessions,
 }
 
 impl Change {
-    const ALL: [Change; 8] = [
+    const ALL: [Change; 9] = [
         Change::Invited,
         Change::Activated,
         Change::Renewed,
@@ -476,6 +478,7 @@ impl Change {
         Change::Revoked,
         Change::KeyAdded,
         Change::KeyRemoved,
+        Change::Sessions,
     ];
 
     #[must_use]
@@ -489,6 +492,7 @@ impl Change {
             Change::Revoked => "revoked",
             Change::KeyAdded => "key-added",
             Change::KeyRemoved => "key-removed",
+            Change::Sessions => "sessions",
         }
     }
 }
@@ -2230,7 +2234,8 @@ mod tests {
         for change in Change::ALL {
             people.note(&event(day, None, change)).unwrap();
         }
-        assert_eq!(people.person_events(100).unwrap().len(), 8);
+        let held = people.person_events(100).unwrap().len();
+        assert_eq!(held, Change::ALL.len());
         let last = event(92 * day, Some("admin-lee"), Change::Revoked);
         people.note(&last).unwrap();
         assert_eq!(people.person_events(100).unwrap(), [last]);

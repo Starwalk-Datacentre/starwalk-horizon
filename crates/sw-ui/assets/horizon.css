@@ -495,6 +495,29 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 .opts small { display: block; color: var(--dim); }
 .acts.low { margin-top: 14px; }
 .print { font-family: var(--mono); overflow-wrap: anywhere; }
+/* Settings: what it is on the left, the thing itself on the right. */
+.with-side { display: grid; grid-template-columns: 178px minmax(0, 1fr); gap: 56px; align-items: start; }
+.side-nav { display: grid; gap: 2px; }
+.side-nav a { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; color: var(--mut); }
+.side-nav a:hover { background: var(--surf2); color: #fff; }
+.side-nav a[aria-current] { background: var(--surf2); color: #fff; font-weight: 500; }
+.part { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 14px 52px; padding: 26px 0; border-top: 1px solid var(--line); }
+.part:first-child { border-top: 0; padding-top: 6px; }
+.part > div:first-child p { margin-top: 4px; font-size: 13px; color: var(--dim); }
+.part > div:last-child { max-width: 720px; min-width: 0; overflow-wrap: anywhere; }
+.picks { display: flex; flex-wrap: wrap; gap: 14px 18px; margin-bottom: 16px; }
+.pick > span:first-child { display: block; margin-bottom: 6px; font-size: 13px; color: var(--mut); }
+.sel { position: relative; display: inline-flex; align-items: center; }
+.sel select { appearance: none; height: 38px; min-width: 150px; padding: 0 34px 0 11px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surf); color: var(--fg); font: inherit; cursor: pointer; }
+.sel select:hover { border-color: var(--line3); }
+.sel .ic { position: absolute; right: 11px; width: 14px; height: 14px; color: var(--dim); pointer-events: none; }
+.rules li { display: flex; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); line-height: 1.4; }
+.rules li:first-child { border-top: 0; padding-top: 0; }
+.rules .ic { flex: none; margin-top: 2px; color: var(--dim); }
+.part .cmd:first-child { margin-top: 0; }
+.part h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 500; }
+.rules + h3 { margin-top: 18px; }
+.rules small { display: block; color: var(--dim); }
 /* What is handed over, shown once. */
 .give { border: 1px solid var(--line2); border-radius: 12px; background: var(--surf); padding: 4px 18px; }
 .give div { display: flex; align-items: center; gap: 6px 16px; min-height: 50px; padding: 6px 0; border-top: 1px solid var(--line2); }
@@ -528,6 +551,10 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .split aside { margin-top: 36px; }
   .people .c-seen, .people .c-role small { display: none; }
+}
+@media (max-width: 1000px) {
+  .with-side { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .side-nav { display: flex; flex-wrap: wrap; }
 }
 @media (max-width: 1000px) { .tbl .c-cpu, .meter .tickbar { display: none; } }
 @media (max-width: 760px) {
@@ -578,6 +605,7 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
   .tbl:not(.plain) .row > * { align-self: center; }
   .tbl:not(.plain) .c-acts { grid-column: 2; }
   .tbl.plain .c-wide { display: none; }
+  .part { grid-template-columns: minmax(0, 1fr); }
   /* What is done to a user is on their own page. */
   .tbl.people .row > :is(.c-role, .c-keys, .c-seen, .c-acts) { display: none; }
   .give div { flex-wrap: wrap; }

@@ -274,7 +274,8 @@ impl Frame<'_> {
                 }
                 nav aria-label="Main" {
                     @for entry in self.menu.iter().filter(|e| !e.manage) { (self.entry(entry)) }
-                    h2 { "Manage" }
+                    // An Operator and a Viewer have nothing there.
+                    @if self.menu.iter().any(|e| e.manage) { h2 { "Manage" } }
                     @for entry in self.menu.iter().filter(|e| e.manage) { (self.entry(entry)) }
                 }
                 div class="foot" {

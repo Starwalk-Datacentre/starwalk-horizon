@@ -354,6 +354,74 @@ fn shorter_sessions_hold_at_once() {
 }
 
 #[test]
+fn an_admin_chooses_how_long_a_session_lasts() {
+    let (world, web, mut admin, csrf, offset) = horizon("settings");
+    let page = admin.get("/settings").text();
+    for words in [
+        "href=\"/settings\" aria-current=\"page\"",
+        "<option value=\"12\" selected>12 hours</option>",
+        "<option value=\"30\" selected>30 minutes</option>",
+        "sudo swh software-keys on",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    let certificates = admin.get("/settings/certificates").text();
+    assert!(!certificates.contains("Cannot be read"), "{certificates}");
+    assert!(certificates.contains("0 of 300"), "{certificates}");
+    let instance = admin.get("/settings/instance").text();
+    assert!(instance.contains(env!("CARGO_PKG_VERSION")) && instance.contains("sudo swh doctor"));
+    assert_eq!(admin.get("/settings/registries").status, 404);
+
+    let save = |admin: &mut Visitor, life: &str, idle: &str| {
+        let fields = [("csrf", csrf.as_str()), ("life", life), ("idle", idle)];
+        let answer = admin.post("/settings/session", &fields);
+        assert_eq!(answer.header("location").as_deref(), Some("/settings"));
+        admin.get("/settings").text()
+    };
+    // Longer ones do not exist, and neither do words.
+    for (life, idle) in [
+        ("13", "30"),
+        ("12", "31"),
+        ("0", "5"),
+        ("1", "4"),
+        ("", "x"),
+    ] {
+        let refused = save(&mut admin, life, idle);
+        assert!(
+            refused.contains("class=\"told bad"),
+            "{life} {idle}: {refused}"
+        );
+    }
+    assert_eq!(world.people().session_rule().unwrap(), SessionRule::LONGEST);
+    let saved = save(&mut admin, "4", "10");
+    for words in [
+        "Session length: 4 hours, or 10 minutes without activity.",
+        "<option value=\"4\" selected>",
+        "<option value=\"10\" selected>",
+    ] {
+        assert!(saved.contains(words), "{words}: {saved}");
+    }
+    // The same again changes nothing, and is said once.
+    save(&mut admin, "4", "10");
+    let all = admin.get("/activity").text();
+    let words =
+        "<b>admin-ops</b> set the session length to 4 hours, or 10 minutes without activity";
+    assert_eq!(all.matches(words).count(), 1, "{all}");
+
+    let (mut viewer, theirs) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    for path in ["/settings", "/settings/instance"] {
+        assert_eq!(viewer.get(path).status, 403, "{path}");
+    }
+    assert!(!viewer.get("/").text().contains("href=\"/settings\""));
+    let fields = [("csrf", theirs.as_str()), ("life", "1"), ("idle", "5")];
+    assert_eq!(viewer.post("/settings/session", &fields).status, 403);
+
+    // It holds for the session that is open.
+    offset.fetch_add(11 * 60, Ordering::SeqCst);
+    assert!(admin.get("/").text().contains("You were signed out"));
+}
+
+#[test]
 fn login() {
     let mut world = World::new("login");
     world.serve_issuer();
@@ -652,6 +720,10 @@ fn only_an_admin_changes_people_and_revoking_cuts_off() {
         assert!(!refused.text().contains("admin-ops"), "{page}");
     }
     let own = kim.get("/users/admin-kim").text();
+    assert!(
+        !own.contains(">Manage</h2>"),
+        "a heading over nothing: {own}"
+    );
     assert!(own.contains("This is you.") && own.contains("href=\"/keys/add\""));
     for words in ["href=\"/users\"", "/invite-user", "/users/admin-kim/re"] {
         assert!(!own.contains(words), "{words}: {own}");
@@ -2027,7 +2099,19 @@ fn follows_the_rules(at: &str, page: &str, looks: &mut std::collections::BTreeMa
 fn pages_keep_the_rules_of_the_design() {
     let (world, web, mut admin, _, _) = horizon("rules");
     let mut looks = std::collections::BTreeMap::new();
-    for path in ["/", "/apps", "/servers", "/add-server"] {
+    for path in [
+        "/",
+        "/apps",
+        "/servers",
+        "/add-server",
+        "/users",
+        "/users/admin-ops",
+        "/invite-user",
+        "/keys/add",
+        "/settings",
+        "/settings/certificates",
+        "/settings/instance",
+    ] {
         follows_the_rules(path, &admin.get(path).text(), &mut looks);
     }
     let nodes = ["app-1", "db-1", "edge-1", "web-1", "web-2"];

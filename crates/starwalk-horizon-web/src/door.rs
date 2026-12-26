@@ -51,6 +51,12 @@ impl Door {
         self.check(&client.serial, &client.digest)
     }
 
+    /// How many certificates are cut off, or `None` while the list cannot be read.
+    #[must_use]
+    pub fn cut_off(&self) -> Option<usize> {
+        self.denylist.count()
+    }
+
     fn check(&self, serial: &str, digest: &[u8; 32]) -> Option<Client> {
         if self.denylist.lists(serial) {
             return None;

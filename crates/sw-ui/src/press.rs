@@ -31,6 +31,8 @@ pub enum Act {
     Revoke,
     AddKey,
     RemoveKey,
+    /// Of settings.
+    Save,
     SignOut,
 }
 
@@ -49,6 +51,7 @@ impl Act {
             Act::Revoke => "Revoke access",
             Act::AddKey => "Add security key",
             Act::RemoveKey => "Remove",
+            Act::Save => "Save changes",
             Act::SignOut => "Sign out",
         }
     }
@@ -68,6 +71,7 @@ impl Act {
             Act::Revoke => "revoke",
             Act::AddKey => "add-key",
             Act::RemoveKey => "remove-key",
+            Act::Save => "save",
             Act::SignOut => "sign-out",
         }
     }
@@ -85,6 +89,7 @@ impl Act {
             Act::Revoke => Icon::Ban,
             Act::AddKey => Icon::Key,
             Act::RemoveKey => Icon::Trash,
+            Act::Save => Icon::Check,
             Act::SignOut => Icon::Out,
         }
     }
@@ -92,7 +97,9 @@ impl Act {
     #[must_use]
     pub const fn risk(self) -> Risk {
         match self {
-            Act::Start | Act::SignOut | Act::Invite | Act::Renew | Act::AddKey => Risk::None,
+            Act::Start | Act::SignOut | Act::Invite | Act::Renew | Act::AddKey | Act::Save => {
+                Risk::None
+            }
             Act::Restart | Act::Lock | Act::Reset => Risk::Interrupts,
             Act::Stop | Act::Disconnect | Act::Revoke | Act::RemoveKey => Risk::Removes,
         }

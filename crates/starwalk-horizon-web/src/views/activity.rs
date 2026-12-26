@@ -288,6 +288,7 @@ fn changed(event: &PersonEvent, sees: Sees) -> Html {
             Change::Revoked => { (by) " revoked the access of " (person) }
             Change::KeyAdded => { (by) " added the " (key) }
             Change::KeyRemoved => { (by) " removed the " (key) }
+            Change::Sessions => { (by) " set the session length to " (event.detail) }
         }
     }
 }

@@ -48,6 +48,12 @@ impl Watched {
         self.serials().is_none_or(|list| list.contains(serial))
     }
 
+    /// How many are cut off, or `None` while the list cannot be read.
+    #[must_use]
+    pub fn count(&self) -> Option<usize> {
+        self.serials().map(|list| list.len())
+    }
+
     /// The serials of the list, or `None` while the list cannot be read.
     fn serials(&self) -> Option<Arc<HashSet<String>>> {
         let Ok(mut state) = self.state.lock() else {

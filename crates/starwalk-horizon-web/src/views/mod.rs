@@ -13,6 +13,7 @@ pub(crate) mod overview;
 pub(crate) mod proposals;
 pub(crate) mod scene;
 pub(crate) mod servers;
+pub(crate) mod settings;
 pub(crate) mod users;
 
 use std::fmt::Write as _;

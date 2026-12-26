@@ -17,7 +17,8 @@ use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
 use crate::{
-    activity, apps, audit, login, logs, members, overview, pressed, proposals, servers, signing,
+    activity, apps, audit, login, logs, members, overview, pressed, proposals, servers, settings,
+    signing,
 };
 use sw_horizon::form::Form;
 
@@ -347,6 +348,9 @@ async fn signed_in(
         (Some(form), ["users", name, "renew"]) => members::new_package(&ctx, name, &form).await,
         (Some(_), ["users", name, "reset"]) => members::reset(&ctx, name).await,
         (Some(_), ["users", name, "revoke"]) => members::revoke(&ctx, name).await,
+        (None, ["settings"]) => settings::show(&ctx, ""),
+        (None, ["settings", part]) => settings::show(&ctx, part),
+        (Some(form), ["settings", "session"]) => settings::session(&ctx, &form).await,
         // Where they were in 0.1.0.
         (None, ["keys"]) => redirect(&format!("/users/{}", client.person)),
         (None, ["people"]) => redirect("/users"),

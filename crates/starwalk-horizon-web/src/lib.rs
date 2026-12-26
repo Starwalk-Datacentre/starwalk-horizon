@@ -30,6 +30,7 @@ mod seen;
 mod server;
 mod servers;
 mod session;
+mod settings;
 mod signing;
 mod state;
 mod time;
