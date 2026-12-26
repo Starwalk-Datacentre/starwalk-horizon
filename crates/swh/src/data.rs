@@ -16,7 +16,7 @@ use crate::Fail;
 use crate::host::{Host, active, systemctl};
 use crate::install::{self, numbers};
 use crate::paths::Paths;
-use crate::version::Version;
+use sw_release::Version;
 
 /// Where one entry is, with its owner, group and mode.
 pub(crate) struct Place {

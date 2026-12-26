@@ -164,6 +164,17 @@ fn switch(paths: &Paths, host: &dyn Host, mut config: Config, on: bool) -> Resul
     wait_for(host, &[WEB], UP_WITHIN)
 }
 
+/// Ends the sessions of `sw`, after the switch: from then on none begins with a software key.
+fn signed_out(paths: &Paths) -> Result<(), Fail> {
+    let database = paths.layout.app_db();
+    if database.exists() {
+        People::open(&database)
+            .and_then(|mut people| people.end_api_sessions())
+            .map_err(store)?;
+    }
+    Ok(())
+}
+
 /// Says which steps are done when a later one did not work.
 fn after(done: &'static str) -> impl Fn(Fail) -> Fail {
     move |why| Fail::Failed(format!("{why}\n{done} Run the command again to go on."))
@@ -309,11 +320,12 @@ pub fn off(paths: &Paths, host: &dyn Host, out: &mut Report<'_>) -> Result<(), F
     } else {
         Ok("Each server has its own rules, and none was changed. On each one, as root, set power_software_keys = no and take the software keys out.".to_owned())
     };
-    let horizon = switch(paths, host, config, false);
+    let horizon = switch(paths, host, config, false).and_then(|()| signed_out(paths));
     if horizon.is_ok() {
         out.line(
             "Horizon takes no software key. Keys that people registered stay, and sign nobody in.",
         );
+        out.line("Everybody who uses sw signs in again. The pages stay signed in.");
     }
     match (node, horizon) {
         (Ok(said), horizon) => {

@@ -134,7 +134,7 @@ pub struct Icall {
     /// `issue-node`: the node's new TLS key, a software key (`ssh-ed25519`).
     pub public_key: Option<PublicKey>,
     /// 32 lowercase hex characters. `revoke` of a person, and the answers of `issue-person` and
-    /// `issue-node`.
+    /// `issue-node`. In a request of `issue-node`: the certificate that asks for a renewal.
     pub serial: Option<String>,
     /// The answer of `issue-person`: the SHA-256 of the certificate.
     pub digest: Option<[u8; 32]>,
@@ -215,8 +215,8 @@ impl Icall {
     }
 
     /// The rules of the operation (C10 3.2 step 5 and the table of section 8): exactly the keys of
-    /// its row and no other, the reasons that are allowed, and for a `revoke` the `serial` that a
-    /// person has and a node has not.
+    /// its row and no other, the reasons that are allowed, for a `revoke` the `serial` that a
+    /// person has and a node has not, and for an `issue-node` the `serial` that a renewal has.
     ///
     /// # Errors
     /// `bad_format` for a missing key, an extra key or a value that the operation does not allow.
@@ -235,6 +235,10 @@ impl Icall {
                 Some("node") => rule(self.serial.is_none())?,
                 _ => return Err(Refusal::BadFormat),
             }
+        }
+        if (direction, op) == (Direction::Request, Op::IssueNode) {
+            // A renewal names the certificate that asks. An enrolment has none.
+            allowed.push("serial");
         }
         let set = self.keys_set();
         rule(required.iter().all(|key| set.contains(key)))?;

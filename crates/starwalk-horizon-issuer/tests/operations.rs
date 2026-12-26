@@ -9,9 +9,9 @@ use std::path::Path;
 
 use common::{
     ADDRESS, Fixture, ORG, START, ask, certificate_of, denylist, export_call, init_call, logged,
-    node_call, person_call, read, read_text, revoke_node_call, revoke_person_call,
+    node_call, person_call, read, read_text, renew_call, revoke_node_call, revoke_person_call,
 };
-use starwalk_horizon_issuer::{Door, Fail, Who};
+use starwalk_horizon_issuer::{Door, Fail, Issuer, Reply, Who};
 use sw_docs::{DenylistEntry, EntryKind, IssuerState, NodeSerials, Op, Reason};
 use sw_pki::{Address, Authority, Kind, inspect, pem_decode, read_client, sha256};
 
@@ -301,7 +301,7 @@ fn a_node_certificate_is_built_from_its_name_and_its_key_and_recorded() {
     let reply = ask(
         &issuer,
         Door::Clients,
-        Who::Agent,
+        Who::Web,
         Op::IssueNode,
         &node_call("web-1", 7),
     )
@@ -337,7 +337,7 @@ fn a_node_certificate_is_built_from_its_name_and_its_key_and_recorded() {
         Door::Clients,
         Who::Agent,
         Op::IssueNode,
-        &node_call("web-1", 8),
+        &renew_call("web-1", 8, &serial),
     )
     .unwrap();
     let record = NodeSerials::parse(&read(&path)).unwrap();
@@ -347,12 +347,13 @@ fn a_node_certificate_is_built_from_its_name_and_its_key_and_recorded() {
         record.previous.as_ref().unwrap().issued,
         u64::try_from(START).unwrap()
     );
+    fixture.clock.advance(60 * DAY.unsigned_abs());
     let third = ask(
         &issuer,
         Door::Clients,
         Who::Agent,
         Op::IssueNode,
-        &node_call("web-1", 9),
+        &renew_call("web-1", 9, record.current.serial.as_str()),
     )
     .unwrap();
     let record = NodeSerials::parse(&read(&path)).unwrap();
@@ -361,6 +362,9 @@ fn a_node_certificate_is_built_from_its_name_and_its_key_and_recorded() {
         record.previous.unwrap().serial,
         second.call.serial.clone().unwrap()
     );
+
+    // The first one had ended by then, so the denylist needs no word on it.
+    assert!(denylist(layout).entries.is_empty());
 
     // Another node has a record of its own, and a name that is not a name is refused.
     ask(
@@ -391,13 +395,17 @@ fn a_record_that_cannot_be_read_is_replaced_by_the_next_certificate() {
     let fixture = Fixture::new("node-damaged");
     let issuer = fixture.ready();
     let path = fixture.layout.node("web-1");
-    ask(
+    let first = ask(
         &issuer,
         Door::Clients,
         Who::Web,
         Op::IssueNode,
         &node_call("web-1", 1),
     )
+    .unwrap()
+    .call
+    .serial
+    .clone()
     .unwrap();
     std::fs::write(&path, b"not a record").unwrap();
     // A revoke by name is `not_ready` and nothing else is.
@@ -422,18 +430,18 @@ fn a_record_that_cannot_be_read_is_replaced_by_the_next_certificate() {
         )
         .is_ok()
     );
-    // The node must be able to renew. The new record has the new serial alone.
+    // The node must be able to renew. The new record has the new serial, and the one that asked.
     let renewed = ask(
         &issuer,
         Door::Clients,
         Who::Agent,
         Op::IssueNode,
-        &node_call("web-1", 2),
+        &renew_call("web-1", 2, &first),
     )
     .unwrap();
     let record = NodeSerials::parse(&read(&path)).unwrap();
     assert_eq!(record.current.serial, renewed.call.serial.clone().unwrap());
-    assert!(record.previous.is_none());
+    assert_eq!(record.previous.unwrap().serial, first);
     assert!(logged().contains("the record of web-1 was damaged and is replaced"));
     ask(
         &issuer,
@@ -443,7 +451,7 @@ fn a_record_that_cannot_be_read_is_replaced_by_the_next_certificate() {
         &revoke_node_call("web-1", "revoked"),
     )
     .unwrap();
-    assert_eq!(denylist(&fixture.layout).entries.len(), 1);
+    assert_eq!(denylist(&fixture.layout).entries.len(), 2);
 
     // A record that is another node's, or is not a file at all, says nothing either.
     let other = NodeSerials::parse(&read(&fixture.layout.node("web-1"))).unwrap();
@@ -944,4 +952,145 @@ fn export_keys() {
     assert!(log.contains("export-keys: seal"));
     assert!(log.contains("export-keys: backup"));
     assert!(!log.contains("PRIVATE KEY"));
+}
+
+/// Enrols `web-1` and gives the serial of its certificate.
+fn enrolled(issuer: &Issuer, seed: u8) -> String {
+    serial_of(ask(
+        issuer,
+        Door::Clients,
+        Who::Web,
+        Op::IssueNode,
+        &node_call("web-1", seed),
+    ))
+    .unwrap()
+}
+
+/// The listener asks for a renewal of `web-1` with the certificate of this serial.
+fn renew(issuer: &Issuer, seed: u8, asks: &str) -> Result<String, Fail> {
+    serial_of(ask(
+        issuer,
+        Door::Clients,
+        Who::Agent,
+        Op::IssueNode,
+        &renew_call("web-1", seed, asks),
+    ))
+}
+
+fn serial_of(reply: Result<Reply, Fail>) -> Result<String, Fail> {
+    reply.map(|reply| reply.call.serial.clone().unwrap())
+}
+
+fn days(count: u64) -> u64 {
+    count * DAY.unsigned_abs()
+}
+
+/// C10 8: the listener names the certificate that asks, and an enrolment names none.
+#[test]
+fn a_renewal_names_the_certificate_that_asks() {
+    let fixture = Fixture::new("names");
+    let issuer = fixture.ready();
+    let first = enrolled(&issuer, 1);
+    fixture.clock.advance(days(45));
+    for (who, call) in [
+        (Who::Agent, node_call("web-1", 2)),
+        (Who::Web, renew_call("web-1", 2, &first)),
+    ] {
+        assert_eq!(
+            ask(&issuer, Door::Clients, who, Op::IssueNode, &call).unwrap_err(),
+            Fail::BAD_FORMAT,
+            "{who:?}"
+        );
+    }
+}
+
+/// C5 9: a certificate younger than 30 days renews nothing, and that costs nothing of the 60 an hour.
+#[test]
+fn renewal_too_early_is_refused() {
+    let fixture = Fixture::new("early");
+    let issuer = fixture.ready();
+    let first = enrolled(&issuer, 1);
+    fixture.clock.advance(days(30) - 1);
+    for _ in 0..70 {
+        let refused = renew(&issuer, 2, &first).unwrap_err();
+        assert_eq!((refused.code, refused.retry), ("rate", Some(1)));
+    }
+    fixture.clock.advance(1);
+    renew(&issuer, 2, &first).unwrap();
+}
+
+/// A renewal whose answer was lost is asked for again a day later, with the same certificate. The one that was lost
+/// is cut off, and the one in use never is.
+#[test]
+fn lost_renewal_can_be_asked_again_after_a_day() {
+    let fixture = Fixture::new("lost");
+    let layout = &fixture.layout;
+    let issuer = fixture.ready();
+    let used = enrolled(&issuer, 1);
+    fixture.clock.advance(days(45));
+    let mut newest = renew(&issuer, 2, &used).unwrap();
+    for round in 1..=40u8 {
+        let refused = renew(&issuer, 3, &used).unwrap_err();
+        assert_eq!((refused.code, refused.retry), ("rate", Some(86_400)));
+        fixture.clock.advance(days(1));
+        let next = renew(&issuer, 3, &used).unwrap();
+        let list = denylist(layout);
+        assert_eq!(list.entries.len(), usize::from(round));
+        assert!(list.contains(&newest) && !list.contains(&used) && !list.contains(&next));
+        newest = next;
+    }
+    let record = NodeSerials::parse(&read(&layout.node("web-1"))).unwrap();
+    assert_eq!(record.current.serial, newest);
+    assert_eq!(record.previous.unwrap().serial, used);
+}
+
+/// One that is on the denylist, or that the record has forgotten, renews nothing.
+#[test]
+fn renewal_with_a_forgotten_certificate_is_refused() {
+    let fixture = Fixture::new("forgotten");
+    let issuer = fixture.ready();
+    let first = enrolled(&issuer, 1);
+    fixture.clock.advance(days(40));
+    // As an older Horizon left it: two newer ones on record, and no word on the first.
+    let second = enrolled(&issuer, 2);
+    let third = enrolled(&issuer, 3);
+    let list = denylist(&fixture.layout);
+    assert!(list.contains(&first), "what falls out is cut off");
+    let mut without = list.clone();
+    without.entries.clear();
+    std::fs::write(fixture.layout.denylist(), without.to_bytes().unwrap()).unwrap();
+    let issuer = fixture.restart_with_credentials(&issuer);
+    assert_eq!(renew(&issuer, 4, &first).unwrap_err(), Fail::DENIED);
+
+    ask(
+        &issuer,
+        Door::Clients,
+        Who::Web,
+        Op::Revoke,
+        &revoke_node_call("web-1", "replaced"),
+    )
+    .unwrap();
+    fixture.clock.advance(days(45));
+    for cut_off in [&second, &third] {
+        assert_eq!(renew(&issuer, 4, cut_off).unwrap_err(), Fail::DENIED);
+    }
+}
+
+/// After a restore the record can be older than the certificate that a node has. That one renews nothing, and the
+/// node is enrolled again.
+#[test]
+fn renewal_after_a_restore_needs_a_new_enrolment() {
+    let fixture = Fixture::new("restored");
+    let layout = &fixture.layout;
+    let issuer = fixture.ready();
+    let first = enrolled(&issuer, 1);
+    let saved = read(&layout.node("web-1"));
+    fixture.clock.advance(days(45));
+    let second = renew(&issuer, 2, &first).unwrap();
+    std::fs::write(layout.node("web-1"), saved).unwrap();
+    fixture.clock.advance(days(45));
+    assert_eq!(renew(&issuer, 3, &second).unwrap_err(), Fail::DENIED);
+    let third = enrolled(&issuer, 3);
+    fixture.clock.advance(days(45));
+    renew(&issuer, 4, &third).unwrap();
 }

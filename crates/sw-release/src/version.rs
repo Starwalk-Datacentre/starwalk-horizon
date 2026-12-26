@@ -1,5 +1,6 @@
 //! Release versions, as their tags write them: `X.Y.Z`, or `X.Y.Z-pre` for a candidate. They are ordered as
-//! semantic versioning orders them, so that `swh upgrade` can refuse an older one.
+//! semantic versioning orders them, so that `swh upgrade` can refuse an older one, and `sw node add` knows which
+//! server has older software than itself.
 
 use std::cmp::Ordering;
 
@@ -10,6 +11,7 @@ enum Part {
     Word(String),
 }
 
+/// The version of a release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     numbers: (u64, u64, u64),
@@ -20,7 +22,7 @@ impl Version {
     /// A version that a release can have, or `None`.
     #[must_use]
     pub fn parse(text: &str) -> Option<Version> {
-        if !sw_release::is_version(text) {
+        if !crate::is_version(text) {
             return None;
         }
         let (release, pre) = match text.split_once('-') {
@@ -72,13 +74,10 @@ impl PartialOrd for Version {
     }
 }
 
-/// The version of this `swh`.
-pub(crate) const HERE: &str = env!("CARGO_PKG_VERSION");
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{HERE, Version};
+    use super::Version;
 
     #[test]
     fn versions_in_order() {
@@ -104,6 +103,6 @@ mod tests {
         ] {
             assert_eq!(Version::parse(no), None, "{no}");
         }
-        assert!(Version::parse(HERE).is_some());
+        assert!(Version::parse(env!("CARGO_PKG_VERSION")).is_some());
     }
 }

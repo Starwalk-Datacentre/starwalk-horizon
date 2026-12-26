@@ -24,6 +24,13 @@ pub const UNITS: [(&str, &str); 4] = [
     ),
 ];
 
+/// What holds for the unit of every app, also of one that an earlier version started: systemd reads the folder for each
+/// unit whose name begins with `starwalk-`.
+pub const APPS: (&str, &str) = (
+    "/etc/systemd/user/starwalk-.service.d/starwalk.conf",
+    include_str!("../../../packaging/node/starwalk-apps.conf"),
+);
+
 /// The programs of a node.
 pub const PROGRAMS: [&str; 2] = ["starwalk-node-priv", "starwalk-node"];
 
@@ -116,6 +123,23 @@ pub fn missing(host: &Host) -> Vec<String> {
     lines
 }
 
+/// The users of apps in the text of `/etc/passwd`.
+#[must_use]
+pub fn app_users(passwd: &str) -> Vec<&str> {
+    passwd
+        .lines()
+        .filter_map(|line| line.split(':').next())
+        .filter(|name| {
+            name.strip_prefix("swa-").is_some_and(|hash| {
+                hash.len() == 16
+                    && hash
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+        })
+        .collect()
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::{install, look};
 
@@ -126,7 +150,7 @@ mod linux {
 
     use sw_files::Owner;
 
-    use super::{AGENT_FOLDER, FOLDERS, Host, PROGRAMS, UNITS, missing, settings};
+    use super::{AGENT_FOLDER, APPS, FOLDERS, Host, PROGRAMS, UNITS, app_users, missing, settings};
 
     const MAX_PROGRAM: u64 = 64 * 1024 * 1024;
 
@@ -152,22 +176,23 @@ mod linux {
         std::fs::read_to_string(path).unwrap_or_default()
     }
 
-    /// The `Delegate=` words of the user manager's unit, or every controller when it says `yes`.
+    /// The controllers that systemd gives to user managers, with what root has added to their unit.
     fn delegated() -> Vec<String> {
-        let unit = read("/usr/lib/systemd/system/user@.service");
-        let words: Vec<String> = unit
-            .lines()
-            .filter_map(|l| l.strip_prefix("Delegate="))
-            .flat_map(str::split_whitespace)
-            .map(str::to_owned)
-            .collect();
-        if words.iter().any(|w| w == "yes") {
-            return ["cpu", "memory", "pids"].map(str::to_owned).to_vec();
-        }
+        let words = output(
+            "/usr/bin/systemctl",
+            &[
+                "show",
+                "user@0.service",
+                "--property=DelegateControllers",
+                "--value",
+            ],
+        )
+        .unwrap_or_default();
         let available = read("/sys/fs/cgroup/cgroup.controllers");
         words
-            .into_iter()
-            .filter(|w| available.split_whitespace().any(|a| a == w))
+            .split_whitespace()
+            .filter(|w| available.split_whitespace().any(|a| a == *w))
+            .map(str::to_owned)
             .collect()
     }
 
@@ -278,7 +303,23 @@ mod linux {
             sw_files::replace(&to, None, unit.as_bytes(), 0o644, root)
                 .map_err(|e| format!("{}: {e}", to.display()))?;
         }
+        let (path, text) = APPS;
+        let to = Path::new(path);
+        if let Some(parent) = to.parent().and_then(Path::to_str) {
+            folder(parent, 0o755, root)?;
+        }
+        sw_files::replace(to, None, text.as_bytes(), 0o644, root)
+            .map_err(|e| format!("{path}: {e}"))?;
         run("/usr/bin/systemctl", &["daemon-reload"])?;
+        // The managers of the apps that run already read it now. One that does not answer reads it at its next start.
+        for user in app_users(&read("/etc/passwd")) {
+            let machine = format!("--machine={user}@.host");
+            if output("/usr/bin/systemctl", &["--user", &machine, "daemon-reload"]).is_none() {
+                say(&format!(
+                    "the services of {user} could not be reloaded: that happens when this server starts again"
+                ));
+            }
+        }
         run(
             "/usr/bin/systemctl",
             &[
@@ -309,7 +350,7 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
-    use super::{Host, UNITS, missing};
+    use super::{APPS, Host, UNITS, app_users, missing};
 
     fn good() -> Host {
         Host {
@@ -350,6 +391,22 @@ mod tests {
             ..good()
         };
         assert_eq!(missing(&part).len(), 1);
+    }
+
+    /// The file with the container's id is gone before an app starts and after it stops: Podman before 4.4 leaves it,
+    /// and then does not start the container again.
+    #[test]
+    fn the_id_of_a_container_does_not_stay() {
+        let (path, text) = APPS;
+        assert_eq!(path, "/etc/systemd/user/starwalk-.service.d/starwalk.conf");
+        let app = include_str!("../../../packaging/node/templates/app.service");
+        assert!(app.contains("--cidfile=%t/%N.cid"));
+        for when in ["ExecStartPre", "ExecStopPost"] {
+            assert!(text.contains(&format!("\n{when}=-/usr/bin/rm -f %t/%N.cid\n")));
+        }
+        let passwd = "root:x:0:0::/root:/bin/sh\nswa-2cf24dba5fb0a30e:x:996:996::/:/bin/false\nswa-me:x:1::/:/x\n\
+                      swn-agent:x:998:998::/:/x\nswa-2CF24DBA5FB0A30E:x:5::/:/x\n";
+        assert_eq!(app_users(passwd), ["swa-2cf24dba5fb0a30e"]);
     }
 
     /// Every unit names what the installer puts there.

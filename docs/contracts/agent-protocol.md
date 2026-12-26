@@ -1,6 +1,6 @@
 # C5 Agent protocol
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch B approved by Rohan, 18 Dec 2026: asked "Approve batch B?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 30 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Should 0.1.2 wait for this fix, with contracts revision 30, points A to D?", he answered "Yes, fix it first". See `conventions.md` section 11.
 
 Uses the rules in `conventions.md` (C1), the intent in `intent.md` (C2), the policy in `node-policy.md` (C3) and the bundle in `policy-bundle.md` (C4). Reports, receipts and logs are in `reports-and-receipts.md` (C6).
 
@@ -28,6 +28,7 @@ Nothing on this connection gives Horizon authority. Work is signed by people (C2
 - Both sides present certificates that chain to the agent CA (C7). Keys are Ed25519.
 - The node checks Horizon's chain against the root it saved at enrolment, that the address it dialled is in the certificate, `serverAuth`, and the dates.
 - Horizon checks the node's chain, `clientAuth`, the dates, that the subject is `node-<name>` with a valid `name`, that the certificate is not on the denylist (C7), and that the node is enrolled.
+- Horizon also refuses, with `BYE` and `denied`, a certificate that was made more than 5 minutes before the node was last enrolled (`changed`, C10 10). An enrolment makes the certificate first and the registry's record after it, well within that time. So nothing from before an enrolment opens a session, also when nobody remembers it.
 - A client with no valid certificate is closed during the handshake. It sees nothing.
 - There is one session per node. A second session replaces the first, and the first gets `BYE` with `replaced`.
 - The node keeps its TLS key, its certificate and the root it saved in its own state directory, owned by `swn-agent` (C9 9). The helper's directory is root only and holds none of them.
@@ -179,10 +180,17 @@ A node certificate has a fixed lifetime, 90 days (C7), and the node renews it ov
 1. The node makes a new Ed25519 key. The key never leaves the node.
 2. It sends `RENEW`: a `starwalk-csr` with the new public key, and a signature file made with that new key, namespace `starwalk-csr`. The signature proves the node holds the key.
 3. Horizon checks that `node` is the session's node and that `time` is recent. It verifies the proof against the key **in the document**. This is the one place a document is parsed before its signature is checked, because the key to check against is inside it. The document is at most 4096 bytes and arrives on an authenticated session, and nothing is done until the proof verifies.
-4. The issuer makes the certificate from the key and the node's name, with a fixed profile (C7), and the listener sends `CERT`.
+4. The listener names the certificate of the session to the issuer. The issuer checks that it may renew (C10 8), makes the new certificate from the key and the node's name, with a fixed profile (C7), and the listener sends `CERT`.
 5. The node writes the new key and certificate together, atomically, and uses them from its next connection. A `CERT` is ignored if it does not match the key, or if the root saved at enrolment did not sign it, as a client certificate that is in date.
 
 A `RENEW` that fails a check ends the session: `bad_signature` for the proof, `denied` for another node's name or a `time` more than 300 seconds off, `bad_format` for the rest.
+
+The issuer can refuse a renewal that passes these checks:
+
+- `rate`: the certificate that asks is younger than 30 days, or the newest one of that node is younger than a day. A node asks after 45 days, so it does not meet this, unless a `CERT` was lost on the way.
+- `denied`: the certificate that asks is on the denylist, or is not one of the two that the issuer has on record for the node. Such a node is enrolled again.
+
+A refusal by the issuer does not end the session. It is logged. A node asks once in a session, so the listener ends the session a day later with `BYE` and `timeout`, and the node asks again in the next one.
 
 The agent does all of this alone. The helper takes no part, because the TLS key is the agent's own. The new key waits in `pending.pem` until the pair is installed by one rename (C10 7).
 
@@ -294,6 +302,9 @@ It prints `Good "starwalk-csr" signature for app-1`.
 - `stored_lines`: the listener answers `STORED` from lines 4 and 5 of a receipt, and refuses a receipt whose lines 4 and 5 are in any other form, after the signature and the node have been checked.
 - `rate_limits`: every row of section 10.
 - `renew`: a proof from another key, a stale `time`, a name that is not the session's, a `CERT` that does not match the key.
+- `copied_certificate_ends_with_replace`: somebody with a node's key and certificate renews as often as they can. After the node is enrolled again, none of those certificates opens a session, and the new one does at once.
+- `certificate_from_before_the_enrolment_is_refused`: one that is on no list and in no record.
+- `refused_renewal_is_asked_again_in_a_new_session`: the session ends, and only after the time of section 9.
 - `tls_profile`: TLS 1.2 refused, no client certificate refused, a certificate on the denylist refused, a wrong address refused.
 - `wire_examples`: the two frames in `examples/wire/` parse, and every refusal in the list above holds for them when altered.
 
@@ -303,7 +314,7 @@ It prints `Good "starwalk-csr" signature for app-1`.
 |---|---|
 | A client with no certificate, or a revoked one | A closed connection during the handshake, and nothing else |
 | A man in the middle | Nothing: TLS 1.3 with both sides checked, a pinned root and a checked address |
-| The certificate of a node, without its report key | A session as that node. They can read the work sent to it, and they can send reports Horizon refuses as `bad_signature`. They cannot make a receipt that `sw` accepts. The real node is replaced, then replaces them, and the repeated `replaced` shows |
+| The certificate of a node, without its report key | A session as that node. They can read the work sent to it, and they can send reports Horizon refuses as `bad_signature`. They cannot make a receipt that `sw` accepts. The real node is replaced, then replaces them, and the repeated `replaced` shows. If they renew, the real node can be cut off, and shows as gone. Enrolling the node again (`replace`) or revoking it ends every certificate they have |
 | The certificate and the report key of a node | What a taken node can do (C6) |
 | A hostile frame: bad lengths, a huge length, a trailing byte, a short body, a zero length part | `BYE` and a closed session. Nothing past the header is read, and nothing larger than the limit is allocated |
 | A connection that sends a header and stalls | A closed connection after 30 seconds |

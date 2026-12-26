@@ -65,6 +65,6 @@ Its first rules list your signing key as the only one. To let others sign, or to
 sw node revoke app-2
 ```
 
-Horizon stops talking to it within a minute. Its apps keep running, and nobody can change them through Horizon. The **Servers** page has the same under **Remove server**.
+Horizon stops talking to it within a minute. Its apps keep running, and nobody can change them through Horizon. If somebody may have copied the server's files, this also shuts out the copy. The **Servers** page has the same under **Remove server**.
 
 To bring it back, run `sw node add` with `--replace`. Its rules stay as root left them.

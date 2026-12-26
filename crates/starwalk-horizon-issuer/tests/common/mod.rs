@@ -169,6 +169,14 @@ pub fn node_call(node: &str, seed: u8) -> Icall {
     }
 }
 
+/// The listener's call: a renewal, asked for with the certificate of this serial.
+pub fn renew_call(node: &str, seed: u8, asks: &str) -> Icall {
+    Icall {
+        serial: Some(asks.to_owned()),
+        ..node_call(node, seed)
+    }
+}
+
 pub fn revoke_person_call(serial: &str, who: &str, reason: &str) -> Icall {
     Icall {
         kind: Some("person".to_owned()),

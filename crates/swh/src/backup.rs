@@ -12,11 +12,12 @@ use sw_horizon::issuer;
 use zeroize::Zeroizing;
 
 use crate::Fail;
+use crate::HERE;
 use crate::data::{self, failed};
 use crate::host::Host;
 use crate::paths::Paths;
 use crate::report::Report;
-use crate::version::{HERE, Version};
+use sw_release::Version;
 
 /// The fewest characters of the passphrase of a backup.
 const PASSPHRASE: usize = 12;

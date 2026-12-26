@@ -12,6 +12,7 @@
 //! * [`writer`]: the one thread that decides, signs and writes (C10 5).
 //! * [`server`]: the two sockets, their checks, limits and rates (C10 3 and 4).
 //! * [`client`]: the command line, a client of the root socket.
+//! * [`fresh`]: clearing what Podman kept, before an app starts whose processes were all killed.
 //! * [`install`]: the checks of a host and the installation of a node (C9 9).
 
 pub mod actions;
@@ -19,6 +20,7 @@ pub mod apps;
 pub mod client;
 pub mod commands;
 pub mod disk;
+pub mod fresh;
 pub mod health;
 pub mod install;
 pub mod layout;

@@ -8,7 +8,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sw_docs::icall::{Icall, Op};
 use sw_docs::{Config, Denylist};
+use sw_horizon::issuer;
 
 use crate::host::{Host, active};
 use crate::install::{FOLDERS, SETUP_ONLY, numbers};
@@ -115,6 +117,19 @@ fn misplaced(
     Some((shown, fix))
 }
 
+/// Whether the issuer that runs says that it has no keys. It is asked for what it gives out only once, at setup: one
+/// that has its keys refuses that, and no key leaves it.
+fn without_keys(paths: &Paths) -> bool {
+    let call = Icall {
+        reason: Some("seal".to_owned()),
+        ..Icall::default()
+    };
+    matches!(
+        issuer::call(&paths.layout.issuer_root_socket(), Op::ExportKeys, &call),
+        Err(issuer::Error::Refused { code, .. }) if code == "not_ready"
+    )
+}
+
 /// The folders, data and keys of C9 6, those that are not as it says.
 fn files_and_modes(paths: &Paths, host: &dyn Host, finished: bool) -> Vec<(String, String)> {
     let mut wrong = Vec::new();
@@ -218,7 +233,16 @@ pub fn doctor(paths: &Paths, host: &dyn Host, out: &mut Report<'_>) -> Result<()
             // `uninstall` would be no help here: `get.sh` refuses data without its keys.
             "a key file is missing: sudo swh restore --input FILE, with your last backup"
         };
-        doctor.check(golive::keys_given(paths), "the CA keys for the issuer", fix);
+        let given = golive::keys_given(paths);
+        if given && without_keys(paths) {
+            doctor.check(
+                false,
+                "the CA keys for the issuer",
+                "it runs without them: sudo systemctl restart starwalk-horizon-issuer.service, then sudo journalctl -u starwalk-horizon-issuer.service -n 20",
+            );
+        } else {
+            doctor.check(given, "the CA keys for the issuer", fix);
+        }
     }
     for (what, path) in [
         ("the access CA root", paths.layout.access_ca()),

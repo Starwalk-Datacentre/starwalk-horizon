@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use sw_api::{PARTS, parts};
 use sw_docs::{Enrol, NodeConf, OwnerFile, Policy, Report, SwNode, hcall::Hcall, hcall::Verb};
-use sw_release::Signature;
+use sw_release::{Signature, Version};
 use sw_sig::{Namespace, Require, claimed_key, verify};
 use sw_text::{KeyKind, PublicKey, Scalar};
 
@@ -56,6 +56,8 @@ pub struct Look {
     pub root: Option<Root>,
     /// It has the node software, set to run.
     pub installed: bool,
+    /// The version of that software. `None` when it does not say.
+    pub version: Option<Version>,
     /// Horizon runs on it.
     pub horizon: bool,
     /// The node's policy, as it is on the server, when there is one.
@@ -460,20 +462,35 @@ pub fn add_on(
             "sw needs root on the server. Log in as root, or give your user sudo.".to_owned(),
         )
     })?;
+    // Software that does not say its version is taken for older, and replaced.
+    let older = match (&look.version, Version::parse(VERSION)) {
+        (Some(there), Some(here)) if *there > here => {
+            return Err(Fail::Refused(
+                "That server has newer software than this sw. Install the newer sw on this computer first. Nothing was changed on the server."
+                    .to_owned(),
+            ));
+        }
+        (Some(there), Some(here)) => *there < here,
+        _ => true,
+    };
     let kept = match look.policy {
         Some(bytes) => Some((kept_policy(&bytes, node)?, bytes)),
         None => None,
     };
-    let release = if look.installed {
-        step(cx, 3, "Installing the agent", "it is installed already");
+    let release = if look.installed && !older {
+        step(cx, 3, "Installing the agent", "it is up to date");
         None
     } else {
-        step(
-            cx,
-            3,
-            "Installing the agent",
-            "unprivileged, with its root helper",
-        );
+        if look.installed {
+            step(cx, 3, "Updating the agent", "its rules and its apps stay");
+        } else {
+            step(
+                cx,
+                3,
+                "Installing the agent",
+                "unprivileged, with its root helper",
+            );
+        }
         let (release, signature) = if let (Some(folder), Some(signature)) = (&args.release, given) {
             (release::load(folder, &look.arch)?, signature)
         } else {

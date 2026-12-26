@@ -64,4 +64,4 @@ When you have a security key, [make and register it](signing-keys.md), and [add 
 sudo swh software-keys off
 ```
 
-Horizon and this machine now take security keys only. The software keys are out of its rules, and your apps keep running. On other servers, set `power_software_keys = no` and delete those keys yourself.
+Horizon and this machine now take security keys only. The software keys are out of its rules, and your apps keep running. Everybody who uses `sw` signs in again. On other servers, set `power_software_keys = no` and delete those keys yourself.

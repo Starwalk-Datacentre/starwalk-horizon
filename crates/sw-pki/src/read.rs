@@ -35,6 +35,8 @@ pub struct ClientCert {
     pub common_name: String,
     /// The SHA-256 of the whole certificate, which Horizon compares with the one it recorded.
     pub digest: [u8; 32],
+    /// When it was made, in seconds: its first valid second is five minutes before that.
+    pub made: i64,
 }
 
 /// One extension of a certificate.
@@ -92,6 +94,7 @@ pub fn read_client(der: &[u8]) -> Result<ClientCert, Error> {
         serial: seen.serial,
         common_name: seen.subject_cn,
         digest: sha256(der),
+        made: seen.not_before.saturating_add(crate::authority::BEFORE),
     })
 }
 

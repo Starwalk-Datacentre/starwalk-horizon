@@ -34,6 +34,7 @@ use sw_docs::{
     ReceiptSignature, Report, ReportApp, SwNode,
 };
 use sw_horizon::{outbox, registry};
+use sw_release::Version;
 use sw_sig::{Namespace, Require, verify};
 use sw_store::{NewProposal, Role, State};
 use sw_testkit::TestKey;
@@ -414,6 +415,8 @@ struct Pretend<'a> {
     /// Its TLS key and report key are the test keys of `seed` and the one after it.
     seed: u8,
     installed: bool,
+    /// The version of its software.
+    version: Option<Version>,
     calls: Vec<String>,
     node: String,
     finished: Vec<Vec<u8>>,
@@ -433,6 +436,7 @@ impl<'a> Pretend<'a> {
             world,
             seed,
             installed,
+            version: installed.then(|| Version::parse(env!("CARGO_PKG_VERSION")).unwrap()),
             calls: Vec::new(),
             node: String::new(),
             finished: Vec::new(),
@@ -462,6 +466,7 @@ impl Server for Pretend<'_> {
             system: "Debian 13, rootless Podman 5.4, systemd 257".to_owned(),
             root: Some(Root::Sudo),
             installed: self.installed,
+            version: self.version.clone(),
             horizon: false,
             policy: self.policy.clone(),
             owner: self.owner,
@@ -778,6 +783,47 @@ fn sw_adds_pins_and_revokes_a_server() {
             typist.said
         );
     }
+
+    // Older software, or one that does not say its version, is replaced, and the policy stays. Newer software stays,
+    // and nothing begins.
+    let here = server.version.clone();
+    server.policy = Some(hardened.to_bytes().unwrap());
+    args.release = Some(release.clone());
+    for older in [Version::parse("0.1.0"), None] {
+        server.version = older;
+        server.calls.clear();
+        typist.said.clear();
+        add(&mut typist, &mut server, &args).unwrap();
+        assert_eq!(
+            server.calls,
+            [
+                "host_key",
+                "look",
+                "begin web-1 true starwalk-0.1.0-aarch64",
+                "finish"
+            ]
+        );
+        assert_eq!(
+            *server.finished.last().unwrap(),
+            hardened.to_bytes().unwrap()
+        );
+        let line = "[3/6]  Updating the agent        its rules and its apps stay";
+        assert!(
+            typist.said.iter().any(|l| l == line),
+            "{line}\n{:#?}",
+            typist.said
+        );
+    }
+    server.version = Version::parse("99.0.0");
+    server.calls.clear();
+    let newer = add(&mut typist, &mut server, &args);
+    assert!(
+        matches!(&newer, Err(Fail::Refused(why)) if why.contains("newer software than this sw")),
+        "{newer:?}"
+    );
+    assert_eq!(server.calls, ["host_key", "look"]);
+    server.version = here;
+    args.release = None;
 
     // An owner key that is named replaces the owner file, and the policy still stays.
     args.owner_key = Some(hardware_file.display().to_string());
@@ -1191,7 +1237,7 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
     );
     let not_one = submit(&mut typist, &wrong, &good);
     assert!(
-        matches!(&not_one, Err(Fail::Refused(why)) if why.contains("does not read as a policy")),
+        matches!(&not_one, Err(Fail::Refused(why)) if why.contains("cannot be used as a policy: line 1")),
         "{not_one:?}"
     );
     assert_eq!(pin().bundle, None);

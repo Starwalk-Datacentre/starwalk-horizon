@@ -59,7 +59,7 @@ That release has no `upgrade` command. If you did not finish setup there, run th
 **On Horizon's machine**:
 
 ```sh
-v=0.1.1
+v=0.1.2
 arch="$(uname -m)"
 base="https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v$v"
 curl -fsSLO --connect-timeout 20 "$base/starwalk-$v-$arch.tar.gz"

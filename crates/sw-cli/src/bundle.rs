@@ -38,9 +38,9 @@ pub fn submit(cx: &mut Cx<'_>, policy: &Path, signatures: &[PathBuf]) -> Result<
     let bytes = read(policy, MOST_POLICY)?;
     let said = Policy::parse(&bytes).map_err(|why| {
         Fail::Refused(format!(
-            "{} does not read as a policy ({}). Nothing was sent.",
+            "{} cannot be used as a policy: {}. Nothing was sent.",
             policy.display(),
-            why.code()
+            sw_policy::files::explain_text(&bytes).unwrap_or_else(|| why.code().to_owned())
         ))
     })?;
     let mut held = Vec::new();

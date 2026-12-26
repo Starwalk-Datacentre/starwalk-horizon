@@ -17,7 +17,9 @@ pub mod restore;
 pub mod trial;
 pub mod uninstall;
 pub mod upgrade;
-pub mod version;
+
+/// The version of this `swh`.
+pub(crate) const HERE: &str = env!("CARGO_PKG_VERSION");
 
 /// Why a command did not do its work, and its exit code (C9 5.6).
 #[derive(Clone, Debug, PartialEq, Eq)]

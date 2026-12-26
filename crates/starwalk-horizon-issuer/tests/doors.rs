@@ -259,7 +259,7 @@ fn the_rates_of_an_hour() {
         ask(
             &issuer,
             Door::Clients,
-            Who::Agent,
+            Who::Web,
             Op::IssueNode,
             &node_call("web-1", u8::try_from(n).unwrap()),
         )
@@ -268,7 +268,7 @@ fn the_rates_of_an_hour() {
     let refused = ask(
         &issuer,
         Door::Clients,
-        Who::Agent,
+        Who::Web,
         Op::IssueNode,
         &node_call("web-1", 99),
     )

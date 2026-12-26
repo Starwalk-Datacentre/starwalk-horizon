@@ -1,5 +1,5 @@
 //! A release of StarWalk Horizon and how it is checked (contract C9 3 and 4). `sw` uses it to put the software
-//! on a server, and `swh upgrade` will. `get.sh` makes the same checks in shell.
+//! on a server, and so does `swh upgrade`. `get.sh` makes the same checks in shell.
 //!
 //! The checksums catch a damaged download. The signature, checked with `cosign` where it is installed, is what
 //! proves that the files came from this project's release workflow, at the tag of that version.
@@ -8,6 +8,10 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, Output};
+
+mod version;
+
+pub use version::Version;
 
 /// The GitHub repository whose releases are downloaded.
 pub const REPOSITORY: &str = "Starwalk-Datacentre/starwalk-horizon";

@@ -1,6 +1,6 @@
 # C7 Access
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 8 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 8?", he answered "Apply it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 30 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Should 0.1.2 wait for this fix, with contracts revision 30, points A to D?", he answered "Yes, fix it first". See `conventions.md` section 11.
 
 Uses `conventions.md` (C1) and `agent-protocol.md` (C5). The screens for this contract are in the design canvas: Setup 2, 5 and 6, Sign in, People and access, Add person.
 
@@ -235,6 +235,8 @@ Then one `[serial <serial>]` section for each entry. The serial is 32 lowercase 
 | `time` | `time` | When it was added |
 | `reason` | `code` | `revoked`, `replaced`, `lost`, `left` or `recovered` |
 
+A node has at most two certificates that open anything: the newest, and the one that asked for it. The issuer puts any other that it had on record on the denylist, as `replaced`, when it makes a new one. One that has ended is left out, so a renewal in time adds nothing to the list.
+
 ```
 format = starwalk-denylist
 version = 1
@@ -272,7 +274,7 @@ Only root on the Horizon host can recover access. The web never offers it.
 | `init` | The setup program, at step 5 | The organisation, the address | Both CAs, and the first certificates of the two listeners | Repeatable until setup finishes. It replaces everything made before, and refuses after |
 | `server-certs` | The issuer's own timer, and `swh` | The address from the config | New certificates for the two listeners | |
 | `issue-person` | The web process (for an Admin, or at renewal), the setup program, `swh recover` | A person's name | A package in memory, a passphrase, a serial and the SHA-256 of the certificate | 10 an hour |
-| `issue-node` | The web process (enrolment, C8 6), the agent listener (`RENEW`, C5 9), `swh enrol-local` | A node name, a public key | A certificate in PEM, a serial. The issuer records the serial for that node name (C10 8) | 60 an hour |
+| `issue-node` | The web process (enrolment, C8 6), the agent listener (`RENEW`, C5 9), `swh enrol-local` | A node name, a public key | A certificate in PEM, a serial. The issuer records the serial for that node name (C10 8) | 60 an hour. A renewal at the earliest after 30 days, and one a day for each node (C5 9) |
 | `revoke` | The web process (for an Admin, for a person or a node), `swh` | `kind`, `who`, a reason, and a serial for a person | The denylist is updated. For a node the issuer uses its own record of the serials it issued for that name (C10 8) | |
 | `export-keys` | `swh`, on `issuer-root.sock` only | A reason: `seal` or `backup` | Both CA keys, as PKCS#8 | `seal`: once for each `init`, and refused after that. `backup`: any time after setup has finished |
 

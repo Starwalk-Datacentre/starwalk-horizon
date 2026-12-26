@@ -7,8 +7,8 @@
 mod common;
 
 use common::{
-    Fixture, ask, export_call, init_call, logged, node_call, person_call, read, revoke_node_call,
-    revoke_person_call,
+    Fixture, ask, export_call, init_call, logged, node_call, person_call, read, renew_call,
+    revoke_node_call, revoke_person_call,
 };
 use starwalk_horizon_issuer::{Door, Fail, Issuer, Who};
 use sw_docs::{Icall, Op};
@@ -28,7 +28,7 @@ fn asks() -> Vec<(Door, Who, Op, Icall)> {
             Door::Clients,
             Who::Agent,
             Op::IssueNode,
-            node_call("web-1", 1),
+            renew_call("web-1", 1, SERIAL),
         ),
         (
             Door::Clients,

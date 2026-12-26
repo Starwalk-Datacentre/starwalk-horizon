@@ -18,7 +18,7 @@
 set -eu
 umask 022
 
-release=0.1.1
+release=0.1.2
 repository=Starwalk-Datacentre/starwalk-horizon
 issuer=https://token.actions.githubusercontent.com
 
@@ -111,6 +111,14 @@ install_horizon() {
     [ "$system" = linux ] || fail 2 "Horizon runs on Linux. For sw on this computer: sh get.sh sw"
     [ "$#" -le 1 ] || fail 64 "usage: sudo bash get.sh [version or release file]"
 
+    # Some servers let nothing run from /tmp, and the installer runs from here.
+    printf '#!/bin/sh\n' > "$work/try"
+    chmod 700 "$work/try"
+    if ! "$work/try" 2>/dev/null; then
+        rm -rf "$work"
+        work=$(mktemp -d /var/lib/starwalk-get.XXXXXXXXXX)
+    fi
+
     if [ "$#" -eq 1 ] && [ -f "$1" ]; then
         name=$(basename "$1")
         from=$(dirname "$1")
@@ -133,7 +141,7 @@ install_horizon() {
 
     tar -xzf "$work/$name" -C "$work" --no-same-owner
     folder=$work/${name%.tar.gz}
-    [ -x "$folder/bin/swh" ] || fail 1 "$name holds no release"
+    [ -f "$folder/bin/swh" ] || fail 1 "$name holds no release"
 
     status=0
     "$folder/bin/swh" install "$folder" --checked "$checked" || status=$?
@@ -152,7 +160,7 @@ install_sw() {
     check
     tar -xzf "$work/$name" -C "$work" --no-same-owner
     sw=$work/${name%.tar.gz}/sw
-    [ -x "$sw" ] || fail 1 "$name holds no sw"
+    [ -f "$sw" ] || fail 1 "$name holds no sw"
 
     into=/usr/local/bin
     as_root=
