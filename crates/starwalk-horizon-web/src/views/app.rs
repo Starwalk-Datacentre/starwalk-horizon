@@ -129,7 +129,7 @@ fn uptime(scene: &Scene<'_>, at: Placed<'_>) -> Html {
 }
 
 /// What is the case with this app, when something is.
-fn trouble(scene: &Scene<'_>, at: Placed<'_>) -> Html {
+pub(super) fn trouble(scene: &Scene<'_>, at: Placed<'_>) -> Html {
     let (node, app) = (at.node, at.app);
     let server = format!("/servers/{}", node.name);
     let to_server = |word: &str| go(word, None, &server, Look::Outlined);
@@ -227,7 +227,7 @@ fn sections(scene: &Scene<'_>, address: &str, here: &str) -> Html {
 }
 
 /// The name, the state and the buttons.
-fn top(scene: &Scene<'_>, at: Placed<'_>, here: &str) -> Html {
+pub(super) fn top(scene: &Scene<'_>, at: Placed<'_>, here: &str) -> Html {
     let app = at.app;
     let is = scene.app(at);
     let off = is.sign == Sign::Off;

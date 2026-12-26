@@ -13,7 +13,7 @@ use sw_ui::{Html, Icon, html};
 
 use super::{Node, client_days, role_word};
 use crate::history::{self, Range};
-use crate::http::{Reply, page};
+use crate::http::{CUT, Reply, page};
 use crate::members::Ctx;
 use crate::pressed::{self, Waiting};
 use crate::seen::App;
@@ -593,6 +593,8 @@ impl<'a> Scene<'a> {
 
     /// A whole page. `live` is false for one where something is typed.
     pub(crate) fn page(&self, sheet: &Sheet<'_>, needs: &[Need], body: Html) -> Reply {
+        let body = body.into_string();
+        let open = body.contains(CUT);
         let app = self.ctx.app;
         let client = self.ctx.client;
         let apps = self
@@ -652,10 +654,11 @@ impl<'a> Scene<'a> {
             needs,
             csrf: &self.csrf,
             told: told.as_ref(),
-            again: sheet.live.then(|| self.again()),
+            again: (sheet.live && !open).then(|| self.again()),
+            open,
             single: app.config.mode == Mode::Single,
         };
-        page(sheet.status, frame.draw(body))
+        page(sheet.status, frame.draw(Html::from_already_escaped(body)))
     }
 }
 

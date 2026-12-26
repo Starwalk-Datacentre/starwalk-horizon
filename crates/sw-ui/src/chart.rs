@@ -266,6 +266,48 @@ pub fn month(days: &[Day], foot: &str) -> Html {
     }
 }
 
+/// How much a log had in one part of the time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Amount {
+    pub lines: u32,
+    /// The errors and warnings among them.
+    pub marked: u32,
+    /// When it begins, in words.
+    pub clock: String,
+}
+
+/// The amount of a log over time: a tick for each part, and yellow from below for its errors and warnings.
+#[must_use]
+pub fn flow(parts: &[Amount]) -> Html {
+    let most = parts.iter().map(|part| part.lines).max().unwrap_or(0);
+    // In tenths, and never so low that it is not seen. A quiet log does not fill the height.
+    let tall = |n: u32, least: u64| {
+        let tenths = (u64::from(n) * 380 / u64::from(most.max(8))).max(least);
+        format!("M1 40v-{}.{}", tenths / 10, tenths % 10)
+    };
+    html! {
+        div class="flow" {
+            @for (at, part) in parts.iter().enumerate() {
+                i class=[(at * 2 > parts.len()).then_some("r")] {
+                    svg viewBox="0 0 2 40" preserveAspectRatio="none" aria-hidden="true" {
+                        path class="floor" d="M1 40v-1" {}
+                        @if part.lines > 0 { path class="all" d=(tall(part.lines, 20)) {} }
+                        @if part.marked > 0 { path class="hit" d=(tall(part.marked, 30)) {} }
+                    }
+                    b {
+                        (many_of(part.lines, "line"))
+                        small { @if part.marked > 0 { (part.marked) " marked, " } (part.clock) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn many_of(number: u32, word: &str) -> String {
+    crate::page::many(usize::try_from(number).unwrap_or(usize::MAX), word)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Chart, Day, Spot, gauge, month, percent, spark, upper_edge};

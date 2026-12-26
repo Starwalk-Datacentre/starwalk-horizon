@@ -45,6 +45,8 @@ pub enum Icon {
     Restart,
     Unplug,
     Disk,
+    Search,
+    Wrap,
     Chip,
     Out,
 }
@@ -127,6 +129,10 @@ fn paths(icon: Icon) -> &'static str {
         }
         Icon::Chip => {
             r#"<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/>"#
+        }
+        Icon::Search => r#"<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>"#,
+        Icon::Wrap => {
+            r#"<path d="M4 6h16M4 12h12.5a3 3 0 0 1 0 6H12M4 18h4"/><path d="m14.5 15.5-2.5 2.5 2.5 2.5"/>"#
         }
         Icon::Out => r#"<path d="M14 5H6v14h8M10.5 12H20M16.5 8.5 20 12l-3.5 3.5"/>"#,
     }

@@ -53,6 +53,8 @@ pub struct Timing {
     pub logs: Duration,
     /// How long a node has to answer a click (C5 7.1).
     pub click: Duration,
+    /// How long a page is kept open, before it goes on as a fresh one (docs/ui-plan.md 11.1).
+    pub kept_open: Duration,
 }
 
 impl Default for Timing {
@@ -68,6 +70,7 @@ impl Default for Timing {
             handover: seconds(1),
             logs: seconds(15),
             click: seconds(2),
+            kept_open: seconds(300),
         }
     }
 }
@@ -176,6 +179,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
         body_wait: timing.head,
         logs_wait: timing.logs,
         click_wait: timing.click,
+        kept_open: timing.kept_open,
     });
     // What setup left is there before the first connection.
     handover::import(&app);

@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use hyper::StatusCode;
+use hyper::body::Bytes;
 use sw_docs::{Icall, Op};
 use sw_horizon::issuer;
 use sw_password::{code_digest, new_code};
@@ -589,7 +590,11 @@ pub(crate) async fn revoke(ctx: &Ctx<'_>, name: &str, form: &Form) -> Reply {
 pub(crate) fn download(ctx: &Ctx<'_>, token: &str) -> Reply {
     let taken = lock(&ctx.app.downloads).take(token, ctx.signed.token, ctx.app.now());
     match taken {
-        Some((name, bytes)) => attachment(&name, &bytes),
+        Some((name, bytes)) => attachment(
+            &format!("starwalk-access-{name}.p12"),
+            "application/x-pkcs12",
+            Bytes::copy_from_slice(&bytes),
+        ),
         None => ctx.missing(),
     }
 }

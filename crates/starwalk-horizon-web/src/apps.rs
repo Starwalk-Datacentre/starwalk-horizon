@@ -1,31 +1,21 @@
-//! The app pages: every app that a server reports, one app with what the server did with it, and its newest log lines.
-//! Whoever sees servers sees apps (C7 8). Only an Admin and an Operator read logs, since an app can print a secret into
-//! them (C6 7).
+//! The app pages: every app that a server reports, and one app with what the server did with it. Whoever sees servers
+//! sees apps (C7 8).
 
-use hyper::StatusCode;
-use sw_api::{DEFAULT_LINES, Fail, MOST_LINES};
-use sw_docs::v2::{
-    self,
-    wire::{Read, ReadKind},
-};
 use sw_horizon::form::Form;
 use sw_horizon::registry::{self, Lookup};
 use sw_text::Scalar;
 
-use crate::api::journal;
 use crate::history::Range;
 use crate::http::Reply;
 use crate::members::Ctx;
-use crate::seen::{self, Lines};
+use crate::views;
 use crate::views::app;
 use crate::views::apps::{self as view, Filter};
 use crate::views::audit::Decided;
-use crate::views::logs::{self as logs_page, LogsPage, SINCE};
 use crate::views::scene::{Placed, Scene, Sheet};
-use crate::views::{self, Section};
 
 /// The most receipts that one app's page shows, and that its activity does.
-const MOST_SHOWN: u32 = 30;
+pub(crate) const MOST_SHOWN: u32 = 30;
 const MOST_ACTIVITY: u32 = 200;
 
 /// `GET /apps`.
@@ -59,7 +49,7 @@ pub(crate) fn known(ctx: &Ctx<'_>, node: &str, name: &str) -> Result<bool, Reply
 }
 
 /// The page of one app: `draw` gets its place, when its server reports it, and what the server did with it.
-fn page(
+pub(crate) fn page(
     ctx: &Ctx<'_>,
     node: &str,
     name: &str,
@@ -120,130 +110,4 @@ pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str, query: &Form) -> Reply
 /// `GET /apps/{node}/{app}/activity`.
 pub(crate) fn activity(ctx: &Ctx<'_>, node: &str, name: &str) -> Reply {
     page(ctx, node, name, MOST_ACTIVITY, app::activity)
-}
-
-/// What the logs page is asked to show.
-struct Asked<'a> {
-    node: &'a str,
-    name: &'a str,
-    lines: &'a str,
-    error: &'a str,
-    problem: Option<&'a str>,
-    answer: Option<&'a Lines>,
-}
-
-fn logs_view(ctx: &Ctx<'_>, status: StatusCode, asked: &Asked<'_>) -> Reply {
-    let body = logs_page::logs(&LogsPage {
-        now: ctx.app.now(),
-        node: asked.node,
-        name: asked.name,
-        csrf: &ctx.signed.csrf(),
-        lines: asked.lines,
-        error: asked.error,
-        problem: asked.problem,
-        answer: asked.answer,
-    });
-    ctx.view(
-        status,
-        Section::Apps,
-        "Logs",
-        &["Apps", asked.name, "Logs"],
-        body,
-    )
-}
-
-/// `GET /apps/{node}/{app}/logs`: the form. Nothing is asked of the server until a button is pressed.
-pub(crate) fn logs_form(ctx: &Ctx<'_>, node: &str, name: &str) -> Reply {
-    if let Err(reply) = ctx.writer() {
-        return reply;
-    }
-    if let Err(reply) = known(ctx, node, name) {
-        return reply;
-    }
-    let lines = DEFAULT_LINES.to_string();
-    logs_view(
-        ctx,
-        StatusCode::OK,
-        &Asked {
-            node,
-            name,
-            lines: &lines,
-            error: "",
-            problem: None,
-            answer: None,
-        },
-    )
-}
-
-/// `POST /apps/{node}/{app}/logs`: asks the server for its newest lines.
-pub(crate) async fn logs(ctx: &Ctx<'_>, node: &str, name: &str, form: &Form) -> Reply {
-    if let Err(reply) = ctx.writer() {
-        return reply;
-    }
-    if let Err(reply) = known(ctx, node, name) {
-        return reply;
-    }
-    let typed = form.get("lines").trim();
-    let mut asked = Asked {
-        node,
-        name,
-        lines: typed,
-        error: "",
-        problem: None,
-        answer: None,
-    };
-    let Some(lines) = typed
-        .parse::<u32>()
-        .ok()
-        .filter(|n| (1..=MOST_LINES).contains(n))
-    else {
-        asked.error = "A number from 1 to 1000.";
-        return logs_view(ctx, StatusCode::UNPROCESSABLE_ENTITY, &asked);
-    };
-    let Some(seconds) = SINCE
-        .iter()
-        .find(|(_, value, _)| *value == form.get("since"))
-        .map(|(_, _, seconds)| *seconds)
-    else {
-        asked.error = "Press one of the buttons.";
-        return logs_view(ctx, StatusCode::UNPROCESSABLE_ENTITY, &asked);
-    };
-    let since = (seconds > 0).then(|| ctx.app.now().saturating_sub(seconds));
-    let question = Read {
-        id: String::new(),
-        kind: ReadKind::Logs,
-        app: Some(name.to_owned()),
-        container: None,
-        docker: Vec::new(),
-        image: None,
-        lines: v2::wire::Lines {
-            lines: Some(lines),
-            since,
-            ..v2::wire::Lines::default()
-        },
-    };
-    let problem = match journal::fetch(ctx.app, node, &question).await {
-        Ok(held) => {
-            let Some(answer) = seen::logs(&held.document, &held.body) else {
-                return ctx.failed("stored logs do not read");
-            };
-            (ctx.app.log)(&format!(
-                "the logs of {name} on {node} were read by {}",
-                ctx.client.person
-            ));
-            asked.answer = Some(&answer);
-            return logs_view(ctx, StatusCode::OK, &asked);
-        }
-        Err(Fail::NotFound) => format!("{node} does not report an app named {name} now."),
-        Err(Fail::NodeOffline) => {
-            format!("{node} has not reported for a while, so it cannot be asked now.")
-        }
-        Err(Fail::Rate(wait)) => format!(
-            "A server is asked for logs at most once every 2 seconds. Wait {wait} seconds and ask again."
-        ),
-        Err(Fail::Timeout) => format!("{node} did not answer in time. Ask again."),
-        Err(_) => "Horizon could not ask the server. Ask again.".to_owned(),
-    };
-    asked.problem = Some(&problem);
-    logs_view(ctx, StatusCode::OK, &asked)
 }

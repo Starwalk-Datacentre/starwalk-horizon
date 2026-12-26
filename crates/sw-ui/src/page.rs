@@ -185,6 +185,8 @@ pub struct Frame<'a> {
     pub told: Option<&'a Told>,
     /// Seconds after which the page is loaded again. Never on a page where something is typed.
     pub again: Option<u32>,
+    /// The end of the page comes later, because it is kept open. So nothing that matters stands after the body.
+    pub open: bool,
     /// Horizon and its only server share one machine, and every page says so (docs/design.md 14.5).
     pub single: bool,
 }
@@ -193,6 +195,12 @@ pub struct Frame<'a> {
 #[must_use]
 pub fn many(number: usize, word: &str) -> String {
     format!("{number} {word}{}", if number == 1 { "" } else { "s" })
+}
+
+fn single() -> Html {
+    html! {
+        p class="single" { "Single machine mode: Horizon and your apps share this server. This is for trying it out and for small setups. For production, use another server." }
+    }
 }
 
 impl Frame<'_> {
@@ -348,6 +356,8 @@ impl Frame<'_> {
                 }
                 body {
                     a class="skip" href="#main" { "Skip to content" }
+                    // Before the page and not after it, so that a phone has it while the page is kept open.
+                    (self.thumbs())
                     div class="shell" {
                         (self.side())
                         div class="side" {
@@ -360,20 +370,18 @@ impl Frame<'_> {
                                 }
                                 (self.bell())
                             }
-                            main id="main" tabindex="-1" {
+                            main id="main" tabindex="-1" class=[self.open.then_some("open")] {
                                 @if let Some(told) = self.told {
                                     p class=(format!("told{}{}", if told.good { "" } else { " bad" }, if told.again { " still" } else { "" })) role="status" {
                                         (icon(if told.good { Icon::Check } else { Icon::Warn })) span { (told.words) }
                                     }
                                 }
+                                @if self.single && self.open { (single()) }
                                 (body)
-                                @if self.single {
-                                    p class="single" { "Single machine mode: Horizon and your apps share this server. This is for trying it out and for small setups. For production, use another server." }
-                                }
+                                @if self.single && !self.open { (single()) }
                             }
                         }
                     }
-                    (self.thumbs())
                 }
             }
         }

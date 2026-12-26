@@ -7,7 +7,8 @@
 //!
 //! Options: `--port N`, by default 8787. `--apps N` puts that many apps on the first server. `--images FILE` shows the
 //! icons that real images get. A line is an app and its image, such as `notes registry.example.com/notes`, or a server
-//! and its system after an equals sign, such as `web-1 = Linux 6`. An app that is not there yet is added.
+//! and its system after an equals sign, such as `web-1 = Linux 6`. An app that is not there yet is added. `--open N`
+//! keeps a log that follows open for that many seconds, by default 300, before it goes on as a fresh page.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 #[path = "../tests/common/mod.rs"]
@@ -447,21 +448,23 @@ impl Server {
     /// The lines of a log, read as a server reads them.
     fn logs(&self, view: &mut View, read: &Read) {
         let app = read.app.clone().unwrap();
-        let mut file = String::new();
-        for n in (0..400_u64).rev() {
-            let at = now() - n * 47;
-            let words = match noise(n + at / DAY) % 9 {
-                0 => "warn: a request took 1.4 s",
-                1 => "error: upstream closed the connection",
-                2..=5 => "GET /health 200",
-                _ => "GET / 200",
-            };
-            file.push_str(&format!("{at}.{:03} {words}\n", noise(n) % 1000));
-        }
-        let files = vec![lines::Files {
-            container: read.container.clone().unwrap_or_else(|| app.clone()),
-            files: vec![std::io::Cursor::new(file.as_bytes())],
-        }];
+        let Some(play) = self.apps.iter().find(|play| play.app.name == app) else {
+            return;
+        };
+        let files: Vec<_> = (0_u64..)
+            .zip(&play.app.containers)
+            .filter(|(_, part)| {
+                read.container
+                    .as_ref()
+                    .is_none_or(|only| *only == part.name)
+            })
+            .map(|(place, part)| lines::Files {
+                container: part.name.clone(),
+                files: vec![std::io::Cursor::new(
+                    said(&play.app, place, part, play.seed, now()).into_bytes(),
+                )],
+            })
+            .collect();
         let until = Instant::now() + Duration::from_secs(5);
         let Ok(found) = lines::read(files, &read.lines, (now(), 0), until, lines::LEAP_FROM) else {
             return;
@@ -495,6 +498,63 @@ impl Server {
         )
         .unwrap();
     }
+}
+
+/// What a container has printed in the last day. The same lines each time it is asked, and a few new ones.
+fn said(app: &App, place: u64, part: &Container, seed: u64, now: u64) -> String {
+    const WEB: [&str; 9] = [
+        "GET / 200 12 ms",
+        "GET /api/items?page=2 200 31 ms",
+        "GET /assets/app.css 304 1 ms",
+        "POST /api/items 201 48 ms",
+        "GET /favicon.ico 200 2 ms",
+        "GET /api/items/8143 200 17 ms",
+        "session of a visitor renewed",
+        "warn: GET /api/reports took 1.8 s",
+        "error: upstream closed the connection, trying again",
+    ];
+    const DATA: [&str; 9] = [
+        "checkpoint starting: time",
+        "checkpoint complete: wrote 118 buffers (0.7%)",
+        "connection received: host=10.0.0.4 port=51722",
+        "connection authorized: user=app database=app",
+        "automatic vacuum of table \"app.items\": 0 pages removed",
+        "disconnection: session time: 0:04:11.208",
+        "checkpoint complete: wrote 64 buffers (0.4%)",
+        "warn: checkpoints are occurring 28 seconds apart",
+        "error: canceling statement due to statement timeout",
+    ];
+    const DOWN: [&str; 4] = [
+        "reading settings from the environment",
+        "connecting to the mail server at 10.0.0.9:587",
+        "error: connect 10.0.0.9:587: connection refused",
+        "fatal: no mail server, ending",
+    ];
+    let data = place > 0 || part.source.path.contains("postgres");
+    let every = if data { 21 } else { 4 } + seed % 5;
+    let bad = matches!(app.state, State::Failed | State::Unhealthy);
+    let mut file = String::new();
+    for step in now.saturating_sub(DAY) / every..=now / every {
+        let chance = noise(seed ^ (step * 31 + place));
+        let at = step * every + chance % every;
+        let ended = matches!(app.state, State::Stopped | State::Done);
+        if at >= now || (ended && at > app.since) || chance.is_multiple_of(7) {
+            continue;
+        }
+        let list: &[&str] = if data { &DATA } else { &WEB };
+        // Trouble is rare, and more of it comes in some quarters of an hour.
+        let rough = noise(seed + at / 900).is_multiple_of(9);
+        let words = if bad && at > app.since && !data {
+            DOWN[usize::try_from(step % 4).unwrap()]
+        } else if chance % if rough { 5 } else { 90 } == 1 {
+            list[7 + usize::from(chance.is_multiple_of(3))]
+        } else {
+            list[usize::try_from(chance / 97 % 7).unwrap()]
+        };
+        let moment = (at, u16::try_from(chance % 1000).unwrap());
+        file.push_str(&format!("{} stdout F {words}\n", lines::utc(moment)));
+    }
+    file
 }
 
 /// What a receipt says was done.
@@ -796,6 +856,9 @@ impl Admin {
             );
             return None;
         }
+        if method == "GET" && path.split('?').next()?.ends_with("/logs") {
+            return self.pass_open(stream, path);
+        }
         let ask = || self.send(method, path, (method == "POST").then_some(&body[..]));
         let mut answer = ask()?;
         if method == "GET" && String::from_utf8_lossy(&answer).contains("name=\"password\"") {
@@ -804,21 +867,55 @@ impl Admin {
             answer = ask()?;
         }
         let (head, body) = split(&answer);
-        let mut out = String::new();
-        for line in head.lines() {
-            let name = line.to_ascii_lowercase();
-            if !["set-cookie:", "connection:", "strict-transport-security:"]
-                .iter()
-                .any(|n| name.starts_with(n))
-            {
-                out.push_str(line);
-                out.push_str("\r\n");
-            }
-        }
-        out.push_str("Connection: close\r\n\r\n");
-        stream.write_all(out.as_bytes()).ok()?;
+        stream.write_all(outside(&head).as_bytes()).ok()?;
         stream.write_all(&body).ok()
     }
+
+    /// Passes a page on that Horizon keeps open, piece by piece as it comes.
+    fn pass_open(&self, stream: &mut TcpStream, path: &str) -> Option<()> {
+        // This renews the session when it has ended.
+        self.sign_in();
+        let cookie = self.cookie.lock().unwrap().clone()?;
+        let mut inside = Browser::connect(self.address, self.config.clone())?;
+        write!(
+            inside.stream,
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        )
+        .ok()?;
+        let (mut got, mut buffer) = (Vec::new(), [0_u8; 16 * 1024]);
+        let mut begun = false;
+        // It ends when Horizon closes the connection, or when nobody takes it.
+        loop {
+            let n = inside.stream.read(&mut buffer).ok().filter(|n| *n > 0)?;
+            if begun {
+                stream.write_all(&buffer[..n]).ok()?;
+                continue;
+            }
+            got.extend_from_slice(&buffer[..n]);
+            let (head, body) = split(&got);
+            if !head.is_empty() {
+                begun = true;
+                stream.write_all(outside(&head).as_bytes()).ok()?;
+                stream.write_all(&body).ok()?;
+            }
+        }
+    }
+}
+
+/// The head of an answer as the browser gets it.
+fn outside(head: &str) -> String {
+    let mut out = String::new();
+    for line in head.lines() {
+        let name = line.to_ascii_lowercase();
+        if !["set-cookie:", "connection:", "strict-transport-security:"]
+            .iter()
+            .any(|n| name.starts_with(n))
+        {
+            out.push_str(line);
+            out.push_str("\r\n");
+        }
+    }
+    out + "Connection: close\r\n\r\n"
 }
 
 fn split(bytes: &[u8]) -> (String, Vec<u8>) {
@@ -893,7 +990,10 @@ fn main() {
     }
     history(&mut servers, &mut view);
     std::fs::write(world.layout.setup_done(), b"").unwrap();
-    let web = world.web(Timing::default());
+    let web = world.web(Timing {
+        kept_open: Duration::from_secs(u64::from(number("--open", 300))),
+        ..Timing::default()
+    });
     let layout = world.layout.clone();
     thread::spawn(move || {
         loop {

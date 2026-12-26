@@ -14,6 +14,9 @@ pub(crate) const PER_MINUTE: usize = 120;
 const LOGINS_PER_MINUTE: usize = 10;
 /// A node serves one read of logs at a time, and this long apart (C8 5).
 const BETWEEN_LOGS: Duration = Duration::from_secs(2);
+/// The most pages of one person that are kept open (docs/ui-plan.md 11.1). A browser has six connections to one
+/// address, so two stay free for the next press.
+const MOST_OPEN: usize = 4;
 /// Past this many wrong passwords in a minute, across the listener, the answer is `rate`.
 const WRONG_PER_MINUTE: usize = 20;
 /// Five wrong passwords for one person in this long lock their login for as long again.
@@ -37,6 +40,8 @@ pub(crate) struct Limits {
     wrong: VecDeque<u64>,
     /// The reads of logs of each node: nothing while one waits, else when the last one ended.
     logs: HashMap<String, Option<Instant>>,
+    /// How many pages of each person are kept open.
+    open: HashMap<String, usize>,
 }
 
 impl Limits {
@@ -87,6 +92,25 @@ impl Limits {
 
     pub(crate) fn logs_ended(&mut self, node: &str) {
         self.logs.insert(node.to_owned(), Some(Instant::now()));
+    }
+
+    /// Takes one of the pages that a person can keep open. `false` when they have as many as they can.
+    pub(crate) fn page_opened(&mut self, person: &str) -> bool {
+        let open = self.open.entry(person.to_owned()).or_default();
+        if *open >= MOST_OPEN {
+            return false;
+        }
+        *open += 1;
+        true
+    }
+
+    pub(crate) fn page_ended(&mut self, person: &str) {
+        if let Some(open) = self.open.get_mut(person) {
+            *open = open.saturating_sub(1);
+            if *open == 0 {
+                self.open.remove(person);
+            }
+        }
     }
 
     /// The seconds to wait while too many wrong passwords have come in.
@@ -187,6 +211,19 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::{Downloads, Limits, locked_until};
+
+    #[test]
+    fn one_person_keeps_four_pages_open() {
+        let mut limits = Limits::default();
+        for _ in 0..4 {
+            assert!(limits.page_opened("admin-ops"));
+        }
+        assert!(!limits.page_opened("admin-ops"));
+        assert!(limits.page_opened("admin-kim"));
+        limits.page_ended("admin-ops");
+        assert!(limits.page_opened("admin-ops"));
+        assert!(!limits.page_opened("admin-ops"));
+    }
 
     #[test]
     fn five_wrong_passwords_in_15_minutes_lock_for_15_minutes() {

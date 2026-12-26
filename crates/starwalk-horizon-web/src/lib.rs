@@ -18,6 +18,7 @@ mod history;
 mod http;
 mod limits;
 mod login;
+mod logs;
 mod members;
 pub mod nodes;
 mod overview;

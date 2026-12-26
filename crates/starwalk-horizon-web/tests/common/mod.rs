@@ -291,6 +291,27 @@ impl Drop for World {
 
 pub(crate) const TLS13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
 
+/// Whether the body of this answer comes in pieces.
+pub(crate) fn chunked(head: &[u8]) -> bool {
+    String::from_utf8_lossy(head)
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+}
+
+fn pieces(mut body: &[u8]) -> Vec<u8> {
+    let mut whole = Vec::new();
+    while let Some(at) = body.windows(2).position(|w| w == b"\r\n") {
+        let length = std::str::from_utf8(&body[..at]).unwrap();
+        let length = usize::from_str_radix(length, 16).unwrap();
+        if length == 0 {
+            break;
+        }
+        whole.extend_from_slice(&body[at + 2..at + 2 + length]);
+        body = &body[at + 4 + length..];
+    }
+    whole
+}
+
 /// One connection of a browser.
 pub(crate) struct Browser {
     pub(crate) stream: StreamOwned<ClientConnection, TcpStream>,
@@ -331,6 +352,16 @@ impl Browser {
             }
             // Counted in bytes: a font or a package is no text.
             if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                // A page that is kept open comes in pieces.
+                if chunked(&got[..at]) {
+                    if got.ends_with(b"\r\n0\r\n\r\n") {
+                        let body = pieces(&got[at + 4..]);
+                        got.truncate(at + 4);
+                        got.extend(body);
+                        break;
+                    }
+                    continue;
+                }
                 let length: usize = String::from_utf8_lossy(&got[..at])
                     .lines()
                     .find_map(|l| {

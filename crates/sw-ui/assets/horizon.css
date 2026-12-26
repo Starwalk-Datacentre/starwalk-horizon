@@ -268,6 +268,79 @@ h2 .num { margin-left: 8px; font-weight: 400; color: var(--dim); }
 .seg a[aria-current] { background: #242424; color: #fff; }
 .seg span { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.gap { flex: 1; }
+.find { display: flex; align-items: center; gap: 9px; width: 270px; height: 34px; padding: 0 11px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surf); color: var(--dim); }
+.find:hover { border-color: var(--line3); }
+.find:focus-within { border-color: #777; background: #000; color: #fff; }
+.find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--fg); font-size: 13.5px; text-overflow: ellipsis; }
+.find input::-webkit-search-cancel-button { filter: grayscale(1) invert(1); opacity: .5; }
+::placeholder { color: var(--dim); opacity: 1; }
+.btn.drop { font-weight: 400; }
+.btn.drop .ic { width: 14px; height: 14px; margin-right: -3px; color: var(--dim); }
+.btn[role=switch] { color: var(--mut); font-weight: 400; }
+.btn.on, .btn.on[role=switch] { border-color: var(--line3); background: var(--surf3); color: #fff; }
+.it[aria-current] { color: #fff; font-weight: 500; }
+.lamp { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--dim); }
+.on .lamp { background: var(--green); animation: breathe 1.8s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .35; } }
+label.ib { cursor: pointer; }
+label.ib input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+label.ib:has(input:checked) { background: var(--surf3); color: #fff; }
+label.ib:has(input:focus-visible) { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* A log. The page is kept open, so what comes later lies over what it replaces, and all that is not a line stands before
+   the lines, whatever its place on the screen. */
+main.open { display: flex; flex-direction: column; }
+main.open > * { flex: none; }
+main.open > .single { order: 1; }
+.reads { display: grid; min-height: 340px; }
+.reads > * { grid-area: 1 / 1; min-width: 0; }
+.asking { color: var(--mut); padding: 8px 0; }
+.read { position: relative; z-index: 1; display: flex; flex-direction: column; background: var(--bg); }
+.read > .under { order: 1; }
+.read > .empty { margin: 0; }
+.say { padding: 8px 150px 6px 0; color: var(--mut); }
+.say b { font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums; }
+.under { margin-top: 10px; font-size: 12.5px; color: var(--dim); }
+.flow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 40px; margin: 8px 0 0; }
+.flow i { position: relative; font-style: normal; }
+.flow svg { display: block; width: 100%; height: 40px; overflow: visible; }
+.flow path { fill: none; stroke-width: 3; vector-effect: non-scaling-stroke; }
+.flow .floor { stroke: #333; }
+.flow .all { stroke: #6e6e6e; }
+.flow .hit { stroke: var(--yellow); }
+.flow i:hover .all { stroke: #fff; }
+.flow b { position: absolute; bottom: calc(100% + 5px); left: 0; z-index: 4; padding: 4px 8px; border-radius: 7px; background: #f2f2f2; color: #000; font: 600 12.5px/1.3 var(--sans); white-space: nowrap; font-variant-numeric: tabular-nums; opacity: 0; pointer-events: none; }
+.flow small { margin-left: 7px; font-weight: 400; color: #444; }
+.flow .r b { left: auto; right: 0; }
+.flow i:hover b { opacity: 1; }
+/* The box runs from its end: it begins at the newest line and stays there while more come, until somebody scrolls. */
+.logbox { display: flex; flex-direction: column-reverse; height: max(340px, calc(100vh - 470px)); margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: #050505; overflow: auto; overscroll-behavior: contain; }
+.log { width: max-content; min-width: 100%; margin-bottom: auto; padding: 10px 0; font: 400 12.5px/1.6 var(--mono); font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
+.log li:not(.word) { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 12px; padding: 0 16px; border-left: 2px solid transparent; white-space: pre; }
+.log.named li:not(.word) { grid-template-columns: 62px 78px minmax(0, 1fr); }
+.log.bare li:not(.word) { grid-template-columns: minmax(0, 1fr); }
+.log li:not(.word):hover { background: #111; }
+.log time { color: #7d7d7d; }
+.log li > b { font-weight: 400; color: #9a9a9a; overflow: hidden; text-overflow: ellipsis; }
+.log li > span { color: #d2d2d2; }
+.log .e { border-color: var(--red); background: #13090a; }
+.log .e > span { color: #ffc4c8; }
+.log .w { border-color: var(--yellow); }
+.log li:is(.day, .nothing):not(.word) { display: block; padding-block: 5px; font-family: var(--sans); color: var(--dim); }
+.log .nothing { white-space: normal !important; }
+.log .nothing b { font-weight: 500; color: var(--fg); }
+.log .nothing a { color: var(--fg); text-decoration: underline; text-decoration-color: #555; text-underline-offset: 3px; }
+.logs-tools:has(.wraps input:checked) ~ .reads .log { width: auto; }
+.logs-tools:has(.wraps input:checked) ~ .reads .log li { white-space: pre-wrap; overflow-wrap: anywhere; }
+mark { border-radius: 2px; background: #fff; color: #000; }
+.log .word { position: absolute; top: 0; right: 0; display: grid; justify-items: end; min-width: 140px; padding: 8px 0 6px; background: var(--bg); font: 400 14px/1.5 var(--sans); }
+.word > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 8px; padding-left: 12px; background: var(--bg); }
+.log .word span { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.log .word :is(.late, .lost) { color: var(--yellow-in); }
+.word a { text-decoration: underline; text-underline-offset: 3px; }
+.word .lost { animation: lost .01s linear 30s both; }
+@keyframes lost { from { visibility: hidden; } to { visibility: visible; } }
 
 /* What needs somebody. */
 .needs { border: 1px solid var(--line); border-radius: 12px; }
@@ -423,6 +496,20 @@ figcaption b { font-size: 19px; font-weight: 500; letter-spacing: -.02em; color:
   .ib { width: 40px; height: 40px; }
   .it { min-height: 42px; }
   .field input { height: 44px; font-size: 16px; }
+  .find { flex: 1 0 100%; height: 40px; }
+  .find input { font-size: 16px; }
+  .seg a { height: 34px; }
+  .gap { display: none; }
+  .say { padding-right: 0; }
+  .read:has(.word) { padding-top: 26px; }
+  .log .word { right: auto; left: 0; justify-items: start; padding: 4px 0; }
+  .word > span { padding: 0; }
+  .logbox { height: 56vh; }
+  .log { width: auto; font-size: 12px; }
+  .log li:not(.word), .log.named li:not(.word) { grid-template-columns: 58px minmax(0, 1fr); gap: 0 9px; padding: 1px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .log.named li > b { grid-column: 2; }
+  .log.named li > b + span { grid-column: 2; }
+  .wraps { display: none; }
   .head > div:first-child, .head.thing > div:first-child { min-width: 100%; }
   .racks:is(.n2, .n3, .n4), .pair, .pair.three { grid-template-columns: minmax(0, 1fr); }
   .need { grid-template-columns: 30px minmax(0, 1fr) auto; }
@@ -439,4 +526,6 @@ figcaption b { font-size: 19px; font-weight: 500; letter-spacing: -.02em; color:
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+  /* This one is no movement but a wait. */
+  .log .word .lost { animation-delay: 30s !important; }
 }

@@ -6,7 +6,7 @@
 use aws_lc_rs::{constant_time, digest, hmac};
 use hyper::Method;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
-use sw_store::Session;
+use sw_store::{People, Session};
 
 use crate::door::Client;
 use crate::state::App;
@@ -95,6 +95,37 @@ fn looks_again(method: &Method, headers: &HeaderMap) -> bool {
     *method == Method::GET && anew && !by_a_person
 }
 
+/// A session, and whether it holds now for this certificate.
+fn look(
+    people: &People,
+    client: &Client,
+    token: &[u8; 32],
+    now: u64,
+) -> Result<Option<(Session, bool)>, sw_store::Error> {
+    let Some(session) = people.session(token)? else {
+        return Ok(None);
+    };
+    let (used, made) = people.session_rule()?.ended_at(now);
+    let holds = session.serial == client.serial
+        && session.digest == client.digest
+        && session.person == client.person
+        && session.used > used
+        && session.created > made;
+    Ok(Some((session, holds)))
+}
+
+/// Whether the session of a page that is kept open still holds. This is no use of it.
+pub(crate) fn still(app: &App, client: &Client, token: &[u8; 32]) -> bool {
+    let found = look(&app.people(), client, token, app.now());
+    match found {
+        Ok(found) => found.is_some_and(|(_, holds)| holds),
+        Err(why) => {
+            (app.log)(&format!("the people: {why}"));
+            false
+        }
+    }
+}
+
 /// The session of a request, checked against the certificate it came in on (C7 7.2). A session that no longer
 /// holds is removed.
 pub(crate) fn find(app: &App, client: &Client, method: &Method, headers: &HeaderMap) -> Found {
@@ -107,23 +138,14 @@ pub(crate) fn find(app: &App, client: &Client, method: &Method, headers: &Header
     let token = sha256(&value);
     let now = app.now();
     let mut people = app.people();
-    let found = people
-        .session(&token)
-        .and_then(|session| Ok((session, people.session_rule()?)));
-    let (session, rule) = match found {
-        Ok((Some(session), rule)) => (session, rule),
-        Ok((None, _)) => return Found::Ended,
+    let (session, holds) = match look(&people, client, &token, now) {
+        Ok(Some(found)) => found,
+        Ok(None) => return Found::Ended,
         Err(why) => {
             (app.log)(&format!("the people: {why}"));
             return Found::Ended;
         }
     };
-    let (used, made) = rule.ended_at(now);
-    let holds = session.serial == client.serial
-        && session.digest == client.digest
-        && session.person == client.person
-        && session.used > used
-        && session.created > made;
     if !holds {
         if let Err(why) = people.end_session(&token) {
             (app.log)(&format!("the people: {why}"));

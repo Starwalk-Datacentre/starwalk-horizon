@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use common::{Browser, Person, TLS13, World, answer_click, answer_read, now, sha256};
+use common::{
+    Browser, Person, TLS13, World, answer_click, answer_logs_2, answer_read, now, sha256,
+};
 use rustls::ClientConfig;
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Clock, Timing};
@@ -246,12 +248,25 @@ fn horizon(
     String,
     Arc<AtomicU64>,
 ) {
+    horizon_with(name, Timing::default())
+}
+
+fn horizon_with(
+    name: &str,
+    timing: Timing,
+) -> (
+    World,
+    starwalk_horizon_web::Handle,
+    Visitor,
+    String,
+    Arc<AtomicU64>,
+) {
     let mut world = World::new(name);
     world.serve_issuer();
     let ops = world.person("admin-ops", true);
     with_password(&world, "admin-ops");
     let (clock, offset) = movable();
-    let web = world.web_at(Timing::default(), clock);
+    let web = world.web_at(timing, clock);
     let mut admin = Visitor::new(&world, web.address(), &ops);
     let csrf = admin.signed_in();
     (world, web, admin, csrf, offset)
@@ -1401,49 +1416,27 @@ fn app_and_audit_pages() {
             .contains("href=\"/apps/app-1/shop\"")
     );
 
-    // Logs: the form asks nothing of the server. A button does, and what it wrote is shown escaped.
-    let form = admin.get("/apps/app-1/shop/logs");
-    assert_eq!(form.status, 200);
-    assert!(form.text().contains("How many lines"), "{}", form.text());
-    assert!(
-        sw_horizon::outbox::list(&world.layout, "app-1")
-            .unwrap()
-            .is_empty()
-    );
-    let fetch = |visitor: &mut Visitor, token: &str, lines: &str, since: &str| {
-        visitor.post(
-            "/apps/app-1/shop/logs",
-            &[("csrf", token), ("lines", lines), ("since", since)],
-        )
-    };
-    let bad = fetch(&mut admin, &csrf, "0", "0");
-    assert_eq!(bad.status, 422);
-    assert!(bad.text().contains("A number from 1 to 1000."));
-    assert_eq!(fetch(&mut admin, &csrf, "10", "77").status, 422);
-    assert_eq!(fetch(&mut admin, "another", "10", "0").status, 403);
+    // Logs of a server with 0.1.0: the lines without a time, and none of what only an updated server can do.
     let lines = b"<script>alert(1)</script>\nready\n";
     let layout = world.layout.clone();
     let shown = std::thread::scope(|scope| {
         let answer = scope.spawn(|| answer_read(&layout, "app-1", &key, lines, lines, 0));
-        let shown = fetch(&mut admin, &csrf, "10", "900");
+        let shown = admin.get("/apps/app-1/shop/logs?since=15&q=ready&live=yes&only=errors");
         answer.join().unwrap();
         shown
     });
     assert_eq!(shown.status, 200);
     for words in [
-        "&lt;script&gt;alert(1)&lt;/script&gt;\nready",
-        "checked by Horizon",
-        "2 lines",
+        "&lt;script&gt;alert(1)&lt;/script&gt;",
+        "<b>2 lines</b> from the last 15 minutes",
+        "app-1 has an outdated agent",
+        "Wrap lines",
     ] {
         assert!(shown.text().contains(words), "{words}: {}", shown.text());
     }
-    assert!(!shown.text().contains("<script>"));
-    let again = fetch(&mut admin, &csrf, "10", "0");
-    assert!(
-        again.text().contains("at most once every 2 seconds"),
-        "{}",
-        again.text()
-    );
+    for never in ["<script>", "Search logs", "Errors and warnings", "lamp"] {
+        assert!(!shown.text().contains(never), "{never}: {}", shown.text());
+    }
 
     // A change was carried out, so home leads with what waits, and the first steps are gone.
     let quiet = admin.get("/").text();
@@ -1500,12 +1493,13 @@ fn app_and_audit_pages() {
     }
 
     // A Viewer sees apps and the audit log, and no logs.
-    let (mut viewer, viewers) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
+    let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
     let seen = viewer.get("/apps/app-1/shop");
     assert_eq!(seen.status, 200);
     assert!(!seen.text().contains("/logs\""), "{}", seen.text());
     assert_eq!(viewer.get("/apps/app-1/shop/logs").status, 403);
-    assert_eq!(fetch(&mut viewer, &viewers, "10", "0").status, 403);
+    let download = "/apps/app-1/shop/logs/download";
+    assert_eq!(viewer.get(download).status, 403);
     assert_eq!(viewer.get("/policy").status, 200);
     let home = viewer.get("/").text();
     for words in ["waiting for approval", "href=\"/add-server\"", "verb"] {
@@ -1771,6 +1765,7 @@ fn pages_keep_the_rules_of_the_design() {
         paths.push(format!("/apps/{node}/blog/activity"));
     }
     paths.push("/apps/web-2/shop".to_owned());
+    paths.push("/apps/edge-1/photos/logs".to_owned());
     for path in &paths {
         let page = admin.get(path);
         assert_eq!(page.status, 200, "{path}");
@@ -1797,6 +1792,7 @@ fn pages_keep_the_rules_of_the_design() {
         ("/servers/web-2", "--name web-2 --replace"),
         ("/servers/db-1", "No report yet"),
         ("/apps/edge-1/photos", "edge-1 is offline"),
+        ("/apps/edge-1/photos/logs", "The log is on edge-1"),
         ("/apps/web-1/photos", "web-1 is locked"),
         ("/apps/app-1/import", "Completed"),
         ("/apps/app-1/wiki", "Stopped"),
@@ -2016,4 +2012,240 @@ fn the_daily_buttons_of_the_pages() {
         let answer = viewer.post(path, &[("csrf", &token), ("verb", verb), ("back", "")]);
         assert_eq!(answer.status, 403, "{path}");
     }
+}
+
+/// A log file of a container: each line with how many seconds ago it came.
+fn log_file(lines: &[(u64, &str)]) -> String {
+    lines
+        .iter()
+        .map(|(ago, text)| {
+            let moment = sw_journal::lines::utc((now() - ago, 0));
+            format!("{moment} stdout F {text}\n")
+        })
+        .collect()
+}
+
+/// Asks for a page while the server gives one answer. Also what the server was asked.
+fn read_page(
+    world: &World,
+    visitor: &mut Visitor,
+    path: &str,
+    file: &str,
+) -> (Answer, sw_docs::v2::wire::Read) {
+    let key = sw_testkit::TestKey::new(1).unwrap();
+    let asked = std::sync::Mutex::new(None);
+    let answer = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            answer_logs_2(&world.layout, "app-1", &key, file, &|read, _| {
+                *asked.lock().unwrap() = Some(read.clone());
+            });
+        });
+        visitor.get(path)
+    });
+    let read = asked.lock().unwrap().take().unwrap();
+    (answer, read)
+}
+
+/// The log of an app on an updated server: the lines, the search, the containers, older lines and the file.
+#[test]
+fn the_log_of_an_app() {
+    let (world, _web, mut admin, _, _) = horizon("logpage");
+    let mut looks = std::collections::BTreeMap::new();
+    enrolled(&world, &["app-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|report| {
+        let photos = report.apps.iter_mut().find(|a| a.name == "photos").unwrap();
+        let mut second = photos.containers[0].clone();
+        photos.containers[0].name = "database".to_owned();
+        second.name = "server".to_owned();
+        photos.containers.push(second);
+    });
+    let page = "/apps/app-1/photos/logs";
+
+    let file = log_file(&[
+        (7000, "from before the hour"),
+        (300, "GET /<b>x</b> 200"),
+        (200, "Error: no space"),
+        (100, "a WARNING"),
+    ]);
+    let (all, read) = read_page(&world, &mut admin, &format!("{page}?live=no"), &file);
+    assert_eq!(all.status, 200);
+    let all = all.text();
+    follows_the_rules(page, &all, &mut looks);
+    assert_eq!((read.lines.lines, read.lines.slots), (Some(1000), Some(72)));
+    assert_eq!((read.container, read.lines.marked), (None, false));
+    assert!(read.lines.since.unwrap().abs_diff(now() - 3600) < 10);
+    for words in [
+        "<b>3 lines</b> in the last hour, <b>2</b> errors and warnings",
+        "GET /&lt;b&gt;x&lt;/b&gt; 200",
+        "<li class=\"e\">",
+        "<li class=\"w\">",
+        "class=\"hit\"",
+        "All containers",
+        "href=\"/apps/app-1/photos/logs?of=server&amp;live=no\"",
+        "href=\"/apps/app-1/photos/logs?live=yes\"",
+    ] {
+        assert!(all.contains(words), "{words}: {all}");
+    }
+    // The page does not follow, and is not fetched again under somebody who reads it.
+    for never in [
+        "before the hour",
+        "class=\"word\"",
+        "http-equiv",
+        "<!--open",
+    ] {
+        assert!(!all.contains(never), "{never}: {all}");
+    }
+    assert!(all.ends_with("</html>"), "{all}");
+
+    // A search in one container, only for errors. What was looked for is marked.
+    let path = format!("{page}?of=server&since=1440&q=space&only=errors&live=no");
+    let (found, read) = read_page(&world, &mut admin, &path, &file);
+    let found = found.text();
+    follows_the_rules(&path, &found, &mut looks);
+    assert_eq!(read.container.as_deref(), Some("server"));
+    assert_eq!(read.lines.find.as_deref(), Some("space"));
+    assert!(read.lines.marked && read.lines.marks.len() == 7);
+    assert!(found.contains("no <mark>space</mark>"), "{found}");
+    assert!(!found.contains("a WARNING"), "{found}");
+    let (none, _) = read_page(
+        &world,
+        &mut admin,
+        &format!("{page}?q=x%3Cy&live=no"),
+        &file,
+    );
+    let none = none.text();
+    assert!(none.contains("No matches for “x&lt;y”"), "{none}");
+    assert!(none.contains("Show the last 24 hours"), "{none}");
+
+    // More than a page holds: the newest, and the way to those before them.
+    let many: Vec<(u64, String)> = (0..1200)
+        .map(|n| (1300 - n, format!("line {n}.")))
+        .collect();
+    let many: Vec<(u64, &str)> = many.iter().map(|(ago, text)| (*ago, &**text)).collect();
+    let file = log_file(&many);
+    let (newest, _) = read_page(&world, &mut admin, &format!("{page}?live=no"), &file);
+    let newest = newest.text();
+    for words in [
+        "<b>1,200 lines</b>",
+        "The newest 1,000 are shown",
+        "line 200.",
+    ] {
+        assert!(newest.contains(words), "{words}: {newest}");
+    }
+    assert!(!newest.contains("line 199."), "{newest}");
+    let older = newest.split("\">Older lines").next().unwrap();
+    let older = older
+        .rsplit("href=\"")
+        .next()
+        .unwrap()
+        .replace("&amp;", "&");
+    let (older, _) = read_page(&world, &mut admin, &older, &file);
+    let older = older.text();
+    follows_the_rules("older", &older, &mut looks);
+    for words in ["<b>200 lines</b> before", "line 199.", "Newest lines"] {
+        assert!(older.contains(words), "{words}: {older}");
+    }
+    assert!(!older.contains("line 200."), "{older}");
+
+    // The file has the lines as the server sent them.
+    let path = format!("{page}/download?since=15&q=1199");
+    let (file, _) = read_page(&world, &mut admin, &path, &file);
+    assert_eq!(
+        file.header("content-disposition").as_deref(),
+        Some("attachment; filename=\"photos-app-1.log\"")
+    );
+    assert!(
+        file.text().ends_with(" photos line 1199.\n"),
+        "{}",
+        file.text()
+    );
+
+    // What no server can look for is said at once, and nothing is asked.
+    let odd = admin.get(&format!("{page}?q=%C3%A4")).text();
+    assert!(odd.contains("This search does not work"), "{odd}");
+    assert!(
+        sw_horizon::outbox::list(&world.layout, "app-1")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Live: new lines come at the end of a page that is kept open, each once. It goes on as a fresh page after its time,
+/// and nothing more comes for somebody who has signed out or was cut off.
+#[test]
+fn a_log_that_follows() {
+    let (world, web, mut admin, _, _) = horizon_with(
+        "follow",
+        Timing {
+            kept_open: Duration::from_secs(4),
+            ..Timing::default()
+        },
+    );
+    enrolled(&world, &["app-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|_| {});
+    let key = sw_testkit::TestKey::new(1).unwrap();
+    let old = log_file(&[(100, "the first"), (0, "the second")]);
+    let new = format!("{old}{}", log_file(&[(0, "the third")]));
+    let answer = |file: &str| answer_logs_2(&world.layout, "app-1", &key, file, &|_, _| {});
+    let path = "/apps/app-1/shop/logs";
+    // The page while the server answers, with something that happens after the first answer.
+    let follow = |visitor: &mut Visitor, then: &dyn Fn(), rest: &[&str]| {
+        std::thread::scope(|scope| {
+            let page = scope.spawn(|| visitor.get(path).text());
+            answer(&old);
+            // The lines are on the page by then, and the next question comes 3 seconds after them.
+            std::thread::sleep(Duration::from_millis(1500));
+            then();
+            for file in rest {
+                answer(file);
+            }
+            page.join().unwrap()
+        })
+    };
+
+    let page = follow(&mut admin, &|| {}, &[&new, &new]);
+    for line in ["the first", "the second", "the third"] {
+        assert_eq!(page.matches(line).count(), 1, "{line}: {page}");
+    }
+    assert_eq!(page.matches("Checked at").count(), 3, "{page}");
+    assert!(page.contains("Nothing came for 30 seconds."), "{page}");
+    let again = "<meta http-equiv=\"refresh\" content=\"0\">";
+    assert_eq!(page.matches("http-equiv").count(), 1, "{page}");
+    assert!(page.contains(again) && page.ends_with("</html>"), "{page}");
+
+    // Another tab signs out while the page is open.
+    let (mut operator, csrf) = visitor_of(&world, web.address(), "operator-kim", Role::Operator);
+    let mut tab = Visitor {
+        address: operator.address,
+        config: operator.config.clone(),
+        cookie: operator.cookie.clone(),
+    };
+    let tab = std::sync::Mutex::new(&mut tab);
+    let leave = || {
+        let out = tab.lock().unwrap().post("/sign-out", &[("csrf", &csrf)]);
+        assert_eq!(out.status, 303);
+    };
+    let page = follow(&mut operator, &leave, &[&new]);
+    assert!(page.contains("You were signed out."), "{page}");
+    assert!(
+        !page.contains("the third") && !page.contains(again),
+        "{page}"
+    );
+
+    // Somebody is cut off while the page is open.
+    let (mut second, _) = visitor_of(&world, web.address(), "operator-lee", Role::Operator);
+    let cut = || {
+        world
+            .people()
+            .set_state("operator-lee", State::Revoked, now())
+            .unwrap();
+    };
+    let page = follow(&mut second, &cut, &[&new]);
+    assert!(page.contains("the second"), "{page}");
+    assert!(
+        !page.contains("the third") && !page.contains(again),
+        "{page}"
+    );
 }

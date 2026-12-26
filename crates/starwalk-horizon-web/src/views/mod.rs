@@ -209,7 +209,6 @@ fn status(app: &App, client: &Client, days: u64) -> Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     Home,
-    Apps,
     Proposals,
     Audit,
     Policy,
@@ -304,7 +303,6 @@ pub(crate) fn app_page(
             title,
             active: match section {
                 Section::Home => "home",
-                Section::Apps => "apps",
                 Section::Proposals => "proposals",
                 Section::Audit => "audit",
                 Section::Policy => "policy",

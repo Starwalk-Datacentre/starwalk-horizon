@@ -5,6 +5,8 @@
 //! What only version 2 has is empty for a server with 0.1.0, and its apps take no click.
 
 use sw_docs::v2::click::Target;
+use sw_docs::v2::logs::Slot;
+use sw_docs::v2::{LogPlace, wire};
 use sw_docs::{ReceiptKind, reports, v2};
 use sw_journal::lines;
 use sw_text::Image;
@@ -265,36 +267,71 @@ pub(crate) fn report(document: &[u8]) -> Option<Report> {
     }
 }
 
-/// Lines of a log, as the pages show them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Lines {
-    /// When the server signed them.
-    pub time: u64,
-    pub lines: u32,
-    /// There are older ones.
-    pub more: bool,
+/// A line of a log, as the pages show it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Line {
+    /// When it was printed. A server with 0.1.0 does not say, and names no container.
+    pub moment: Option<(u64, u16)>,
+    pub container: Option<String>,
     pub text: String,
 }
 
-/// Reads logs as the parse process stored them. `None` for some that do not read, which it checked. Those of version 1
-/// have no times.
-pub(crate) fn logs(document: &[u8], body: &[u8]) -> Option<Lines> {
+/// An answer about a log, as the pages show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Lines {
+    pub list: Vec<Line>,
+    /// There are older ones.
+    pub more: bool,
+    /// Where the next older answer begins.
+    pub next: Option<LogPlace>,
+    /// How far back the counts go, when that is not all of the time.
+    pub counted: Option<(u64, u16)>,
+    /// The counts, the oldest part first.
+    pub slots: Vec<Slot>,
+    /// All of it as a file.
+    pub text: String,
+}
+
+/// Reads logs as the parse process stored them, as the answer to this question. `None` for some that do not read, which
+/// it checked, and for some that answer something else. Those of version 1 have no times.
+pub(crate) fn logs(document: &[u8], body: &[u8], asked: &wire::Lines) -> Option<Lines> {
     if is_version_1(document) {
         let header = reports::Logs::parse(document).ok()?;
+        let text = String::from_utf8_lossy(body).into_owned();
+        // A log with no lines is one line end (C6 7.1).
+        let list = if header.lines == 0 { "" } else { &text };
         return Some(Lines {
-            time: header.time,
-            lines: header.lines,
+            list: list
+                .lines()
+                .map(|line| Line {
+                    moment: None,
+                    container: None,
+                    text: line.to_owned(),
+                })
+                .collect(),
             more: header.truncated,
-            text: String::from_utf8_lossy(body).into_owned(),
+            next: None,
+            counted: None,
+            slots: Vec::new(),
+            text,
         });
     }
     let header = v2::logs::Logs::parse(document).ok()?;
     let shown = lines::check(&header, body).ok()?;
-    Some(Lines {
-        time: header.time,
-        lines: header.lines,
+    lines::answers(&header, &shown, asked).then(|| Lines {
+        list: shown
+            .iter()
+            .map(|line| Line {
+                moment: Some(line.moment),
+                container: line.container.map(str::to_owned),
+                text: line.text.to_owned(),
+            })
+            .collect(),
         more: header.next.is_some(),
+        next: header.next,
+        counted: header.counted,
         text: lines::readable(&shown),
+        slots: header.slots,
     })
 }
 
@@ -402,7 +439,7 @@ pub(crate) fn receipt(document: &[u8]) -> Option<Receipt> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{Lines, Target, logs, v2};
+    use super::{Line, Lines, Target, logs, v2};
 
     #[test]
     fn lines_have_their_time_and_container() {
@@ -425,16 +462,34 @@ mod tests {
             slots: Vec::new(),
             body: sw_sig::sha256(body).unwrap(),
         };
+        let line = |moment, container: &str, text: &str| Line {
+            moment: Some(moment),
+            container: Some(container.to_owned()),
+            text: text.to_owned(),
+        };
         let expected = Lines {
-            time: 1_798_235_200,
-            lines: 2,
+            list: vec![
+                line((1_798_235_102, 365), "db", "ready"),
+                line((1_798_235_103, 0), "web", "<b>GET</b> /"),
+            ],
             more: true,
+            next: header.next,
+            counted: None,
+            slots: Vec::new(),
             text: "2026-12-25T21:45:02.365Z db ready\n2026-12-25T21:45:03.000Z web <b>GET</b> /\n"
                 .to_owned(),
         };
-        assert_eq!(logs(&header.to_bytes().unwrap(), body), Some(expected));
+        let all = super::wire::Lines::default();
+        let document = header.to_bytes().unwrap();
+        assert_eq!(logs(&document, body, &all), Some(expected));
+        // Lines that are no answer to the question are not shown either.
+        let other = super::wire::Lines {
+            find: Some("GET".to_owned()),
+            ..all.clone()
+        };
+        assert_eq!(logs(&document, body, &other), None);
         // Lines that the header is not about are not shown.
         header.container = Some("web".to_owned());
-        assert_eq!(logs(&header.to_bytes().unwrap(), body), None);
+        assert_eq!(logs(&header.to_bytes().unwrap(), body, &all), None);
     }
 }

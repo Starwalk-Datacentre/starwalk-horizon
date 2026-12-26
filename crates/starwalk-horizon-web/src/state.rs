@@ -40,6 +40,8 @@ pub(crate) struct App {
     pub logs_wait: Duration,
     /// How long a node has to answer a click (C5 7.1).
     pub click_wait: Duration,
+    /// How long a page is kept open.
+    pub kept_open: Duration,
 }
 
 /// A lock that a panic cannot poison: release builds abort on a panic, and a test's panic fails the test.

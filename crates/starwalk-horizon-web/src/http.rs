@@ -1,27 +1,99 @@
 //! What a request gets (plan section 4). The parser is hyper's. Ours are the checks that hyper does not make,
 //! the security headers, the routes, and the session every page but the front door needs.
 
+use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Body, Bytes, Incoming};
+use http_body_util::{BodyExt, Limited};
+use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
+use tokio::sync::mpsc;
 
 use crate::door::Client;
 use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
-use crate::{apps, audit, login, members, overview, pressed, proposals, servers, signing};
+use crate::{apps, audit, login, logs, members, overview, pressed, proposals, servers, signing};
 use sw_horizon::form::Form;
 
-pub(crate) type Reply = Response<Full<Bytes>>;
+pub(crate) type Reply = Response<Content>;
+
+/// What a reply holds: all of it, or its beginning, and then what comes while the page is kept open.
+#[derive(Debug)]
+pub(crate) struct Content {
+    first: Option<Bytes>,
+    rest: Option<mpsc::Receiver<Bytes>>,
+}
+
+/// Where a page is cut that is kept open. No text of anybody else can be this, because `<` never stays one.
+pub(crate) const CUT: &str = "<!--open-->";
+
+impl Content {
+    fn all(bytes: Bytes) -> Content {
+        Content {
+            first: (!bytes.is_empty()).then_some(bytes),
+            rest: None,
+        }
+    }
+
+    /// Keeps a page open at its cut. Gives the way to add to it, and the part after the cut, which ends the page.
+    /// `None` for a page without one.
+    pub(crate) fn open(&mut self) -> Option<(mpsc::Sender<Bytes>, Bytes)> {
+        let whole = self.first.as_ref()?;
+        let at = whole
+            .windows(CUT.len())
+            .position(|part| part == CUT.as_bytes())?;
+        let (before, after) = (whole.slice(..at), whole.slice(at + CUT.len()..));
+        let (add, rest) = mpsc::channel(4);
+        self.first = Some(before);
+        self.rest = Some(rest);
+        Some((add, after))
+    }
+}
+
+impl Body for Content {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        if let Some(first) = self.first.take() {
+            return Poll::Ready(Some(Ok(Frame::data(first))));
+        }
+        match &mut self.rest {
+            Some(rest) => rest
+                .poll_recv(context)
+                .map(|bytes| bytes.map(|bytes| Ok(Frame::data(bytes)))),
+            None => Poll::Ready(None),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.first.is_none() && self.rest.is_none()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        let first = self.first.as_ref().map_or(0, Bytes::len);
+        let first = u64::try_from(first).unwrap_or(u64::MAX);
+        let mut hint = SizeHint::with_exact(first);
+        if self.rest.is_some() {
+            hint = SizeHint::new();
+            hint.set_lower(first);
+        }
+        hint
+    }
+}
 
 /// The most one form holds.
 const MOST_BODY: usize = 16 * 1024;
 
 pub(crate) fn respond(status: StatusCode, content_type: &'static str, body: Bytes) -> Reply {
-    let mut response = Response::new(Full::new(body));
+    let mut response = Response::new(Content::all(body));
     *response.status_mut() = status;
     let headers = response.headers_mut();
     for (name, value) in sw_ui::SECURITY_HEADERS {
@@ -73,16 +145,10 @@ pub(crate) fn with_cookie(mut response: Reply, cookie: HeaderValue) -> Reply {
     response
 }
 
-/// A package, as a file.
-pub(crate) fn attachment(name: &str, bytes: &[u8]) -> Reply {
-    let mut response = respond(
-        StatusCode::OK,
-        "application/x-pkcs12",
-        Bytes::copy_from_slice(bytes),
-    );
-    if let Ok(value) = HeaderValue::from_str(&format!(
-        "attachment; filename=\"starwalk-access-{name}.p12\""
-    )) {
+/// A file to keep. Its name is made of names of ours.
+pub(crate) fn attachment(name: &str, content_type: &'static str, bytes: Bytes) -> Reply {
+    let mut response = respond(StatusCode::OK, content_type, bytes);
+    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
         response
             .headers_mut()
             .insert(header::CONTENT_DISPOSITION, value);
@@ -249,8 +315,13 @@ async fn signed_in(
         (None, ["apps", node, name]) => apps::show(&ctx, node, name, query),
         (Some(form), ["apps", node, name]) => pressed::app(&ctx, node, name, &form).await,
         (None, ["apps", node, name, "activity"]) => apps::activity(&ctx, node, name),
-        (None, ["apps", node, name, "logs"]) => apps::logs_form(&ctx, node, name),
-        (Some(form), ["apps", node, name, "logs"]) => apps::logs(&ctx, node, name, &form).await,
+        // Each of the two asks a server, which a request for the headers alone does not.
+        (None, ["apps", node, name, "logs"]) if *method == Method::GET => {
+            logs::show(&ctx, node, name, query)
+        }
+        (None, ["apps", node, name, "logs", "download"]) if *method == Method::GET => {
+            logs::download(&ctx, node, name, query).await
+        }
         (None, ["audit"]) => audit::log(&ctx),
         (None, ["policy"]) => audit::policy(&ctx),
         (None, ["servers"]) => servers::list(&ctx),
