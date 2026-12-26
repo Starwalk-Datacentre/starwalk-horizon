@@ -2,12 +2,103 @@
 //! Horizon checked.
 
 use sw_docs::v2::Action;
+use sw_store::HeldReceipt;
 use sw_ui::page::{face, face_of};
 use sw_ui::{Html, Icon, html};
 
-use super::audit::Decided;
-use crate::seen::{About, Receipt};
+use crate::seen::{self, About, Receipt};
 use crate::time;
+
+/// The start of a key's fingerprint, as OpenSSH writes it.
+fn short_key(digest: &[u8; 32]) -> String {
+    let text = sw_text::base64::encode(digest);
+    format!("SHA256:{}…", text.chars().take(12).collect::<String>())
+}
+
+/// What a server decided about one item.
+#[derive(Clone, Debug)]
+pub(crate) struct Decided {
+    pub node: String,
+    /// When, by the server's clock.
+    pub time: u64,
+    /// When Horizon had the receipt.
+    pub received: u64,
+    /// Its place among the receipts of the server.
+    pub place: String,
+    pub about: About,
+    /// What a click did, and the person that Horizon named for it.
+    pub clicked: Option<(Action, Option<String>)>,
+    /// What was done. A receipt of 0.1.0 does not say.
+    pub action: Option<Action>,
+    pub app: Option<String>,
+    pub generation: Option<u32>,
+    pub reference: Option<String>,
+    pub result: String,
+    pub code: String,
+    /// The people whose signatures counted. An owner's key has no person's name, so the start of its
+    /// fingerprint stands for it.
+    pub signers: Vec<String>,
+    pub policy_version: u32,
+    /// What runs after it: name and version, and the start of the digest.
+    pub images: Vec<(String, String)>,
+    /// The container that did not start.
+    pub container: Option<String>,
+    pub undo_until: Option<u64>,
+}
+
+impl Decided {
+    /// From a receipt as it is stored. One that does not read is not shown: the parse process checked it, so
+    /// that is a fault, and the caller logs it.
+    pub(crate) fn of(held: &HeldReceipt) -> Option<Decided> {
+        let receipt = seen::receipt(&held.document)?;
+        let signers = receipt
+            .signatures
+            .into_iter()
+            .filter(|s| matches!(s.result.as_str(), "counted" | "verified"))
+            .filter_map(|s| s.person.or_else(|| s.key.map(|digest| short_key(&digest))))
+            .collect();
+        Some(Decided {
+            node: held.node.clone(),
+            time: receipt.time,
+            received: held.received,
+            place: receipt.place,
+            about: receipt.about,
+            action: receipt.action,
+            clicked: receipt
+                .action
+                .filter(|_| receipt.about == About::Click)
+                .map(|action| (action, receipt.by)),
+            app: receipt.app,
+            generation: receipt.generation,
+            reference: receipt.reference,
+            result: receipt.result,
+            code: receipt.code,
+            signers,
+            policy_version: receipt.policy_version,
+            images: receipt.images,
+            container: receipt.container,
+            undo_until: receipt.undo_until,
+        })
+    }
+
+    /// When it happened. A server whose clock runs ahead is not believed beyond the time at which Horizon knew.
+    pub(crate) fn at(&self) -> u64 {
+        self.time.min(self.received)
+    }
+
+    /// Whether it was done, and stayed so.
+    pub(crate) fn done(&self) -> bool {
+        matches!(self.result.as_str(), "applied" | "installed" | "changed")
+    }
+
+    /// Who did it: the person that Horizon named for a click, or those who approved.
+    pub(crate) fn people(&self) -> Vec<&str> {
+        match &self.clicked {
+            Some((_, by)) => by.iter().map(String::as_str).collect(),
+            None => self.signers.iter().map(String::as_str).collect(),
+        }
+    }
+}
 
 /// What an action is called when it has been done, and when it has not.
 const fn verbs(action: Action) -> (&'static str, &'static str) {
@@ -32,7 +123,7 @@ const fn verbs(action: Action) -> (&'static str, &'static str) {
 }
 
 /// Why something was not done, or did not last. The code itself, when there are no better words.
-fn why(code: &str) -> String {
+pub(super) fn why(code: &str) -> String {
     match code {
         "ok" => String::new(),
         "health_failed" => "the health check failed".to_owned(),
@@ -63,7 +154,7 @@ fn people(names: &[String]) -> Html {
 }
 
 /// Who did it. Nobody, for what a server did by itself.
-fn who(decided: &Decided) -> (Html, Option<Html>) {
+pub(super) fn who(decided: &Decided) -> (Html, Option<Html>) {
     let by = decided.clicked.as_ref().and_then(|(_, by)| by.clone());
     match (decided.about, by) {
         (About::Click, Some(by)) => (face(&by), Some(html! { b { (by) } })),
@@ -81,19 +172,26 @@ fn who(decided: &Decided) -> (Html, Option<Html>) {
 
 /// The sentence of a receipt.
 pub(crate) fn sentence(decided: &Decided) -> Html {
-    said(decided, who(decided).1)
+    said(decided, who(decided).1, true)
 }
 
-fn said(decided: &Decided, by: Option<Html>) -> Html {
-    let node = html! { a href=(format!("/servers/{}", decided.node)) { (decided.node) } };
-    let done = matches!(decided.result.as_str(), "applied" | "installed" | "changed");
+/// The sentence, with links to the app and the server for those who may see them.
+pub(super) fn said(decided: &Decided, by: Option<Html>, links: bool) -> Html {
+    let link = |to: String, name: &str| {
+        html! { @if links { a href=(to) { (name) } } @else { b { (name) } } }
+    };
+    let node = link(format!("/servers/{}", decided.node), &decided.node);
+    let done = decided.done();
     let reason = why(&decided.code);
     let what = match &decided.app {
         Some(app) => {
-            html! { a href=(format!("/apps/{}/{app}", decided.node)) { (app) } " on " (node) }
+            html! { (link(format!("/apps/{}/{app}", decided.node), app)) " on " (node) }
         }
         None => node.clone(),
     };
+    if decided.code == "journal_reset" {
+        return html! { (node) " lost its list of receipts and began a new one" };
+    }
     let of_policy = decided.about == About::Bundle
         || (decided.about == About::Local && decided.app.is_none() && decided.action.is_none());
     if of_policy {
@@ -151,9 +249,9 @@ pub(crate) fn list(decided: &[Decided], now: u64) -> Html {
             ol class="events" {
                 @for one in decided {
                     @let (sign, by) = who(one);
-                    li class=[(!matches!(one.result.as_str(), "applied" | "installed" | "changed")).then_some("bad")] {
+                    li class=[(!one.done()).then_some("bad")] {
                         (sign)
-                        p { (said(one, by)) }
+                        p { (said(one, by, true)) }
                         time title=(time::when(one.time, now)) { (time::ago(one.time, now)) }
                     }
                 }
@@ -165,7 +263,7 @@ pub(crate) fn list(decided: &[Decided], now: u64) -> Html {
 /// What was done to an app last, for its row: `Restarted by admin-ops`, and when.
 pub(crate) fn last(decided: &Decided) -> (String, u64) {
     let (past, _) = decided.action.map_or(("changed", "change"), verbs);
-    let done = matches!(decided.result.as_str(), "applied" | "installed" | "changed");
+    let done = decided.done();
     let mut words: String = if done {
         past.to_owned()
     } else {

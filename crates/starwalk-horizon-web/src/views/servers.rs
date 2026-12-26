@@ -9,11 +9,12 @@ use sw_ui::page::{
 use sw_ui::press::{Act, Look, adds, go, submit};
 use sw_ui::{Html, Icon, html};
 
+use super::activity::{self, Asked, Event};
 use super::app::ranges;
 use super::apps::of_server;
-use super::audit::Decided;
+use super::events::{self, Decided};
 use super::scene::{Scene, on_server, trouble};
-use super::{Node, events, size};
+use super::{Node, size};
 use crate::history::{self, Range};
 use crate::seen::Report;
 use crate::time::{ago, day, span, when};
@@ -358,8 +359,10 @@ pub(crate) fn one(scene: &Scene<'_>, s: &Shown<'_>, decided: &[Decided], range: 
     }
 }
 
-pub(crate) fn activity(scene: &Scene<'_>, node: &Node, decided: &[Decided]) -> Html {
-    html! { (top(scene, node, "Activity")) (events::list(decided, scene.now)) }
+pub(crate) fn activity(scene: &Scene<'_>, node: &Node, decided: &[Decided], asked: &Asked) -> Html {
+    let events: Vec<Event<'_>> = decided.iter().map(Event::Done).collect();
+    let page = format!("/servers/{}/activity", node.name);
+    html! { (top(scene, node, "Activity")) (activity::list(&events, asked, &page, (false, true), html! {}, scene.now)) }
 }
 
 /// The page that says how to add a server. There is nothing to fill in: it happens on the admin's computer.

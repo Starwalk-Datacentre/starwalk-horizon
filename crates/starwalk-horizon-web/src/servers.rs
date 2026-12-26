@@ -16,15 +16,14 @@ use crate::http::{Reply, redirect};
 use crate::members::Ctx;
 use crate::pressed;
 use crate::signing::fingerprint;
-use crate::views::audit::Decided;
+use crate::views::activity::Asked;
+use crate::views::events::Decided;
 use crate::views::scene::{Scene, Sheet};
 use crate::views::{self, Node, servers};
 
-/// The most receipts of all servers that are looked through for those of one.
-const MOST_READ: u32 = 300;
-/// How many of them its page shows, and its activity.
-const MOST_SHOWN: usize = 6;
-const MOST_ACTIVITY: usize = 100;
+/// The most receipts that a server's page shows, and that its activity does.
+const MOST_SHOWN: u32 = 6;
+const MOST_ACTIVITY: u32 = 200;
 
 /// `GET /servers`.
 pub(crate) fn list(ctx: &Ctx<'_>) -> Reply {
@@ -72,7 +71,7 @@ pub(crate) fn add(ctx: &Ctx<'_>) -> Reply {
 fn page(
     ctx: &Ctx<'_>,
     name: &str,
-    most: usize,
+    most: u32,
     draw: impl FnOnce(&Scene<'_>, &Node, &NodeRecord, &[Decided]) -> sw_ui::Html,
 ) -> Reply {
     if let Err(reply) = ctx.sees_apps() {
@@ -91,18 +90,13 @@ fn page(
     let held = match scene
         .view
         .as_ref()
-        .map(|view| view.recent_receipts(MOST_READ))
+        .map(|view| view.node_receipts(name, most))
     {
         Some(Ok(held)) => held,
         Some(Err(why)) => return ctx.failed(&format!("the view: {why}")),
         None => Vec::new(),
     };
-    let decided: Vec<Decided> = held
-        .iter()
-        .filter(|held| held.node == name)
-        .filter_map(Decided::of)
-        .take(most)
-        .collect();
+    let decided: Vec<Decided> = held.iter().filter_map(Decided::of).collect();
     let node = views::node(scene.view.as_ref(), name.to_owned(), cut);
     let body = draw(&scene, &node, &record, &decided);
     let here = format!("/servers/{name}");
@@ -131,9 +125,10 @@ pub(crate) fn show(ctx: &Ctx<'_>, name: &str, query: &Form) -> Reply {
 }
 
 /// `GET /servers/{name}/activity`.
-pub(crate) fn activity(ctx: &Ctx<'_>, name: &str) -> Reply {
+pub(crate) fn activity(ctx: &Ctx<'_>, name: &str, query: &Form) -> Reply {
+    let asked = Asked::read(query);
     page(ctx, name, MOST_ACTIVITY, |scene, node, _, decided| {
-        servers::activity(scene, node, decided)
+        servers::activity(scene, node, decided, &asked)
     })
 }
 

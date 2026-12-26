@@ -1,20 +1,16 @@
-//! The audit log and the node policy pages (step 1.5c). Every role reads them (C7 8). Only those who see
-//! servers get links to their pages.
+//! The node policy page (step 1.5c). Every role reads it (C7 8). Only those who see servers get links to their pages.
 
 use hyper::StatusCode;
 use sw_sig::sha256;
-use sw_store::View;
 
 use crate::http::Reply;
 use crate::members::Ctx;
 use crate::session::hex;
 use crate::state::App;
-use crate::views::audit::{self as view, Decided, Reported, Sent};
+use crate::views::audit::{self as view, Reported, Sent};
 use crate::views::proposals::short_digest;
 use crate::views::{self, Section};
 
-/// The most receipts and sign ins that the audit log shows.
-const MOST_SHOWN: u32 = 200;
 /// The most bundles that the node policy page shows, each with its text.
 const MOST_BUNDLES: u32 = 10;
 
@@ -37,29 +33,6 @@ fn sent(app: &App) -> Result<Vec<Sent>, sw_store::Error> {
         });
     }
     Ok(sent)
-}
-
-/// `GET /audit`.
-pub(crate) fn log(ctx: &Ctx<'_>) -> Reply {
-    let held = match views::view(ctx.app).map(|view: View| view.recent_receipts(MOST_SHOWN)) {
-        Some(Ok(held)) => held,
-        Some(Err(why)) => return ctx.failed(&format!("the view: {why}")),
-        None => Vec::new(),
-    };
-    let decided: Vec<Decided> = held.iter().filter_map(Decided::of).collect();
-    let sign_ins = ctx.app.people().sign_ins(MOST_SHOWN);
-    let sign_ins = match sign_ins {
-        Ok(sign_ins) => sign_ins,
-        Err(why) => return ctx.failed(&format!("the people: {why}")),
-    };
-    let body = view::log(&decided, &sign_ins, ctx.sees_apps().is_ok(), ctx.app.now());
-    ctx.view(
-        StatusCode::OK,
-        Section::Audit,
-        "Audit log",
-        &["Audit log"],
-        body,
-    )
 }
 
 /// `GET /policy`.

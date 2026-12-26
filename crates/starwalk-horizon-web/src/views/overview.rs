@@ -6,9 +6,9 @@ use sw_ui::press::{Look, adds};
 use sw_ui::{Html, Icon, html, icon};
 
 use super::app::ranges;
-use super::audit::Decided;
+use super::events::{self, Decided};
 use super::scene::{Placed, Scene};
-use super::{Node, events, size};
+use super::{Node, size};
 use crate::history::{self, Range};
 use crate::time::ago;
 
@@ -206,7 +206,7 @@ pub(crate) fn page(
         }
         (servers(scene, range))
         div class="two" {
-            (block("Recent activity", view_all("/audit", "activity"), events::list(decided.get(..MOST_EVENTS).unwrap_or(decided), scene.now)))
+            (block("Recent activity", view_all("/activity", "activity"), events::list(decided.get(..MOST_EVENTS).unwrap_or(decided), scene.now)))
             (most_memory(scene, &apps))
         }
     }

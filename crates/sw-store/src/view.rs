@@ -637,6 +637,19 @@ impl View {
         held_receipts(rows)
     }
 
+    /// The newest receipts of a node, newest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn node_receipts(&self, node: &str, most: u32) -> Result<Vec<HeldReceipt>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT node, received, document, signature FROM receipt
+             WHERE node = ?1 ORDER BY epoch DESC, rseq DESC LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![node, most], receipt_row)?;
+        held_receipts(rows)
+    }
+
     /// The newest receipts of an app on a node, newest first.
     ///
     /// # Errors

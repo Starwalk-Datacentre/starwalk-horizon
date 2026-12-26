@@ -266,27 +266,41 @@ pub fn month(days: &[Day], foot: &str) -> Html {
     }
 }
 
-/// How much a log had in one part of the time.
+/// What a [`flow`] counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counts {
+    /// The lines of a log, with its errors and warnings in yellow.
+    Lines,
+    /// What happened, with what went wrong in red.
+    Events,
+}
+
+/// How much there was in one part of the time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Amount {
     pub lines: u32,
-    /// The errors and warnings among them.
+    /// The bad ones among them.
     pub marked: u32,
     /// When it begins, in words.
     pub clock: String,
 }
 
-/// The amount of a log over time: a tick for each part, and yellow from below for its errors and warnings.
+/// An amount over time: a tick for each part, and color from below for the bad ones.
 #[must_use]
-pub fn flow(parts: &[Amount]) -> Html {
+pub fn flow(parts: &[Amount], counts: Counts) -> Html {
+    // Few do not fill the height: a quiet log looks quiet, and one event is not a peak.
+    let (class, full) = match counts {
+        Counts::Lines => ("flow", 8),
+        Counts::Events => ("flow days", 3),
+    };
     let most = parts.iter().map(|part| part.lines).max().unwrap_or(0);
-    // In tenths, and never so low that it is not seen. A quiet log does not fill the height.
+    // In tenths, and never so low that it is not seen.
     let tall = |n: u32, least: u64| {
-        let tenths = (u64::from(n) * 380 / u64::from(most.max(8))).max(least);
+        let tenths = (u64::from(n) * 380 / u64::from(most.max(full))).max(least);
         format!("M1 40v-{}.{}", tenths / 10, tenths % 10)
     };
     html! {
-        div class="flow" {
+        div class=(class) {
             @for (at, part) in parts.iter().enumerate() {
                 i class=[(at * 2 > parts.len()).then_some("r")] {
                     svg viewBox="0 0 2 40" preserveAspectRatio="none" aria-hidden="true" {
@@ -295,8 +309,16 @@ pub fn flow(parts: &[Amount]) -> Html {
                         @if part.marked > 0 { path class="hit" d=(tall(part.marked, 30)) {} }
                     }
                     b {
-                        (many_of(part.lines, "line"))
-                        small { @if part.marked > 0 { (part.marked) " marked, " } (part.clock) }
+                        @match counts {
+                            Counts::Lines => {
+                                (many_of(part.lines, "line"))
+                                small { @if part.marked > 0 { (part.marked) " marked, " } (part.clock) }
+                            }
+                            Counts::Events => {
+                                (many_of(part.lines, "event"))
+                                small { @if part.marked > 0 { (many_of(part.marked, "error")) ", " } (part.clock) }
+                            }
+                        }
                     }
                 }
             }

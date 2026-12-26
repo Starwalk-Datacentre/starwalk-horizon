@@ -8,9 +8,10 @@ use sw_ui::page::{
 use sw_ui::press::{Act, Look, go};
 use sw_ui::{Html, html};
 
-use super::audit::Decided;
+use super::activity::{self, Asked, Event};
+use super::events::{self, Decided};
 use super::scene::{Placed, Scene, word_of};
-use super::{apps, events, load, size};
+use super::{apps, load, size};
 use crate::history::{self, Range};
 use crate::time::{self, ago, span, when};
 
@@ -303,8 +304,15 @@ pub(crate) fn one(
 }
 
 /// Everything that a server did with an app.
-pub(crate) fn activity(scene: &Scene<'_>, at: Placed<'_>, decided: &[Decided]) -> Html {
-    html! { (top(scene, at, "Activity")) (events::list(decided, scene.now)) }
+pub(crate) fn activity(
+    scene: &Scene<'_>,
+    at: Placed<'_>,
+    decided: &[Decided],
+    asked: &Asked,
+) -> Html {
+    let events: Vec<Event<'_>> = decided.iter().map(Event::Done).collect();
+    let page = format!("{}/activity", at.address());
+    html! { (top(scene, at, "Activity")) (activity::list(&events, asked, &page, (false, true), html! {}, scene.now)) }
 }
 
 /// An app that its server does not report any more. What happened to it is kept.

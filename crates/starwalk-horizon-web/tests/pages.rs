@@ -1292,7 +1292,7 @@ fn servers_pages() {
     assert!(!admin.get("/").text().contains("href=\"/servers/app-1\""));
 }
 
-/// The Apps, App, Logs, Audit log and Node policy pages, and what each role sees of them (C7 8).
+/// The Apps, App, Logs, Activity and Node policy pages, and what each role sees of them (C7 8).
 #[test]
 fn app_and_audit_pages() {
     use starwalk_horizon_web::nodes;
@@ -1301,7 +1301,7 @@ fn app_and_audit_pages() {
     assert_eq!(empty.status, 200, "{}", empty.text());
     assert!(empty.text().contains("No apps yet"), "{}", empty.text());
     for (path, words) in [
-        ("/audit", "No server has decided anything yet."),
+        ("/activity", "<b>admin-ops</b> signed in"),
         ("/policy", "No server yet."),
     ] {
         let page = admin.get(path);
@@ -1466,15 +1466,14 @@ fn app_and_audit_pages() {
         assert!(home.contains(words), "{words}: {home}");
     }
 
-    let audit = admin.get("/audit").text();
+    let audit = admin.get("/activity").text();
     for words in [
-        "What servers decided",
-        "Policy bundle",
-        "SHA256:O6yycnyl9UV8…",
-        "version 42",
+        "<b>SHA256:O6yycnyl9UV8…</b> changed the policy of ",
         "admin-dev, admin-lead",
-        "Sign ins",
-        "Signed in",
+        "Number 42 of this app",
+        "sw receipts app-1 --all",
+        "<b>admin-ops</b> signed in",
+        "Recorded by Horizon",
         "Password",
         "href=\"/servers/app-1\"",
     ] {
@@ -1492,7 +1491,7 @@ fn app_and_audit_pages() {
         assert!(held.contains(words), "{words}: {held}");
     }
 
-    // A Viewer sees apps and the audit log, and no logs.
+    // A Viewer sees apps and the activity, and no logs.
     let (mut viewer, _) = visitor_of(&world, web.address(), "viewer-kim", Role::Viewer);
     let seen = viewer.get("/apps/app-1/shop");
     assert_eq!(seen.status, 200);
@@ -1506,19 +1505,156 @@ fn app_and_audit_pages() {
         assert!(!home.contains(words), "{words}: {home}");
     }
 
-    // An Auditor gets the audit log and the node policy, and is offered nothing else.
+    // An Auditor gets the activity and the node policy, and is offered nothing else.
     let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-lee", Role::Auditor);
     for path in ["/apps", "/apps/app-1/shop", "/apps/app-1/shop/logs"] {
         assert_eq!(auditor.get(path).status, 403, "{path}");
     }
     let home = auditor.get("/").text();
-    assert!(home.contains("What servers decided"), "{home}");
-    for words in ["href=\"/apps\"", "href=\"/servers", "href=\"/proposals"] {
+    for words in ["<h1>Activity</h1>", "<b>shop</b> on <b>app-1</b>"] {
+        assert!(home.contains(words), "{words}: {home}");
+    }
+    // Neither a link to what is closed to them, nor how much of it there is.
+    for words in [
+        "href=\"/apps",
+        "href=\"/servers",
+        "href=\"/proposals",
+        "href=\"/people",
+        "online",
+        "outdated agent",
+    ] {
         assert!(!home.contains(words), "{words}: {home}");
     }
+    let file = auditor.get("/activity/export");
+    assert_eq!(file.status, 200);
+    assert!(file.text().contains("\"admin-dev admin-lead\""));
     let held = auditor.get("/policy");
     assert_eq!(held.status, 200);
     assert!(!held.text().contains("href=\"/servers"), "{}", held.text());
+}
+
+/// The activity: receipts and sign-ins together, day by day, with its filters, its parts and its file.
+#[test]
+fn the_activity_of_everything() {
+    use sw_docs::v2::Action;
+    use sw_docs::v2::receipt::{Kind, Receipt};
+    let (world, _web, mut admin, _, _) = horizon("activity");
+    let template = Receipt::parse(include_bytes!(
+        "../../../tests/vectors/receipt-2/valid-click.in"
+    ))
+    .unwrap();
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    let mut put = |rseq: u32, time: u64, received: u64, change: &dyn Fn(&mut Receipt)| {
+        let mut receipt = template.clone();
+        (receipt.epoch, receipt.rseq, receipt.time) = (1, rseq, time);
+        change(&mut receipt);
+        view.put_receipt(&sw_store::ReceiptRow {
+            node: "app-1",
+            epoch: 1,
+            rseq,
+            received,
+            kind: receipt.kind.as_str(),
+            reference: receipt.reference.as_deref(),
+            app: Some("photos"),
+            item: &[0; 32],
+            document: &receipt.to_bytes().unwrap(),
+            signature: b"signature",
+        })
+        .unwrap();
+    };
+    let (day, t) = (86_400, now());
+    for rseq in 1..=44 {
+        put(rseq, t - 5 * day, t - 5 * day, &|_| {});
+    }
+    put(45, t - 2 * day, t - day, &|receipt| {
+        receipt.kind = Kind::SelfDone;
+        (receipt.by, receipt.reference) = (None, None);
+        "rolled_back".clone_into(&mut receipt.result);
+        "health_failed".clone_into(&mut receipt.code);
+        receipt.container = Some("server".to_owned());
+    });
+    // A server whose clock is a year ahead does not stand on top for a year.
+    put(46, t + 365 * day, t - 3 * day, &|receipt| {
+        receipt.action = Some(Action::Stop);
+        receipt.by = Some("operator-kim".to_owned());
+    });
+    world.people().failed("operator-kim", "00", t - 60).unwrap();
+
+    let page = admin.get("/activity").text();
+    let place = |words: &str| {
+        page.find(words)
+            .unwrap_or_else(|| panic!("{words}: {page}"))
+    };
+    let order = [
+        "<b>admin-ops</b> signed in",
+        "could not sign in: wrong password",
+        "could not be updated: the health check failed. It was rolled back",
+        "<b>operator-kim</b> stopped",
+        "<b>admin-lead</b> updated",
+    ]
+    .map(place);
+    assert!(order.is_sorted(), "{order:?}");
+    for words in [
+        "Rolled back: the health check failed (container server)",
+        "Received",
+        "The name of the user is what Horizon told the server.",
+        "docker.io/library/postgres:16.9-alpine",
+        "sha256:26575987c12f",
+        "Show 8 more",
+        "href=\"/activity?parts=2\"",
+        "href=\"/activity?kind=errors\"",
+        "href=\"/activity?by=operator-kim\"",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    // An open line stays open: nothing is being done, so nothing loads the page again.
+    assert!(!page.contains("http-equiv=\"refresh\""), "{page}");
+    assert!(!admin.get("/activity?parts=2").text().contains("more</a>"));
+
+    let rows = |page: &str| page.matches("<details").count();
+    for (path, number) in [
+        ("/activity", 40),
+        ("/activity?parts=2", 48),
+        ("/activity?kind=errors", 2),
+        ("/activity?kind=running", 1),
+        ("/activity?kind=approvals", 0),
+        ("/activity?by=operator-kim", 2),
+        ("/activity?by=operator-kim&kind=errors", 1),
+        ("/activity?by=%3Cb%3E", 0),
+    ] {
+        let page = admin.get(path);
+        assert_eq!(rows(&page.text()), number, "{path}: {}", page.text());
+    }
+    assert!(
+        admin
+            .get("/activity?by=nobody")
+            .text()
+            .contains("No matching events")
+    );
+
+    let file = admin.get("/activity/export?by=operator-kim");
+    assert_eq!(
+        file.header("content-type").unwrap(),
+        "text/csv; charset=utf-8"
+    );
+    assert!(
+        file.header("content-disposition")
+            .unwrap()
+            .contains("attachment")
+    );
+    let text = file.text();
+    assert_eq!(text.lines().count(), 3, "{text}");
+    assert!(
+        text.contains("\"stop\",\"photos\",\"app-1\",\"applied\",\"ok\""),
+        "{text}"
+    );
+    // All of it, and not the part that the page shows.
+    assert_eq!(admin.get("/activity/export").text().lines().count(), 49);
+    let old = admin.get("/audit");
+    assert_eq!(
+        (old.status, old.header("location").as_deref()),
+        (303, Some("/activity"))
+    );
 }
 
 /// While the servers are updated one after another, the pages show those of 0.1.0 and the updated ones side by side,
@@ -1575,7 +1711,7 @@ fn servers_of_both_versions() {
     }
     for (path, words) in [
         ("/apps/app-1/photos", "<b>admin-lead</b> updated"),
-        ("/audit", "update, clicked by admin-lead"),
+        ("/activity", "<b>admin-lead</b> updated"),
         ("/apps/web-1/shop", "web-1 has an outdated agent"),
     ] {
         let page = admin.get(path).text();

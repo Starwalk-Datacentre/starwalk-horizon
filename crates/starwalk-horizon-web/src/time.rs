@@ -38,6 +38,17 @@ pub(crate) fn hm(time: u64) -> String {
     format!("{:02}:{:02}", time / 3600 % 24, time / 60 % 60)
 }
 
+/// `HH:MM:SS`.
+pub(crate) fn hms(time: u64) -> String {
+    format!("{}:{:02}", hm(time), time % 60)
+}
+
+/// `2026-12-18 14:38:05`, for a file.
+pub(crate) fn full(time: u64) -> String {
+    let (year, month, day) = civil(time / 86_400);
+    format!("{year}-{month:02}-{day:02} {}", hms(time))
+}
+
 /// `16 Dec`, with the year when it is not this one.
 pub(crate) fn day(time: u64, now: u64) -> String {
     let (year, m, d) = civil(time / 86_400);

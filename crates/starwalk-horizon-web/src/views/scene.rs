@@ -114,6 +114,8 @@ pub(crate) struct Scene<'a> {
     /// The servers that were disconnected.
     pub gone: Vec<String>,
     pub writer: bool,
+    /// Whether this person sees apps and servers. An Auditor does not (C7 8), and has none of them here.
+    pub sees: bool,
     pub admin: bool,
     csrf: String,
 }
@@ -121,14 +123,23 @@ pub(crate) struct Scene<'a> {
 impl<'a> Scene<'a> {
     pub(crate) fn of(ctx: &'a Ctx<'a>) -> Result<Scene<'a>, Reply> {
         let view = super::view(ctx.app);
-        let mut nodes = super::fleet_of(ctx.app, view.as_ref());
+        let sees = ctx.client.role != Role::Auditor;
+        let mut nodes = if sees {
+            super::fleet_of(ctx.app, view.as_ref())
+        } else {
+            Vec::new()
+        };
         let gone = nodes
             .iter()
             .filter(|node| node.cut)
             .map(|node| node.name.clone())
             .collect();
         nodes.retain(|node| !node.cut);
-        let waits = crate::proposals::waiting(ctx)?.len();
+        let waits = if sees {
+            crate::proposals::waiting(ctx)?.len()
+        } else {
+            0
+        };
         let waiting = pressed::waiting(ctx.app, view.as_ref(), &nodes)
             .map_err(|why| ctx.failed(&format!("the view: {why}")))?;
         Ok(Scene {
@@ -139,6 +150,7 @@ impl<'a> Scene<'a> {
             waits,
             gone,
             writer: ctx.writer().is_ok(),
+            sees,
             admin: ctx.client.role == Role::Admin,
             csrf: ctx.signed.csrf(),
             ctx,
@@ -581,20 +593,28 @@ impl<'a> Scene<'a> {
         list
     }
 
-    /// Seconds after which a page is loaded again: sooner while something is being done.
-    fn again(&self) -> u32 {
-        let busy = !self.waiting.is_empty()
+    /// Whether something is being done now.
+    fn busy(&self) -> bool {
+        !self.waiting.is_empty()
             || self
                 .apps()
                 .iter()
-                .any(|at| at.node.reporting(self.now) && at.app.doing.is_some());
-        if busy { 3 } else { 30 }
+                .any(|at| at.node.reporting(self.now) && at.app.doing.is_some())
     }
 
     /// A whole page. `live` is false for one where something is typed.
     pub(crate) fn page(&self, sheet: &Sheet<'_>, needs: &[Need], body: Html) -> Reply {
         let body = body.into_string();
         let open = body.contains(CUT);
+        // A page is loaded again after 30 seconds, and after 3 while something is being done. One with lines that open
+        // to be read would close them, so it is loaded again only for what is being done.
+        let reads = body.contains("<details");
+        let again = if self.busy() {
+            Some(3)
+        } else {
+            (!reads).then_some(30)
+        }
+        .filter(|_| sheet.live && !open);
         let app = self.ctx.app;
         let client = self.ctx.client;
         let apps = self
@@ -626,11 +646,22 @@ impl<'a> Scene<'a> {
                 "activity",
                 Icon::Activity,
                 "Activity",
-                "/audit",
+                "/activity",
                 None,
                 false,
             ),
             entry("users", Icon::Users, "Users", "/people", None, true),
+        ];
+        let audits = [
+            entry(
+                "activity",
+                Icon::Activity,
+                "Activity",
+                "/activity",
+                None,
+                false,
+            ),
+            entry("policy", Icon::Shield, "Policy", "/policy", None, true),
         ];
         let days = client_days(app, client);
         let access = format!(
@@ -643,7 +674,7 @@ impl<'a> Scene<'a> {
             title: sheet.title,
             org: &app.config.org,
             active: sheet.active,
-            menu: &menu,
+            menu: if self.sees { &menu } else { &audits },
             crumbs: sheet.crumbs,
             account: &Account {
                 name: &client.person,
@@ -654,7 +685,7 @@ impl<'a> Scene<'a> {
             needs,
             csrf: &self.csrf,
             told: told.as_ref(),
-            again: (sheet.live && !open).then(|| self.again()),
+            again,
             open,
             single: app.config.mode == Mode::Single,
         };

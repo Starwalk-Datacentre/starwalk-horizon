@@ -7,10 +7,10 @@ use sw_store::{How, Role};
 use crate::history::Range;
 use crate::http::Reply;
 use crate::members::Ctx;
-use crate::views::audit::Decided;
+use crate::views::events::Decided;
 use crate::views::overview::{First, page};
 use crate::views::scene::{Scene, Sheet};
-use crate::{audit, handover};
+use crate::{activity, handover};
 
 /// The most receipts that the overview reads.
 const MOST_READ: u32 = 20;
@@ -38,9 +38,9 @@ fn first(ctx: &Ctx<'_>, empty: bool) -> Result<First, sw_store::Error> {
 }
 
 pub(crate) fn show(ctx: &Ctx<'_>, query: &Form) -> Reply {
-    // An Auditor sees neither apps nor servers (C7 8), so the audit log is their first page.
+    // An Auditor sees neither apps nor servers (C7 8), so the activity is their first page.
     if ctx.client.role == Role::Auditor {
-        return audit::log(ctx);
+        return activity::show(ctx, query);
     }
     let scene = match Scene::of(ctx) {
         Ok(scene) => scene,

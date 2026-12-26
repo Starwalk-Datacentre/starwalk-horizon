@@ -11,6 +11,8 @@ use sw_docs::{ReceiptKind, reports, v2};
 use sw_journal::lines;
 use sw_text::Image;
 
+use crate::session::hex;
+
 /// A container of an app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Part {
@@ -72,9 +74,7 @@ impl App {
     pub(crate) fn version(&self) -> String {
         match (&self.tag, &self.image) {
             (Some(tag), _) => tag.clone(),
-            (_, Some(image)) => {
-                crate::views::proposals::short_digest(&crate::session::hex(&image.digest))
-            }
+            (_, Some(image)) => crate::views::proposals::short_digest(&hex(&image.digest)),
             _ => String::new(),
         }
     }
@@ -371,6 +371,14 @@ pub(crate) struct Receipt {
     pub app: Option<String>,
     pub generation: Option<u32>,
     pub signatures: Vec<Signature>,
+    /// Its place among the receipts of the server, `1.18`: the epoch of its records and the number.
+    pub place: String,
+    /// What runs after it: name and version, and the start of the digest.
+    pub images: Vec<(String, String)>,
+    /// The container that did not start.
+    pub container: Option<String>,
+    /// Until when it can be rolled back.
+    pub undo_until: Option<u64>,
 }
 
 /// Reads a receipt as the parse process stored it. `None` for one that does not read, which it checked.
@@ -378,6 +386,10 @@ pub(crate) fn receipt(document: &[u8]) -> Option<Receipt> {
     if is_version_1(document) {
         let receipt = reports::Receipt::parse(document).ok()?;
         return Some(Receipt {
+            place: format!("{}.{}", receipt.epoch, receipt.rseq),
+            images: Vec::new(),
+            container: None,
+            undo_until: None,
             time: receipt.time,
             about: match receipt.kind {
                 ReceiptKind::Intent => About::Approval,
@@ -405,6 +417,21 @@ pub(crate) fn receipt(document: &[u8]) -> Option<Receipt> {
     }
     let receipt = v2::receipt::Receipt::parse(document).ok()?;
     Some(Receipt {
+        place: format!("{}.{}", receipt.epoch, receipt.rseq),
+        images: receipt
+            .images
+            .iter()
+            .map(|image| {
+                let tag = image.tag.as_ref().map(|tag| format!(":{tag}"));
+                let start: String = hex(&image.digest).chars().take(12).collect();
+                (
+                    format!("{}{}", image.source, tag.unwrap_or_default()),
+                    format!("sha256:{start}"),
+                )
+            })
+            .collect(),
+        container: receipt.container,
+        undo_until: receipt.undo_until,
         time: receipt.time,
         about: match receipt.kind {
             v2::receipt::Kind::Intent => About::Approval,

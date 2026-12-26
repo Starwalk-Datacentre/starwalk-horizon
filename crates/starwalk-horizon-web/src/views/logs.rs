@@ -1,12 +1,10 @@
 //! The log of an app (docs/ui-plan.md section 8.3). The page is kept open: its first part is there at once, the lines
 //! follow when the server has sent them, and with Live more of them come at the end.
 
-use std::fmt::Write as _;
-
 use sw_docs::v2::LogPlace;
 use sw_horizon::form::Form;
 use sw_text::{Scalar, Value};
-use sw_ui::chart::{Amount, flow};
+use sw_ui::chart::{Amount, Counts, flow};
 use sw_ui::page::{Weight, choose, empty, many, note};
 use sw_ui::press::{Look, go};
 use sw_ui::{Html, Icon, html, icon};
@@ -67,20 +65,6 @@ fn place(text: &str) -> Option<LogPlace> {
         moment: (seconds, thousandths),
         count: count.parse().ok()?,
     })
-}
-
-/// A value for an address.
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            // Writing into a String cannot fail.
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
 }
 
 impl Asked {
@@ -145,16 +129,7 @@ impl Asked {
     }
 
     pub(crate) fn address(&self, page: &str) -> String {
-        let list: Vec<String> = self
-            .values()
-            .iter()
-            .map(|(key, value)| format!("{key}={}", encode(value)))
-            .collect();
-        if list.is_empty() {
-            page.to_owned()
-        } else {
-            format!("{page}?{}", list.join("&"))
-        }
+        super::address(page, &self.values())
     }
 }
 
@@ -288,7 +263,7 @@ fn lines_of(number: u64) -> String {
 }
 
 fn clock((seconds, _): (u64, u16)) -> String {
-    format!("{}:{:02}", time::hm(seconds), seconds % 60)
+    time::hms(seconds)
 }
 
 /// What a line is, by its words.
@@ -380,7 +355,7 @@ fn summary(found: &Lines, asked: &Asked, page: &str, now: u64) -> Html {
             @if let Some(older) = older { " " a href=(older) { "Older lines" } }
             @if asked.before.is_some() { " " a href=(Asked { before: None, ..asked.clone() }.address(page)) { "Newest lines" } }
         }
-        @if !amounts.is_empty() { (flow(&amounts)) }
+        @if !amounts.is_empty() { (flow(&amounts, Counts::Lines)) }
     }
 }
 

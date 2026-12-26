@@ -26,17 +26,17 @@ use rustls::ClientConfig;
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Timing, nodes};
 use sw_docs::v2::Action;
-use sw_docs::v2::State;
 use sw_docs::v2::click::{Click, Target};
 use sw_docs::v2::policy::{Environment, Set};
-use sw_docs::v2::receipt::Receipt;
+use sw_docs::v2::receipt::{Kind, Receipt};
 use sw_docs::v2::report::{App, Container, Doing, Report};
 use sw_docs::v2::wire::{Read, ReadKind};
+use sw_docs::v2::{Running, State};
 use sw_docs::{Icall, Op};
 use sw_horizon::{Layout, outbox};
 use sw_journal::lines;
 use sw_sig::Namespace;
-use sw_store::{Answered, Health, Reading, ReceiptRow, ReportRow, Usage, View};
+use sw_store::{Answered, Health, How, Reading, ReceiptRow, ReportRow, Usage, View};
 use sw_testkit::TestKey;
 use sw_text::Source;
 
@@ -298,6 +298,10 @@ impl Server {
     }
 
     fn receipt(&mut self, view: &mut View, at: u64, app: Option<&str>, what: &Did<'_>) {
+        let signed = Receipt::parse(include_bytes!(
+            "../../../tests/vectors/receipt-2/valid-signed.in"
+        ))
+        .unwrap();
         let mut receipt = Receipt::parse(include_bytes!(
             "../../../tests/vectors/receipt-2/valid-click.in"
         ))
@@ -307,20 +311,44 @@ impl Server {
         receipt.epoch = 1;
         receipt.rseq = self.report.rseq;
         receipt.time = at;
-        receipt.action = Some(what.action);
+        receipt.kind = what.kind;
+        receipt.action = (!matches!(what.kind, Kind::Bundle | Kind::Local)).then_some(what.action);
         receipt.by = what.by.map(str::to_owned);
-        receipt.kind = if what.by.is_some() {
-            receipt.kind
-        } else {
-            sw_docs::v2::receipt::Kind::SelfDone
-        };
         receipt.reference = what.id.map(str::to_owned);
         what.result.0.clone_into(&mut receipt.result);
         what.result.1.clone_into(&mut receipt.code);
         receipt.target = app.map_or(Target::Server, |app| Target::App(app.to_owned()));
-        receipt.images.clear();
+        receipt.generation = (what.kind == Kind::Intent).then_some(3);
+        receipt.signatures = what
+            .approved
+            .iter()
+            .map(|person| {
+                let mut signature = signed.signatures[0].clone();
+                signature.person = Some((*person).to_owned());
+                signature
+            })
+            .collect();
+        // What runs after it, and until when an update can be taken back.
+        let play = self.apps.iter().find(|play| Some(&*play.app.name) == app);
+        receipt.images = play
+            .filter(|_| matches!(what.action, Action::Update | Action::Deploy))
+            .map(|play| {
+                play.app
+                    .containers
+                    .iter()
+                    .map(|part| Running {
+                        container: part.name.clone(),
+                        source: part.source.clone(),
+                        tag: part.tag.clone(),
+                        digest: part.digest,
+                        seen: at - 6 * HOUR,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         receipt.copy = None;
-        receipt.undo_until = None;
+        receipt.undo_until =
+            (what.action == Action::Update && what.result.1 == "ok").then_some(at + 7 * DAY);
         let document = receipt.to_bytes().unwrap();
         let signature = self
             .key
@@ -390,6 +418,8 @@ impl Server {
                     .unwrap();
                 if code.is_none() && click.verb == Action::Lock {
                     let did = Did {
+                        kind: Kind::Click,
+                        approved: &[],
                         action: Action::Lock,
                         by: Some(&click.by),
                         id: Some(&click.id),
@@ -424,6 +454,8 @@ impl Server {
             );
             let name = play.app.name.clone();
             let did = Did {
+                kind: Kind::Click,
+                approved: &[],
                 action,
                 by: Some(&by),
                 id: Some(&id),
@@ -559,6 +591,9 @@ fn said(app: &App, place: u64, part: &Container, seed: u64, now: u64) -> String 
 
 /// What a receipt says was done.
 struct Did<'a> {
+    kind: Kind,
+    /// Who signed an approval or a policy.
+    approved: &'a [&'a str],
     action: Action,
     /// Nobody, for what a server did at night.
     by: Option<&'a str>,
@@ -711,58 +746,142 @@ fn dress(servers: &mut [Server], lines: &str) {
 
 fn history(servers: &mut [Server], view: &mut View) {
     let t = now();
-    let did = |action, by, result| Did {
+    let did = |action, by: Option<&'static str>, result| Did {
+        kind: if by.is_some() {
+            Kind::Click
+        } else {
+            Kind::SelfDone
+        },
+        approved: &[],
         action,
         by,
         id: None,
         result,
     };
+    let signed = |kind, approved, result| Did {
+        kind,
+        approved,
+        action: Action::Deploy,
+        by: None,
+        id: (kind == Kind::Intent).then_some("5q2w8r4t6y1p9a3s7d0f5g2h4j"),
+        result,
+    };
+    // Each server signs one after another, so the older ones come first.
     for (server, ago, app, did) in [
+        (
+            0,
+            12 * DAY,
+            None,
+            signed(Kind::Bundle, &["admin-lead"], ("installed", "ok")),
+        ),
         (
             1,
             9 * DAY,
-            "metrics",
+            Some("metrics"),
             did(Action::Update, Some("admin-ops"), ("applied", "ok")),
         ),
         (
             0,
+            7 * DAY,
+            Some("shop"),
+            signed(
+                Kind::Intent,
+                &["admin-ops", "admin-lead"],
+                ("applied", "ok"),
+            ),
+        ),
+        (
+            0,
             5 * DAY,
-            "photos",
+            Some("photos"),
             did(Action::Update, None, ("applied", "ok")),
         ),
         (
             1,
             3 * DAY,
-            "wiki",
+            Some("wiki"),
             did(Action::Stop, Some("operator-kim"), ("applied", "ok")),
+        ),
+        (
+            1,
+            50 * HOUR,
+            Some("wiki"),
+            signed(
+                Kind::Intent,
+                &["operator-kim"],
+                ("refused", "not_enough_signers"),
+            ),
         ),
         (
             0,
             2 * DAY,
-            "shop",
+            Some("shop"),
             did(Action::Restart, Some("admin-ops"), ("applied", "ok")),
+        ),
+        (
+            0,
+            30 * HOUR,
+            None,
+            signed(Kind::Local, &[], ("changed", "policy_changed")),
         ),
         (
             1,
             26 * HOUR,
-            "mail",
+            Some("mail"),
             did(Action::Update, None, ("rolled_back", "health_failed")),
         ),
         (
             0,
+            20 * HOUR,
+            Some("photos"),
+            did(Action::Update, None, ("applied", "ok")),
+        ),
+        (
+            0,
+            20 * HOUR - 90,
+            Some("shop"),
+            did(Action::Update, None, ("applied", "ok")),
+        ),
+        (
+            0,
             9 * HOUR,
-            "import",
+            Some("import"),
             did(Action::Start, Some("operator-kim"), ("applied", "ok")),
+        ),
+        (
+            0,
+            3 * HOUR,
+            Some("shop"),
+            did(Action::Update, Some("admin-ops"), ("failed", "pull_failed")),
         ),
         (
             1,
             38 * MINUTE,
-            "mail",
+            Some("mail"),
             did(Action::Restart, Some("operator-kim"), ("applied", "ok")),
         ),
     ] {
-        servers[server].receipt(view, t - ago, Some(app), &did);
+        servers[server].receipt(view, t - ago, app, &did);
     }
+}
+
+/// Who signed in here in the last days, and who could not.
+fn visits(world: &World) {
+    let t = now();
+    let serial = "3f0c9a7e51d24b68a1c7e2093b5d6f84";
+    let mut people = world.people();
+    for (ago, name, how) in [
+        (8 * DAY, "admin-lead", How::Password),
+        (3 * DAY + HOUR, "operator-kim", How::Password),
+        (2 * DAY + HOUR, "admin-ops", How::Key),
+        (28 * HOUR, "admin-lead", How::Password),
+        (10 * HOUR, "operator-kim", How::Password),
+    ] {
+        people.signed_in(name, serial, how, t - ago).unwrap();
+    }
+    people
+        .failed("operator-kim", serial, t - 10 * HOUR - 40)
+        .unwrap();
 }
 
 /// The admin's browser towards the real door: the certificate and the session stay in here.
@@ -989,6 +1108,7 @@ fn main() {
         past(server, &mut view);
     }
     history(&mut servers, &mut view);
+    visits(&world);
     std::fs::write(world.layout.setup_done(), b"").unwrap();
     let web = world.web(Timing {
         kept_open: Duration::from_secs(u64::from(number("--open", 300))),

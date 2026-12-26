@@ -16,7 +16,9 @@ use crate::door::Client;
 use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
-use crate::{apps, audit, login, logs, members, overview, pressed, proposals, servers, signing};
+use crate::{
+    activity, apps, audit, login, logs, members, overview, pressed, proposals, servers, signing,
+};
 use sw_horizon::form::Form;
 
 pub(crate) type Reply = Response<Content>;
@@ -314,7 +316,7 @@ async fn signed_in(
         (None, ["apps"]) => apps::list(&ctx, query),
         (None, ["apps", node, name]) => apps::show(&ctx, node, name, query),
         (Some(form), ["apps", node, name]) => pressed::app(&ctx, node, name, &form).await,
-        (None, ["apps", node, name, "activity"]) => apps::activity(&ctx, node, name),
+        (None, ["apps", node, name, "activity"]) => apps::activity(&ctx, node, name, query),
         // Each of the two asks a server, which a request for the headers alone does not.
         (None, ["apps", node, name, "logs"]) if *method == Method::GET => {
             logs::show(&ctx, node, name, query)
@@ -322,11 +324,14 @@ async fn signed_in(
         (None, ["apps", node, name, "logs", "download"]) if *method == Method::GET => {
             logs::download(&ctx, node, name, query).await
         }
-        (None, ["audit"]) => audit::log(&ctx),
+        (None, ["activity"]) => activity::show(&ctx, query),
+        (None, ["activity", "export"]) => activity::export(&ctx, query),
+        // Where it was in 0.1.0.
+        (None, ["audit"]) => redirect("/activity"),
         (None, ["policy"]) => audit::policy(&ctx),
         (None, ["servers"]) => servers::list(&ctx),
         (Some(form), ["servers", name]) => pressed::server(&ctx, name, &form).await,
-        (None, ["servers", name, "activity"]) => servers::activity(&ctx, name),
+        (None, ["servers", name, "activity"]) => servers::activity(&ctx, name, query),
         (None, ["add-server"]) => servers::add(&ctx),
         (None, ["servers", name]) => servers::show(&ctx, name, query),
         (None, ["servers", name, "remove"]) => servers::removal_form(&ctx, name),

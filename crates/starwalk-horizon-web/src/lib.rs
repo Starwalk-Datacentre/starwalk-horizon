@@ -9,6 +9,7 @@
 // deadlocks the server's one thread.
 #![deny(clippy::significant_drop_in_scrutinee)]
 
+mod activity;
 mod api;
 mod apps;
 mod audit;

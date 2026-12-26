@@ -1,6 +1,7 @@
-//! The pages, built from the parts of `sw-ui`. The overview, the apps and the servers have the new look
+//! The pages, built from the parts of `sw-ui`. The overview, the apps, the servers and the activity have the new look
 //! (docs/ui-plan.md). The others still have the one of docs/mockup, and are replaced one after another.
 
+pub(crate) mod activity;
 pub(crate) mod app;
 pub(crate) mod apps;
 pub(crate) mod audit;
@@ -14,6 +15,8 @@ pub(crate) mod people;
 pub(crate) mod proposals;
 pub(crate) mod scene;
 pub(crate) mod servers;
+
+use std::fmt::Write as _;
 
 use sw_docs::config::Mode;
 use sw_horizon::registry::Lookup;
@@ -205,12 +208,38 @@ fn status(app: &App, client: &Client, days: u64) -> Status {
     Status { items }
 }
 
+/// A value for an address.
+fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            // Writing into a String cannot fail.
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// An address with these keys and values.
+pub(crate) fn address(page: &str, values: &[(&str, String)]) -> String {
+    let list: Vec<String> = values
+        .iter()
+        .map(|(key, value)| format!("{key}={}", encode(value)))
+        .collect();
+    if list.is_empty() {
+        page.to_owned()
+    } else {
+        format!("{page}?{}", list.join("&"))
+    }
+}
+
 /// Which link of the menu a page is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     Home,
     Proposals,
-    Audit,
     Policy,
     Keys,
 }
@@ -254,10 +283,10 @@ pub(crate) fn app_page(
     }];
     let trust = [
         NavItem {
-            key: "audit",
+            key: "activity",
             icon: Icon::Log,
-            label: "Audit log",
-            href: "/audit",
+            label: "Activity",
+            href: "/activity",
         },
         NavItem {
             key: "policy",
@@ -304,7 +333,6 @@ pub(crate) fn app_page(
             active: match section {
                 Section::Home => "home",
                 Section::Proposals => "proposals",
-                Section::Audit => "audit",
                 Section::Policy => "policy",
                 Section::Keys => "keys",
             },

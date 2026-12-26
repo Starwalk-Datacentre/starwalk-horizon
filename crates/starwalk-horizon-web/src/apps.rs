@@ -9,9 +9,10 @@ use crate::history::Range;
 use crate::http::Reply;
 use crate::members::Ctx;
 use crate::views;
+use crate::views::activity::Asked;
 use crate::views::app;
 use crate::views::apps::{self as view, Filter};
-use crate::views::audit::Decided;
+use crate::views::events::Decided;
 use crate::views::scene::{Placed, Scene, Sheet};
 
 /// The most receipts that one app's page shows, and that its activity does.
@@ -108,6 +109,9 @@ pub(crate) fn show(ctx: &Ctx<'_>, node: &str, name: &str, query: &Form) -> Reply
 }
 
 /// `GET /apps/{node}/{app}/activity`.
-pub(crate) fn activity(ctx: &Ctx<'_>, node: &str, name: &str) -> Reply {
-    page(ctx, node, name, MOST_ACTIVITY, app::activity)
+pub(crate) fn activity(ctx: &Ctx<'_>, node: &str, name: &str, query: &Form) -> Reply {
+    let asked = Asked::read(query);
+    page(ctx, node, name, MOST_ACTIVITY, |scene, at, decided| {
+        app::activity(scene, at, decided, &asked)
+    })
 }
