@@ -217,6 +217,7 @@ mod linux {
     use starwalk_node_priv::layout::{Layout, Owner};
     use starwalk_node_priv::server::{self, Options};
     use starwalk_node_priv::system::Linux;
+    use starwalk_node_priv::versions::Door;
 
     use super::say;
 
@@ -281,11 +282,16 @@ mod linux {
         let folders = Folders::system();
         let units = folders.units.clone();
         let apps = Apps::new(Programs, folders, layout.root, say);
+        let lookup = Door {
+            path: layout.run_dir.join("lookup.sock"),
+            log: say,
+        };
         let options = Options {
             layout,
             units,
             system: Arc::new(Linux::new()),
             runs: Arc::new(apps),
+            registry: Arc::new(lookup),
             version: version(),
             log: say,
             timing: server::Timing::default(),

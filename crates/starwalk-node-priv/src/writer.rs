@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use sw_docs::hcall::Direction;
 use sw_docs::nodestate::app_user;
-use sw_docs::v2::approval::{Approval, Ask};
+use sw_docs::v2::approval::{Approval, Ask, Deploy};
 use sw_docs::v2::appstate::{AppState, Open};
 use sw_docs::v2::click::{Target, VERBS};
 use sw_docs::v2::hcall::{Hcall, Verb};
@@ -28,6 +28,7 @@ use sw_policy::files::{self, Form, InForce, PolicyFiles};
 use sw_policy::v2::approval::{Item, Signed};
 use sw_policy::v2::click::{self, Decision, Look, Minute, Server};
 use sw_policy::v2::rules::Change;
+use sw_policy::v2::versions::Offer;
 use sw_policy::v2::{approval, bundle, state as rules};
 use sw_policy::{Code, Signature, Weight, bundle as install};
 use sw_sig::{Namespace, sha256};
@@ -42,6 +43,7 @@ use crate::rules::{Files, Installing, read_owner};
 use crate::runs::{Job, Runs};
 use crate::store::{self, Old};
 use crate::system::{NodeFacts, System};
+use crate::versions::{self, Here, Known};
 
 /// The longest an action runs before the writer gives up on it (C10 5 rule 4).
 pub const ACTION_LIMIT: Duration = Duration::from_secs(1800);
@@ -172,6 +174,8 @@ pub enum Command {
         /// How the app is now.
         now: Option<Running>,
     },
+    /// The looker wants something, or found something.
+    Look(versions::Step),
     /// The signed report.
     Report {
         /// When the agent's certificate ends.
@@ -337,6 +341,10 @@ pub struct Writer {
     apps: BTreeMap<String, AppState>,
     /// The apps whose file cannot be used. Nothing writes to it.
     damaged: BTreeSet<String>,
+    /// What people approved for each app of today.
+    deploys: BTreeMap<String, Deploy>,
+    /// What is known about versions.
+    known: Known,
     next_seq: u32,
     /// The counters of each app's container at the last report.
     readings: BTreeMap<String, Reading>,
@@ -441,6 +449,8 @@ impl Writer {
             state: loaded.node,
             apps: loaded.apps,
             damaged: loaded.damaged,
+            deploys: loaded.deploys,
+            known: Known::default(),
             next_seq: 1,
             readings: BTreeMap::new(),
             policy: None,
@@ -905,6 +915,10 @@ impl Writer {
                 self.done(&app, number, outcome, now);
                 return;
             }
+            Command::Look(step) => {
+                self.versions(step);
+                return;
+            }
             Command::Report {
                 cert_expires,
                 reply,
@@ -1127,15 +1141,67 @@ impl Writer {
         last.map_or(0, |e| e.rseq)
     }
 
+    /// C10 5.1: what the looker wants. Nobody looks without rules or with a clock that is not right: the first time
+    /// that something was seen would be wrong.
+    fn versions(&mut self, step: versions::Step) {
+        self.check_policy();
+        let clock = self.clock();
+        let ready = self.enrolled().is_ok() && clock.synchronised;
+        let policy = self.policy.as_ref().filter(|_| ready);
+        let here = policy.map(|policy| Here {
+            layout: &self.parts.layout,
+            apps: &self.apps,
+            deploys: &self.deploys,
+            policy: &policy.policy,
+            clock,
+            log: self.parts.log,
+        });
+        match step {
+            versions::Step::Begin(reply) => {
+                let _ = reply.send(here.map(|here| self.known.wishes(&here)));
+            }
+            versions::Step::Source(finding) => {
+                if let Some(here) = here {
+                    self.known.take(*finding, &here);
+                }
+            }
+            versions::Step::Images(said, reply) => {
+                let ask = here.map(|here| self.known.images(said, &here));
+                let _ = reply.send(ask.unwrap_or_default());
+            }
+            versions::Step::End(trouble) => {
+                if let Some(here) = here {
+                    self.known.end(trouble, &here);
+                }
+            }
+        }
+    }
+
+    /// What people approved for an app, what the rules of today say about it, and what there is for it.
+    fn today(&self, app: &AppState, clock: sw_policy::Reading) -> Option<Today<'_>> {
+        let deploy = self.deploys.get(&app.app)?;
+        let policy = &self.policy.as_ref()?.policy;
+        Some(Today {
+            deploy,
+            in_force: click::InForce::of(policy, &app.environment, deploy),
+            offer: self.known.offer(app, deploy, policy, clock),
+        })
+    }
+
     fn look(&self, app: &str) -> Look {
         let table = self.parts.table.lock().ok();
         let seen = table.and_then(|table| table.apps.get(app).cloned());
         let up = seen.map(|now| now.is_some_and(|now| matches!(now.state, "running" | "starting")));
         Look {
             up,
-            // Versions and approvals come with the apps of today.
+            // The update itself comes with the apps of today. Until then a click finds nothing to take, whatever the
+            // report says.
             ready: false,
-            in_force: None,
+            in_force: self.apps.get(app).and_then(|app| {
+                let deploy = self.deploys.get(&app.app)?;
+                let policy = &self.policy.as_ref()?.policy;
+                Some(click::InForce::of(policy, &app.environment, deploy))
+            }),
         }
     }
 
@@ -1490,6 +1556,7 @@ impl Writer {
         loads: &BTreeMap<String, (u32, u32)>,
     ) -> Result<Report, &'static str> {
         let now = self.now();
+        let clock = self.clock();
         let state = self.state.as_ref().ok_or("internal")?;
         let policy = self.policy.as_ref().map(|p| &p.policy);
         let last = self.chain.view.last().filter(|e| e.epoch == state.epoch);
@@ -1519,7 +1586,8 @@ impl Writer {
             .filter(|app| app.removed.is_none())
             .filter_map(|app| {
                 let load = loads.get(&app.app).copied().unwrap_or(load::NOTHING);
-                report_app(app, table.apps.get(&app.app)?.as_ref(), load, now)
+                let is = table.apps.get(&app.app)?.as_ref();
+                report_app(app, is, load, now, self.today(app, clock))
             })
             .collect();
         let cut = apps.len() > MAX_APPS;
@@ -1555,8 +1623,8 @@ impl Writer {
             locked: state.locked,
             home_address: None,
             clicks_refused: self.clicks_refused,
-            looked: None,
-            trouble: Vec::new(),
+            looked: self.known.looked,
+            trouble: self.known.trouble.clone(),
             registries: policy.map(|p| p.registries.clone()).unwrap_or_default(),
             devices: policy.map(|p| p.devices.clone()),
             more_devices: policy.map(|p| p.more_devices.clone()).unwrap_or_default(),
@@ -1670,6 +1738,13 @@ fn files_of(layout: &Layout) -> Files<'_> {
     }
 }
 
+/// An app of today: what people approved, what the rules say about it, and what there is for it.
+struct Today<'a> {
+    deploy: &'a Deploy,
+    in_force: click::InForce,
+    offer: Offer,
+}
+
 /// One app as the report says it (C6 6). An app of 0.1.0 has one container with its own name. One that has never run
 /// has none, and is left out, as 0.1.0 did.
 fn report_app(
@@ -1677,6 +1752,7 @@ fn report_app(
     now: Option<&Running>,
     (cpu_millis, memory_mb): (u32, u32),
     at: u64,
+    today: Option<Today<'_>>,
 ) -> Option<App> {
     let runs = app.runs.first()?;
     // systemd calls an app that was told to stop `failed` when its program says so on the way out.
@@ -1698,13 +1774,18 @@ fn report_app(
         tag: runs.tag.clone(),
         digest: runs.digest,
     };
+    let of_today = today.as_ref();
+    let fits = app.form == 1 || of_today.is_some_and(|today| today.in_force.fits);
+    let updates = of_today.map(|today| today.deploy.updates);
+    let wait_days = of_today.map(|today| today.deploy.wait_days);
+    let offer = today.map(|today| today.offer).unwrap_or_default();
     Some(App {
         name: app.app.clone(),
         environment: app.environment.clone(),
         generation: app.generation,
         form: app.form,
         approval: app.approval,
-        fits: app.form == 1,
+        fits,
         state,
         since,
         doing: app.open.as_ref().map(|open| Doing {
@@ -1712,19 +1793,19 @@ fn report_app(
             step: Some(open.step),
             step_mb: None,
         }),
-        updates: None,
-        wait_days: None,
+        updates,
+        wait_days,
         undo_until: app.undo_until,
         docker_until: app.docker_until,
         containers: vec![container],
         ports: app.ports.clone(),
         open: None,
-        ready: Vec::new(),
-        waiting: Vec::new(),
-        wants_more: Vec::new(),
-        next: Vec::new(),
+        ready: offer.ready,
+        waiting: offer.waiting,
+        wants_more: offer.wants_more,
+        next: offer.next,
         not_again: app.not_again.clone(),
-        gone: Vec::new(),
+        gone: offer.gone,
         data: Vec::new(),
         copies: app.copies.clone(),
     })

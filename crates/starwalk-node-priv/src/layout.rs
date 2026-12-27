@@ -70,6 +70,16 @@ impl Layout {
         self.apps().join(name)
     }
 
+    /// The folder with the approvals that apps and copies need, by their digest.
+    pub(crate) fn approvals(&self) -> PathBuf {
+        self.state_dir.join("approvals")
+    }
+
+    /// The folder with what this server saw of each source, by the digest of the source.
+    pub(crate) fn versions(&self) -> PathBuf {
+        self.state_dir.join("versions")
+    }
+
     pub(crate) fn journal(&self) -> PathBuf {
         self.state_dir.join("journal")
     }

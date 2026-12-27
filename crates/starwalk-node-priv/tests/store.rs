@@ -13,6 +13,7 @@ use starwalk_node_priv::store::{self, Loaded, Old, load};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
 use sw_docs::nodestate::app_user;
 use sw_docs::v2::Action;
+use sw_docs::v2::approval::{Approval, Ask};
 use sw_docs::v2::appstate::AppState;
 use sw_docs::v2::nodestate::NodeState;
 use sw_docs::{AppRecord, Open};
@@ -318,7 +319,22 @@ fn files_of_another_try_do_not_stay() {
 fn an_old_state_never_takes_the_place_of_new_approvals() {
     let disk = Disk::old();
     let mut shop = disk.load().apps["shop"].clone();
-    (shop.form, shop.approval, shop.generation) = (2, Some([3; 32]), 8);
+    // An app of today stands beside the approval that it runs under.
+    let example = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/contracts/examples/intent-2"
+    );
+    let mut approval = Approval::parse(&fs::read(example).unwrap()).unwrap();
+    let Ask::App(of, _) = &mut approval.ask else {
+        panic!("the example is about an app");
+    };
+    "shop".clone_into(&mut of.name);
+    let approval = approval.to_bytes().unwrap();
+    let digest = sha256(&approval).unwrap();
+    let name: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    fs::create_dir_all(disk.base.join("state/approvals")).unwrap();
+    fs::write(disk.base.join("state/approvals").join(name), approval).unwrap();
+    (shop.form, shop.approval, shop.generation) = (2, Some(digest), 8);
     store::save_app(&disk.layout, &shop).unwrap();
     fs::copy(disk.base.join("state/state.0.1.0"), disk.state()).unwrap();
     let loaded = disk.load();

@@ -27,7 +27,10 @@ use crate::lists;
 use crate::runs::Runs;
 use crate::store;
 use crate::system::System;
-use crate::writer::{ACTION_LIMIT, Answer, Command, Parts, QUEUE, Sent, Table, Writer, empty_call};
+use crate::versions::{Looker, Registry};
+use crate::writer::{
+    ACTION_LIMIT, Answer, Command, Parts, QUEUE, Reply, Sent, Table, Writer, empty_call,
+};
 
 /// The limits of C10 4.5.
 mod limits {
@@ -39,6 +42,8 @@ mod limits {
     pub(super) const CLICK: Duration = Duration::from_secs(2);
     /// A log is read for at most 5 seconds, and its answer is there within 6 (C10 5).
     pub(super) const SIGN_LOGS: Duration = Duration::from_secs(1);
+    /// A look that takes longer goes on, and a later report says what it found.
+    pub(super) const LOOK: Duration = Duration::from_secs(9);
     pub(super) const OTHER: Duration = Duration::from_secs(10);
     pub(super) const DECIDE_A_MINUTE: usize = 60;
     pub(super) const REPORT_A_MINUTE: usize = 40;
@@ -59,6 +64,8 @@ pub struct Options {
     pub system: Arc<dyn System>,
     /// What runs.
     pub runs: Arc<dyn Runs>,
+    /// Who asks the registries.
+    pub registry: Arc<dyn Registry>,
     /// The version of this build.
     pub version: (u16, u16, u16),
     /// Where log lines go.
@@ -87,6 +94,10 @@ struct Shared {
     /// The reading of a log that runs now, or when the last one began.
     reading: Mutex<Reading>,
     between_logs: Duration,
+    /// The way to the looker, and when somebody last asked for a look.
+    looks: SyncSender<Reply>,
+    looked: Mutex<Option<Instant>>,
+    between_looks: Duration,
     log: fn(&str),
 }
 
@@ -176,6 +187,15 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
     let writer = thread::Builder::new()
         .name("starwalk-writer".to_owned())
         .spawn(move || writer.run(&receiver))?;
+    let (looks, asked) = mpsc::sync_channel(limits::AGENT_CONNECTIONS);
+    let looker = Looker {
+        registry: options.registry,
+        system: options.system.clone(),
+        commands: commands.clone(),
+        stop: stop.clone(),
+        log: options.log,
+    };
+    looker.start(asked)?;
     let shared = Arc::new(Shared {
         journal,
         commands: commands.clone(),
@@ -186,6 +206,9 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
         runs: options.runs.clone(),
         reading: Mutex::default(),
         between_logs: options.timing.logs,
+        looks,
+        looked: Mutex::default(),
+        between_looks: options.timing.looks,
         log: options.log,
     });
     let mut others = Vec::new();
@@ -373,7 +396,8 @@ fn request(frame: Frame, shared: &Shared) -> Answer {
             Ok(vec![empty_call(), lists::compose(app, limits).into_bytes()])
         }
         Verb::Logs => logs(&call, &first, shared),
-        Verb::Facts | Verb::Look => {
+        Verb::Look => look_for_versions(shared),
+        Verb::Facts => {
             (shared.log)(&format!("{} is not built yet", verb.name()));
             Err("internal")
         }
@@ -426,6 +450,19 @@ fn logs(call: &Hcall, question: &[u8], shared: &Shared) -> Answer {
     })?;
     answer.push(body);
     Ok(answer)
+}
+
+/// C10 5.1: has the looker ask the registries now. The next report says what it found.
+fn look_for_versions(shared: &Shared) -> Answer {
+    let mut looked = shared.looked.lock().map_err(|_| "internal")?;
+    if looked.is_some_and(|at| at.elapsed() < shared.between_looks) {
+        return Err("busy");
+    }
+    let (reply, answer) = mpsc::channel();
+    shared.looks.try_send(reply).map_err(|_| "busy")?;
+    *looked = Some(Instant::now());
+    drop(looked);
+    answer.recv_timeout(limits::LOOK).map_err(|_| "busy")?
 }
 
 fn receipts(call: &Hcall, shared: &Shared) -> Answer {

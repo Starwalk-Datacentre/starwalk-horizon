@@ -6,3 +6,4 @@ pub mod bundle;
 pub mod click;
 pub mod rules;
 pub mod state;
+pub mod versions;

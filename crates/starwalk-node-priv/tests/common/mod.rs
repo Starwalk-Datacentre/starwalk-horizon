@@ -27,12 +27,14 @@ use starwalk_node_priv::runs::{Job, Runs};
 use starwalk_node_priv::server::{self, Handle, Options, Timing};
 use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
+use starwalk_node_priv::versions::Registry;
 use sw_docs::hcall::Direction;
 use sw_docs::policy::{Environment as OldEnvironment, Policy as OldPolicy, Signer, Star};
 use sw_docs::v2::approval::{Approval, Ask, Change, OfApp};
 use sw_docs::v2::appstate::AppState;
 use sw_docs::v2::click::{Click, Target};
 use sw_docs::v2::hcall::{Hcall, Verb};
+use sw_docs::v2::lookup::{Ask as Question, Lookup, Miss, Outcome as Ending, Said};
 use sw_docs::v2::nodestate::NodeState;
 use sw_docs::v2::policy::{Click as Allowed, Policy};
 use sw_docs::v2::receipt::{Kind, Receipt};
@@ -43,7 +45,7 @@ use sw_docs::{OwnerFile, nodestate::app_user};
 use sw_sig::{Namespace, Require, sha256, verify};
 use sw_testkit::TestKey;
 use sw_testkit::before::{App as OldApp, Before};
-use sw_text::Image;
+use sw_text::{Image, InnerPort};
 
 pub const NODE: &str = "app-1";
 pub const START: u64 = 1_800_000_000;
@@ -236,6 +238,87 @@ impl Runs for Ground {
     }
 }
 
+/// The registries, as the lookup would tell of them.
+#[derive(Default)]
+pub struct Shelf {
+    /// The content of each tag, by the source and the tag.
+    pub tags: Mutex<BTreeMap<(String, String), u8>>,
+    /// The ports that a content wants. One that is not here wants none.
+    pub ports: Mutex<BTreeMap<u8, Vec<u16>>>,
+    /// What a registry says instead of an answer.
+    pub trouble: Mutex<BTreeMap<String, Miss>>,
+    /// Every question, in order.
+    pub asked: Mutex<Vec<String>>,
+    /// While this is held, no question gets its answer.
+    pub gate: Mutex<()>,
+}
+
+impl Shelf {
+    pub fn put(&self, source: &str, tag: &str, content: u8) {
+        let at = (source.to_owned(), tag.to_owned());
+        self.tags.lock().unwrap().insert(at, content);
+    }
+
+    pub fn fails(&self, registry: &str, outcome: Ending, retry: Option<u32>) {
+        let miss = Miss { outcome, retry };
+        self.trouble
+            .lock()
+            .unwrap()
+            .insert(registry.to_owned(), miss);
+    }
+
+    pub fn works(&self) {
+        self.trouble.lock().unwrap().clear();
+    }
+
+    pub fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+}
+
+impl Registry for Shelf {
+    fn ask(&self, question: &Lookup) -> Result<Said, Miss> {
+        let source = question.source.to_string();
+        let what = match &question.ask {
+            Question::About(digest) => format!("about {source} {}", digest[0]),
+            Question::Digest(tag) => format!("digest {source} {tag}"),
+            Question::Tags(from) => format!("tags {source} {}", from.as_deref().unwrap_or("-")),
+        };
+        assert!(!question.private);
+        self.asked.lock().unwrap().push(what);
+        drop(self.gate.lock().unwrap());
+        if let Some(miss) = self.trouble.lock().unwrap().get(&question.source.registry) {
+            return Err(*miss);
+        }
+        let not_found = Miss {
+            outcome: Ending::NotFound,
+            retry: None,
+        };
+        let tags = self.tags.lock().unwrap();
+        match &question.ask {
+            Question::About(digest) => {
+                let ports = self.ports.lock().unwrap();
+                let ports = ports.get(&digest[0]).cloned().unwrap_or_default();
+                let port = |port| InnerPort { port, udp: false };
+                Ok(Said::About {
+                    ports: ports.into_iter().map(port).collect(),
+                    folders: Vec::new(),
+                })
+            }
+            Question::Digest(tag) => {
+                let content = tags.get(&(source, tag.clone()));
+                content.map(|c| Said::Digest([*c; 32])).ok_or(not_found)
+            }
+            Question::Tags(_) => {
+                let of = tags.keys().filter(|(from, _)| *from == source);
+                let tags: Vec<String> = of.map(|(_, tag)| tag.clone()).collect();
+                let said = Said::Tags { left_out: 0, tags };
+                Some(said).ok_or(not_found)
+            }
+        }
+    }
+}
+
 pub fn quiet(_: &str) {}
 
 pub fn owner_key() -> TestKey {
@@ -295,6 +378,7 @@ pub struct World {
     pub layout: Layout,
     pub system: Arc<TestSystem>,
     pub ground: Arc<Ground>,
+    pub shelf: Arc<Shelf>,
     pub handle: Option<Handle>,
     pub clicks: u32,
     pub timing: Timing,
@@ -342,6 +426,7 @@ impl World {
                 agent_starts: AtomicUsize::new(0),
             }),
             ground: Arc::default(),
+            shelf: Arc::default(),
             handle: None,
             clicks: 0,
             timing: Timing::default(),
@@ -430,6 +515,7 @@ impl World {
             units: self.base.join("units"),
             system: self.system.clone(),
             runs: self.ground.clone(),
+            registry: self.shelf.clone(),
             version: (0, 2, 0),
             log: quiet,
             timing: self.timing,

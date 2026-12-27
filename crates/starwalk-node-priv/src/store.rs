@@ -8,13 +8,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use sw_docs::v2::approval::{self, Approval, Ask, Change, Deploy};
 use sw_docs::v2::appstate::AppState;
+use sw_docs::v2::lookup::Versions;
 use sw_docs::v2::nodestate::NodeState;
 use sw_policy::v2::state::{Before, Ended, Unit, take_over};
 use sw_sig::sha256;
-use sw_text::{Refusal, Type};
+use sw_text::{Refusal, Source, Type};
 
 use crate::chain::JournalView;
 use crate::disk;
@@ -39,6 +41,8 @@ pub struct Loaded {
     pub apps: BTreeMap<String, AppState>,
     /// The apps whose file cannot be used. The others are not touched by it.
     pub damaged: BTreeSet<String>,
+    /// What people approved for each app of today, by its name.
+    pub deploys: BTreeMap<String, Deploy>,
     /// The state was one of 0.1.0, and was written anew.
     pub moved: bool,
 }
@@ -162,6 +166,7 @@ pub fn load<B: Before<Error = io::Error>>(
         }
     }
     read_apps(layout, &mut loaded, log)?;
+    read_approvals(layout, &mut loaded, log);
     Ok(loaded)
 }
 
@@ -184,7 +189,7 @@ fn move_old<B: Before<Error = io::Error>>(
             return Ok(None);
         }
     };
-    make_folder(layout)?;
+    make_folder(&layout.apps())?;
     // What lies there is from a move that did not finish, or root put an old state back. An app with an approval is
     // never thrown away for an older state.
     let mut there = Loaded::default();
@@ -211,10 +216,9 @@ fn move_old<B: Before<Error = io::Error>>(
     Ok(Some(node))
 }
 
-fn make_folder(layout: &Layout) -> io::Result<()> {
-    let folder = layout.apps();
-    match DirBuilder::new().mode(0o700).create(&folder) {
-        Ok(()) => disk::sync_folder(&folder),
+fn make_folder(folder: &Path) -> io::Result<()> {
+    match DirBuilder::new().mode(0o700).create(folder) {
+        Ok(()) => disk::sync_folder(folder),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error),
     }
@@ -272,6 +276,81 @@ fn read_apps(layout: &Layout, loaded: &mut Loaded, log: fn(&str)) -> io::Result<
     Ok(())
 }
 
+/// Reads what people approved for each app that is there. An app without its approval is as one whose own file is
+/// damaged (C10 6): nobody can say any more what it may be.
+fn read_approvals(layout: &Layout, loaded: &mut Loaded, log: fn(&str)) {
+    let mut lost = Vec::new();
+    for app in loaded.apps.values() {
+        let Some(digest) = app.approval.filter(|_| app.removed.is_none()) else {
+            continue;
+        };
+        match read_deploy(layout, app, &digest) {
+            Ok(deploy) => {
+                loaded.deploys.insert(app.app.clone(), deploy);
+            }
+            Err(why) => {
+                log(&format!(
+                    "the approval of the app {} is lost: {why}",
+                    app.app
+                ));
+                lost.push(app.app.clone());
+            }
+        }
+    }
+    for name in lost {
+        loaded.apps.remove(&name);
+        loaded.damaged.insert(name);
+    }
+}
+
+fn read_deploy(layout: &Layout, app: &AppState, digest: &[u8; 32]) -> Result<Deploy, String> {
+    let most = u64::try_from(approval::MAX_BYTES).unwrap_or(u64::MAX);
+    let bytes = disk::read(&layout.approvals().join(hex(digest)), most)
+        .map_err(|error| error.to_string())?
+        .ok_or("it is gone")?;
+    if sha256(&bytes).ok() != Some(*digest) {
+        return Err("it was changed".to_owned());
+    }
+    match Approval::parse(&bytes).map(|approval| approval.ask) {
+        Ok(Ask::App(of, Change::Deploy(deploy))) if of.name == app.app => Ok(*deploy),
+        Ok(_) => Err("it is about something else".to_owned()),
+        Err(refusal) => Err(refusal.to_string()),
+    }
+}
+
+fn hex(digest: &[u8; 32]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The file with what this server saw of a source.
+fn versions_file(layout: &Layout, source: &Source) -> io::Result<PathBuf> {
+    let digest = sha256(source.to_string().as_bytes()).map_err(io::Error::other)?;
+    Ok(layout.versions().join(hex(&digest)))
+}
+
+/// What this server saw of a source. A file that cannot be used is as none: the wait starts anew (C10 6).
+pub(crate) fn read_versions(layout: &Layout, source: &Source, log: fn(&str)) -> Option<Versions> {
+    let path = versions_file(layout, source).ok()?;
+    let read = disk::read(&path, MAX_BYTES).map(|bytes| bytes.map(|b| Versions::parse(&b)));
+    match read {
+        Ok(None) => None,
+        Ok(Some(Ok(versions))) if versions.source == *source => Some(versions),
+        Ok(Some(_)) | Err(_) => {
+            log(&format!(
+                "what was seen of {source} is damaged, so new versions wait again"
+            ));
+            None
+        }
+    }
+}
+
+/// Writes down what this server saw of a source.
+pub(crate) fn save_versions(layout: &Layout, versions: &Versions) -> io::Result<()> {
+    let bytes = versions.to_bytes().map_err(io::Error::other)?;
+    make_folder(&layout.versions())?;
+    save(layout, &versions_file(layout, &versions.source)?, &bytes)
+}
+
 /// The apps as they are on disk now, and the names of those whose file cannot be used. Each file is replaced whole, so
 /// a reader finds the one from before a change or the one after it.
 ///
@@ -283,12 +362,13 @@ pub fn apps(
 ) -> io::Result<(BTreeMap<String, AppState>, BTreeSet<String>)> {
     let mut loaded = Loaded::default();
     read_apps(layout, &mut loaded, log)?;
+    read_approvals(layout, &mut loaded, log);
     Ok((loaded.apps, loaded.damaged))
 }
 
 /// The limits that the unit of an app of 0.1.0 has.
 #[must_use]
-pub fn limits(units: &std::path::Path, app: &AppState) -> Option<unit::Limits> {
+pub fn limits(units: &Path, app: &AppState) -> Option<unit::Limits> {
     let path = units.join(format!("starwalk-{}.service", app.app));
     let unit = disk::read(&path, MAX_UNIT).ok().flatten()?;
     let unit = String::from_utf8(unit).ok()?;
@@ -308,7 +388,7 @@ fn read_app(layout: &Layout, name: &str) -> Result<AppState, String> {
     Ok(app)
 }
 
-fn save(layout: &Layout, path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+fn save(layout: &Layout, path: &Path, bytes: &[u8]) -> io::Result<()> {
     disk::replace(path, Some(&layout.tmp()), bytes, 0o600, layout.root)
 }
 
@@ -337,7 +417,7 @@ pub fn save_node(layout: &Layout, node: &NodeState) -> io::Result<()> {
 pub fn save_app(layout: &Layout, app: &AppState) -> io::Result<()> {
     // Written first: only a name that the format takes becomes a part of a path.
     let bytes = app.to_bytes().map_err(io::Error::other)?;
-    make_folder(layout)?;
+    make_folder(&layout.apps())?;
     save(layout, &layout.app(&app.app), &bytes)
 }
 

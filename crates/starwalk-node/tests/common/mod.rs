@@ -26,6 +26,7 @@ use starwalk_node_priv::runs::{Job, Runs};
 use starwalk_node_priv::server::{self, Handle, Options};
 use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
+use starwalk_node_priv::versions::Door;
 use sw_docs::hcall::Direction;
 use sw_docs::nodestate::app_user;
 use sw_docs::policy::{Environment, Policy as OldPolicy, Signer, Star};
@@ -493,6 +494,11 @@ impl Node {
             units: self.base.join("units"),
             system: self.system(),
             runs: self.ground.clone(),
+            // No registry is asked in these tests: nobody is behind this door.
+            registry: Arc::new(Door {
+                path: self.layout.run_dir.join("lookup.sock"),
+                log: quiet,
+            }),
             version: (0, 2, 0),
             log: quiet,
             timing: server::Timing::default(),
