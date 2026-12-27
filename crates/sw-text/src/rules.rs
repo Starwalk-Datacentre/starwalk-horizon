@@ -3,7 +3,8 @@
 //! Everything here is ASCII only. A byte above 0x7E fails every rule.
 
 use crate::base64;
-use crate::types::{Health, Image, InnerPort, Source};
+use crate::types::{Health, Image, InnerPort, Source, Subnet};
+use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// A key or a section kind: `[a-z][a-z0-9_]{0,31}`.
 pub(crate) fn is_key(s: &str) -> bool {
@@ -361,6 +362,49 @@ pub(crate) fn parse_inner_port(s: &str) -> Option<InnerPort> {
         port: parse_port(port)?,
         udp,
     })
+}
+
+/// The name of a label (C2 3.3): 1 to 128 of `A-Za-z0-9._/[]-`.
+pub(crate) fn is_label(s: &str) -> bool {
+    let allowed = |c: &u8| is_open_character(c) || matches!(c, b'/' | b'[' | b']');
+    (1..=128).contains(&s.len()) && s.as_bytes().iter().all(allowed)
+}
+
+/// The path of a health check (C2 3.10): as in `health`, at most 200 characters.
+pub(crate) fn is_route(s: &str) -> bool {
+    let allowed = |c: &u8| is_open_character(c) || matches!(c, b'~' | b'/');
+    s.len() <= 200 && s.starts_with('/') && s.as_bytes().iter().all(allowed)
+}
+
+/// A signal (C2 3.3): `SIG` and 1 to 10 of `A-Z0-9`.
+pub(crate) fn is_signal(s: &str) -> bool {
+    s.strip_prefix("SIG").is_some_and(|name| {
+        (1..=10).contains(&name.len())
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    })
+}
+
+/// An IPv4 address with no leading zeros.
+fn parse_ipv4(s: &str) -> Option<Ipv4Addr> {
+    s.parse().ok().filter(|_| is_ipv4(s))
+}
+
+/// `<address>/<bits>`, with 1 to 32 bits.
+pub(crate) fn parse_subnet(s: &str) -> Option<Subnet> {
+    let (address, bits) = s.split_once('/')?;
+    let bits = parse_uint(bits)?;
+    Some(Subnet {
+        address: parse_ipv4(address)?,
+        bits: u8::try_from(bits).ok().filter(|b| (1..=32).contains(b))?,
+    })
+}
+
+/// `<address>:<port>`.
+pub(crate) fn parse_endpoint(s: &str) -> Option<SocketAddrV4> {
+    let (address, port) = s.split_once(':')?;
+    Some(SocketAddrV4::new(parse_ipv4(address)?, parse_port(port)?))
 }
 
 fn version_part(s: &str) -> Option<u16> {

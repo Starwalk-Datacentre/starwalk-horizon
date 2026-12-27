@@ -1,0 +1,70 @@
+format = starwalk-intent
+version = 2
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+node = app-1
+app = photos
+environment = production
+generation = 1
+created = 1798106460
+expires = 1798110060
+proposer = admin-lead
+action = deploy
+wait_days = 3
+updates = show
+page = server 3001
+left_out = server: extra_hosts, the server itself
+
+[container database]
+image = docker.io/library/postgres
+line = 16.*-alpine
+version = 16.9-alpine
+digest = sha256:26575987c12f53b1a42af45aaf6b0989d725ac88ee780cd15e509a33600a78a0
+from_docker = ea34ce586a0ec7bff9eddd73f20efac3b6472abf9173d37998940e2cd833ebe3
+rights = usual
+health = run
+health_arg = pg_isready
+health_arg = -U
+health_arg = photos
+health_wait = 60
+shm_mb = 128
+stop_wait = 30
+setting = POSTGRES_DB=photos
+setting = POSTGRES_USER=photos
+kept = POSTGRES_PASSWORD
+mount = data database write /var/lib/postgresql/data
+
+[container server]
+image = registry.example.com/photos/server
+line = 2.*.*
+version = 2.4.1
+digest = sha256:9b2bdb5cd8864054b35867b1dc7409e8a7c3419d312a04e0525819eeb0576e6f
+from_docker = 3fd14685773d8cf6e2358372771d5c189f39b91b3de5895a0a142a6339f08ef3
+called = photos_server
+rights = usual
+access = device graphics /dev/dri /dev/dri
+port = 3001
+health = http 3001 /api/ping
+needs = database healthy
+setting = DB_HOST=database
+setting = GREETING=Sch\u{f6}ne Fotos
+setting = TZ=Europe/Berlin
+kept = DB_PASSWORD
+mount = file photos-yml read /etc/photos.yml
+mount = lent photos write /photos
+mount = data thumbs write /thumbs
+
+[data database]
+copy = yes
+from_docker = photos_db
+
+[data thumbs]
+copy = no
+from_docker = /srv/photos/thumbs
+
+[file photos-yml]
+digest = sha256:2677bf1ddabc1c4f2ab96e472d87a537b844f5f588f74f0520d914937e211e53
+bytes = 10
+
+[lent photos]
+path = /mnt/photos
+user = 1000:1000

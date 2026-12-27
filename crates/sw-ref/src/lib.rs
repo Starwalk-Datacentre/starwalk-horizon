@@ -8,6 +8,7 @@
 //! Only aws-lc-rs is used, for SHA-256, SHA-512 and Ed25519. Nothing in this crate prints: the
 //! `sw-ref` program in `main.rs` does that.
 
+pub mod approval;
 pub mod b64;
 pub mod caps;
 pub mod checks;

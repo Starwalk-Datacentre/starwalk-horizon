@@ -160,6 +160,10 @@ fn access(of: &Environment, rules: &Rules, which: Access) -> Rule {
             "Address in the local network",
             "The app gets one of its own",
         ),
+        Access::Open => (
+            "Open to the local network",
+            "Computers in the same network can open an app's page",
+        ),
         Access::Vpn => ("VPN", "An own network interface for the tunnel"),
         Access::Device if devices.is_empty() => ("Devices", "No device is listed in the policy"),
         Access::Device => ("Devices", devices.as_str()),
@@ -226,6 +230,7 @@ fn approvals(of: &Environment, rules: &Rules) -> Vec<Rule> {
     ];
     list.extend(
         [
+            Access::Open,
             Access::Home,
             Access::Vpn,
             Access::Device,

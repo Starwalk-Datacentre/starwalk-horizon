@@ -5,7 +5,7 @@
 //! Each accepted text is also checked to be the type's own writing of its value, so a type cannot
 //! accept a second spelling of a value.
 
-use sw_text::{Cell, Health, InnerPort, Refusal, Scalar, Type, Value};
+use sw_text::{Cell, Document, Field, Health, InnerPort, Refusal, Scalar, Schema, Type, Value};
 
 struct Cases {
     failures: Vec<String>,
@@ -1275,4 +1275,117 @@ fn text_types() {
         c.failures.join("\n")
     );
     assert!(c.checked > 600, "only {} cases ran", c.checked);
+}
+
+/// The forms that C2 and C6 define themselves.
+#[test]
+fn forms_of_the_approval() {
+    let forty = "x".repeat(200);
+    for (ty, good, bad) in [
+        (
+            Type::LABEL,
+            &["traefik.enable", "a", "com.example/x[0]-y_z"][..],
+            &["a b", "a=b", "a:b", forty.as_str()][..],
+        ),
+        (
+            Type::WORKDIR,
+            &["/", "/app", "/a b"],
+            &["", "app", "/app/", "/proc/1", "/a:b", "//"],
+        ),
+        (
+            Type::Scalar(Scalar::Route),
+            &["/", "/api/ping", "/~a//b"],
+            &["api", "/a?b", "/a b", &format!("/{forty}")],
+        ),
+        (
+            Type::SIGNAL,
+            &["SIGTERM", "SIGRTMIN3"],
+            &["SIG", "TERM", "sigterm", "SIGABCDEFGHIJK", "SIGRTMIN+3"],
+        ),
+        (
+            Type::SUBNET,
+            &["192.168.1.20/24", "10.0.0.1/32", "0.0.0.0/1"],
+            &[
+                "192.168.1.20",
+                "192.168.1.20/0",
+                "192.168.1.20/33",
+                "192.168.1.20/024",
+                "192.168.01.20/24",
+                "auto",
+                "::1/64",
+            ],
+        ),
+        (
+            Type::ENDPOINT,
+            &["192.168.1.20:20001"],
+            &["192.168.1.20", "192.168.1.20:0", "host:80", "[::1]:80"],
+        ),
+    ] {
+        for text in good {
+            assert_eq!(ty.parse(text).unwrap().to_string(), *text);
+        }
+        for text in bad {
+            assert_eq!(ty.parse(text), Err(Refusal::BadFormat), "{ty}: {text}");
+        }
+    }
+}
+
+/// A word and the parts that it takes. A path that something stands after ends at the first space.
+#[test]
+fn a_word_and_its_parts() {
+    const TYPE: Type = Type::Choice(&[
+        ("image", &[]),
+        ("tcp", &[Cell::Is(Scalar::Port)]),
+        (
+            "device",
+            &[Cell::Tight(Scalar::Device), Cell::Is(Scalar::Device)],
+        ),
+    ]);
+    for good in [
+        "image",
+        "tcp 80",
+        "device /dev/a /dev/b",
+        "device /dev/a /dev/b c",
+    ] {
+        assert_eq!(TYPE.parse(good).unwrap().to_string(), good);
+    }
+    for bad in [
+        "",
+        "image ",
+        "image 80",
+        "images",
+        "tcp",
+        "tcp ",
+        "tcp 0",
+        "tcp 80 81",
+        "udp 80",
+        "device /dev/a",
+        "device /dev/a b /dev/c",
+    ] {
+        assert_eq!(TYPE.parse(bad), Err(Refusal::BadFormat), "{bad}");
+    }
+    let long = format!("nothing {}", "x".repeat(1024));
+    assert_eq!(TYPE.parse(&long), Err(Refusal::TooLarge));
+
+    // Two paths in the first place would read back as something else, so they are not written.
+    let fields = [Field::required("a", TYPE)];
+    let schema = Schema::new("starwalk-test", 1, &fields, &[]);
+    let device = |path: &str| Value::Device(path.to_owned());
+    let mut doc = Document::new();
+    let word = Value::Name("device".to_owned());
+    doc.set(
+        "a",
+        Value::Row(vec![word, device("/dev/a /dev/b"), device("/dev/c")]),
+    );
+    assert_eq!(sw_text::write(&doc, &schema), Err(Refusal::BadFormat));
+
+    // A word twice, or a path with something after it that may hold a space, is a fault of the format.
+    for broken in [
+        Type::Choice(&[("a", &[]), ("a", &[])]),
+        Type::Choice(&[("a", &[Cell::Is(Scalar::Folder), Cell::Is(Scalar::Name)])]),
+    ] {
+        let fields = [Field::required("a", broken)];
+        let schema = Schema::new("starwalk-test", 1, &fields, &[]);
+        assert_eq!(schema.check(), Err(Refusal::Internal));
+    }
 }

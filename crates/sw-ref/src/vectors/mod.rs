@@ -13,6 +13,7 @@ use std::path::Path;
 use crate::prim::{hex, sha256};
 use crate::text::Refuse;
 
+mod approval_cases;
 pub mod docs;
 pub mod evaluate;
 pub mod frame_cases;

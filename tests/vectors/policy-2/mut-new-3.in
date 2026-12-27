@@ -9,14 +9,14 @@ devices = graphics,serial,tuner
 power_config = no
 power_self_update = no
 power_server_docker = no
-power_sever_network = no
+power_server_network = no
 power_software_keys = no
 
 [environment production]
 signers = 1
 verify_required = no
 clicks = backup,restart,start,stop,undo,update
-accesses = all-rights,containers,device,docker,home,vpn
+accesses = all-ights,containers,device,docker,home,open,vpn
 rights = usual
 lend = /media,/mnt,/srv
 wait_days_min = 0
@@ -26,7 +26,7 @@ memory_named = no
 signers = 1
 verify_required = no
 clicks = backup,restart,start,stop,undo,update
-accesses = all-rights,containers,device,docker,home,vpn
+accesses = all-rights,containers,device,docker,home,open,vpn
 rights = usual
 lend = /media,/mnt,/srv
 wait_days_min = 0

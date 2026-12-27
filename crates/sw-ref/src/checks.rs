@@ -405,6 +405,7 @@ fn batch_a(r: &mut Report, built: &Built, _fixed: &Fixed) {
             v.is_ok_and(|v| v.flags.is_some_and(|f| f & 1 == 1)),
         );
     }
+    approvals(r, built, &signers);
     let owner = owner_key(built, "allowed_signers_owner")
         .into_iter()
         .collect::<Vec<_>>();
@@ -450,6 +451,49 @@ fn batch_a(r: &mut Report, built: &Built, _fixed: &Fixed) {
         "batch A: 12000 mutations of the intent, the policy and the owner file",
         total,
     );
+}
+
+/// The two approvals of C2 8 and the list of both: each is signed under its own namespace, and only under that one.
+fn approvals(r: &mut Report, built: &Built, signers: &[Vec<u8>]) {
+    let list = bytes(built, "list");
+    for (path, signed, namespace, other) in [
+        (
+            "intent-2",
+            "intent-2.admin-lead.sig",
+            "starwalk-intent",
+            "starwalk-list",
+        ),
+        (
+            "intent-2-photos",
+            "intent-2-photos.admin-lead.sig",
+            "starwalk-intent",
+            "starwalk-list",
+        ),
+        (
+            "list",
+            "list.admin-lead.sig",
+            "starwalk-list",
+            "starwalk-intent",
+        ),
+    ] {
+        let (text, signature) = (bytes(built, path), bytes(built, signed));
+        let under = |name: &str| sshsig::verify(&signature, &text, name.as_bytes(), signers);
+        r.expect(
+            &format!("the signature over {path} verifies with the touch flag"),
+            under(namespace).is_ok_and(|v| v.flags.is_some_and(|f| f & 1 == 1)),
+        );
+        r.expect(
+            &format!("the signature over {path} is refused under {other}"),
+            under(other).is_err(),
+        );
+        if path != "list" {
+            let line = format!("approval = {}\n", digest_text(&text));
+            r.expect(
+                &format!("the list names {path}"),
+                list.windows(line.len()).any(|part| part == line.as_bytes()),
+            );
+        }
+    }
 }
 
 fn mutation_line(r: &mut Report, what: &str, c: Counts) {

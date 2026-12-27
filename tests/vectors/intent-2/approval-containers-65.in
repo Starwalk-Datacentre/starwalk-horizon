@@ -1,0 +1,490 @@
+format = starwalk-intent
+version = 2
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+node = app-1
+app = photos
+environment = lab
+generation = 7
+base = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+created = 1798106400
+expires = 1798192800
+proposer = admin-lead
+action = deploy
+reason = A newer version line
+wait_days = 3
+updates = self
+page = server 3001
+open = home
+memory_mb = 4096
+cpu_millis = 2000
+left_out = server: extra_hosts, the server itself
+left_out = database: links
+
+[container database]
+image = docker.io/library/postgres
+line = 16.*-alpine
+version = 16.9-alpine
+digest = sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+from_docker = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+rights = chown,dac_override,setgid,setuid
+health = run
+health_arg = pg_isready
+health_arg = -U
+health_arg = photos
+health_wait = 60
+shm_mb = 128
+stop_signal = SIGINT
+stop_wait = 30
+ulimit = memlock unlimited unlimited
+ulimit = nofile 1024 65536
+sysctl = net.core.somaxconn=1024
+sysctl = net.ipv4.ip_local_port_range=1024 65000
+setting = POSTGRES_DB=photos
+setting = POSTGRES_USER=photos
+kept = POSTGRES_PASSWORD
+mount = memory 64 write /tmp
+mount = data database write /var/lib/postgresql/data
+
+[container docker]
+image = docker.io/library/docker
+digest = sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+rights = usual
+access = docker
+health = tcp 2375
+
+[container look]
+image = registry.example.com/photos/look
+version = old
+image_id = sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+kept_start = yes
+rights = none
+access = containers own
+network_of = server
+health = kept
+kept_label = com.example/team[0]
+
+[container m00]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m01]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m02]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m03]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m04]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m05]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m06]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m07]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m08]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m09]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m10]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m11]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m12]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m13]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m14]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m15]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m16]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m17]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m18]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m19]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m20]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m21]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m22]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m23]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m24]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m25]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m26]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m27]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m28]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m29]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m30]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m31]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m32]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m33]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m34]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m35]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m36]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m37]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m38]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m39]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m40]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m41]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m42]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m43]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m44]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m45]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m46]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m47]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m48]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m49]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m50]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m51]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m52]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m53]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m54]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m55]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m56]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m57]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m58]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container m59]
+image = r.io/a
+line = *
+rights = none
+health = running
+
+[container prepare]
+image = registry.example.com/photos/server
+line = 2.*.*
+entrypoint = \e
+command = migrate
+command = a word with\nlines
+user = 1000:photos
+workdir = /
+rights = none
+once = yes
+mount = file photos-yml read /etc/photos.yml
+
+[container server]
+image = registry.example.com/photos/server
+line = 2.*.*
+version = 2.4.1
+digest = sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+called = Web
+called = photos_server
+hostname = photos.example.com
+workdir = /srv/my app
+rights = usual
+access = all-rights
+access = device graphics /dev/dri /dev/dri
+access = home 192.168.1.40/24
+access = vpn
+docker_of = docker
+port = 53
+port = 53/udp
+port = 3001
+health = http 3001 /api/ping
+needs = database healthy
+needs = docker started
+needs = prepare done
+memory_mb = 1024
+cpu_millis = 500
+init = yes
+read_only = yes
+tty = yes
+stdin = yes
+dns = 192.168.1.1
+dns = 1.1.1.1
+setting = EMPTY=
+setting = GREETING=Sch\u{f6}ne Fotos
+mount = file photos-yml read /etc/photos.yml
+mount = lent photos write /photos
+mount = data thumbs write /thumbs
+label = com.example.a=1
+label = com.example/b[0]=x = y
+
+[data database]
+copy = yes
+from_docker = photos_db
+
+[data thumbs]
+copy = no
+
+[file photos-yml]
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+bytes = 10
+exec = yes
+
+[lent photos]
+path = /mnt/my photos
+user = 1000:1000

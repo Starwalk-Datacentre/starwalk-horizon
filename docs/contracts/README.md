@@ -38,6 +38,8 @@ Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 1
 
 **Revision 31** (27 Dec 2026) adds C12, asking the CA: how a server gets certificates from a host with StarWalk CA that has no access to it. A person signs the permission with a touch, and the CA checks it against its own list. Horizon carries the messages and can change none. It also closes two gaps in C11. It is not part of release 0.2.0.
 
+**Revision 32** (27 Dec 2026) is what the second part of 0.2.0 needs, where a person types the name of an app. An app can open in the home network when a person allowed it, a server is updated without new keys, and the question to the lookup has its form.
+
 ## How a contract is laid out
 
 Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets that must exist (names only), and last, **what an attacker gets** as a table.

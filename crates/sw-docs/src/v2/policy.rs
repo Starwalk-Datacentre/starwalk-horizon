@@ -44,6 +44,8 @@ words! {
         Docker = "docker",
         /// An address at home.
         Home = "home",
+        /// To open an app's page in the network at home.
+        Open = "open",
         /// The server's own Docker. Needs root's switch.
         ServerDocker = "server-docker",
         /// The server's own network. Needs root's switch.

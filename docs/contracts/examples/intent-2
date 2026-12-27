@@ -1,0 +1,23 @@
+format = starwalk-intent
+version = 2
+id = 3m8v1x7c5n2b9k4j6h0g8f3d2s
+node = app-1
+app = web
+environment = production
+generation = 1
+created = 1798106400
+expires = 1798110000
+proposer = admin-lead
+action = deploy
+wait_days = 3
+updates = show
+page = web 80
+
+[container web]
+image = docker.io/library/nginx
+line = 1.*.*
+version = 1.29.4
+digest = sha256:1874c261eea6610b39a99058422701c857c2abe1d7b8f197b927a72a0f7b5409
+rights = usual
+port = 80
+health = tcp 80

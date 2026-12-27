@@ -26,6 +26,8 @@ pub const FLAG_USER_VERIFIED: u8 = 0x04;
 pub enum Namespace {
     /// `starwalk-intent`: an admin's key signs an intent (C2).
     Intent,
+    /// `starwalk-list`: an admin's key signs a list of approvals with one touch (C2 4.2).
+    List,
     /// `starwalk-policy`: an owner key signs a policy (C4).
     Policy,
     /// `starwalk-report`: a node's report key signs a report or a receipt (C6).
@@ -38,8 +40,9 @@ pub enum Namespace {
 
 impl Namespace {
     /// Every namespace.
-    pub const ALL: [Namespace; 5] = [
+    pub const ALL: [Namespace; 6] = [
         Namespace::Intent,
+        Namespace::List,
         Namespace::Policy,
         Namespace::Report,
         Namespace::Request,
@@ -51,6 +54,7 @@ impl Namespace {
     pub const fn as_str(self) -> &'static str {
         match self {
             Namespace::Intent => "starwalk-intent",
+            Namespace::List => "starwalk-list",
             Namespace::Policy => "starwalk-policy",
             Namespace::Report => "starwalk-report",
             Namespace::Request => "starwalk-request",

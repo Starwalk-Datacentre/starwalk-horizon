@@ -68,6 +68,6 @@ pub use parse::{parse, read_document, read_limited, refused_at};
 pub use pubkey::{KeyKind, PublicKey};
 pub use refusal::Refusal;
 pub use schema::{Field, Order, Repeat, Schema, SectionKind};
-pub use types::{Cell, Health, Image, InnerPort, Scalar, Source, Type, Value};
+pub use types::{Cell, Health, Image, InnerPort, Scalar, Source, Subnet, Type, Value};
 pub use version_line::VersionLine;
 pub use write::write;

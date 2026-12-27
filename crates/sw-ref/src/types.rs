@@ -30,6 +30,8 @@ pub enum Item {
     Alias,
     /// A `folder`. One with a comma or a space in it cannot be in a list.
     Folder,
+    /// A `code`.
+    Code,
 }
 
 /// One part of a row: parts with one space between them, as in `<name> <tag> <digest>`.
@@ -41,6 +43,8 @@ pub enum Part {
     Dash(Ty),
     /// A value of one of two types.
     Or(Ty, Ty),
+    /// A path with no space in it, so that something can stand after it.
+    Tight(Ty),
 }
 
 /// A type of C1 3.4, or one of the small types a single format adds.
@@ -126,6 +130,24 @@ pub enum Ty {
     Device,
     /// `<setting>=<string>` (C2 3.3).
     Assigned,
+    /// `<label>=<string>` (C2 3.3).
+    Labelled,
+    /// The name of a label: 1 to 128 of `A-Za-z0-9._/[]-`.
+    Label,
+    /// An `inside`, or `/` alone.
+    Workdir,
+    /// The path of a health check (C2 3.10), at most 200 characters.
+    Route,
+    /// `SIG` and 1 to 10 of `A-Z0-9`.
+    Signal,
+    /// `<address>/<bits>`: IPv4, 1 to 32 bits.
+    Subnet,
+    /// `<address>:<port>`: IPv4.
+    Endpoint,
+    /// A set of codes that a contract limits to these words.
+    Codes(&'static [&'static str]),
+    /// One of these words, and after it the parts that it takes.
+    Choice(&'static [(&'static str, &'static [Part])]),
     /// Parts with one space between them. Only the last one may be a path, which can hold a space.
     Row(&'static [Part]),
 }
@@ -143,6 +165,7 @@ pub fn check(ty: Ty, value: &str) -> bool {
 pub fn reads(ty: Ty, value: &str) -> bool {
     match ty {
         Ty::Row(parts) => row(parts, value, reads),
+        Ty::Choice(words) => one_of_these(words, value, reads),
         plain => check_type(base(plain), value),
     }
 }
@@ -156,6 +179,7 @@ fn base(ty: Ty) -> Ty {
         Ty::Named(_) => Ty::Name,
         Ty::Range(..) => Ty::Uint,
         Ty::Words(_) => Ty::Set(Item::Name),
+        Ty::Codes(_) => Ty::Set(Item::Code),
         other => other,
     }
 }
@@ -167,10 +191,10 @@ fn base(ty: Ty) -> Ty {
 pub fn over_a_limit(ty: Ty, value: &str) -> Option<&'static str> {
     let (plain, text) = match ty {
         Ty::Str => ("", value),
-        Ty::Assigned => value.split_once('=').unwrap_or((value, "")),
+        Ty::Assigned | Ty::Labelled => value.split_once('=').unwrap_or((value, "")),
         _ => (value, ""),
     };
-    let listed = matches!(ty, Ty::List(..) | Ty::Set(_) | Ty::Words(_));
+    let listed = matches!(ty, Ty::List(..) | Ty::Set(_) | Ty::Words(_) | Ty::Codes(_));
     if plain.len() > MAX_VALUE_BYTES {
         Some("value over 1024 characters")
     } else if text.len() > MAX_STRING_BYTES {
@@ -187,7 +211,13 @@ pub fn over_a_limit(ty: Ty, value: &str) -> Option<&'static str> {
 #[must_use]
 pub fn part_of(ty: Ty, value: &str, at: usize) -> &str {
     match ty {
-        Ty::Assigned => value.split('=').next().unwrap_or(""),
+        Ty::Assigned | Ty::Labelled => value.split('=').next().unwrap_or(""),
+        Ty::Choice(words) => {
+            let first = value.split(' ').next().unwrap_or("");
+            let after = words.iter().find(|(word, _)| *word == first);
+            let count = after.map_or(1, |(_, parts)| parts.len() + 1);
+            cut(count, value).get(at).copied().unwrap_or("")
+        }
         Ty::Row(parts) => cut(parts.len(), value).get(at).copied().unwrap_or(""),
         _ => value,
     }
@@ -214,7 +244,26 @@ fn row(parts: &[Part], value: &str, good: fn(Ty, &str) -> bool) -> bool {
             Part::Is(ty) => good(ty, word),
             Part::Dash(ty) => word == "-" || good(ty, word),
             Part::Or(one, other) => good(one, word) || good(other, word),
+            Part::Tight(ty) => !word.contains(' ') && good(ty, word),
         })
+}
+
+/// One of the words, alone when it takes nothing, and else with its parts after one space.
+fn one_of_these(
+    words: &[(&'static str, &'static [Part])],
+    value: &str,
+    good: fn(Ty, &str) -> bool,
+) -> bool {
+    words.iter().any(|(word, parts)| {
+        value.strip_prefix(word).is_some_and(|rest| {
+            if parts.is_empty() {
+                rest.is_empty()
+            } else {
+                rest.strip_prefix(' ')
+                    .is_some_and(|rest| row(parts, rest, good))
+            }
+        })
+    })
 }
 
 fn check_type(ty: Ty, value: &str) -> bool {
@@ -264,6 +313,35 @@ fn check_type(ty: Ty, value: &str) -> bool {
             .split_once('=')
             .is_some_and(|(name, text)| is_setting(name) && is_string(text, false)),
         Ty::Row(parts) => row(parts, value, check_type),
+        Ty::Choice(words) => one_of_these(words, value, check_type),
+        Ty::Codes(words) => {
+            is_set(Item::Code, value)
+                && (value == "none" || value.split(',').all(|word| words.contains(&word)))
+        }
+        Ty::Label => is_label(value),
+        Ty::Labelled => value
+            .split_once('=')
+            .is_some_and(|(name, text)| is_label(name) && is_string(text, false)),
+        Ty::Workdir => value == "/" || is_inside(value),
+        Ty::Route => {
+            value.len() <= 200
+                && value.starts_with('/')
+                && value
+                    .bytes()
+                    .all(|c| is_name_mark(c) || matches!(c, b'~' | b'/'))
+        }
+        Ty::Signal => {
+            let capital = |c: u8| c.is_ascii_uppercase() || c.is_ascii_digit();
+            (4..=13).contains(&value.len())
+                && value.starts_with("SIG")
+                && value.bytes().all(capital)
+        }
+        Ty::Subnet => value.split_once('/').is_some_and(|(address, bits)| {
+            is_address(address) && uint_value(bits).is_some_and(|n| (1..=32).contains(&n))
+        }),
+        Ty::Endpoint => value
+            .split_once(':')
+            .is_some_and(|(address, port)| is_address(address) && check_type(Ty::Port, port)),
     }
 }
 
@@ -506,6 +584,18 @@ pub fn is_host(v: &str) -> bool {
     groups.iter().all(|g| is_dns_label(g)) && !last_is_number
 }
 
+/// An IPv4 address: a `host` of digits and dots alone.
+fn is_address(v: &str) -> bool {
+    is_host(v) && v.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+}
+
+/// The name of a label (C2 3.3).
+fn is_label(v: &str) -> bool {
+    (1..=128).contains(&v.len())
+        && v.bytes()
+            .all(|c| is_name_mark(c) || matches!(c, b'/' | b'[' | b']'))
+}
+
 fn is_list(item: Item, v: &str) -> bool {
     let parts: Vec<&str> = v.split(',').collect();
     if !(1..=MAX_ITEMS).contains(&parts.len()) || v.contains(' ') {
@@ -519,6 +609,7 @@ fn is_list(item: Item, v: &str) -> bool {
             Item::Uint => uint_value(p).is_some(),
             Item::Alias => check_type(Ty::Alias, p),
             Item::Folder => is_folder(p),
+            Item::Code => is_code(p),
         })
 }
 

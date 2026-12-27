@@ -8,6 +8,7 @@
 //!
 //! The rules here are those that the bytes of one document decide, as everywhere in this crate.
 
+pub mod approval;
 pub mod appstate;
 pub mod click;
 pub mod hcall;
@@ -480,7 +481,7 @@ impl LogPlace {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, CopyReason, State, Step, Word, policy, receipt};
+    use super::{Action, CopyReason, State, Step, Word, approval, policy, receipt, report};
 
     fn sorted<W: Word>(all: &[W]) -> bool {
         all.windows(2)
@@ -494,5 +495,8 @@ mod tests {
         assert!(sorted(CopyReason::ALL) && sorted(policy::Access::ALL));
         assert!(sorted(policy::DeviceKind::ALL) && sorted(policy::Click::ALL));
         assert!(sorted(receipt::Kind::ALL));
+        assert!(sorted(approval::Right::ALL) && sorted(report::Updates::ALL));
+        assert!(sorted(approval::Until::ALL) && sorted(approval::Scope::ALL));
+        assert!(sorted(approval::Limited::ALL) && sorted(approval::ForDocker::ALL));
     }
 }

@@ -72,7 +72,7 @@ fn old_policy_allows_nothing_new() {
 /// C3 3.4, the table.
 #[test]
 fn the_three_sets_as_written() {
-    let small = "all-rights,containers,device,docker,home,vpn";
+    let small = "all-rights,containers,device,docker,home,open,vpn";
     let folders = "/media,/mnt,/srv";
     let all = "backup,restart,start,stop,undo,update";
     let rows = [
@@ -223,6 +223,7 @@ fn largest(apps: usize, containers: usize, ports: usize, steps: usize) -> String
          clock_synced = yes\ncert_expires = {time}\nuptime = {most}\nos = {o}\nkernel = {o}\narch = {o}\n\
          runtime = {o}\ncpu_percent = 100\nmemory_percent = 100\ndisk_percent = 100\ncores = {most}\n\
          memory_mb = {most}\ndisk_free_mb = {most}\ncan = home,lend,lock\nlocked = {time}\n\
+         home_address = 192.168.255.255/32\n\
          clicks_refused = {most}\nlooked = {time}\n",
         n = name(1),
         o = "o".repeat(200),
@@ -241,7 +242,7 @@ fn largest(apps: usize, containers: usize, ports: usize, steps: usize) -> String
     for i in 0..16 {
         text += &format!(
             "\n[environment {}]\nsigners = 8\nverify_required = yes\nclicks = backup,restart,start,stop,undo,update\n\
-             accesses = all-rights,containers,device,docker,home,server-docker,server-network,vpn\nrights = usual\n\
+             accesses = all-rights,containers,device,docker,home,open,server-docker,server-network,vpn\nrights = usual\n\
              lend = /{}\nwait_days_min = 30\nmemory_named = yes\n",
             name(i),
             "m".repeat(1023),
@@ -270,6 +271,9 @@ fn largest(apps: usize, containers: usize, ports: usize, steps: usize) -> String
         for i in 0..ports {
             text += &format!("port = {} 65535/udp {}\n", name(i), 65535 - i);
         }
+        if ports > 0 {
+            text += "open = 192.168.255.255:65535\n";
+        }
     }
     text
 }
@@ -291,7 +295,7 @@ fn largest_report_fits() {
     );
     assert_eq!(report.to_bytes().as_deref(), Ok(text.as_bytes()));
     assert!(text.len() <= MAX_BYTES && text.lines().count() <= MAX_LINES);
-    assert_eq!((text.len(), text.lines().count()), (877_514, 11_325));
+    assert_eq!((text.len(), text.lines().count()), (892_128, 11_826));
 
     let mut more = report.clone();
     let mut container = more.apps[0].containers[0].clone();

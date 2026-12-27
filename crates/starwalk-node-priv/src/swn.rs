@@ -30,7 +30,7 @@ pub const USAGE: &str = "usage: sudo swn apps
        sudo swn rules server-docker | server-network  on | off
 
 <word> is a click: backup, restart, start, stop, undo, update
-or an access: all-rights, containers, device, docker, home, server-docker, server-network, vpn";
+or an access: all-rights, containers, device, docker, home, open, server-docker, server-network, vpn";
 
 /// Where the helper and its rules are.
 #[derive(Clone, Copy, Debug)]

@@ -15,7 +15,7 @@ power_software_keys = no
 [environment production]
 signers = 1
 verify_required = no
-accesses = all-rights,containers,device,docker,home,vpn
+accesses = all-rights,containers,device,docker,home,open,vpn
 rights = usual
 lend = /media,/mnt,/srv
 wait_days_min = 0
@@ -25,7 +25,7 @@ memory_named = no
 signers = 1
 verify_required = no
 clicks = backup,restart,start,stop,undo,update
-accesses = all-rights,containers,device,docker,home,vpn
+accesses = all-rights,containers,device,docker,home,open,vpn
 rights = usual
 lend = /media,/mnt,/srv
 wait_days_min = 0

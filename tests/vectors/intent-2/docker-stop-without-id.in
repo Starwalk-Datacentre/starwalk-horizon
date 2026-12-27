@@ -1,0 +1,10 @@
+format = starwalk-intent
+version = 2
+node = app-1
+docker = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+environment = lab
+created = 1798106400
+expires = 1798110000
+proposer = admin-lead
+action = stop
+

@@ -1,6 +1,6 @@
 # C10 Internal interfaces
 
-Status: **frozen.** Written by the platform agent, 19 Dec 2026. Batch D approved by Rohan, 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". A change starts here, as a dated revision. Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 18 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Fix the leftover bundle file with the next contract revision?", he answered "Yes, fix it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 26 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 26, all six points?", he answered "Approve all six". Revision 27 of 26 Dec 2026, contract C11, was approved by Rohan on 26 Dec 2026: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". Revision 30 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Should 0.1.2 wait for this fix, with contracts revision 30, points A to D?", he answered "Yes, fix it first". Revision 31 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve C12 with my view on the six choices, and C11 changes A to C?", he answered "Approve all". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 19 Dec 2026. Batch D approved by Rohan, 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". A change starts here, as a dated revision. Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 7 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 7, as proposed, to the contracts?", he answered "Approve it". Revision 9 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply contract revision 9?", he answered "Apply it". Revision 13 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 13?", he answered "Apply it". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 18 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Fix the leftover bundle file with the next contract revision?", he answered "Yes, fix it". Revision 19 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve revision 19 with proposals A to E?", he answered "Approve it". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 26 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 26, all six points?", he answered "Approve all six". Revision 27 of 26 Dec 2026, contract C11, was approved by Rohan on 26 Dec 2026: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". Revision 30 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Should 0.1.2 wait for this fix, with contracts revision 30, points A to D?", he answered "Yes, fix it first". Revision 31 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve C12 with my view on the six choices, and C11 changes A to C?", he answered "Approve all". Revision 32 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve contracts revision 32, points A to F?", he answered "Approve A to F". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/internal-interfaces.md).
 
@@ -185,6 +185,35 @@ One service, activated once, written with threads and blocking calls. It needs n
 - It reads the JSON and answers in StarWalk text. The helper reads that with the strict reader, and believes it for one thing: which version to look at next. The content is checked again when Podman fetches it (C2 3.8).
 - It runs every 6 hours, at a time that differs from server to server, and on `look`. When Docker Hub says that there were too many questions, it waits, and the report says `registry_limit`.
 
+#### 5.1.1 The question and the answer
+
+Added in revision 32. Both are StarWalk text and go only between two programs of one release on one server.
+
+**`starwalk-lookup`**, version 1, the question, at most 1024 bytes:
+
+| Key | Type | Rule |
+|---|---|---|
+| `ask` | `digest`, `tags` or `about` | Which content a tag has, which tags there are, or what an image says about itself |
+| `source` | `source` | The registry and the path in it. With a `mirror` (C3 3.1) that of the mirror |
+| `private` | `yes` | Only when the policy's own registry has a private address |
+| `tag` | `tag` | With `digest`, and only then |
+| `digest` | `digest` | With `about`, and only then |
+
+**`starwalk-found`**, version 1, the answer, at most 1048576 bytes and 20480 lines:
+
+| Key | Type | Rule |
+|---|---|---|
+| `ask` | as asked | |
+| `result` | `ok`, `not_found`, `registry_limit`, `unreachable`, `too_large` or `bad_answer` | |
+| `retry` | `uint`, 1 to 86400 | Seconds. Only with `registry_limit`, when the registry says it |
+| `digest` | `digest` | With `ok` for `digest`, and only then |
+| `left_out` | `uint` from 1 | With `ok` for `tags`: how many names were no `tag` |
+| `tag` | `tag`, repeated, sorted | With `ok` for `tags`, up to 20000 |
+| `port` | `<port>` or `<port>/udp`, repeated, by number | With `ok` for `about`: what the image declares, up to 64 |
+| `folder` | `inside`, repeated, sorted | The same |
+
+With another `result` than `ok` only `ask`, `result` and `retry` stand there. Nothing else that a registry says is handed on. An answer to another question than the one that was asked is thrown away.
+
 ### 5.2 Talking to the server's Docker
 
 Only root's part does it, and only when the policy's `docker` names an environment. It sends these and nothing else, with an id that it read from Docker itself:
@@ -200,7 +229,7 @@ Only root's part does it, and only when the policy's `docker` names an environme
 `swn-view` runs one small server for each app with the access `containers`. It speaks as much of Docker's language as is needed for looking: `GET` and `HEAD` for `_ping`, `version`, `info`, `events`, the lists of containers, images, networks and volumes, and for one container its details, logs, load and processes. Everything else is refused with 403.
 
 - What it may see is fixed by the app's own socket, never by what the app asks. Root's part gives it no value of a setting to begin with, so it has none to lose. systemd makes that socket, `/run/starwalk-view/<app>.sock`, for `swn-view` and the app's user.
-- Values of settings are `hidden`. Of a command only the program's name is shown. The list of volumes is empty. Labels are left out, except those that dashboards need: `com.docker.compose.project`, `com.docker.compose.service`, and names that start with `homepage.`, `traefik.`, `dev.dozzle.` or `diun.`
+- Values of settings are `hidden`. Root's part takes them out before it hands anything on, because on Podman 4 they stand in what Podman says (C9 9.2). Of a command only the program's name is shown. The list of volumes is empty. Labels are left out, except those that dashboards need: `com.docker.compose.project`, `com.docker.compose.service`, and names that start with `homepage.`, `traefik.`, `dev.dozzle.` or `diun.`
 - A log line can hold a password that an app wrote. No filter finds all of them, and the window says so.
 
 ## 6. The helper's files
@@ -511,7 +540,7 @@ expires = 1797607010
 12. **The agent's queue holds copies,** as the batch D revision of C9 9 says, although the helper's journal holds the same receipts. My view: treat it as a cache that can be rebuilt (section 7).
 13. **A duplicate is found by the item's digest, for intents too.** C5 7 matches an intent by its `id`. The agent computes the digest itself, so a false `id` in Horizon's header cannot make it skip an intent, and a refusal that would be the same again is found too. My view: the digest. The alternative is the `id`, as C5 7 says.
 14. **Revoking a node uses the issuer's own record of the serials it issued** (C8 6, C9 10). The web process knows the serial it got at enrolment, and not the ones the listener got at each `RENEW`. So the issuer keeps, for each node name, the serial of the newest certificate and of the one before (section 8), and `revoke` for a node takes the name. My view, approved with batch D on 19 Dec 2026. The alternative was that the listener passes each new serial to the web process, which gives two programs one more file to keep in step. The registry record (9.4) cuts a node off from Horizon at once, and the denylist cuts it off at the handshake.
-15. **Three documents are not fixed here yet:** the question to the lookup and its answer (5.1), what the reader of Docker's JSON answers (5.2) and how `kept/` is written, and the question and the answer of `see` (5.3). Each is StarWalk text with a version and limits, goes only between programs of one release on one server, and is written down here before its code.
+15. **Two things are not fixed here yet:** what the reader of Docker's JSON answers (5.2) and how `kept/` is written, and the question and the answer of `see` (5.3). Each is StarWalk text with a version and limits, goes only between programs of one release on one server, and is written down here before its code.
 
 ## 12. Tests and fuzz targets
 

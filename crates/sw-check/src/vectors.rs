@@ -230,6 +230,8 @@ fn is_covered(group: &str) -> bool {
             | "hcall-2-answer"
             | "nodestate-2"
             | "appstate"
+            | "intent-2"
+            | "list"
     )
 }
 
@@ -592,6 +594,8 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         "report-2" => v2::report::Report::parse(input)?.to_bytes(),
         "logs-2" => v2::logs::Logs::parse(input)?.to_bytes(),
         "nodestate-2" => v2::nodestate::NodeState::parse(input)?.to_bytes(),
+        "intent-2" => v2::approval::Approval::parse(input)?.to_bytes(),
+        "list" => v2::approval::List::parse(input)?.to_bytes(),
         "appstate" => {
             let state = v2::appstate::AppState::parse(input)?;
             // As for version 1 of the state (G11).

@@ -1405,6 +1405,7 @@ impl Writer {
             // An address at home, lending and the lock around apps come with the apps of today.
             can: Vec::new(),
             locked: state.locked,
+            home_address: None,
             clicks_refused: self.clicks_refused,
             looked: None,
             trouble: Vec::new(),
@@ -1569,6 +1570,7 @@ fn report_app(
         docker_until: app.docker_until,
         containers: vec![container],
         ports: app.ports.clone(),
+        open: None,
         ready: Vec::new(),
         waiting: Vec::new(),
         wants_more: Vec::new(),

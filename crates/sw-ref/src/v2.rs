@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::approval;
 use crate::caps::is_refusal_of_version_1;
 use crate::internal::user_of;
 use crate::schemas::{POLICY_APP, POLICY_SIGNER};
@@ -18,7 +19,7 @@ use crate::types::{Item, Part, Ty, uint_value};
 use Order::{By, Given, Sorted};
 use Part::{Dash, Is, Or};
 
-const YES: Ty = Ty::Enum(&["yes"]);
+pub(crate) const YES: Ty = Ty::Enum(&["yes"]);
 const NO: Ty = Ty::Enum(&["no"]);
 const PERCENT: Ty = Ty::Range(0, 100);
 const FORM: Ty = Ty::Range(1, 2);
@@ -35,7 +36,7 @@ const STEP: Ty = Ty::Enum(&["back", "check", "copy", "fetch", "start"]);
 const CLICKS: &[&str] = &["backup", "restart", "start", "stop", "undo", "update"];
 
 /// C2 3.1: what an approval can ask for. C2 9.2 has two more, which only a click has.
-const ACTIONS: [&str; 11] = [
+pub(crate) const ACTIONS: [&str; 11] = [
     "deploy",
     "update",
     "undo",
@@ -77,7 +78,7 @@ const RUNNING: Ty = Ty::Row(&[
     Is(Ty::Time),
 ]);
 const PORT: Ty = Ty::Row(&[Is(Ty::Name), Is(Ty::InnerPort), Is(Ty::Port)]);
-const VERSION: Ty = Ty::Row(&[Is(Ty::Name), Is(Ty::Tag), Is(Ty::Digest)]);
+pub(crate) const VERSION: Ty = Ty::Row(&[Is(Ty::Name), Is(Ty::Tag), Is(Ty::Digest)]);
 const COPY: Ty = Ty::Row(&[Is(Ty::Time), Is(WHY), Is(Ty::Uint), Is(Ty::Digest)]);
 const USED: Ty = Ty::Row(&[Is(Ty::Id), Is(Ty::Time)]);
 const PLACE: Ty = Ty::Row(&[Is(Ty::Moment), Is(Ty::Uint)]);
@@ -85,7 +86,7 @@ const TWO: Ty = Ty::Row(&[Is(Ty::Uint), Is(Ty::Uint)]);
 const DEVICE: Ty = Ty::Row(&[Is(Ty::Name), Is(Ty::Device)]);
 const DEVICES: Ty = Ty::Words(&["graphics", "serial", "tuner"]);
 
-const fn schema(
+pub(crate) const fn schema(
     format: &'static str,
     version: &'static [u32],
     (max_bytes, max_lines): (usize, usize),
@@ -104,7 +105,7 @@ const fn schema(
     }
 }
 
-const fn kind(name: &'static str, max: usize, keys: &'static [Key]) -> Kind {
+pub(crate) const fn kind(name: &'static str, max: usize, keys: &'static [Key]) -> Kind {
     Kind { name, keys, max }
 }
 
@@ -122,6 +123,7 @@ const ENVIRONMENT: &[Key] = &[
             "device",
             "docker",
             "home",
+            "open",
             "server-docker",
             "server-network",
             "vpn",
@@ -699,6 +701,7 @@ pub static REPORT: Schema = schema(
         req("disk_free_mb", Ty::Uint),
         req("can", Ty::Words(&["home", "lend", "lock"])),
         opt("locked", Ty::Time),
+        opt("home_address", Ty::Subnet),
         req("clicks_refused", Ty::Uint),
         opt("looked", Ty::Time),
         many(
@@ -760,6 +763,7 @@ const REPORT_APP: &[Key] = &[
         32768,
     ),
     many("port", PORT, Sorted, 32768),
+    opt("open", Ty::Endpoint),
     many("ready", SEEN, By(0), 32768),
     many("waiting", SEEN, By(0), 32768),
     many("wants_more", TAGGED, Sorted, 32768),
@@ -799,7 +803,7 @@ const REPORT_DOCKER: &[Key] = &[
 ];
 
 /// The parts of a line, which are apart by one space.
-fn parts(line: &str) -> Vec<&str> {
+pub(crate) fn parts(line: &str) -> Vec<&str> {
     line.split(' ').collect()
 }
 
@@ -850,8 +854,32 @@ fn numbered(sections: &[&Section]) -> Result<(), &'static str> {
     )
 }
 
+/// An address of `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`.
+fn is_private(address: &str) -> bool {
+    let bytes: Vec<u64> = address.split('.').filter_map(uint_value).collect();
+    matches!(bytes[..], [10, ..] | [172, 16..=31, ..] | [192, 168, ..])
+}
+
 fn report_rules(doc: &Doc) -> Result<(), &'static str> {
     doc.sections_of("app").try_for_each(report_app_rules)?;
+    let home = doc
+        .get("home_address")
+        .and_then(|net| net.split('/').next());
+    must(
+        home.is_none_or(is_private),
+        "home_address outside the private networks",
+    )?;
+    for app in doc.sections_of("app") {
+        let Some((address, port)) = app.get("open").and_then(|open| open.split_once(':')) else {
+            continue;
+        };
+        must(home == Some(address), "a page open at another address")?;
+        let mut ports = app.all("port").filter_map(|line| line.rsplit(' ').next());
+        must(
+            ports.any(|own| own == port),
+            "a page open at a port of nobody",
+        )?;
+    }
     let docker: Vec<&Section> = doc.sections_of("docker").collect();
     must(
         docker.is_empty() || doc.get("docker") == Some("shown"),
@@ -1130,12 +1158,12 @@ fn appstate_rules(doc: &Doc) -> Result<(), &'static str> {
 
 // ------------------------------------------------------------------ all of them
 
-fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
+pub(crate) fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
     if holds { Ok(()) } else { Err(why) }
 }
 
 /// The groups of cases, each with its schema. The cases of `hcall-2` and `hcall-2-answer` name a verb.
-pub static GROUPS: [(&str, &Schema); 14] = [
+pub static GROUPS: [(&str, &Schema); 16] = [
     ("policy-2", &POLICY),
     ("click", &CLICK),
     ("ask", &ASK),
@@ -1150,6 +1178,8 @@ pub static GROUPS: [(&str, &Schema); 14] = [
     ("hcall-2-answer", &HCALL),
     ("nodestate-2", &NODESTATE),
     ("appstate", &APPSTATE),
+    ("intent-2", &approval::APPROVAL),
+    ("list", &approval::LIST),
 ];
 
 /// The schema of a group of this file.
@@ -1176,6 +1206,9 @@ pub fn check(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Doc, Refuse>
             return Err(Refuse::large("more than 1000 containers"));
         }
     }
+    if group == "intent-2" {
+        approval::limits(&doc)?;
+    }
     let verb = verb.unwrap_or("");
     match group {
         "policy-2" => policy_rules(&doc),
@@ -1196,6 +1229,8 @@ pub fn check(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Doc, Refuse>
             "bundle_version and bundle_digest go together",
         ),
         "appstate" => appstate_rules(&doc),
+        "intent-2" => approval::approval_rules(&doc),
+        "list" => must(doc.all("approval").count() > 1, "a list of one"),
         _ => Ok(()),
     }
     .map_err(Refuse::bad)?;

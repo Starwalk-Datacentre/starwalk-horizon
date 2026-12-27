@@ -1,6 +1,6 @@
 # C2 Intent
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 29 of 27 Dec 2026, points A, B, C, D, G and H, was approved by Rohan on 27 Dec 2026: asked "Release 0.1.2 now, including the six small contract changes it needs?", he answered "Yes, release it". Revision 31 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve C12 with my view on the six choices, and C11 changes A to C?", he answered "Approve all". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 29 of 27 Dec 2026, points A, B, C, D, G and H, was approved by Rohan on 27 Dec 2026: asked "Release 0.1.2 now, including the six small contract changes it needs?", he answered "Yes, release it". Revision 31 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve C12 with my view on the six choices, and C11 changes A to C?", he answered "Approve all". Revision 32 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve contracts revision 32, points A to F?", he answered "Approve A to F". See `conventions.md` section 11.
 
 **Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does, with version 1 of the format, is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/intent.md).
 
@@ -57,6 +57,7 @@ The keys at the top, in this order:
 | `wait_days` | 0 to 30 | `deploy` | How long a new version waits |
 | `updates` | `touch`, `show` or `self` | `deploy` | Only with a touch. The page offers it and a click takes it. By itself at night |
 | `page` | `<container> <port>` | `deploy`, optional | The port that a browser opens |
+| `open` | `home` | `deploy`, optional | Computers in the same network as the server can open the page (C9 9.4). Only with `page`. Without it the page opens on the server only. Added in revision 32 |
 | `memory_mb`, `cpu_millis` | `uint` from 1 | `deploy`, optional | A limit for the whole app. None by default |
 | `left_out` | `text`, repeated, given | `deploy` | What the person's file says and this app does not get. It has no effect. At most 64 |
 | `data` | `keep` or `delete` | `remove` | |
@@ -159,7 +160,7 @@ An empty data folder takes over what the image has at that place, as in Docker. 
 
 ### 3.5 What must fit together
 
-Else `bad_format`: a name that is used and not there, or there and mounted nowhere. A circle in `needs`. `done` for a container without `once`, or another word for one with it. `docker_of` for a container without the access `docker`. `page` with a port that the container does not have. The same name in `setting` and `kept`, or in `label` and `kept_label`. An `entrypoint` or a `command` beside `kept_start`.
+Else `bad_format`: a name that is used and not there, or there and mounted nowhere. A circle in `needs`. `done` for a container without `once`, or another word for one with it. `docker_of` for a container without the access `docker`. `page` with a port that the container does not have. The same name in `setting` and `kept`, or in `label` and `kept_label`. An `entrypoint` or a `command` beside `kept_start`. `open` without `page`, or with a `page` whose container shares the server's network.
 
 ### 3.6 Words of the approval that the server never takes from anywhere else
 
@@ -394,6 +395,7 @@ Another: someone who controls the node's clock can make an expired approval that
 
 - Everything that gives power, always: each image with its full name and its line, and "official image" only for those of `docker.io/library`, each access, each lent folder and whether the app may write there, rights beyond the usual, all rights, a folder without a copy, and updates by itself.
 - For a change, what is new against the approval in force. The person's computer has that text by its digest, and the digest from the server's signed report. If the report is older than 2 minutes, it says so. If this computer does not know the server's report key yet (C6 9), it offers to compare it first.
+- Whether the app opens in the home network. `sw` says: "Everyone in your network can open it. The app's own login protects it. The connection is not encrypted." In the window it is a choice of two, with the address: "In my network" or "Only on this server". The first is preselected when the app has a page and the server a private address (C6 6, `home_address`). Without such an address there is no choice.
 - Settings as a number, and each changed one. A letter outside `!` to `~` is shown, and marked.
 - A publisher that this person never allowed before, as a warning. `sw` keeps that list itself.
 - What was left out of their file, and why.
@@ -409,7 +411,7 @@ Then it waits for the key. The digest is computed by `sw` from the bytes it is a
 
 ## 8. Worked examples
 
-Made and read back with a throwaway model. The digests of images are made up. The signed examples of version 2 for `docs/contracts/examples/` come with the code.
+Made and read back with a throwaway model. The digests of images are made up. They are in `examples/`, each with a signature: `intent-2`, `intent-2-photos` and `list`.
 
 **The smallest approval.** The person typed `nginx`. Its SHA-256 is `f85c8ca1264623a1014e62a9a53d0fc16d2d93bb13bbf9cd797875cfabc005aa`.
 
@@ -523,14 +525,17 @@ approval = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d
 approval = sha256:f85c8ca1264623a1014e62a9a53d0fc16d2d93bb13bbf9cd797875cfabc005aa
 ```
 
-**The signed files in `examples/`** are of version 1. They stay as they are: the tests of 0.1.0 read them, and the receipts and reports in C6 10 name them. They were made with a software stand-in for a security key, so no hardware was used. The stand-in follows C1 6.4, and OpenSSH accepts its signatures. Version 2 is signed in the same way. To check them with OpenSSH, from the `examples/` folder:
+**The signed files in `examples/`.** `intent` is of version 1. It stays as it is: the tests of 0.1.0 read it, and the receipts and reports in C6 10 name it. The others are the three above. All were made with a software stand-in for a security key, so no hardware was used. The stand-in follows C1 6.4, and OpenSSH accepts its signatures. To check them with OpenSSH, from the `examples/` folder:
 
 ```
 ssh-keygen -Y verify -f allowed_signers_intent -I admin-lead -n starwalk-intent -s intent.admin-lead.sig < intent
 ssh-keygen -Y verify -f allowed_signers_intent -I admin-dev  -n starwalk-intent -s intent.admin-dev.sig  < intent
+ssh-keygen -Y verify -f allowed_signers_intent -I admin-lead -n starwalk-intent -s intent-2.admin-lead.sig < intent-2
+ssh-keygen -Y verify -f allowed_signers_intent -I admin-lead -n starwalk-intent -s intent-2-photos.admin-lead.sig < intent-2-photos
+ssh-keygen -Y verify -f allowed_signers_list   -I admin-lead -n starwalk-list   -s list.admin-lead.sig < list
 ```
 
-Both print `Good "starwalk-intent" signature`. These must fail, and do: the same command with `-n starwalk-policy` (wrong namespace), and the same command after one byte of `intent` is changed.
+The first four print `Good "starwalk-intent" signature`, and the last one `Good "starwalk-list" signature`. These must fail, and do: the same command with `-n starwalk-policy` (wrong namespace), and the same command after one byte of `intent` is changed.
 
 ## 9. The click: `starwalk-click` version 1
 

@@ -5,6 +5,7 @@
 //! written is the same text again only if the check was strict.
 
 use std::fmt;
+use std::net::{Ipv4Addr, SocketAddrV4};
 
 use crate::limits::{MAX_LIST_ITEMS, MAX_STRING_CHARS, MAX_VALUE_CHARS};
 use crate::pubkey::PublicKey;
@@ -77,11 +78,23 @@ pub enum Scalar {
     Moment,
     /// A `folder` in `/dev`: a device of the server (C3 3.1).
     Device,
+    /// 1 to 128 of `A-Za-z0-9._/[]-`: the name of a label (C2 3.3).
+    Label,
+    /// An `inside`, or `/`: the folder in which a program starts (C2 3.3).
+    Workdir,
+    /// `/` and more of `A-Za-z0-9._~/-`, at most 200 characters: the path of a health check (C2 3.10).
+    Route,
+    /// `SIG` and 1 to 10 of `A-Z0-9` (C2 3.3).
+    Signal,
+    /// `<address>/<bits>`: an IPv4 address and the size of its network, 1 to 32 (C2 3.7, C6 6).
+    Subnet,
+    /// `<address>:<port>`: a port at an IPv4 address (C6 6).
+    Endpoint,
 }
 
 impl Scalar {
     /// Every scalar type.
-    pub const ALL: [Scalar; 30] = [
+    pub const ALL: [Scalar; 36] = [
         Scalar::Name,
         Scalar::Id,
         Scalar::Digest,
@@ -112,6 +125,12 @@ impl Scalar {
         Scalar::InnerPort,
         Scalar::Moment,
         Scalar::Device,
+        Scalar::Label,
+        Scalar::Workdir,
+        Scalar::Route,
+        Scalar::Signal,
+        Scalar::Subnet,
+        Scalar::Endpoint,
     ];
 
     /// The name the contract gives the type.
@@ -148,6 +167,12 @@ impl Scalar {
             Scalar::InnerPort => "inner_port",
             Scalar::Moment => "moment",
             Scalar::Device => "device",
+            Scalar::Label => "label",
+            Scalar::Workdir => "workdir",
+            Scalar::Route => "route",
+            Scalar::Signal => "signal",
+            Scalar::Subnet => "subnet",
+            Scalar::Endpoint => "endpoint",
         }
     }
 
@@ -171,6 +196,7 @@ impl Scalar {
                 | Scalar::Inside
                 | Scalar::Folder
                 | Scalar::Device
+                | Scalar::Workdir
         )
     }
 
@@ -224,6 +250,14 @@ impl Scalar {
             Scalar::Device => string::read(text, Place::Alone)
                 .filter(|path| rules::is_device(path))
                 .map(Value::Device),
+            Scalar::Label => rules::is_label(text).then(|| Value::Label(text.to_owned())),
+            Scalar::Workdir => string::read(text, Place::Alone)
+                .filter(|path| path == "/" || rules::is_inside(path))
+                .map(Value::Inside),
+            Scalar::Route => rules::is_route(text).then(|| Value::Route(text.to_owned())),
+            Scalar::Signal => rules::is_signal(text).then(|| Value::Signal(text.to_owned())),
+            Scalar::Subnet => rules::parse_subnet(text).map(Value::Subnet),
+            Scalar::Endpoint => rules::parse_endpoint(text).map(Value::Endpoint),
         };
         parsed.ok_or(Refusal::BadFormat)
     }
@@ -244,6 +278,8 @@ pub enum Cell {
     OrDash(Scalar),
     /// A value of the first type, or else of the second. No text is a value of both.
     Either(Scalar, Scalar),
+    /// A path that holds no space, so that something can stand after it.
+    Tight(Scalar),
 }
 
 impl Cell {
@@ -253,6 +289,8 @@ impl Cell {
             Cell::OrDash(_) if text == "-" => Ok(Value::Dash),
             Cell::OrDash(scalar) => scalar.parse(text),
             Cell::Either(first, second) => first.parse(text).or_else(|_| second.parse(text)),
+            Cell::Tight(_) if text.contains(' ') => Err(Refusal::BadFormat),
+            Cell::Tight(scalar) => scalar.parse(text),
         }
     }
 
@@ -261,6 +299,7 @@ impl Cell {
         match self {
             Cell::Is(scalar) | Cell::OrDash(scalar) => scalar.holds_spaces(),
             Cell::Either(first, second) => first.holds_spaces() || second.holds_spaces(),
+            Cell::Tight(_) => false,
         }
     }
 
@@ -276,7 +315,7 @@ impl Cell {
 impl fmt::Display for Cell {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Cell::Is(s) => write!(f, "{s}"),
+            Cell::Is(s) | Cell::Tight(s) => write!(f, "{s}"),
             Cell::OrDash(s) => write!(f, "{s} or -"),
             Cell::Either(a, b) => write!(f, "{a} or {b}"),
         }
@@ -303,6 +342,9 @@ pub enum Type {
     Named(Scalar),
     /// Parts with one space between them, as the contracts write `<container> <tag> <digest>`.
     Row(&'static [Cell]),
+    /// One of these words, and after it the parts that this word takes, such as `tcp <port>` or `image`. It is read
+    /// as a row, with the word as its first part.
+    Choice(&'static [(&'static str, &'static [Cell])]),
 }
 
 impl Type {
@@ -366,6 +408,16 @@ impl Type {
     pub const MOMENT: Type = Type::Scalar(Scalar::Moment);
     /// A device of the server.
     pub const DEVICE: Type = Type::Scalar(Scalar::Device);
+    /// The name of a label.
+    pub const LABEL: Type = Type::Scalar(Scalar::Label);
+    /// The folder in which a program starts.
+    pub const WORKDIR: Type = Type::Scalar(Scalar::Workdir);
+    /// A signal.
+    pub const SIGNAL: Type = Type::Scalar(Scalar::Signal);
+    /// An address and the size of its network.
+    pub const SUBNET: Type = Type::Scalar(Scalar::Subnet);
+    /// A port at an address.
+    pub const ENDPOINT: Type = Type::Scalar(Scalar::Endpoint);
 
     /// Checks `text` against this type and returns the typed value.
     ///
@@ -377,6 +429,7 @@ impl Type {
             Type::Scalar(scalar) => scalar.parse(text),
             Type::Named(name) => parse_named(name, text),
             Type::Row(cells) => parse_row(cells, text),
+            Type::Choice(words) => parse_choice(words, text),
             _ if text.len() > MAX_VALUE_CHARS => Err(Refusal::TooLarge),
             Type::Star(_) if text == "*" => Ok(Value::All),
             Type::Set(_) if text == "none" => Ok(Value::Set(Vec::new())),
@@ -398,6 +451,10 @@ impl Type {
             (_, None) => Some(text),
             (Type::Named(_), Some(0)) => text.split_once('=').map(|(name, _)| name),
             (Type::Row(cells), Some(part)) => text.splitn(cells.len(), ' ').nth(part),
+            (Type::Choice(words), Some(part)) => {
+                let (_, cells) = choice(words, text)?;
+                text.splitn(cells.len().saturating_add(1), ' ').nth(part)
+            }
             _ => None,
         }
     }
@@ -405,18 +462,24 @@ impl Type {
     /// Whether a format may use this type, because each text has one meaning in it: a row has at least two parts and
     /// one way to be split, a name can hold no equals sign, and `*` is no value of its own where it means everything.
     pub(crate) fn is_sound(self) -> bool {
+        let fit = |cells: &[Cell]| {
+            let dash = |cell: &Cell| match cell {
+                Cell::OrDash(scalar) => scalar.parse("-").is_err(),
+                _ => true,
+            };
+            cells.split_last().is_none_or(|(last, before)| {
+                !before.iter().any(|cell| cell.holds_spaces())
+                    && (last.is_path() || !last.holds_spaces())
+            }) && cells.iter().all(dash)
+        };
         match self {
             Type::Star(item) => item.parse("*").is_err(),
-            Type::Named(name) => name == Scalar::Setting,
-            Type::Row(cells) => cells.split_last().is_some_and(|(last, before)| {
-                let dash = |cell: &Cell| match cell {
-                    Cell::OrDash(scalar) => scalar.parse("-").is_err(),
-                    _ => true,
-                };
-                !before.is_empty()
-                    && !before.iter().any(|cell| cell.holds_spaces())
-                    && (last.is_path() || !last.holds_spaces())
-                    && cells.iter().all(dash)
+            Type::Named(name) => matches!(name, Scalar::Setting | Scalar::Label),
+            Type::Row(cells) => cells.len() > 1 && fit(cells),
+            Type::Choice(words) => words.iter().enumerate().all(|(i, (word, cells))| {
+                rules::is_name(word)
+                    && fit(cells)
+                    && !words.iter().take(i).any(|(other, _)| other == word)
             }),
             _ => true,
         }
@@ -427,6 +490,7 @@ impl Type {
         match self {
             Type::Named(_) => part == 0,
             Type::Row(cells) => part < cells.len(),
+            Type::Choice(words) => words.iter().all(|(_, cells)| part <= cells.len()),
             _ => false,
         }
     }
@@ -451,6 +515,15 @@ impl fmt::Display for Type {
             Type::Row(cells) => {
                 for (i, cell) in cells.iter().enumerate() {
                     write!(f, "{}<{cell}>", if i > 0 { " " } else { "" })?;
+                }
+                Ok(())
+            }
+            Type::Choice(words) => {
+                for (i, (word, cells)) in words.iter().enumerate() {
+                    write!(f, "{}{word}", if i > 0 { " or " } else { "" })?;
+                    for cell in *cells {
+                        write!(f, " <{cell}>")?;
+                    }
                 }
                 Ok(())
             }
@@ -498,6 +571,30 @@ fn parse_named(name: Scalar, text: &str) -> Result<Value, Refusal> {
     Ok(Value::Named(left.to_owned(), right))
 }
 
+/// One of the words of a [`Type::Choice`], with the parts that it takes.
+type Word = (&'static str, &'static [Cell]);
+
+/// The word that a choice begins with.
+fn choice(words: &'static [Word], text: &str) -> Option<&'static Word> {
+    let first = text.split(' ').next()?;
+    words.iter().find(|(word, _)| *word == first)
+}
+
+/// Reads a word and the parts that it takes. The limit comes first, as for every value.
+fn parse_choice(words: &'static [Word], text: &str) -> Result<Value, Refusal> {
+    if text.len() > MAX_VALUE_CHARS {
+        return Err(Refusal::TooLarge);
+    }
+    let (word, cells) = choice(words, text).ok_or(Refusal::BadFormat)?;
+    let mut row = vec![Value::Name((*word).to_owned())];
+    match text.split_once(' ') {
+        None if cells.is_empty() => {}
+        Some((_, rest)) if !cells.is_empty() => row.extend(parse_parts(cells, rest)?),
+        _ => return Err(Refusal::BadFormat),
+    }
+    Ok(Value::Row(row))
+}
+
 /// Reads the parts of a row. Only a path at the end can hold a space, so the last part is all that is left.
 ///
 /// C1 3.6: the 1024 characters of a value are for the whole row, with a path in it too.
@@ -505,12 +602,16 @@ fn parse_row(cells: &[Cell], text: &str) -> Result<Value, Refusal> {
     if text.len() > MAX_VALUE_CHARS {
         return Err(Refusal::TooLarge);
     }
+    parse_parts(cells, text).map(Value::Row)
+}
+
+fn parse_parts(cells: &[Cell], text: &str) -> Result<Vec<Value>, Refusal> {
     let parts: Vec<&str> = text.splitn(cells.len(), ' ').collect();
     if parts.len() != cells.len() {
         return Err(Refusal::BadFormat);
     }
     let values = cells.iter().zip(parts).map(|(cell, part)| cell.parse(part));
-    values.collect::<Result<_, _>>().map(Value::Row)
+    values.collect()
 }
 
 /// An image reference: a registry, a path and the digest that pins it. There is no tag.
@@ -563,6 +664,21 @@ pub struct InnerPort {
 impl fmt::Display for InnerPort {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}{}", self.port, if self.udp { "/udp" } else { "" })
+    }
+}
+
+/// An IPv4 address, and how many bits of it name its network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Subnet {
+    /// The address itself, not the first one of the network.
+    pub address: Ipv4Addr,
+    /// 1 to 32.
+    pub bits: u8,
+}
+
+impl fmt::Display for Subnet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.address, self.bits)
     }
 }
 
@@ -649,6 +765,16 @@ pub enum Value {
     Moment(u64, u16),
     /// A device: the path itself, not its written form.
     Device(String),
+    /// The name of a label.
+    Label(String),
+    /// The path of a health check.
+    Route(String),
+    /// A signal.
+    Signal(String),
+    /// An address and the size of its network.
+    Subnet(Subnet),
+    /// A port at an address.
+    Endpoint(SocketAddrV4),
     /// A `list(T)`, or the list case of a `star(T)`: the items, sorted by their text.
     List(Vec<Value>),
     /// The `*` of a `star(T)`.
@@ -680,6 +806,9 @@ impl Value {
             | Value::Alias(s)
             | Value::Setting(s)
             | Value::Who(s)
+            | Value::Label(s)
+            | Value::Route(s)
+            | Value::Signal(s)
             | Value::Link(s) => Some(s),
             Value::Line(line) => Some(line.as_str()),
             _ => None,
@@ -734,6 +863,24 @@ impl Value {
     pub fn as_inner_port(&self) -> Option<InnerPort> {
         match self {
             Value::InnerPort(p) => Some(*p),
+            _ => None,
+        }
+    }
+
+    /// An address and the size of its network.
+    #[must_use]
+    pub fn as_subnet(&self) -> Option<Subnet> {
+        match self {
+            Value::Subnet(net) => Some(*net),
+            _ => None,
+        }
+    }
+
+    /// A port at an address.
+    #[must_use]
+    pub fn as_endpoint(&self) -> Option<SocketAddrV4> {
+        match self {
+            Value::Endpoint(at) => Some(*at),
             _ => None,
         }
     }
@@ -875,7 +1022,12 @@ impl fmt::Display for Value {
             | Value::Alias(s)
             | Value::Setting(s)
             | Value::Who(s)
+            | Value::Label(s)
+            | Value::Route(s)
+            | Value::Signal(s)
             | Value::Link(s) => f.write_str(s),
+            Value::Subnet(net) => write!(f, "{net}"),
+            Value::Endpoint(at) => write!(f, "{at}"),
             Value::String(s) | Value::Inside(s) | Value::Folder(s) | Value::Device(s) => {
                 f.write_str(&string::write(s, Place::Alone))
             }

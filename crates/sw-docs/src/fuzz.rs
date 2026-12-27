@@ -672,6 +672,36 @@ pub fn appstate(data: &[u8]) -> Result<(), Fault> {
     )
 }
 
+/// The fuzz target `approval`: arbitrary bytes into the reader of an approval, version 2.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn approval(data: &[u8]) -> Result<(), Fault> {
+    use v2::approval::{Approval, SCHEMA};
+    both(
+        data,
+        "format = starwalk-intent\nversion = 2\n",
+        SCHEMA.max_bytes,
+        Approval::parse,
+        Approval::to_bytes,
+    )
+}
+
+/// The fuzz target `list`: arbitrary bytes into the reader of a list of approvals.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn list(data: &[u8]) -> Result<(), Fault> {
+    use v2::approval::{LIST_SCHEMA, List};
+    both(
+        data,
+        "format = starwalk-list\nversion = 1\n",
+        LIST_SCHEMA.max_bytes,
+        List::parse,
+        List::to_bytes,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::intent_parse;

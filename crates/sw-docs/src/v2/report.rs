@@ -3,9 +3,11 @@
 //! Format `starwalk-report`, version 2, at most 1048576 bytes and 32768 lines, up to 500 apps and 1000 containers.
 //! A report of version 1 is [`crate::reports::Report`].
 
+use std::net::SocketAddrV4;
+
 use sw_text::{
     Cell, Document, Field, Fields, InnerPort, Order, Refusal, Scalar, Schema, Section, SectionKind,
-    Source, Type, Value, VersionLine,
+    Source, Subnet, Type, Value, VersionLine,
 };
 
 use super::policy::{self, Device, DeviceKind, Environment};
@@ -342,6 +344,8 @@ pub struct App {
     pub containers: Vec<Container>,
     /// Its ports.
     pub ports: Vec<Published>,
+    /// Where others in the same network open its page right now.
+    pub open: Option<SocketAddrV4>,
     /// The versions that a click takes.
     pub ready: Vec<Found>,
     /// The versions that are too young.
@@ -442,6 +446,8 @@ pub struct Report {
     pub can: Vec<Ability>,
     /// Since when no click works.
     pub locked: Option<u64>,
+    /// The private address of the server on the card of `home_card`, and the size of its network.
+    pub home_address: Option<Subnet>,
     /// How many clicks were refused since the server started.
     pub clicks_refused: u32,
     /// When it last looked for versions.
@@ -512,7 +518,7 @@ const fn sorted(name: &'static str, ty: Type) -> Field<'static> {
     Field::optional(name, ty).repeated(Order::Sorted, MAX_LINES)
 }
 
-const TOP: [Field<'static>; 37] = [
+const TOP: [Field<'static>; 38] = [
     Field::required("node", Type::NAME),
     Field::required("epoch", Type::UINT),
     Field::required("seq", Type::UINT),
@@ -540,6 +546,7 @@ const TOP: [Field<'static>; 37] = [
     Field::required("disk_free_mb", Type::UINT),
     Field::required("can", Type::Set(Scalar::Name)),
     Field::optional("locked", Type::TIME),
+    Field::optional("home_address", Type::SUBNET),
     Field::required("clicks_refused", Type::UINT),
     Field::optional("looked", Type::TIME),
     each_once("registry", TROUBLE),
@@ -551,7 +558,7 @@ const TOP: [Field<'static>; 37] = [
     Field::optional("docker_left_out", Type::UINT),
     Field::optional("cut", Type::BOOL),
 ];
-const APP: [Field<'static>; 24] = [
+const APP: [Field<'static>; 25] = [
     Field::required("environment", Type::NAME),
     Field::required("generation", Type::UINT),
     Field::required("form", Type::UINT),
@@ -568,6 +575,7 @@ const APP: [Field<'static>; 24] = [
     Field::optional("docker_until", Type::TIME),
     each_once("container", CONTAINER),
     sorted("port", shape::PORT),
+    Field::optional("open", Type::ENDPOINT),
     each_once("ready", FOUND),
     each_once("waiting", FOUND),
     sorted("wants_more", TAGGED),
@@ -639,6 +647,7 @@ impl App {
             docker_until: section.time("docker_until"),
             containers: rows(section, "container")?,
             ports: rows(section, "port")?,
+            open: section.get("open").and_then(Value::as_endpoint),
             ready: rows(section, "ready")?,
             waiting: rows(section, "waiting")?,
             wants_more: rows(section, "wants_more")?,
@@ -700,6 +709,7 @@ impl App {
         );
         section.put_rows("container", &self.containers);
         section.put_rows("port", &self.ports);
+        put_opt(&mut section, "open", self.open.map(Value::Endpoint));
         section.put_rows("ready", &self.ready);
         section.put_rows("waiting", &self.waiting);
         section.put_rows("wants_more", &self.wants_more);
@@ -815,6 +825,7 @@ impl Report {
             disk_free_mb: uint(&doc, "disk_free_mb")?,
             can: word_set(&doc, "can")?,
             locked: doc.time("locked"),
+            home_address: doc.get("home_address").and_then(Value::as_subnet),
             clicks_refused: uint(&doc, "clicks_refused")?,
             looked: doc.time("looked"),
             trouble: rows(&doc, "registry")?,
@@ -864,6 +875,17 @@ impl Report {
         rule(self.environments.iter().all(|e| e.broken_range().is_none()))?;
         rule(all_differ(self.apps.iter().map(|a| &a.name)))?;
         self.apps.iter().try_for_each(App::check)?;
+        // A page opens at the server's own private address, on a port that is the app's.
+        rule(
+            self.home_address
+                .is_none_or(|home| home.address.is_private()),
+        )?;
+        let home = self.home_address.map(|home| home.address);
+        rule(self.apps.iter().all(|app| {
+            app.open.is_none_or(|at| {
+                Some(*at.ip()) == home && app.ports.iter().any(|port| port.host == at.port())
+            })
+        }))?;
         // Docker's containers are here only when the policy shows them, and each once.
         rule(self.docker == Docker::Shown || self.docker_containers.is_empty())?;
         rule(all_differ(self.docker_containers.iter().map(|c| c.id)))?;
@@ -920,6 +942,8 @@ impl Report {
         }
         doc.set("can", words_value(&self.can));
         put_opt(&mut doc, "locked", self.locked.map(Value::Time));
+        let home = self.home_address.map(Value::Subnet);
+        put_opt(&mut doc, "home_address", home);
         put_opt(&mut doc, "looked", self.looked.map(Value::Time));
         doc.put_rows("registry", &self.trouble);
         if !self.registries.is_empty() {

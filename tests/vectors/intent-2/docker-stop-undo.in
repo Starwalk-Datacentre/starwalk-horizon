@@ -1,0 +1,10 @@
+format = starwalk-intent
+version = 2
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+node = app-1
+docker = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+environment = lab
+created = 1798106400
+expires = 1798110000
+proposer = admin-lead
+action = undo

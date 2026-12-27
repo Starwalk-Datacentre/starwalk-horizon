@@ -1,6 +1,6 @@
 # C3 Node policy
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 32 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve contracts revision 32, points A to F?", he answered "Approve A to F". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/node-policy.md).
 
@@ -59,7 +59,7 @@ Every power is written out. A file with a missing power is refused: there are no
 | `signers` | `uint`, 1 to 8 | How many different people must sign |
 | `verify_required` | `bool` | `yes` asks for the user verification flag too (a PIN or a fingerprint) |
 | `clicks` | `set` of `backup, restart, start, stop, undo, update` | What a click may do. `self-off` and `lock` are always allowed |
-| `accesses` | `set` of `all-rights, containers, device, docker, home, server-docker, server-network, vpn` | What a person may allow here. The two of the server need the power too, else the file is refused |
+| `accesses` | `set` of `all-rights, containers, device, docker, home, open, server-docker, server-network, vpn` | What a person may allow here. `open` is for the key `open` of an approval (C2 3), and was added in revision 32. The two of the server need the power too, else the file is refused |
 | `rights` | `usual` or `none` | With `none`, each container says `rights = none` |
 | `lend` | `set` of folders | What may be lent: these folders and all inside. No `,` and no space in a path. A folder with a space in its name can be lent by naming the one above it |
 | `wait_days_min` | 0 to 30 | The least that `wait_days` may be. A person can still take a version with `take` |
@@ -110,7 +110,7 @@ In words:
 
 | Set | Start, stop, restart, undo, backup | Update | Anything new | Rights, folders, special access |
 |---|---|---|---|---|
-| Normal | click | click | one person | the usual rights, folders from `/mnt`, `/media` and `/srv`, the six small accesses |
+| Normal | click | click | one person | the usual rights, folders from `/mnt`, `/media` and `/srv`, the six small accesses, opening an app in the home network |
 | Careful | click | touch | one person | the same |
 | Strict | touch | touch | two people | none, no folders, no access. Three days of waiting at least, and every app names its memory |
 
@@ -234,7 +234,7 @@ power_software_keys = no
 signers = 1
 verify_required = no
 clicks = backup,restart,start,stop,undo,update
-accesses = all-rights,containers,device,docker,home,vpn
+accesses = all-rights,containers,device,docker,home,open,vpn
 rights = usual
 lend = /media,/mnt,/srv
 wait_days_min = 0

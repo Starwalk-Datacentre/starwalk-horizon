@@ -226,8 +226,9 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 67] = [
+pub const GENERATED: [&str; 74] = [
     "allowed_signers_intent",
+    "allowed_signers_list",
     "allowed_signers_owner",
     "api/allowed_signers_request",
     "api/answer",
@@ -245,6 +246,10 @@ pub const GENERATED: [&str; 67] = [
     "install/denylist",
     "install/first-person",
     "intent",
+    "intent-2",
+    "intent-2-photos",
+    "intent-2-photos.admin-lead.sig",
+    "intent-2.admin-lead.sig",
     "intent.admin-dev.sig",
     "intent.admin-lead.sig",
     "internal/frame-accepted.bin",
@@ -268,6 +273,8 @@ pub const GENERATED: [&str; 67] = [
     "internal/noderecord",
     "internal/nodeserials",
     "internal/nodestate",
+    "list",
+    "list.admin-lead.sig",
     "owner",
     "policy",
     "policy-2",
@@ -317,6 +324,8 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         "hello-2" => "hello",
         "workack-2" => return Some("workack-2"),
         "policy-2" => return Some("policy-2"),
+        "intent-2" | "intent-2-photos" => return Some("intent-2"),
+        "list" => return Some("list"),
         "first-person" => "person",
         n if n.starts_with("hcall-") => "hcall",
         n if n.starts_with("icall-") => "icall",
@@ -328,6 +337,148 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         .map(|n| n.name)
 }
 
+/// The two approvals of C2 8.
+const WEB: &str = "format = starwalk-intent
+version = 2
+id = 3m8v1x7c5n2b9k4j6h0g8f3d2s
+node = app-1
+app = web
+environment = production
+generation = 1
+created = 1798106400
+expires = 1798110000
+proposer = admin-lead
+action = deploy
+wait_days = 3
+updates = show
+page = web 80
+
+[container web]
+image = docker.io/library/nginx
+line = 1.*.*
+version = 1.29.4
+digest = sha256:1874c261eea6610b39a99058422701c857c2abe1d7b8f197b927a72a0f7b5409
+rights = usual
+port = 80
+health = tcp 80
+";
+const PHOTOS: &str = "format = starwalk-intent
+version = 2
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+node = app-1
+app = photos
+environment = production
+generation = 1
+created = 1798106460
+expires = 1798110060
+proposer = admin-lead
+action = deploy
+wait_days = 3
+updates = show
+page = server 3001
+left_out = server: extra_hosts, the server itself
+
+[container database]
+image = docker.io/library/postgres
+line = 16.*-alpine
+version = 16.9-alpine
+digest = sha256:26575987c12f53b1a42af45aaf6b0989d725ac88ee780cd15e509a33600a78a0
+from_docker = ea34ce586a0ec7bff9eddd73f20efac3b6472abf9173d37998940e2cd833ebe3
+rights = usual
+health = run
+health_arg = pg_isready
+health_arg = -U
+health_arg = photos
+health_wait = 60
+shm_mb = 128
+stop_wait = 30
+setting = POSTGRES_DB=photos
+setting = POSTGRES_USER=photos
+kept = POSTGRES_PASSWORD
+mount = data database write /var/lib/postgresql/data
+
+[container server]
+image = registry.example.com/photos/server
+line = 2.*.*
+version = 2.4.1
+digest = sha256:9b2bdb5cd8864054b35867b1dc7409e8a7c3419d312a04e0525819eeb0576e6f
+from_docker = 3fd14685773d8cf6e2358372771d5c189f39b91b3de5895a0a142a6339f08ef3
+called = photos_server
+rights = usual
+access = device graphics /dev/dri /dev/dri
+port = 3001
+health = http 3001 /api/ping
+needs = database healthy
+setting = DB_HOST=database
+setting = GREETING=Sch\\u{f6}ne Fotos
+setting = TZ=Europe/Berlin
+kept = DB_PASSWORD
+mount = file photos-yml read /etc/photos.yml
+mount = lent photos write /photos
+mount = data thumbs write /thumbs
+
+[data database]
+copy = yes
+from_docker = photos_db
+
+[data thumbs]
+copy = no
+from_docker = /srv/photos/thumbs
+
+[file photos-yml]
+digest = sha256:2677bf1ddabc1c4f2ab96e472d87a537b844f5f588f74f0520d914937e211e53
+bytes = 10
+
+[lent photos]
+path = /mnt/photos
+user = 1000:1000
+";
+
+/// The two approvals and the list that signs both with one touch, each signed.
+fn approvals(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
+    let list = format!(
+        "format = starwalk-list\nversion = 1\napproval = {}\napproval = {}\n",
+        digest_text(PHOTOS.as_bytes()),
+        digest_text(WEB.as_bytes())
+    );
+    for (path, signed, group, text, namespace, counter) in [
+        (
+            "intent-2",
+            "intent-2.admin-lead.sig",
+            "intent-2",
+            WEB,
+            "starwalk-intent",
+            21,
+        ),
+        (
+            "intent-2-photos",
+            "intent-2-photos.admin-lead.sig",
+            "intent-2",
+            PHOTOS,
+            "starwalk-intent",
+            22,
+        ),
+        (
+            "list",
+            "list.admin-lead.sig",
+            "list",
+            list.as_str(),
+            "starwalk-list",
+            23,
+        ),
+    ] {
+        crate::v2::check(group, text.as_bytes(), None)
+            .map_err(|_| BuildError::NotCanonical(path))?;
+        out.put(path, text.as_bytes().to_vec());
+        out.put(
+            signed,
+            k.lead
+                .sign(text.as_bytes(), namespace.as_bytes(), counter)?,
+        );
+    }
+    Ok(())
+}
+
 /// The files of version 2: the policy of a new server (C3 9), a click (C2 9.1), its receipt (C6 10), what `sw` asks and hears (C8 5), and three frames
 /// of the agent protocol (C5 12).
 fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
@@ -335,7 +486,7 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
         format!(
             "\n[environment {name}]\nsigners = 1\nverify_required = no\n\
              clicks = backup,restart,start,stop,undo,update\n\
-             accesses = all-rights,containers,device,docker,home,vpn\nrights = usual\n\
+             accesses = all-rights,containers,device,docker,home,open,vpn\nrights = usual\n\
              lend = /media,/mnt,/srv\nwait_days_min = 0\nmemory_named = no\n"
         )
     };
@@ -517,6 +668,10 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
                 ("admin-ops", &k.ops),
             ],
         ),
+    );
+    out.put(
+        "allowed_signers_list",
+        signers("starwalk-list", &[("admin-lead", &k.lead)]),
     );
     out.put(
         "allowed_signers_owner",
@@ -1128,6 +1283,7 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
         .map_err(|_| BuildError::NotCanonical("wire/frame-work.bin"))?;
 
     version_2(&mut out, &k)?;
+    approvals(&mut out, &k)?;
 
     let mut paths: Vec<&str> = out.files.iter().map(|(p, _)| *p).collect();
     paths.sort_unstable();

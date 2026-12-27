@@ -12,10 +12,11 @@
 
 use std::collections::BTreeSet;
 use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddrV4};
 
 use sw_text::{
     Cell, Document, Field, Fields, Health, Image, InnerPort, Order, PublicKey, Refusal, Repeat,
-    Scalar, Schema, Section, SectionKind, Source, Type, Value, VersionLine, parse, write,
+    Scalar, Schema, Section, SectionKind, Source, Subnet, Type, Value, VersionLine, parse, write,
 };
 
 /// splitmix64: a few lines, good enough to drive a test, and the same on every machine.
@@ -256,6 +257,11 @@ fn gen_source(r: &mut Rng) -> Source {
     }
 }
 
+fn gen_address(r: &mut Rng) -> Ipv4Addr {
+    let bits = u32::try_from(r.next() & u64::from(u32::MAX)).unwrap_or(0);
+    Ipv4Addr::from(bits)
+}
+
 fn gen_scalar(r: &mut Rng, scalar: Scalar) -> Value {
     match scalar {
         Scalar::Name => Value::Name(gen_name(r)),
@@ -325,6 +331,31 @@ fn gen_scalar(r: &mut Rng, scalar: Scalar) -> Value {
             port: u16::try_from(r.range(1, 65535)).unwrap_or(1),
             udp: r.chance(2),
         }),
+        Scalar::Label => {
+            let len = r.range(1, 128);
+            Value::Label(r.string(len, &format!("{LETTERS}0123456789._/[]-")))
+        }
+        Scalar::Workdir if r.chance(4) => Value::Inside("/".to_owned()),
+        Scalar::Workdir => Value::Inside(gen_path(r, &[':', ','])),
+        Scalar::Route => {
+            let len = r.range(0, 199);
+            Value::Route(format!("/{}", r.string(len, PATH_CHARS)))
+        }
+        Scalar::Signal => {
+            let len = r.range(1, 10);
+            Value::Signal(format!(
+                "SIG{}",
+                r.string(len, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+            ))
+        }
+        Scalar::Subnet => Value::Subnet(Subnet {
+            address: gen_address(r),
+            bits: u8::try_from(r.range(1, 32)).unwrap_or(1),
+        }),
+        Scalar::Endpoint => Value::Endpoint(SocketAddrV4::new(
+            gen_address(r),
+            u16::try_from(r.range(1, 65535)).unwrap_or(1),
+        )),
         Scalar::Keyfp => Value::Keyfp(gen_digest(r)),
         Scalar::Code => {
             let len = r.range(1, 32);
@@ -391,7 +422,7 @@ fn gen_list(r: &mut Rng, scalar: Scalar) -> Vec<Value> {
                 Value::Text(r.string(len, &set))
             }
             Scalar::String => Value::String(gen_any_text(r).replace([' ', ','], "\u{e9}")),
-            Scalar::Inside => Value::Inside(gen_path(r, &[' ', ',', ':'])),
+            Scalar::Inside | Scalar::Workdir => Value::Inside(gen_path(r, &[' ', ',', ':'])),
             Scalar::Folder => Value::Folder(gen_path(r, &[' ', ','])),
             Scalar::Device => Value::Device(format!("/dev{}", gen_path(r, &[' ', ',']))),
             _ => gen_scalar(r, scalar),
@@ -415,6 +446,8 @@ fn gen_cell(r: &mut Rng, cell: Cell) -> Value {
             let scalar = if r.chance(2) { a } else { b };
             gen_scalar(r, scalar)
         }
+        Cell::Tight(Scalar::Device) => Value::Device(format!("/dev{}", gen_path(r, &[' ']))),
+        Cell::Tight(_) => Value::Inside(gen_path(r, &[' ', ':', ','])),
     }
 }
 
@@ -436,8 +469,30 @@ fn gen_value(r: &mut Rng, ty: Type) -> Value {
             Value::Named(name, gen_any_text(r))
         }
         Type::Row(cells) => Value::Row(cells.iter().map(|cell| gen_cell(r, *cell)).collect()),
+        Type::Choice(words) => {
+            let (word, cells) = *r.pick(words);
+            let mut parts = vec![Value::Name(word.to_owned())];
+            parts.extend(cells.iter().map(|cell| gen_cell(r, *cell)));
+            Value::Row(parts)
+        }
     }
 }
+
+/// A word alone, a word with one part, and a word with a path that something stands after.
+const CHOICE: Type = Type::Choice(&[
+    ("alone", &[]),
+    ("port", &[Cell::Is(Scalar::Port)]),
+    (
+        "two",
+        &[Cell::Tight(Scalar::Device), Cell::Is(Scalar::Device)],
+    ),
+]);
+
+/// Each word has a path as its last part, which decides the order.
+const PLACES: Type = Type::Choice(&[
+    ("one", &[Cell::Is(Scalar::Name), Cell::Is(Scalar::Inside)]),
+    ("other", &[Cell::Is(Scalar::Uint), Cell::Is(Scalar::Folder)]),
+]);
 
 /// The values of one key, in the order in which they stand.
 fn gen_values(r: &mut Rng, field: &Field<'_>) -> Vec<Value> {
@@ -845,6 +900,9 @@ fn text_roundtrip() {
     }
     fields.extend([
         Field::optional("named", Type::Named(Scalar::Setting)).repeated(Order::SortedBy(0), 5),
+        Field::optional("labels", Type::Named(Scalar::Label)).repeated(Order::SortedBy(0), 5),
+        Field::optional("choice", CHOICE).repeated(Order::Sorted, 5),
+        Field::optional("places", PLACES).repeated(Order::SortedBy(2), 5),
         Field::optional("words", Type::STRING).repeated(Order::Given, 5),
         Field::optional("tags", Type::TAG).repeated(Order::Sorted, 5),
     ]);

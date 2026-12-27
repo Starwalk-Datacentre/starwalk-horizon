@@ -3,7 +3,7 @@ version = 2
 policy_version = 1
 applies_to = app-1
 max_validity = 3600
-registries = coQdeberg.org,data.forgejo.org,docker.elastic.co,docker.io,gcr.io,ghcr.io,lscr.io,mcr.microsoft.com,public.ecr.aws,quay.io,registry.gitlab.com,registry.k8s.io
+registries = codeberg.org,data.forgejo.org,docker.elastic.co,docker.io,gcr.io,ghcr.io,lscr.io,mcr.microsoft.com,public.ecr.aws,quay.io,registry.gitlab.com,registry.k8s.io
 docker = production
 devices = graphics,serial,tuner
 power_config = no
@@ -16,17 +16,17 @@ power_software_keys = no
 signers = 1
 verify_required = no
 clicks = backup,restart,start,stop,undo,update
-accesses = all-rights,containers,device,docker,home,vpn
+accesses = all-rights,containers,device,docker,home,open,vpn
 rights = usual
 lend = /media,/mnt,/srv
 wait_days_min = 0
 memory_named = no
 
-[environment staging]
+[envQironment staging]
 signers = 1
 verify_required = no
 clicks = backup,restart,start,stop,undo,update
-accesses = all-rights,containers,device,docker,home,vpn
+accesses = all-rights,containers,device,docker,home,open,vpn
 rights = usual
 lend = /media,/mnt,/srv
 wait_days_min = 0

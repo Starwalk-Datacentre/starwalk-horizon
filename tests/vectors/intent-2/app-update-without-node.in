@@ -1,0 +1,13 @@
+format = starwalk-intent
+version = 2
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+app = photos
+environment = lab
+generation = 7
+created = 1798106400
+expires = 1798110000
+proposer = admin-lead
+action = update
+take = database 16.10-alpine sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+take = server 2.4.2 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+

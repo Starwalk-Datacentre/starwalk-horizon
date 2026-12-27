@@ -311,6 +311,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "approval"
+path = "fuzz_targets/approval.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "list"
+path = "fuzz_targets/list.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "appstate"
 path = "fuzz_targets/appstate.rs"
 test = false

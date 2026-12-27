@@ -3,6 +3,7 @@
 //! a rule of the contract is about, and with one byte changed.
 
 use super::Set;
+use super::approval_cases;
 use super::docs::Group;
 use super::mutations::mutate_once;
 use crate::examples::Built;
@@ -13,7 +14,7 @@ use crate::v2::{self, GROUPS, VERBS};
 
 /// What a case must come out as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Want {
+pub(super) enum Want {
     Good,
     Bad,
     Large,
@@ -25,7 +26,7 @@ use Want::{Bad, Good, Large};
 type Base = (&'static str, Option<&'static str>, &'static str, String);
 
 /// A change of a base: the base, the name of the case, what is replaced by what, and what comes out.
-type Case = (
+pub(super) type Case = (
     &'static str,
     &'static str,
     &'static [(&'static str, &'static str)],
@@ -467,6 +468,9 @@ fn bases(built: &Built) -> Vec<Base> {
     // Last, because each base takes its random changes from one row of numbers.
     out.push(("ask", None, "ask", file("api/ask")));
     out.push(("answer", None, "answer", file("api/answer")));
+    for (group, name, text) in approval_cases::BASES {
+        out.push((group, None, name, fill(text)));
+    }
     out
 }
 
@@ -2325,7 +2329,7 @@ fn many(line: &str, count: usize) -> String {
 }
 
 /// A limit: the base, the name, what is replaced, the line, the most of them, and what one more comes out as.
-type Limit = (
+pub(super) type Limit = (
     &'static str,
     &'static str,
     &'static str,
@@ -2475,7 +2479,17 @@ pub fn add_all(set: &mut Set, built: &Built) -> Result<(), String> {
             .find(|(g, _, n, _)| *n == name && (group.is_empty() || *g == group))
             .ok_or_else(|| format!("no base called {which}"))
     };
-    for (which, name, changes, want) in CASES {
+    let approval = &find("approval")?.3;
+    for (name, text, want) in approval_cases::many_containers(approval) {
+        wrong.extend(add(
+            "intent-2",
+            None,
+            &format!("approval-{name}"),
+            &text,
+            want,
+        ));
+    }
+    for (which, name, changes, want) in CASES.iter().chain(approval_cases::CASES) {
         let (group, verb, base, text) = find(which)?;
         let mut changed = text.clone();
         for (from, to) in *changes {
@@ -2505,7 +2519,7 @@ pub fn add_all(set: &mut Set, built: &Built) -> Result<(), String> {
         .into_iter()
         .for_each(|e| wrong.push(e));
     }
-    for (which, name, from, line, most) in LIMITS {
+    for (which, name, from, line, most) in LIMITS.iter().chain(approval_cases::LIMITS) {
         let (group, verb, base, text) = find(which)?;
         for (count, want) in [(*most, true), (most.saturating_add(1), false)] {
             let full = text.replacen(&fill(from), &many(&fill(line), count), 1);
