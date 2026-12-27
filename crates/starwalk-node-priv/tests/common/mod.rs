@@ -132,6 +132,10 @@ pub struct Ground {
     pub brought_back: Mutex<Vec<(Held, bool)>>,
     /// The versions for which the old things were taken away.
     pub tidied: Mutex<Vec<Version>>,
+    /// The contents that were kept for `undo` each time.
+    pub kept_for_undo: Mutex<Vec<Vec<[u8; 32]>>>,
+    /// The registry gives something else under a name than it says.
+    pub other_content: AtomicBool,
     /// The gate before the old things are taken away.
     pub shut_tidy: AtomicBool,
     /// One more for each helper that died. Its workers do nothing after that.
@@ -263,6 +267,12 @@ impl Ground {
         if dead(Step::Fetch) {
             return Outcome::STOPPED.into();
         }
+        if !change.by_name.is_empty() && self.other_content.load(Ordering::SeqCst) {
+            return Ended {
+                container: None,
+                ..fails("digest_mismatch")
+            };
+        }
         if self.broken_beside.lock().unwrap().contains(app) {
             return fails("health_failed");
         }
@@ -277,7 +287,10 @@ impl Ground {
             }
         }
         for (unit, stays) in units(app, new) {
-            self.set(&unit, stays);
+            self.set(&unit, stays && !change.rests);
+        }
+        if change.rests {
+            return Outcome::APPLIED.into();
         }
         (around.step)(Step::Check);
         if dead(Step::Check) {
@@ -320,7 +333,52 @@ impl Runs for Ground {
         true
     }
 
-    fn tidy(&self, app: &str, _user: &str, _policy: &Policy, new: &Version) {
+    fn daily(&self, held: &Held, verb: Action, around: &deploy::Around<'_>) -> Ended {
+        let life = self.lives.load(Ordering::SeqCst);
+        let dead = |step| {
+            self.pass(step);
+            self.lives.load(Ordering::SeqCst) != life
+        };
+        let app = held.app.as_str();
+        self.note(format!("{} {app}", verb.as_str()));
+        let deploy::Before::Version(version) = &held.before else {
+            unreachable!("{app} is no app of today");
+        };
+        if dead(Step::Start) {
+            return Outcome::STOPPED.into();
+        }
+        let up = verb != Action::Stop;
+        let works = !self.broken.lock().unwrap().contains(app);
+        for (unit, stays) in units(app, version) {
+            self.set(&unit, stays && up && works);
+        }
+        if !up {
+            return Outcome::APPLIED.into();
+        }
+        (around.step)(Step::Check);
+        if dead(Step::Check) {
+            return Outcome::STOPPED.into();
+        }
+        if works {
+            return Outcome::APPLIED.into();
+        }
+        let outcome = if held.stopped {
+            (around.step)(Step::Back);
+            if dead(Step::Back) {
+                return Outcome::STOPPED.into();
+            }
+            self.put_back(held, None);
+            Outcome::NOT_RUNNING
+        } else {
+            Outcome::NOT_STARTED
+        };
+        Ended {
+            outcome,
+            container: Some(version.deploy.containers[0].name.clone()),
+        }
+    }
+
+    fn tidy(&self, app: &str, _user: &str, _policy: &Policy, new: &Version, undo: &[[u8; 32]]) {
         let life = self.lives.load(Ordering::SeqCst);
         self.note(format!("tidy {app} {}", new.generation));
         while self.shut_tidy.load(Ordering::SeqCst) {
@@ -329,6 +387,7 @@ impl Runs for Ground {
         if self.lives.load(Ordering::SeqCst) != life {
             return;
         }
+        self.kept_for_undo.lock().unwrap().push(undo.to_vec());
         self.tidied.lock().unwrap().push(new.clone());
         self.forget(app);
     }

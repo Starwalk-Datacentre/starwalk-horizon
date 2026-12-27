@@ -489,20 +489,6 @@ fn an_app_without_its_approval_is_damaged() {
     }
 }
 
-/// The report says that a version is ready. The update itself is not built yet, so no click takes it.
-#[test]
-fn a_click_takes_nothing_yet() {
-    let mut world = server();
-    world.shelf.put(NGINX, "1.29.5", 2);
-    look(&world).unwrap();
-    later(&world, 3 * DAY);
-    assert_eq!(tags(&world.reported("web").ready), ["1.29.5"]);
-    world.ground.asked();
-    let refused = world.press(Action::Update, "web");
-    assert_eq!(refused, Err("nothing_ready".to_owned()));
-    assert_eq!(world.ground.asked(), NONE);
-}
-
 /// The door to the lookup, with a program behind it that says what the test wants.
 #[test]
 fn an_answer_to_another_question_is_thrown_away() {

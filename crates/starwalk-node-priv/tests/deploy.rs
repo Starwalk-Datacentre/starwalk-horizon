@@ -19,11 +19,11 @@ use starwalk_node_priv::apps::{Apps, Folders};
 use starwalk_node_priv::bounds;
 use starwalk_node_priv::commands::{Commands, Failed};
 use starwalk_node_priv::deploy::{Around, Before, Change, Ended, Held, Version, not_built};
-use starwalk_node_priv::runs::Runs as _;
+use starwalk_node_priv::runs::{Job, Runs as _};
 use starwalk_node_priv::seen::Spot;
 use sw_docs::v2::approval::{self, Approval, Ask, Container, Deploy, Health, Need, Until};
 use sw_docs::v2::policy::Policy;
-use sw_docs::v2::{Published, Step};
+use sw_docs::v2::{Action, Published, Step};
 use sw_files::Owner;
 
 const APP: &str = "web";
@@ -71,6 +71,8 @@ struct Ground {
     networks: BTreeSet<String>,
     /// References with a digest.
     images: BTreeSet<String>,
+    /// What the registry gives under a name with a tag.
+    tags: BTreeMap<String, [u8; 32]>,
     /// Containers that a power cut left behind, by their id: the name, and the content of the image.
     dead: BTreeMap<String, (String, String)>,
     /// The slice in which the user's manager runs.
@@ -129,6 +131,14 @@ fn after<'a>(unit: &'a str, word: &str) -> Vec<&'a str> {
     parts
         .map(|rest| rest.split(['"', ' ', '\n']).next().unwrap())
         .collect()
+}
+
+/// The source and the tag of a reference that has no digest.
+fn tagged(reference: &str) -> Option<(&str, &str)> {
+    if reference.contains('@') {
+        return None;
+    }
+    reference.rsplit_once(':')
 }
 
 impl Fake {
@@ -400,7 +410,15 @@ impl Fake {
                 failed(125, "manifest unknown")
             }
             ["pull", "--quiet", "--signature-policy", _, reference] => {
-                ground.images.insert((*reference).to_owned());
+                let Some((source, _)) = tagged(reference) else {
+                    ground.images.insert((*reference).to_owned());
+                    return done();
+                };
+                let Some(content) = ground.tags.get(*reference) else {
+                    return failed(125, "manifest unknown");
+                };
+                let content = hex(content);
+                ground.images.insert(format!("{source}@sha256:{content}"));
                 done()
             }
             ["image", "exists", reference] if ground.images.contains(*reference) => done(),
@@ -417,8 +435,10 @@ impl Fake {
                     .into_bytes())
             }
             ["image", "inspect", _, _, which] => {
+                let content = ground.tags.get(*which).map(|content| hex(content));
+                let which = content.as_deref().unwrap_or(which);
                 let mut all = ground.images.iter();
-                match all.find(|image| image.ends_with(*which)) {
+                match all.find(|image| image.ends_with(which)) {
                     Some(image) => {
                         Ok(format!("sha256:{} [{image}]\n", "0".repeat(64)).into_bytes())
                     }
@@ -750,6 +770,8 @@ impl Server {
                     held: held(Before::Nothing),
                     check_ports: ports(&version.deploy, 29_000),
                     new: (**version).clone(),
+                    by_name: BTreeMap::new(),
+                    rests: false,
                 };
                 assert_eq!(server.deploy(&change), applied());
                 server.tidy(&change);
@@ -809,11 +831,17 @@ impl Server {
         self.around(|around| self.apps.deploy_version(change, around))
     }
 
+    /// As the writer does it: the step is written down before anything is touched.
+    fn daily(&self, held: &Held, verb: Action) -> Ended {
+        self.steps.lock().unwrap().push(Step::Start);
+        self.around(|around| self.apps.daily(held, verb, around))
+    }
+
     fn tidy(&self, change: &Change) {
         let Held {
             app, user, policy, ..
         } = &change.held;
-        self.apps.tidy(app, user, policy, &change.new);
+        self.apps.tidy(app, user, policy, &change.new, &[]);
     }
 
     /// The last step that was written down is all that the helper knows after a crash.
@@ -959,6 +987,7 @@ fn held(before: Before) -> Held {
         policy,
         before,
         stopped: false,
+        undo: Vec::new(),
     }
 }
 
@@ -967,6 +996,8 @@ fn change(before: Before, deploy: Deploy) -> Change {
         held: held(before),
         check_ports: ports(&deploy, 29_000),
         new: version(7, deploy, NEW),
+        by_name: BTreeMap::new(),
+        rests: false,
     }
 }
 
@@ -992,6 +1023,12 @@ fn a_new_version_takes_over_when_it_is_healthy() {
         let change = change(before.clone(), three());
         assert_eq!(server.deploy(&change), applied(), "{name}");
         assert_eq!(*server.steps.lock().unwrap(), [Step::Start, Step::Check]);
+        // What runs once runs in the first check, and then in its own place.
+        for unit in ["init.check", "init"] {
+            let start = format!(" start starwalk-web.{unit}.service");
+            let ran = &server.ground().ran;
+            assert!(ran.iter().any(|line| line.ends_with(&start)), "{unit}");
+        }
 
         // Until the receipt is written, nothing is gone that the old version needs to come back.
         let now = server.there();
@@ -1641,4 +1678,278 @@ fn what_a_power_cut_left_behind_goes() {
         // What runs was not touched.
         assert!(now.runs.keys().eq(["starwalk-web.web.service"]), "{name}");
     }
+}
+
+/// The source of `web` with a tag, as an update names it.
+fn by_tag(tag: &str) -> String {
+    format!("{}:{tag}", one().containers[0].image)
+}
+
+/// The update of `web` alone, within the approval that is in force.
+fn update(before: &Before) -> Change {
+    let Before::Version(old) = before else {
+        panic!("only an app of today is updated");
+    };
+    let mut new = (**old).clone();
+    new.digests.insert("web".to_owned(), NEW);
+    Change {
+        held: held(before.clone()),
+        check_ports: ports(&new.deploy, 29_000),
+        new,
+        by_name: [("web".to_owned(), "1.29.5".to_owned())].into(),
+        rests: false,
+    }
+}
+
+/// And the way back to what it was before.
+fn undo(update: &Change) -> Change {
+    let Before::Version(old) = &update.held.before else {
+        unreachable!();
+    };
+    let mut held = held(Before::Version(Box::new(update.new.clone())));
+    held.undo = vec![SIDE, OLD];
+    Change {
+        held,
+        new: (**old).clone(),
+        check_ports: update.check_ports.clone(),
+        by_name: BTreeMap::new(),
+        rests: false,
+    }
+}
+
+/// C2 3.8: within one approval only the contents change. What was there before stays for an undo, which needs no
+/// registry.
+#[test]
+fn an_update_changes_the_content_alone() {
+    let before = today(three());
+    let server = Server::with(&before);
+    server.ground().tags.insert(by_tag("1.29.5"), NEW);
+    let was = server.there();
+    let change = update(&before);
+    assert_eq!(server.deploy(&change), applied());
+    let user = (USER, &change.held.policy);
+    server
+        .apps
+        .tidy(APP, user.0, user.1, &change.new, &[SIDE, OLD]);
+    let now = server.there();
+    assert_eq!(
+        now.runs["starwalk-web.web.service"],
+        (hex(&NEW), vec![20_000])
+    );
+    assert_eq!(now.secrets, was.secrets);
+    assert_eq!((now.images.len(), was.images.len()), (3, 2));
+    let ran = server.ground().ran.join("\n");
+    assert!(!ran.contains("secret create"), "{ran}");
+    let pulls: Vec<&str> = ran.lines().filter(|line| line.contains(" pull ")).collect();
+    assert_eq!(pulls.len(), 1);
+    assert!(pulls[0].ends_with(&by_tag("1.29.5")), "{pulls:?}");
+
+    server.ground().no_pull = true;
+    let undo = undo(&change);
+    assert_eq!(server.deploy(&undo), applied());
+    server.tidy(&undo);
+    assert_eq!(server.there(), was);
+}
+
+/// The registry gives something else under the name than it said before (C2 3.8). Nothing starts, and what came is gone.
+#[test]
+fn another_content_under_the_name_is_not_started() {
+    let before = today(three());
+    let server = Server::with(&before);
+    server.ground().tags.insert(by_tag("1.29.5"), [0xdd; 32]);
+    let was = server.there();
+    let end = ended("rolled_back", "digest_mismatch", None);
+    assert_eq!(server.deploy(&update(&before)), end);
+    assert_eq!(server.there(), was);
+    assert!(server.steps.lock().unwrap().is_empty());
+    // Also when the wanted content is here already: what counts is what the name gives now.
+    let image = format!("{}@sha256:{}", one().containers[0].image, hex(&NEW));
+    server.ground().images.insert(image);
+    assert_eq!(server.deploy(&update(&before)), end);
+    assert!(server.ground().at_check.is_empty());
+}
+
+/// An app that somebody stopped gets the new version, and does not run.
+#[test]
+fn an_update_does_not_start_a_stopped_app() {
+    let before = today(three());
+    let server = Server::with(&before);
+    server.ground().tags.insert(by_tag("1.29.5"), NEW);
+    assert_eq!(server.daily(&held(before.clone()), Action::Stop), applied());
+    let mut change = update(&before);
+    change.held.stopped = true;
+    change.rests = true;
+    // It is checked all the same.
+    server.behaves(NEW, How::Never, How::After(1));
+    let was = server.there();
+    let mut fails = change.clone();
+    for one in &mut fails.new.deploy.containers {
+        one.health_wait = Some(1);
+    }
+    let end = ended("rolled_back", "health_failed", Some("web"));
+    assert_eq!(server.deploy(&fails), end);
+    assert_eq!(server.there(), was);
+
+    server.behaves(NEW, How::After(1), How::After(1));
+    assert_eq!(server.deploy(&change), applied());
+    server.tidy(&change);
+    let now = server.there();
+    assert!(now.runs.is_empty() && now.enabled.is_empty(), "{now:?}");
+    server.power_cut();
+    assert!(server.there().runs.is_empty());
+    let mut held = held(Before::Version(Box::new(change.new)));
+    held.stopped = true;
+    assert_eq!(server.daily(&held, Action::Start), applied());
+    let runs = server.there().runs;
+    assert_eq!(runs["starwalk-web.web.service"].0, hex(&NEW));
+}
+
+/// C2 3.3: what runs once belongs to a new version, and not to a start.
+#[test]
+fn start_stop_and_restart_of_several_containers() {
+    let before = today(three());
+    let server = Server::with(&before);
+    let was = server.there();
+    let mut held = held(before);
+    assert_eq!(was.runs.len(), 2);
+    assert_eq!(server.daily(&held, Action::Restart), applied());
+    assert_eq!(server.there(), was);
+    let at = |word: &str| {
+        let lines = &server.ground().ran;
+        let is_it =
+            |line: &String| line.contains(word) && line.contains("starwalk-web.web.service");
+        lines.iter().position(is_it).unwrap()
+    };
+    assert!(at(" stop ") < at(" start "));
+    let ran = server.ground().ran.join("\n");
+    for name in ["db", "web"] {
+        assert!(ran.contains(&format!(" start starwalk-web.{name}.service")));
+    }
+    assert!(!ran.contains("start starwalk-web.init.service"), "{ran}");
+    assert!(!ran.contains(" pull "), "{ran}");
+
+    assert_eq!(server.daily(&held, Action::Stop), applied());
+    let stopped = server.there();
+    assert!(stopped.runs.is_empty() && stopped.enabled.is_empty());
+    assert_eq!(stopped.images, was.images);
+    server.power_cut();
+    assert!(server.there().runs.is_empty());
+    held.stopped = true;
+    assert_eq!(server.daily(&held, Action::Start), applied());
+    assert_eq!(server.there(), was);
+}
+
+/// One that does not start. An app that was stopped is stopped again. Of one that should run everything is started all
+/// the same, and it starts with the server.
+#[test]
+fn a_start_that_fails() {
+    let mut deploy = three();
+    for one in &mut deploy.containers {
+        one.health_wait = Some(1);
+    }
+    let before = today(deploy);
+    let server = Server::with(&before);
+    let was = server.there();
+    let mut held = held(before);
+    server.behaves(SIDE, How::After(1), How::Never);
+    let end = ended("failed", "health_failed", Some("db"));
+    assert_eq!(server.daily(&held, Action::Restart), end);
+    let now = server.there();
+    assert_eq!((now.runs, now.enabled), (was.runs, was.enabled));
+
+    assert_eq!(server.daily(&held, Action::Stop), applied());
+    let stopped = server.there();
+    held.stopped = true;
+    let end = ended("rolled_back", "health_failed", Some("db"));
+    assert_eq!(server.daily(&held, Action::Start), end);
+    assert_eq!(server.there(), stopped);
+}
+
+/// C10 6.4 for the actions of every day: from each command of each of them it comes back to what it was, and the image
+/// that an undo may still need is there.
+#[test]
+fn every_daily_action_comes_back_from_every_command() {
+    silence();
+    std::thread::scope(|scope| {
+        for verb in [
+            Action::Update,
+            Action::Undo,
+            Action::Start,
+            Action::Stop,
+            Action::Restart,
+        ] {
+            for power in [false, true] {
+                scope.spawn(move || cut_a_daily_action(verb, power));
+            }
+        }
+    });
+}
+
+fn cut_a_daily_action(verb: Action, power: bool) {
+    let before = today(three());
+    let ready = Server::with(&before);
+    ready.ground().tags.insert(by_tag("1.29.5"), NEW);
+    let update = update(&before);
+    assert_eq!(ready.deploy(&update), applied());
+    ready
+        .apps
+        .tidy(APP, USER, &update.held.policy, &update.new, &[SIDE, OLD]);
+    let mut change = undo(&update);
+    if verb == Action::Update {
+        // To a third version.
+        change.new = update.new.clone();
+        change.new.digests.insert("web".to_owned(), [0xdd; 32]);
+        change.by_name = [("web".to_owned(), "1.29.6".to_owned())].into();
+        ready.ground().tags.insert(by_tag("1.29.6"), [0xdd; 32]);
+    }
+    if verb == Action::Start {
+        assert_eq!(ready.daily(&change.held, Action::Stop), applied());
+        change.held.stopped = true;
+    }
+    ready.steps.lock().unwrap().clear();
+    let was = ready.there();
+    assert_eq!(was.images.len(), 3);
+    let run = |server: &Server| match verb {
+        Action::Update | Action::Undo => server.deploy(&change),
+        _ => server.daily(&change.held, verb),
+    };
+    let mut commands = 0;
+    loop {
+        let server = ready.twin();
+        if !cut(&server, commands, || run(&server)) {
+            break;
+        }
+        if power {
+            server.power_cut();
+        }
+        let what = format!("{}, power {power}, after {commands}", verb.as_str());
+        assert!(server.back(&change.held), "{what}");
+        assert_eq!(server.there(), was, "{what}");
+        commands += 1;
+    }
+    assert!(commands >= 4, "{commands}");
+}
+
+/// Nobody can read what people approved for it, and `stop` has to work all the same.
+#[test]
+fn a_damaged_app_can_be_stopped() {
+    let server = Server::with(&today(three()));
+    let job = Job {
+        app: APP.to_owned(),
+        user: USER.to_owned(),
+        verb: Action::Stop,
+        stopped: false,
+    };
+    assert_eq!(server.apps.act(&job, &|_| ()), applied().outcome);
+    let now = server.there();
+    assert!(now.runs.is_empty() && now.enabled.is_empty());
+    server.power_cut();
+    assert!(server.there().runs.is_empty());
+    // The two others need to know what the app is.
+    let job = Job {
+        verb: Action::Restart,
+        ..job
+    };
+    assert_ne!(server.apps.act(&job, &|_| ()), applied().outcome);
+    assert!(server.there().runs.is_empty());
 }

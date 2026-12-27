@@ -127,6 +127,10 @@ impl Runs for Gate {
         true
     }
 
+    fn daily(&self, _: &Held, _: Action, _: &Around<'_>) -> Ended {
+        Outcome::STOPPED.into()
+    }
+
     fn deploy(&self, _: &deploy::Change, _: &Around<'_>) -> Ended {
         self.act().into()
     }
@@ -135,7 +139,8 @@ impl Runs for Gate {
         true
     }
 
-    fn tidy(&self, _: &str, _: &str, _: &sw_docs::v2::policy::Policy, _: &Version) {}
+    fn tidy(&self, _: &str, _: &str, _: &sw_docs::v2::policy::Policy, _: &Version, _: &[[u8; 32]]) {
+    }
 
     fn look(&self, spot: &Spot) -> Seen {
         let running = Running {

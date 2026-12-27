@@ -487,8 +487,9 @@ fn failed_deploy_keeps_the_old_approval() {
     // The one that people sign again does run, and is not held against them any more.
     deploy(&mut world, "web", two(3));
     let app = world.app("web");
-    let left: Vec<_> = app.not_again.iter().map(|v| v.digest).collect();
-    assert_eq!((app.runs[0].digest, left), ([3; 32], vec![[2; 32]]));
+    assert_eq!(app.runs[0].digest, [3; 32]);
+    // And it is higher than the other one that failed, so that is forgotten too (C10 6.1).
+    assert!(app.not_again.is_empty());
 
     // The first version of an app: there is nothing to go back to.
     world

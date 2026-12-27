@@ -1,6 +1,7 @@
-//! What a `deploy` makes of an app on this server (contract C2 3.1 and 3.3): the content that each container starts, the
-//! app's ports, and what there is to go back to. It reads the state and asks nobody.
+//! What a `deploy`, an `update` or an `undo` makes of an app on this server (contract C2 3.1, 3.3 and 3.11): the content
+//! that each container starts, the app's ports, and what there is to go back to. It reads the state and asks nobody.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use sw_docs::v2::approval::Deploy;
@@ -11,6 +12,9 @@ use sw_policy::Code;
 use sw_text::{Source, Value};
 
 use crate::deploy::{Before, Change, Held, Version, not_built};
+
+/// How long one can go back after an update (C2 3.11), in seconds.
+pub const UNDO: u64 = 7 * 86_400;
 
 /// What people approved for an app, with the number of the approval. The settings on the server have it in their names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +45,7 @@ impl std::fmt::Debug for Around<'_> {
     }
 }
 
-/// A `deploy`, ready to be carried out.
+/// A change, ready to be carried out.
 #[derive(Clone, Debug)]
 pub struct Plan {
     /// What the worker does.
@@ -87,6 +91,7 @@ pub fn plan(
             policy: around.policy.clone(),
             before: Before::Nothing,
             stopped: false,
+            undo: Vec::new(),
         },
     };
     let runs = runs(&new.deploy, app, around).ok_or(No::Refused(Code::NothingReady))?;
@@ -107,6 +112,8 @@ pub fn plan(
             ports: named(&new.deploy, &ports),
         },
         check_ports: check_ports.ok_or(No::Refused(Code::NoPort))?,
+        by_name: BTreeMap::new(),
+        rests: false,
     };
     let is_new = |port: &&Published| !before.iter().any(|old| old.host == port.host);
     let more = ports.iter().filter(is_new).cloned();
@@ -115,6 +122,60 @@ pub fn plan(
         runs,
         ports: sorted(before.iter().cloned().chain(more).collect()),
     })
+}
+
+/// Works out a change within the approval that is in force: the same app with these contents. `by_name` says that the
+/// lookup found them, and not a person.
+///
+/// # Errors
+/// `no_port` when the range has no free port for the first check.
+pub fn within(
+    app: &AppState,
+    approved: &Approved,
+    runs: Vec<Running>,
+    by_name: bool,
+    around: &Around<'_>,
+) -> Result<Plan, No> {
+    let held = held(app, Some(approved), around.policy).ok_or(No::Refused(Code::Internal))?;
+    let mut taken = around.taken.clone();
+    taken.extend(app.ports.iter().map(|port| port.host));
+    let range = around.policy.ports();
+    let check_ports = check_ports(&approved.deploy, range, around.seed, taken);
+    let names = runs.iter().filter(|new| by_name && !app.runs.contains(new));
+    let names = names.filter_map(|new| Some((new.container.clone(), new.tag.clone()?)));
+    let change = Change {
+        new: Version {
+            digests: digests(&runs),
+            ..version(app, approved)
+        },
+        check_ports: check_ports.ok_or(No::Refused(Code::NoPort))?,
+        by_name: names.collect(),
+        rests: held.stopped,
+        held,
+    };
+    Ok(Plan {
+        change,
+        runs,
+        ports: app.ports.clone(),
+    })
+}
+
+/// What runs when some containers take another version. `seen` says when this server first saw a content of a source.
+#[must_use]
+pub fn with(app: &AppState, take: &[Named], seen: impl Fn(&Source, &Named) -> u64) -> Vec<Running> {
+    let mut runs = app.runs.clone();
+    for one in &mut runs {
+        let Some(new) = take.iter().find(|new| new.container == one.container) else {
+            continue;
+        };
+        if one.digest == new.digest && one.tag.as_ref() == Some(&new.tag) {
+            continue;
+        }
+        one.seen = seen(&one.source, new);
+        one.tag = Some(new.tag.clone());
+        one.digest = new.digest;
+    }
+    runs
 }
 
 /// What there is of an app now. `None` when nobody can say it: its approval is not here.
@@ -133,7 +194,14 @@ pub fn held(app: &AppState, approved: Option<&Approved>, policy: &Policy) -> Opt
         policy: policy.clone(),
         before,
         stopped: app.stopped,
+        undo: undo(app),
     })
+}
+
+/// The contents that an `undo` may still need.
+#[must_use]
+pub fn undo(app: &AppState) -> Vec<[u8; 32]> {
+    app.before.iter().map(|runs| runs.digest).collect()
 }
 
 /// The version that the state of an app says.
@@ -308,11 +376,60 @@ pub fn take_over(app: &mut AppState, approval: [u8; 32], deploy: &Deploy, runs: 
     // One goes back within one approval (C2 3.11).
     app.undo_until = None;
     app.before = Vec::new();
-    let runs_now = |version: &Named| {
-        let mut all = runs.iter();
-        all.any(|runs| runs.container == version.container && runs.digest == version.digest)
+    now_runs(app, deploy, runs);
+}
+
+/// Takes over an `update` that ended well: until this time one can go back to what ran before it.
+pub fn updated(app: &mut AppState, deploy: &Deploy, runs: Vec<Running>, until: Option<u64>) {
+    app.undo_until = until;
+    app.before = if until.is_some() {
+        app.runs.clone()
+    } else {
+        Vec::new()
     };
-    app.not_again.retain(|version| !runs_now(version));
+    now_runs(app, deploy, runs);
+}
+
+/// Takes over an `undo` that ended well. It is one step, so there is nothing more to go back to, and no click takes the
+/// versions again that were left (C2 3.11).
+pub fn undone(app: &mut AppState, deploy: &Deploy, runs: Vec<Running>) {
+    app.undo_until = None;
+    app.before = Vec::new();
+    let left = std::mem::take(&mut app.runs);
+    now_runs(app, deploy, runs);
+    for left in left {
+        if app.runs.iter().any(|runs| runs.digest == left.digest) {
+            continue;
+        }
+        if let Some(tag) = left.tag {
+            not_again(
+                app,
+                Named {
+                    container: left.container,
+                    tag,
+                    digest: left.digest,
+                },
+            );
+        }
+    }
+}
+
+/// Writes down what runs. A version that was not to be taken again is forgotten when it runs, or a higher one of its
+/// line does (C10 6.1).
+fn now_runs(app: &mut AppState, deploy: &Deploy, runs: Vec<Running>) {
+    let is_over = |old: &Named| {
+        let Some(now) = runs.iter().find(|runs| runs.container == old.container) else {
+            return false;
+        };
+        let line = deploy
+            .container(&old.container)
+            .and_then(|c| c.line.as_ref());
+        let higher = line
+            .zip(now.tag.as_deref())
+            .and_then(|(line, tag)| line.compare(tag, &old.tag));
+        now.digest == old.digest || higher == Some(Ordering::Greater)
+    };
+    app.not_again.retain(|old| !is_over(old));
     app.runs = runs;
 }
 
@@ -331,13 +448,17 @@ pub fn failed_here(app: &mut AppState, container: &str, runs: &[Running]) {
         tag: tag.clone(),
         digest: tried.digest,
     };
-    if app.not_again.contains(&failed) {
+    not_again(app, failed);
+}
+
+fn not_again(app: &mut AppState, version: Named) {
+    if app.not_again.contains(&version) {
         return;
     }
     if app.not_again.len() >= MAX_NOT_AGAIN {
         app.not_again.remove(0);
     }
-    app.not_again.push(failed);
+    app.not_again.push(version);
     let line = |v: &Named| format!("{} {} {}", v.container, v.tag, Value::Digest(v.digest));
     app.not_again.sort_by_cached_key(line);
 }

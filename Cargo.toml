@@ -82,10 +82,10 @@ indexing_slicing = "warn"
 cast_possible_truncation = "warn"
 cast_sign_loss = "warn"
 
-# The node programs: aws-lc built for size, as core does.
+# The node programs are built for size, with everything in them: they wait for people, registries and Podman, and
+# never for the processor.
 [profile.release-agent]
 inherits = "release"
-[profile.release-agent.package.aws-lc-sys]
 opt-level = "s"
 
 # The password hash is slow by design (64 MiB, 3 passes). Unoptimised it takes seconds in every test that signs

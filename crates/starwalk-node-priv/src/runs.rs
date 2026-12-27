@@ -1,6 +1,6 @@
-//! What starts, stops and restarts an app. So far only apps that 0.1.0 started: one unit for each, written by 0.1.0.
+//! What starts, stops and restarts an app. The steps here are for an app that 0.1.0 started: one unit, written by 0.1.0.
 //! The helper of today changes neither that unit nor its container (C9 10.5). It starts it, stops it, and says
-//! whether it comes back when the server starts.
+//! whether it comes back when the server starts. An app of today has its steps in [`crate::deploy`].
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -38,8 +38,11 @@ pub struct Job {
 
 /// The fixed steps that the helper runs for an app, and what it can see of it.
 pub trait Runs: Send + Sync + 'static {
-    /// Carries out a job, and calls `step` before each step after the first. It returns when all has ended.
+    /// Carries out a job for an app of 0.1.0, or stops one whose approval nobody can read. It calls `step` before each
+    /// step after the first, and returns when all has ended.
     fn act(&self, job: &Job, step: &dyn Fn(Step)) -> Outcome;
+    /// Starts, stops or restarts an app of today. It returns when all has ended.
+    fn daily(&self, held: &Held, verb: Action, around: &Around<'_>) -> Ended;
     /// Brings an app back to how it was before an action that was interrupted: stopped, or running. Says whether it is
     /// so now.
     fn back(&self, app: &str, user: &str, stopped: bool) -> bool;
@@ -48,8 +51,8 @@ pub trait Runs: Send + Sync + 'static {
     /// Brings an app back to how it was before a `deploy` that was interrupted. `switched` says that the old version may
     /// have been stopped. Says whether it is so now.
     fn way_back(&self, held: &Held, switched: bool, around: &Around<'_>) -> bool;
-    /// Takes away what only the version before needed. The receipt of the `deploy` is written.
-    fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version);
+    /// Takes away what only the version before needed, but for the contents of `undo`. The receipt is written.
+    fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version, undo: &[[u8; 32]]);
     /// How each container of an app is. One without a unit is left out.
     fn look(&self, spot: &Spot) -> Seen;
     /// The counters of each container of an app that runs now.
@@ -183,7 +186,13 @@ impl<C: Commands> Apps<C> {
     fn act_on(&self, job: &Job, step: &dyn Fn(Step)) -> Result<Outcome, Stop> {
         let until = Instant::now() + BUDGET;
         let user = job.user.as_str();
-        let name = self.own_unit(&job.app, user)?;
+        let name = match self.own_unit(&job.app, user) {
+            Err(_) if job.verb == Action::Stop => {
+                self.stop_by_units(until, &job.app, user)?;
+                return Ok(Outcome::APPLIED);
+            }
+            name => name?,
+        };
         let (outcome, was_down) = match job.verb {
             Action::Stop => {
                 let Err(stop) = self.take_down(until, user, &name) else {
@@ -259,6 +268,10 @@ impl<C: Commands> Runs for Apps<C> {
         })
     }
 
+    fn daily(&self, held: &Held, verb: Action, around: &Around<'_>) -> Ended {
+        Apps::daily(self, held, verb, around)
+    }
+
     fn deploy(&self, change: &Change, around: &Around<'_>) -> Ended {
         self.deploy_version(change, around)
     }
@@ -267,8 +280,8 @@ impl<C: Commands> Runs for Apps<C> {
         Apps::way_back(self, held, switched, around)
     }
 
-    fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version) {
-        Apps::tidy(self, app, user, policy, new);
+    fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version, undo: &[[u8; 32]]) {
+        Apps::tidy(self, app, user, policy, new, undo);
     }
 
     fn look(&self, spot: &Spot) -> Seen {

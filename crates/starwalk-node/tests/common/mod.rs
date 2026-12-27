@@ -151,6 +151,10 @@ impl Runs for Ground {
         true
     }
 
+    fn daily(&self, _: &Held, _: Action, _: &Around<'_>) -> Ended {
+        Outcome::STOPPED.into()
+    }
+
     fn deploy(&self, _: &deploy::Change, _: &Around<'_>) -> Ended {
         Outcome::STOPPED.into()
     }
@@ -159,7 +163,7 @@ impl Runs for Ground {
         true
     }
 
-    fn tidy(&self, _: &str, _: &str, _: &Policy, _: &Version) {}
+    fn tidy(&self, _: &str, _: &str, _: &Policy, _: &Version, _: &[[u8; 32]]) {}
 
     fn look(&self, spot: &Spot) -> Seen {
         [(spot.app.clone(), self.see(&spot.app))].into()

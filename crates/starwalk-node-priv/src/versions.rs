@@ -277,6 +277,16 @@ impl Known {
         ask
     }
 
+    /// The registry gave something else under these names than it had said. They are no versions until the next look, and
+    /// what is there then begins to wait (C2 3.8).
+    pub(crate) fn doubt<'a>(&mut self, tags: impl Iterator<Item = (&'a Source, &'a str)>) {
+        for (source, tag) in tags {
+            if let Some(stand) = self.market.stands.get_mut(&source.to_string()) {
+                stand.now.remove(tag);
+            }
+        }
+    }
+
     /// The end of a look.
     pub(crate) fn end(&mut self, trouble: Vec<RegistryTrouble>, here: &Here<'_>) {
         self.trouble = trouble;

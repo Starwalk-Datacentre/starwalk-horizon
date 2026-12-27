@@ -9,7 +9,8 @@
 //! an app of today may do. An app of 0.1.0 keeps its one unit until [`Apps::tidy`], so going back to it means starting that
 //! again.
 //!
-//! Nothing calls this yet. The writer will, when it takes an approval for a deploy.
+//! An update and an undo are the same change, within the approval that is in force: other contents, and nothing else.
+//! `start`, `stop` and `restart` of an app of today are here too ([`Apps::daily`]), because they need the same steps.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -19,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use sw_docs::v2::approval::{Container, Deploy, Health, Need, Until};
 use sw_docs::v2::policy::Policy;
-use sw_docs::v2::{Published, Step};
+use sw_docs::v2::{Action, Published, Step};
 use sw_files::Owner;
 
 use crate::actions::Outcome;
@@ -82,6 +83,8 @@ pub struct Held {
     pub before: Before,
     /// Somebody had stopped it.
     pub stopped: bool,
+    /// The contents that an `undo` may still need. Their images stay, whatever happens.
+    pub undo: Vec<[u8; 32]>,
 }
 
 /// A change to an app.
@@ -93,6 +96,12 @@ pub struct Change {
     pub new: Version,
     /// Ports for the moment, for the first check.
     pub check_ports: Vec<Published>,
+    /// The versions that the lookup had found, by their container. Such an image is fetched by its name, so that it is
+    /// what the registry gives under that name now (C2 3.8).
+    pub by_name: BTreeMap<String, String>,
+    /// An app that somebody stopped stays stopped: the new version is checked and put in its place, and does not run.
+    /// Else an update would start an app where only `start` may.
+    pub rests: bool,
 }
 
 /// What a worker reaches of the writer and of the monitor.
@@ -178,6 +187,8 @@ struct Run<'a> {
     trial: bool,
     /// How long each container took in the first check.
     took: Option<&'a BTreeMap<String, Well>>,
+    /// Those that run once run too: with a new version, and not at `start` (C2 3.3).
+    once: bool,
 }
 
 impl<'a> Run<'a> {
@@ -242,6 +253,19 @@ impl Held {
         }
     }
 
+    /// The longest that `start`, `stop` or `restart` takes, the way back included.
+    #[must_use]
+    pub fn daily_limit(&self) -> Duration {
+        self.daily_steps() + self.limit()
+    }
+
+    fn daily_steps(&self) -> Duration {
+        match &self.before {
+            Before::Version(version) => STEPS + waits(&version.deploy),
+            Before::Nothing | Before::Of010 => STEPS,
+        }
+    }
+
     fn digests(&self) -> Vec<[u8; 32]> {
         match &self.before {
             Before::Version(version) => version.digests.values().copied().collect(),
@@ -269,16 +293,7 @@ impl<C: Commands> Apps<C> {
             (around.step)(Step::Back);
         }
         let back = self.way_back(&change.held, switched, around);
-        let (code, container) = match trouble {
-            Trouble::With(container, code) => {
-                (self.log)(&format!("{}: {container}: {code}", change.held.app));
-                (code, Some(container))
-            }
-            Trouble::Else(stop) => {
-                (self.log)(&format!("{}: {}", change.held.app, stop.why));
-                (stop.outcome.code, None)
-            }
-        };
+        let (code, container) = self.told(&change.held.app, trouble);
         // `failed` says that nothing was there before, or that it is not there again (C6 5).
         let result = if back && !matches!(change.held.before, Before::Nothing) {
             "rolled_back"
@@ -318,6 +333,7 @@ impl<C: Commands> Apps<C> {
                 version: &trial,
                 trial: true,
                 took: None,
+                once: true,
             };
             let units = self.write_units(run)?;
             self.reload(until, user)?;
@@ -341,8 +357,12 @@ impl<C: Commands> Apps<C> {
             version: new,
             trial: false,
             took: Some(&took),
+            once: true,
         };
         self.put_in_place(until, run)?;
+        if change.rests {
+            return Ok(self.rest(until, run)?);
+        }
         let well = self.start_all(until, run, &|| (around.step)(Step::Check))?;
         // Step 4.
         self.once_more(until, run, &well)
@@ -367,17 +387,22 @@ impl<C: Commands> Apps<C> {
             // What is here already is not asked for again: a change of a setting needs no registry.
             let here = ["image", "exists", &reference];
             let allowed = policy.registries.contains(&source.registry);
-            if allowed && self.podman(until, SHORT, user, &here).is_ok() {
+            let tag = change.by_name.get(&container.name).map(String::as_str);
+            if tag.is_none() && allowed && self.podman(until, SHORT, user, &here).is_ok() {
                 continue;
             }
             let wanted = Wanted {
                 source,
-                tag: None,
+                tag,
                 digest,
             };
             self.fetch(until, user, policy, wanted)?;
         }
         self.make_network(until, user, false)?;
+        // Within one approval the settings are the same, and what runs has them.
+        if matches!(&held.before, Before::Version(old) if old.generation == new.generation) {
+            return Ok(());
+        }
         self.hand_settings(until, user, new.generation, &new.deploy)
     }
 
@@ -585,7 +610,9 @@ impl<C: Commands> Apps<C> {
     ) -> Result<BTreeMap<String, Well>, Trouble> {
         let mut since: BTreeMap<&str, Instant> = BTreeMap::new();
         let mut well = BTreeMap::new();
-        for one in run.order()? {
+        let mut order = run.order()?;
+        order.retain(|one| run.once || !one.once);
+        for one in order {
             for Need {
                 container,
                 until: what,
@@ -788,12 +815,116 @@ impl<C: Commands> Apps<C> {
         Ok(())
     }
 
+    /// Nothing of a version that was just put in place starts, now or with the server.
+    fn rest(&self, until: Instant, run: Run<'_>) -> Result<(), Stop> {
+        let units: Vec<String> = run.staying()?.iter().map(|c| run.unit(&c.name)).collect();
+        let units: Vec<&str> = units.iter().map(String::as_str).collect();
+        self.all_at_boot(until, &units, false)
+    }
+
+    /// `start`, `stop` or `restart` of an app of today. The version is the one that is there.
+    pub fn daily(&self, held: &Held, verb: Action, around: &Around<'_>) -> Ended {
+        let until = Instant::now() + held.daily_steps();
+        let trouble = match self.daily_steps(until, held, verb, around) {
+            Ok(()) => return Outcome::APPLIED.into(),
+            Err(trouble) => trouble,
+        };
+        let (code, container) = self.told(&held.app, trouble);
+        // An app that nobody had stopped has nothing to go back to: it is this version that should run. All of it is
+        // started, and systemd goes on trying.
+        let result = if verb != Action::Stop && !held.stopped {
+            self.start_rest(until, held);
+            "failed"
+        } else {
+            (around.step)(Step::Back);
+            if self.way_back(held, true, around) {
+                "rolled_back"
+            } else {
+                "failed"
+            }
+        };
+        Ended {
+            outcome: Outcome { result, code },
+            container,
+        }
+    }
+
+    fn daily_steps(
+        &self,
+        until: Instant,
+        held: &Held,
+        verb: Action,
+        around: &Around<'_>,
+    ) -> Result<(), Trouble> {
+        let Held { app, user, .. } = held;
+        let run = daily_run(held)?;
+        self.start_manager(until, user)?;
+        if verb == Action::Stop {
+            // Off for the next start of the server first: a crash in between leaves it as people want it.
+            self.rest(until, run)?;
+        }
+        self.stop_units(until, user, &self.units_of(app, user)?)?;
+        match verb {
+            Action::Stop => return Ok(()),
+            Action::Start | Action::Restart => {}
+            _ => return Err(internal("an action that is not known here").into()),
+        }
+        // Written anew from what people approved, with the templates of this build.
+        self.put_in_place(until, run)?;
+        let well = self.start_all(until, run, &|| (around.step)(Step::Check))?;
+        self.once_more(until, run, &well)
+    }
+
+    /// Starts what a start that failed has not reached.
+    fn start_rest(&self, until: Instant, held: &Held) {
+        let staying = daily_run(held).and_then(|run| Ok((run, run.staying()?)));
+        let Ok((run, staying)) = staying else {
+            return;
+        };
+        for one in staying {
+            let unit = run.unit(&one.name);
+            if matches!(self.now(until, &held.user, &unit), Ok(Now::Ended))
+                && let Err(failed) = self.start_unit(until, &held.user, &unit)
+            {
+                (self.log)(&brief("systemctl start", &failed));
+            }
+        }
+    }
+
+    /// Stops everything of an app whose approval nobody can read, now and for the next start of the server.
+    pub(crate) fn stop_by_units(&self, until: Instant, app: &str, user: &str) -> Result<(), Stop> {
+        if !is_app_user(user) {
+            return Err(internal("not the name of an app's user"));
+        }
+        let units = self.units_of(app, user)?;
+        if units.is_empty() {
+            return Err(internal(format!("{app} has no unit")));
+        }
+        let names: Vec<&str> = units.iter().map(String::as_str).collect();
+        self.all_at_boot(until, &names, false)?;
+        self.stop_units(until, user, &units)
+    }
+
+    /// What went wrong, in the log and for the receipt.
+    fn told(&self, app: &str, trouble: Trouble) -> (&'static str, Option<String>) {
+        match trouble {
+            Trouble::With(container, code) => {
+                (self.log)(&format!("{app}: {container}: {code}"));
+                (code, Some(container))
+            }
+            Trouble::Else(stop) => {
+                (self.log)(&format!("{app}: {}", stop.why));
+                (stop.outcome.code, None)
+            }
+        }
+    }
+
     /// After a change that worked: takes away what only the old version needed. The new one runs, so nothing here can make
-    /// the change fail.
+    /// the change fail. The images of `undo` stay.
     ///
     /// It comes after the receipt is on the disk, and never before: without a receipt a crash brings the old version
     /// back, and that needs all of this. It can be run again, and it also takes away what an earlier one left.
-    pub fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version) {
+    pub fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version, undo: &[[u8; 32]]) {
         let until = Instant::now() + BACK;
         let say = |done: Result<(), Stop>| {
             if let Err(stop) = done {
@@ -819,7 +950,8 @@ impl<C: Commands> Apps<C> {
         }
         say(self.drop_containers(until, user, &new.deploy));
         say(self.drop_settings(until, user, &[new.generation]));
-        let digests: Vec<[u8; 32]> = new.digests.values().copied().collect();
+        let digests = new.digests.values().chain(undo);
+        let digests: Vec<[u8; 32]> = digests.copied().collect();
         say(self.keep_images(until, user, &digests));
     }
 
@@ -939,6 +1071,7 @@ impl<C: Commands> Apps<C> {
         };
         self.drop_settings(until, user, &keep)?;
         let mut images = held.digests();
+        images.extend_from_slice(&held.undo);
         if matches!(held.before, Before::Of010) {
             let name = self.own_unit(app, user)?;
             let image = unit::image_of(&self.read_unit(&name)?.unwrap_or_default());
@@ -960,15 +1093,14 @@ impl<C: Commands> Apps<C> {
             version,
             trial: false,
             took: None,
+            once: false,
         };
         self.put_in_place(until, run)?;
-        let staying = run.staying()?;
         if held.stopped {
-            let units: Vec<String> = staying.iter().map(|one| run.unit(&one.name)).collect();
-            let units: Vec<&str> = units.iter().map(String::as_str).collect();
-            self.all_at_boot(until, &units, false)?;
+            self.rest(until, run)?;
             return Ok(true);
         }
+        let staying = run.staying()?;
         let mut back = true;
         let mut since: BTreeMap<&str, Instant> = BTreeMap::new();
         for one in &staying {
@@ -1039,6 +1171,20 @@ impl<C: Commands> Apps<C> {
         self.anew(until, user)?;
         self.bring_back(app, user, held.stopped)
     }
+}
+
+/// The version that is there, as `start`, `stop` and `restart` see it.
+fn daily_run(held: &Held) -> Result<Run<'_>, Stop> {
+    let Before::Version(version) = &held.before else {
+        return Err(internal("nobody said what this app is"));
+    };
+    Ok(Run {
+        held,
+        version,
+        trial: false,
+        took: None,
+        once: false,
+    })
 }
 
 /// Whether a unit of this app is the first check of a container: `starwalk-<app>.<container>.check.service`.

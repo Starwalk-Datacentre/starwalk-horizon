@@ -22,7 +22,7 @@ use sw_docs::v2::policy::Policy;
 use sw_docs::v2::receipt::{self, Kind, Receipt};
 use sw_docs::v2::report::{Ability, App, Container, Docker, Doing, MAX_APPS, Report};
 use sw_docs::v2::wire::Parts as WorkParts;
-use sw_docs::v2::{Action, Published, Running, Step};
+use sw_docs::v2::{Action, Published, Running, Step, Version};
 use sw_docs::wire::WorkKind;
 use sw_policy::files::{self, Form, InForce, PolicyFiles};
 use sw_policy::v2::approval::{Item, Signed};
@@ -32,6 +32,7 @@ use sw_policy::v2::versions::Offer;
 use sw_policy::v2::{approval, bundle, state as rules};
 use sw_policy::{Code, Signature, Weight, bundle as install};
 use sw_sig::{Namespace, sha256};
+use sw_text::Source;
 
 use crate::actions::Outcome;
 use crate::chain::{Chain, JournalView, Pair};
@@ -49,7 +50,7 @@ use crate::store::{self, Old};
 use crate::system::{NodeFacts, System};
 use crate::versions::{self, Here, Known};
 
-/// The longest an action runs before the writer gives up on it (C10 5 rule 4). A `deploy` says its own time.
+/// The longest an action runs before the writer gives up on it (C10 5 rule 4). An app of today says its own time.
 pub const ACTION_LIMIT: Duration = Duration::from_secs(1800);
 
 /// How much longer the writer waits for a worker that gives up by itself.
@@ -271,13 +272,13 @@ struct Pending {
     signatures: Vec<receipt::Signature>,
     /// Root waits for the end.
     reply: Option<Reply>,
-    /// What a `deploy` makes of the app.
-    deploy: Option<Box<Deploying>>,
+    /// What a `deploy`, an `update` or an `undo` makes of the app.
+    change: Option<Box<Changing>>,
 }
 
-/// A `deploy` that runs.
-struct Deploying {
-    /// What people approved.
+/// A change that runs.
+struct Changing {
+    /// What people approved. For an `update` and an `undo` it is what is in force.
     new: Approved,
     /// What runs when it ends well.
     runs: Vec<Running>,
@@ -323,12 +324,14 @@ impl Draft {
 
 /// The actions of an approval that this build carries out. The others come with the adding of apps. Until then they are
 /// refused as `bad_version` after every check, because this version cannot do them.
-const CARRIED_OUT: [Action; 5] = [
+const CARRIED_OUT: [Action; 7] = [
     Action::Deploy,
     Action::Restart,
     Action::Start,
     Action::Stop,
+    Action::Undo,
     Action::Unlock,
+    Action::Update,
 ];
 
 /// What the receipt says of an approval that was read.
@@ -704,19 +707,23 @@ impl Writer {
                 // The numbers of the new journal have nothing to do with those of the old one.
                 open.rseq = 0;
             }
-            let deploys = self.is_change(&name, &open);
+            let is_change = self.is_change(&name, &open);
             let in_force = self.apps.get(&name).and_then(|app| app.approval);
-            if deploys && in_force == Some(open.digest) {
+            if is_change && open.action == Action::Deploy && in_force == Some(open.digest) {
                 // The receipt was written, and the state after it. Only the old things may be there still.
                 self.tidy(&name);
                 continue;
             }
             if let Some(receipt) = self.receipt_of(&name, &open) {
                 let applied = receipt.result == "applied";
-                if applied && deploys {
-                    self.take_from(&name, &open, receipt);
-                } else {
-                    self.close(&name, applied, receipt.time);
+                match open.action {
+                    Action::Deploy if applied && is_change => {
+                        self.take_from(&name, &open, receipt);
+                    }
+                    Action::Update | Action::Undo if applied && is_change => {
+                        self.take_versions(&name, open.action, receipt);
+                    }
+                    _ => self.close(&name, applied, receipt.time),
                 }
                 continue;
             }
@@ -744,9 +751,9 @@ impl Writer {
                 action: open.action,
                 signatures: Vec::new(),
                 reply: None,
-                deploy: None,
+                change: None,
             };
-            if deploys {
+            if is_change {
                 self.bring_back(&name, &app, &open, pending);
                 continue;
             }
@@ -774,12 +781,35 @@ impl Writer {
         self.forget_approvals();
     }
 
-    /// Whether an open record is a `deploy` of today. What 0.1.0 left open has no approval here.
+    /// Whether an open record is one that [`Writer::bring_back`] can bring back: any action for an app of today, or its
+    /// first `deploy` of today. What 0.1.0 left open has no approval here.
     fn is_change(&self, name: &str, open: &Open) -> bool {
-        let of_today = |app: &AppState| {
-            app.form == 2 || store::read_approved(&self.parts.layout, name, &open.digest).is_ok()
-        };
-        open.action == Action::Deploy && self.apps.get(name).is_some_and(of_today)
+        let readable = || store::read_approved(&self.parts.layout, name, &open.digest).is_ok();
+        let form = self.apps.get(name).map(|app| app.form);
+        match open.action {
+            Action::Deploy => form == Some(2) || (form.is_some() && readable()),
+            Action::Update | Action::Undo | Action::Start | Action::Stop | Action::Restart => {
+                form == Some(2)
+            }
+            _ => false,
+        }
+    }
+
+    /// Rule 1 of reconcile for an `update` or an `undo` that ended well. The state may have it already, and then only the
+    /// old things may be there still.
+    fn take_versions(&mut self, name: &str, action: Action, receipt: Receipt) {
+        if let (Some(approved), Some(app)) = (self.approved.get(name), self.apps.get_mut(name))
+            && app.runs != receipt.images
+        {
+            let deploy = &approved.deploy;
+            if action == Action::Undo {
+                plan::undone(app, deploy, receipt.images);
+            } else {
+                plan::updated(app, deploy, receipt.images, receipt.undo_until);
+            }
+            let _ = self.save_app(name);
+        }
+        self.tidy(name);
     }
 
     /// Rule 1 of reconcile for a `deploy` that ended well: the receipt says what the state does not have yet.
@@ -804,8 +834,8 @@ impl Writer {
         }
     }
 
-    /// Rules 2 and 3 of reconcile for a `deploy`: the old version comes back, and where there was none, what the new one
-    /// had made is deleted.
+    /// Rules 2 and 3 of reconcile: the app is again as it was, with the old version, and where there was none, what the new
+    /// one had made is deleted.
     fn bring_back(&mut self, name: &str, app: &AppState, open: &Open, pending: Pending) {
         let _ = self.save_app(name);
         let policy = self.policy.as_ref().map(|p| &p.policy);
@@ -817,8 +847,9 @@ impl Writer {
             let _ = self.end(name, pending, interrupted(false).into());
             return;
         };
-        // Before the app was stopped there is only something to clean up.
-        let switched = open.step != Step::Fetch;
+        // Before the app was stopped there is only something to clean up. An `undo` begins with a copy of the data, and
+        // there is none yet.
+        let switched = !matches!(open.step, Step::Fetch | Step::Copy);
         let there = !matches!(held.before, Before::Nothing);
         let table = self.parts.table.clone();
         let limit = held.limit() + MORE;
@@ -988,6 +1019,7 @@ impl Writer {
                 Err(RecvTimeoutError::Timeout) => {}
             }
             self.stop_overdue(Instant::now());
+            self.forget_undo();
         }
     }
 
@@ -1118,45 +1150,107 @@ impl Writer {
         })
     }
 
-    /// C2 5 step 10, as far as the state does not say it: whether this server can do it now. For a `deploy` it gives
-    /// what has to be done.
+    /// C2 5 step 10, as far as the state does not say it: whether this server can do it now. For a change of what runs it
+    /// gives what has to be done.
     fn plan(&self, accepted: &approval::Accepted) -> Result<Option<Box<Plan>>, Code> {
         let approval = &accepted.approval;
         if !CARRIED_OUT.contains(&approval.action()) {
             return Err(Code::BadVersion);
         }
-        let Ask::App(of, Asked::Deploy(deploy)) = &approval.ask else {
+        let Ask::App(of, asked) = &approval.ask else {
             return Ok(None);
+        };
+        let deploy = match asked {
+            Asked::Deploy(deploy) => deploy,
+            Asked::Update(take) => {
+                let step = Within::Update(take);
+                return self.plan_within(&of.name, step, &accepted.digest).map(Some);
+            }
+            Asked::Undo => {
+                let plan = self.plan_within(&of.name, Within::Undo, &accepted.digest);
+                return plan.map(Some);
+            }
+            _ => return Ok(None),
         };
         let new = Approved {
             generation: of.generation,
             deploy: (**deploy).clone(),
         };
         let user = accepted.app.as_ref().map(|app| app.user.as_str());
-        let policy = self.policy.as_ref().ok_or(Code::PolicyDenied)?;
-        let [high, low, ..] = accepted.digest;
+        let user = user.ok_or(Code::Internal)?;
+        self.with_around(&of.name, &accepted.digest, |around| {
+            plan::plan(
+                (&of.name, user),
+                self.apps.get(&of.name),
+                self.approved.get(&of.name),
+                &new,
+                around,
+            )
+        })
+        .map(Some)
+    }
+
+    /// What an `update` or an `undo` does: the same approval, with other contents.
+    fn plan_within(
+        &self,
+        name: &str,
+        step: Within<'_>,
+        digest: &[u8; 32],
+    ) -> Result<Box<Plan>, Code> {
+        let app = self.apps.get(name).ok_or(Code::UnknownApp)?;
+        let approved = self.approved.get(name).ok_or(Code::PolicyDenied)?;
         let (layout, log) = (&self.parts.layout, self.parts.log);
-        let plan = plan::plan(
-            (&of.name, user.ok_or(Code::Internal)?),
-            self.apps.get(&of.name),
-            self.approved.get(&of.name),
-            &new,
-            &plan::Around {
-                policy: &policy.policy,
-                taken: self.taken(&of.name),
-                seed: u16::from_be_bytes([high, low]),
-                now: self.now(),
-                first_seen: &|source, digest| self.known.first_seen(layout, source, digest, log),
-            },
-        );
+        let first_seen = |source: &Source, version: &Version| {
+            let first = self.known.first_seen(layout, source, &version.digest, log);
+            first.unwrap_or_else(|| self.now())
+        };
+        let (runs, by_name) = match step {
+            Within::Undo if app.before.is_empty() => return Err(Code::NothingToUndo),
+            Within::Undo => (app.before.clone(), false),
+            // People named it, by its content.
+            Within::Update(take) if !take.is_empty() => (plan::with(app, take, first_seen), false),
+            Within::Update(_) => {
+                let today = self.today(app, self.clock());
+                let ready = today.map(|today| today.offer.ready).unwrap_or_default();
+                if ready.is_empty() {
+                    return Err(Code::NothingReady);
+                }
+                let take: Vec<Version> = ready.iter().map(|one| one.version.clone()).collect();
+                let seen = |_: &Source, version: &Version| {
+                    let mut ready = ready.iter();
+                    let found = ready.find(|one| one.version == *version);
+                    found.map_or_else(|| self.now(), |one| one.seen)
+                };
+                (plan::with(app, &take, seen), true)
+            }
+        };
+        self.with_around(name, digest, |around| {
+            plan::within(app, approved, runs, by_name, around)
+        })
+    }
+
+    /// Plans with the server as it is now. `digest` says where to look for the ports of the first check.
+    fn with_around(
+        &self,
+        name: &str,
+        digest: &[u8; 32],
+        plan: impl FnOnce(&plan::Around<'_>) -> Result<Plan, No>,
+    ) -> Result<Box<Plan>, Code> {
+        let policy = self.policy.as_ref().ok_or(Code::PolicyDenied)?;
+        let [high, low, ..] = *digest;
+        let (layout, log) = (&self.parts.layout, self.parts.log);
+        let plan = plan(&plan::Around {
+            policy: &policy.policy,
+            taken: self.taken(name),
+            seed: u16::from_be_bytes([high, low]),
+            now: self.now(),
+            first_seen: &|source, digest| self.known.first_seen(layout, source, digest, log),
+        });
         match plan {
-            Ok(plan) => Ok(Some(Box::new(plan))),
+            Ok(plan) => Ok(Box::new(plan)),
             Err(No::Refused(code)) => Err(code),
             Err(No::NotBuilt(what)) => {
-                self.log(&format!(
-                    "{}: this version cannot do it yet: {what}",
-                    of.name
-                ));
+                self.log(&format!("{name}: this version cannot do it yet: {what}"));
                 Err(Code::BadVersion)
             }
         }
@@ -1168,7 +1262,7 @@ impl Writer {
         let others = self.apps.values().filter(|app| app.app != name);
         let checks = self.workers.values().filter_map(|worker| {
             let pending = worker.does.as_ref()?;
-            Some(&pending.deploy.as_ref()?.check_ports)
+            Some(&pending.change.as_ref()?.check_ports)
         });
         let ports = others.map(|app| &app.ports).chain(checks).flatten();
         let mut taken: BTreeSet<u16> = ports.map(|port| port.host).collect();
@@ -1199,7 +1293,7 @@ impl Writer {
         }
         let mut app = accepted.app.ok_or("internal")?;
         let name = app.app.clone();
-        let mut pending = Pending {
+        let pending = Pending {
             kind: Kind::Intent,
             digest: accepted.digest,
             reference: Some(approval.id.clone()),
@@ -1208,30 +1302,43 @@ impl Writer {
             action: approval.action(),
             signatures: recorded(&accepted.signatures),
             reply: None,
-            deploy: None,
+            change: None,
         };
         let Some(plan) = plan else {
             self.keep(app)?;
             self.begin(&name, pending);
             return Ok(vec![empty_call()]);
         };
-        let Plan {
-            change,
-            runs,
-            ports,
-        } = *plan;
+        if pending.action != Action::Deploy {
+            self.keep(app)?;
+            self.begin_change(&name, pending, *plan, None);
+            return Ok(vec![empty_call()]);
+        }
         let was = self.apps.get(&name);
         let removed = was.and_then(|app| Some((app.removed?, app.data_kept)));
         if removed.is_some() {
             // A removed app has no approval in force (C2 5 step 8).
             app.approval = None;
         }
-        app.ports = ports;
+        app.ports.clone_from(&plan.ports);
         // The text first, and then the state that needs it.
         store::save_approval(&self.parts.layout, &accepted.digest, text)
             .map_err(internal(self.parts.log, "cannot keep an approval"))?;
         self.keep(app)?;
-        pending.deploy = Some(Box::new(Deploying {
+        self.begin_change(&name, pending, *plan, removed);
+        Ok(vec![empty_call()])
+    }
+
+    /// Starts the worker of a change that is written down.
+    fn begin_change(
+        &mut self,
+        name: &str,
+        mut pending: Pending,
+        plan: Plan,
+        removed: Option<(u64, bool)>,
+    ) {
+        let Plan { change, runs, .. } = plan;
+        pending.change = Some(Box::new(Changing {
             new: Approved {
                 generation: change.new.generation,
                 deploy: change.new.deploy.clone(),
@@ -1244,7 +1351,7 @@ impl Writer {
         self.tell_monitor();
         let table = self.parts.table.clone();
         let limit = change.limit() + MORE;
-        self.spawn(&name, Some(pending), limit, move |runs, _, step| {
+        self.spawn(name, Some(pending), limit, move |runs, _, step| {
             let let_through = || let_through(&table);
             let around = Around {
                 step,
@@ -1252,7 +1359,6 @@ impl Writer {
             };
             runs.deploy(&change, &around)
         });
-        Ok(vec![empty_call()])
     }
 
     /// The server's clock, and whether systemd says that it is synchronised (C2 5).
@@ -1280,6 +1386,27 @@ impl Writer {
                 self.clicks_refused = self.clicks_refused.saturating_add(1);
                 return Err(code.as_str());
             }
+        };
+        let step = match accepted.click.verb {
+            Action::Update => Some(Within::Update(&[])),
+            Action::Undo => Some(Within::Undo),
+            _ => None,
+        };
+        let plan = match (step, &accepted.click.target) {
+            (Some(step), Target::App(app)) => {
+                let plan = self.plan_within(app, step, &accepted.digest);
+                Some(plan.map_err(|code| {
+                    self.clicks_refused = self.clicks_refused.saturating_add(1);
+                    // Every port of the range is in use for the moment. A click has no word of its own for that.
+                    let code = if code == Code::NoPort {
+                        Code::Busy
+                    } else {
+                        code
+                    };
+                    code.as_str()
+                })?)
+            }
+            _ => None,
         };
         // Written down before anything is done, the server's part first: an id that was used up for nothing does no
         // harm, and one that is used twice might.
@@ -1313,9 +1440,12 @@ impl Writer {
             action: click.verb,
             signatures: Vec::new(),
             reply: None,
-            deploy: None,
+            change: None,
         };
-        self.begin(&app, pending);
+        match plan {
+            Some(plan) => self.begin_change(&app, pending, *plan, None),
+            None => self.begin(&app, pending),
+        }
         Ok(vec![empty_call()])
     }
 
@@ -1406,6 +1536,8 @@ impl Writer {
     }
 
     fn look(&self, app: &str) -> Look {
+        let clock = self.clock();
+        let today = self.apps.get(app).and_then(|app| self.today(app, clock));
         let table = self.parts.table.lock().ok();
         // Nobody can say how the server is: then nothing of the new form starts.
         let (seen, filter) = table.map_or((None, false), |table| {
@@ -1417,15 +1549,9 @@ impl Writer {
         });
         Look {
             up,
-            // The update itself comes with the apps of today. Until then a click finds nothing to take, whatever the
-            // report says.
-            ready: false,
+            ready: today.as_ref().is_some_and(|t| !t.offer.ready.is_empty()),
             no_filter: !filter,
-            in_force: self.apps.get(app).and_then(|app| {
-                let deploy = &self.approved.get(&app.app)?.deploy;
-                let policy = &self.policy.as_ref()?.policy;
-                Some(click::InForce::of(policy, &app.environment, deploy))
-            }),
+            in_force: today.map(|today| today.in_force),
         }
     }
 
@@ -1495,7 +1621,7 @@ impl Writer {
             action: verb,
             signatures: Vec::new(),
             reply: Some(reply.clone()),
-            deploy: None,
+            change: None,
         };
         self.begin(&name, pending);
         Ok(true)
@@ -1504,6 +1630,25 @@ impl Writer {
     /// Starts the worker of an action that is written down.
     fn begin(&mut self, name: &str, pending: Pending) {
         let app = self.apps.get(name);
+        let policy = self.policy.as_ref().map(|p| &p.policy);
+        let held = app
+            .filter(|app| app.form == 2)
+            .zip(policy)
+            .and_then(|(app, policy)| plan::held(app, self.approved.get(name), policy));
+        if let Some(held) = held {
+            let verb = pending.action;
+            let table = self.parts.table.clone();
+            let limit = held.daily_limit() + MORE;
+            self.spawn(name, Some(pending), limit, move |runs, _, step| {
+                let let_through = || let_through(&table);
+                let around = Around {
+                    step,
+                    let_through: &let_through,
+                };
+                runs.daily(&held, verb, &around)
+            });
+            return;
+        }
         let job = Job {
             app: name.to_owned(),
             user: app.map_or_else(|| user_of(name), |app| app.user.clone()),
@@ -1526,7 +1671,7 @@ impl Writer {
         let number = self.actions;
         let known = self.apps.get(name);
         let mut spots = vec![known.map_or_else(|| Spot::of_010(name, &user_of(name)), Spot::of)];
-        if let Some(new) = does.as_ref().and_then(|does| does.deploy.as_ref()) {
+        if let Some(new) = does.as_ref().and_then(|does| does.change.as_ref()) {
             // What it was and what it becomes: only one of them runs in the end.
             let containers = new.runs.iter().map(|runs| runs.container.clone());
             spots.push(Spot {
@@ -1624,24 +1769,36 @@ impl Writer {
         }
     }
 
-    /// The receipt first, then the open record is cleared (C10 5 rule 4). After a `deploy` that ended well it stays
-    /// until what the old version needed is gone: a crash before that has to find it.
+    /// The receipt first, then the open record is cleared (C10 5 rule 4). After a change that ended well it stays until
+    /// what the old version needed is gone: a crash before that has to find it.
     fn end(&mut self, name: &str, pending: Pending, ended: Ended) -> Result<Pair, &'static str> {
         let Ended { outcome, container } = ended;
         let applied = outcome.result == "applied";
         let before = self.apps.get(name).cloned();
         let mut new = None;
         let mut removed = None;
-        if let (Some(deploy), Some(app)) = (pending.deploy, self.apps.get_mut(name)) {
-            if applied {
-                plan::take_over(app, pending.digest, &deploy.new.deploy, deploy.runs);
-                new = Some(deploy.new);
-            } else {
-                removed = deploy.removed;
-                if let Some(container) = &container {
-                    plan::failed_here(app, container, &deploy.runs);
+        let until = self.now().saturating_add(plan::UNDO);
+        if let (Some(change), Some(app)) = (pending.change, self.apps.get_mut(name)) {
+            let deploy = &change.new.deploy;
+            match pending.action {
+                Action::Undo if applied => plan::undone(app, deploy, change.runs),
+                Action::Update if applied => plan::updated(app, deploy, change.runs, Some(until)),
+                _ if applied => plan::take_over(app, pending.digest, deploy, change.runs),
+                action => {
+                    removed = change.removed;
+                    if let Some(container) = &container
+                        && action != Action::Undo
+                    {
+                        plan::failed_here(app, container, &change.runs);
+                    }
+                    if outcome.code == "digest_mismatch" {
+                        let new = change.runs.iter().filter(|runs| !app.runs.contains(runs));
+                        let tags = new.filter_map(|new| Some((&new.source, new.tag.as_deref()?)));
+                        self.known.doubt(tags);
+                    }
                 }
             }
+            new = applied.then_some(change.new);
         }
         // It says what is so after it, and nothing of that is on the disk yet.
         let receipt = self.write_receipt(Draft {
@@ -1677,15 +1834,16 @@ impl Writer {
         let policy = self.policy.as_ref().map(|p| p.policy.clone());
         let version = self.apps.get(name).and_then(|app| {
             let approved = self.approved.get(name)?;
-            Some((app.user.clone(), plan::version(app, approved)))
+            let version = plan::version(app, approved);
+            Some((app.user.clone(), version, plan::undo(app)))
         });
-        let (Some(policy), Some((user, version))) = (policy, version) else {
+        let (Some(policy), Some((user, version, undo))) = (policy, version) else {
             // The old images stay until the next `deploy`, which takes them away.
             self.close(name, true, self.now());
             return;
         };
         self.spawn(name, None, ACTION_LIMIT, move |runs, app, _| {
-            runs.tidy(app, &user, &policy, &version);
+            runs.tidy(app, &user, &policy, &version, &undo);
             Outcome::APPLIED.into()
         });
     }
@@ -1734,6 +1892,29 @@ impl Writer {
         }
         if let Err(error) = store::keep_approvals(&self.parts.layout, &needed) {
             self.log(&format!("cannot remove an old approval: {error}"));
+        }
+    }
+
+    /// Takes away what only an `undo` needed when its time is over (C2 3.11). One app at a time, and only while nothing
+    /// else runs, so that nobody has to wait for it.
+    pub fn forget_undo(&mut self) {
+        let clock = self.clock();
+        if !clock.synchronised || !self.workers.is_empty() {
+            return;
+        }
+        let is_over = |app: &AppState| {
+            app.open.is_none() && app.undo_until.is_some_and(|until| clock.now > until)
+        };
+        let over = self.apps.values().find(|app| is_over(app));
+        let Some(name) = over.map(|app| app.app.clone()) else {
+            return;
+        };
+        if let Some(app) = self.apps.get_mut(&name) {
+            app.undo_until = None;
+            app.before = Vec::new();
+            // If it cannot be written, the next start does this again.
+            let _ = self.save_app(&name);
+            self.tidy(&name);
         }
     }
 
@@ -2073,6 +2254,15 @@ struct Today<'a> {
     deploy: &'a Deploy,
     in_force: click::InForce,
     offer: Offer,
+}
+
+/// A step within the approval that is in force.
+#[derive(Clone, Copy)]
+enum Within<'a> {
+    /// To these versions, or to the ready ones when there is none here.
+    Update(&'a [Version]),
+    /// Back to what ran before the last update.
+    Undo,
 }
 
 /// The load in thousandths of one core and the memory in MB, by the app and the container.
