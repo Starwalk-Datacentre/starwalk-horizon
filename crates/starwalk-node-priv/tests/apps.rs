@@ -234,7 +234,7 @@ impl Fake {
                 }
                 done()
             }
-            ["/usr/bin/rm", "-rf", "--one-file-system", path] => {
+            ["/usr/bin/rm", "-rf", "--one-file-system", "--", path] => {
                 assert!(
                     path.starts_with(self.folders.homes.to_str().unwrap()),
                     "removed outside the homes: {path}"
@@ -305,8 +305,8 @@ impl Commands for Fake {
                     .unwrap();
                 self.user_manager(user, rest)
             }
-            // The user's manager has stopped.
-            ("/usr/bin/systemctl", ["is-active", ..]) => status(3),
+            // The manager of the user, before the user goes.
+            ("/usr/bin/systemctl", ["stop", _] | ["daemon-reload"]) => done(),
             ("/usr/bin/systemctl", ["--global", "enable", name]) => {
                 self.ground
                     .lock()

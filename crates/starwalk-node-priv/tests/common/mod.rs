@@ -136,6 +136,8 @@ pub struct Ground {
     pub kept_for_undo: Mutex<Vec<Vec<[u8; 32]>>>,
     /// The registry gives something else under a name than it says.
     pub other_content: AtomicBool,
+    /// The users of apps that have data on the server.
+    pub data: Mutex<BTreeSet<String>>,
     /// The gate before the old things are taken away.
     pub shut_tidy: AtomicBool,
     /// One more for each helper that died. Its workers do nothing after that.
@@ -390,6 +392,29 @@ impl Runs for Ground {
         self.kept_for_undo.lock().unwrap().push(undo.to_vec());
         self.tidied.lock().unwrap().push(new.clone());
         self.forget(app);
+    }
+
+    fn remove(&self, app: &str, user: &str, delete: bool) -> Outcome {
+        let life = self.lives.load(Ordering::SeqCst);
+        self.note(format!("remove {app} delete={delete}"));
+        self.pass(Step::Start);
+        if self.lives.load(Ordering::SeqCst) != life {
+            return Outcome::STOPPED;
+        }
+        let part = format!("{app}.");
+        let mut up = self.up.lock().unwrap();
+        up.retain(|unit, _| unit != app && !unit.starts_with(&part));
+        if self.lost.lock().unwrap().contains(app) {
+            return Outcome::STOPPED;
+        }
+        if delete {
+            self.data.lock().unwrap().remove(user);
+        }
+        Outcome::APPLIED
+    }
+
+    fn has_data(&self, user: &str) -> bool {
+        self.data.lock().unwrap().contains(user)
     }
 
     fn act(&self, job: &Job, step: &dyn Fn(Step)) -> Outcome {

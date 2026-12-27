@@ -330,7 +330,12 @@ impl<C: Commands> Apps<C> {
 
     /// A program that changes users or deletes files, run by the system's manager, outside the
     /// helper's sandbox.
-    fn system(&self, until: Instant, program: &str, args: &[&str]) -> Result<Vec<u8>, Failed> {
+    pub(crate) fn system(
+        &self,
+        until: Instant,
+        program: &str,
+        args: &[&str],
+    ) -> Result<Vec<u8>, Failed> {
         let runtime = format!("RuntimeMaxSec={}", SHORT.as_secs() * 4);
         let mut all = vec![
             "--quiet",
@@ -962,62 +967,6 @@ impl<C: Commands> Apps<C> {
             })?;
         self.healthy(until, values.port, uid, check, within)
     }
-
-    /// C2 3.1 `remove`, and C9 9 item 6.
-    fn remove(&self, job: &Job) -> Result<Outcome, Stop> {
-        let until = Instant::now() + BUDGET;
-        let user = job.user.as_str();
-        if !is_app_user(user) {
-            return Err(internal("not the name of an app's user"));
-        }
-        let stable = format!("starwalk-{}.service", job.app);
-        let canary = format!("starwalk-{}.canary.service", job.app);
-        let Some((uid, _)) = self.account(user) else {
-            // Never deployed, or gone already. No unit of it may be left.
-            self.delete_unit(&stable, user);
-            self.delete_unit(&canary, user);
-            return Ok(Outcome::APPLIED);
-        };
-        let _ = self.manager(until, START, user, &["stop", &stable, &canary]);
-        let args = ["--global", "disable", &stable];
-        let _ = self.run_program(until, SHORT, "/usr/bin/systemctl", &args);
-        self.delete_unit(&stable, user);
-        self.delete_unit(&canary, user);
-        let _ = self.manager(until, SHORT, user, &["daemon-reload"]);
-        let _ = self.podman(until, SHORT, user, &["rm", "--all", "--force", "--time=0"]);
-        for verb in ["disable-linger", "terminate-user"] {
-            let _ = self.run_program(until, SHORT, "/usr/bin/loginctl", &[verb, user]);
-        }
-        let service = format!("user@{uid}.service");
-        let soon = Instant::now() + SHORT;
-        while self
-            .run_program(
-                until,
-                SHORT,
-                "/usr/bin/systemctl",
-                &["is-active", "--quiet", &service],
-            )
-            .is_ok()
-            && Instant::now() < soon
-        {
-            sleep(Duration::from_millis(200));
-        }
-        let slice = format!("user-{uid}.slice");
-        let _ = self.run_program(until, SHORT, "/usr/bin/systemctl", &["revert", &slice]);
-        // A process of the user that is still ending keeps `userdel` from it for a moment.
-        let mut tries = 0;
-        while let Err(failed) = self.system(until, "/usr/sbin/userdel", &[user]) {
-            tries += 1;
-            if tries == 5 {
-                return Err(internal(brief("userdel", &failed)));
-            }
-            sleep(Duration::from_secs(1));
-        }
-        let home = self.folders.homes.join(user).display().to_string();
-        self.system(until, "/usr/bin/rm", &["-rf", "--one-file-system", &home])
-            .map_err(|f| internal(brief("rm", &f)))?;
-        Ok(Outcome::APPLIED)
-    }
 }
 
 fn seconds_of(text: &str) -> Option<u64> {
@@ -1028,7 +977,7 @@ impl<C: Commands> Actions for Apps<C> {
     fn run(&self, job: &Job) -> Outcome {
         let done = match &job.action {
             Action::Deploy(deploy) => self.deploy(job, deploy),
-            Action::Remove => self.remove(job),
+            Action::Remove => Ok(self.remove_app(&job.app, &job.user, true)),
         };
         done.unwrap_or_else(|stop| {
             (self.log)(&format!("{}: {}", job.app, stop.why));

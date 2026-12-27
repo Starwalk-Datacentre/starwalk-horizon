@@ -414,6 +414,21 @@ pub fn undone(app: &mut AppState, deploy: &Deploy, runs: Vec<Running>) {
     }
 }
 
+/// Takes over a `remove` that ended well: nothing runs, nothing is in force, and no port is taken. The number of the last
+/// approval and the ids stay, so that none that was held back brings the app back (C2 6).
+pub fn removed(app: &mut AppState) {
+    app.form = 2;
+    app.approval = None;
+    app.stopped = false;
+    app.self_off = false;
+    app.undo_until = None;
+    app.docker_until = None;
+    app.ports = Vec::new();
+    app.runs = Vec::new();
+    app.before = Vec::new();
+    app.not_again = Vec::new();
+}
+
 /// Writes down what runs. A version that was not to be taken again is forgotten when it runs, or a higher one of its
 /// line does (C10 6.1).
 fn now_runs(app: &mut AppState, deploy: &Deploy, runs: Vec<Running>) {

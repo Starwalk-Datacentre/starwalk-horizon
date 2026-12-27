@@ -43,6 +43,7 @@ use crate::filter;
 use crate::layout::Layout;
 use crate::load::{self, Reading};
 use crate::plan::{self, Approved, No, Plan};
+use crate::remove::REMOVE;
 use crate::rules::{Files, Installing, read_owner};
 use crate::runs::{Job, Runs};
 use crate::seen::{self, Seen, Spot};
@@ -274,6 +275,9 @@ struct Pending {
     reply: Option<Reply>,
     /// What a `deploy`, an `update` or an `undo` makes of the app.
     change: Option<Box<Changing>>,
+    /// When the app had been removed, and whether its data stayed. An app with an open record cannot be a removed one,
+    /// so the state does not say it while this runs.
+    removed: Option<(u64, bool)>,
 }
 
 /// A change that runs.
@@ -284,9 +288,6 @@ struct Changing {
     runs: Vec<Running>,
     /// The ports of its first check.
     check_ports: Vec<Published>,
-    /// When the app had been removed, and whether its data stayed. An app with an open record cannot be a removed one,
-    /// so the state does not say it while this runs.
-    removed: Option<(u64, bool)>,
 }
 
 /// What a receipt says, but for its place in the chain.
@@ -324,8 +325,9 @@ impl Draft {
 
 /// The actions of an approval that this build carries out. The others come with the adding of apps. Until then they are
 /// refused as `bad_version` after every check, because this version cannot do them.
-const CARRIED_OUT: [Action; 7] = [
+const CARRIED_OUT: [Action; 8] = [
     Action::Deploy,
+    Action::Remove,
     Action::Restart,
     Action::Start,
     Action::Stop,
@@ -752,6 +754,7 @@ impl Writer {
                 signatures: Vec::new(),
                 reply: None,
                 change: None,
+                removed: None,
             };
             if is_change {
                 self.bring_back(&name, &app, &open, pending);
@@ -1293,6 +1296,8 @@ impl Writer {
         }
         let mut app = accepted.app.ok_or("internal")?;
         let name = app.app.clone();
+        let was = self.apps.get(&name);
+        let removed = was.and_then(|app| Some((app.removed?, app.data_kept)));
         let pending = Pending {
             kind: Kind::Intent,
             digest: accepted.digest,
@@ -1303,19 +1308,21 @@ impl Writer {
             signatures: recorded(&accepted.signatures),
             reply: None,
             change: None,
+            removed,
         };
         let Some(plan) = plan else {
             self.keep(app)?;
-            self.begin(&name, pending);
+            match approval.ask {
+                Ask::App(_, Asked::Remove { delete }) => self.begin_remove(&name, pending, delete),
+                _ => self.begin(&name, pending),
+            }
             return Ok(vec![empty_call()]);
         };
         if pending.action != Action::Deploy {
             self.keep(app)?;
-            self.begin_change(&name, pending, *plan, None);
+            self.begin_change(&name, pending, *plan);
             return Ok(vec![empty_call()]);
         }
-        let was = self.apps.get(&name);
-        let removed = was.and_then(|app| Some((app.removed?, app.data_kept)));
         if removed.is_some() {
             // A removed app has no approval in force (C2 5 step 8).
             app.approval = None;
@@ -1325,18 +1332,12 @@ impl Writer {
         store::save_approval(&self.parts.layout, &accepted.digest, text)
             .map_err(internal(self.parts.log, "cannot keep an approval"))?;
         self.keep(app)?;
-        self.begin_change(&name, pending, *plan, removed);
+        self.begin_change(&name, pending, *plan);
         Ok(vec![empty_call()])
     }
 
     /// Starts the worker of a change that is written down.
-    fn begin_change(
-        &mut self,
-        name: &str,
-        mut pending: Pending,
-        plan: Plan,
-        removed: Option<(u64, bool)>,
-    ) {
+    fn begin_change(&mut self, name: &str, mut pending: Pending, plan: Plan) {
         let Plan { change, runs, .. } = plan;
         pending.change = Some(Box::new(Changing {
             new: Approved {
@@ -1345,7 +1346,6 @@ impl Writer {
             },
             runs,
             check_ports: change.check_ports.clone(),
-            removed,
         }));
         // An app of 0.1.0 is kept from the server from here on (C9 9.4).
         self.tell_monitor();
@@ -1441,9 +1441,10 @@ impl Writer {
             signatures: Vec::new(),
             reply: None,
             change: None,
+            removed: None,
         };
         match plan {
-            Some(plan) => self.begin_change(&app, pending, *plan, None),
+            Some(plan) => self.begin_change(&app, pending, *plan),
             None => self.begin(&app, pending),
         }
         Ok(vec![empty_call()])
@@ -1622,6 +1623,7 @@ impl Writer {
             signatures: Vec::new(),
             reply: Some(reply.clone()),
             change: None,
+            removed: None,
         };
         self.begin(&name, pending);
         Ok(true)
@@ -1657,6 +1659,15 @@ impl Writer {
         };
         self.spawn(name, Some(pending), ACTION_LIMIT, move |runs, _, step| {
             runs.act(&job, step).into()
+        });
+    }
+
+    /// Starts the worker that ends an app. What it was does not matter: one that nobody can start is removed too.
+    fn begin_remove(&mut self, name: &str, pending: Pending, delete: bool) {
+        let app = self.apps.get(name);
+        let user = app.map_or_else(|| user_of(name), |app| app.user.clone());
+        self.spawn(name, Some(pending), REMOVE + MORE, move |runs, app, _| {
+            runs.remove(app, &user, delete).into()
         });
     }
 
@@ -1776,7 +1787,13 @@ impl Writer {
         let applied = outcome.result == "applied";
         let before = self.apps.get(name).cloned();
         let mut new = None;
-        let mut removed = None;
+        let removed = pending.removed.filter(|_| !applied);
+        if applied
+            && pending.action == Action::Remove
+            && let Some(app) = self.apps.get_mut(name)
+        {
+            plan::removed(app);
+        }
         let until = self.now().saturating_add(plan::UNDO);
         if let (Some(change), Some(app)) = (pending.change, self.apps.get_mut(name)) {
             let deploy = &change.new.deploy;
@@ -1785,7 +1802,6 @@ impl Writer {
                 Action::Update if applied => plan::updated(app, deploy, change.runs, Some(until)),
                 _ if applied => plan::take_over(app, pending.digest, deploy, change.runs),
                 action => {
-                    removed = change.removed;
                     if let Some(container) = &container
                         && action != Action::Undo
                     {
@@ -1825,7 +1841,13 @@ impl Writer {
             self.tidy(name);
             return Ok(receipt);
         }
-        self.close_as(name, applied, self.now(), removed);
+        // After a crash nobody knows any more that it had been removed. Its data says it: an app that never ran has none.
+        let only_data = |app: &&AppState| {
+            app.approval.is_none() && app.runs.is_empty() && self.parts.runs.has_data(&app.user)
+        };
+        let app = self.apps.get(name).filter(|_| !applied);
+        let kept = app.filter(only_data).map(|_| (self.now(), true));
+        self.close_as(name, applied, self.now(), removed.or(kept));
         Ok(receipt)
     }
 
@@ -1862,9 +1884,13 @@ impl Writer {
         let action = app.open.as_ref().map(|open| open.action);
         click::ended(app, applied);
         if action == Some(Action::Remove) && applied {
+            plan::removed(app);
             app.removed = Some(time);
-            app.ports = Vec::new();
-            app.runs = Vec::new();
+            app.data_kept = self.parts.runs.has_data(&app.user);
+            if !app.data_kept {
+                app.copies = Vec::new();
+            }
+            self.approved.remove(name);
         }
         if let Some((removed, data_kept)) = gone {
             app.removed = Some(removed);

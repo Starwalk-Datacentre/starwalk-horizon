@@ -121,11 +121,6 @@ fn a_refused_approval_changes_nothing() {
         (world.changes("shop", 1, Change::Stop), "old_generation"),
         (world.changes("shop", 1002, Change::Stop), "generation_gap"),
         (world.changes("shop", 2, Change::Start), "nothing_to_do"),
-        // Allowed, and not built yet: its id is not used and nothing is touched.
-        (
-            world.changes("shop", 2, Change::Remove { delete: true }),
-            "bad_version",
-        ),
     ] {
         let refused = world.receipt(&world.signed_by(&lead(), &approval).unwrap());
         assert_eq!(says(&refused), (Kind::Intent, "refused", code));

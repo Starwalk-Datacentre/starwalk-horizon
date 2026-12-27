@@ -137,13 +137,13 @@ fn delivery() {
     assert_eq!((got.rseq, got.policy_version), (held + 2, 4));
     stored(&mut session, got.epoch, got.rseq);
 
-    // An approval, whose action this build refuses with a receipt, delivered twice.
-    let remove = intent(1, "blog", Change::Remove { delete: true });
-    let approval = signed_work(WorkKind::Intent, &remove, &[1]);
+    // An approval that is refused for good, about an app that is not there, delivered twice.
+    let start = intent(1, "nobody", Change::Start);
+    let approval = signed_work(WorkKind::Intent, &start, &[1]);
     session.send(Kind::Work, approval.clone()).unwrap();
     assert_eq!(ack(&mut session), RECEIVED);
     let refused_one = receipt(&mut session);
-    assert_eq!(refused_one.code, "bad_version");
+    assert_eq!(refused_one.code, "unknown_app");
     session.send(Kind::Work, approval).unwrap();
     assert_eq!(ack(&mut session), DUPLICATE);
     assert_eq!(receipt(&mut session), refused_one);

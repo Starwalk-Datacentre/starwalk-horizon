@@ -4,19 +4,20 @@
 //! root through another (C10 4). It verifies every approval, click and bundle itself, decides on the node's own policy,
 //! and signs every report and receipt with the node's report key.
 //!
-//! Not here yet: the approvals that remove an app and those that need data or lent folders, which are refused with
-//! `bad_version`, the update of an app, its start and stop after a deploy of today, and the verb `facts`.
+//! Not here yet: the approvals that need data or lent folders, which are refused with `bad_version`, updates that an
+//! app takes by itself, and the verb `facts`.
 //!
 //! * [`layout`]: where the files are, and who owns them.
 //! * [`disk`]: opening files without following links, and replacing them in one step.
 //! * [`system`]: what is asked of Linux, behind one trait, so the rest is tested anywhere.
 //! * [`runs`]: what starts, stops and restarts an app.
-//! * [`actions`] and [`apps`]: how an app of 0.1.0 is deployed and removed, and how it is seen. Nothing asks for a
-//!   deploy or a removal until approvals of version 2 do.
+//! * [`actions`] and [`apps`]: how an app of 0.1.0 was deployed, and how it is seen. Nothing asks for such a deploy any
+//!   more.
 //! * [`container`]: from a container that people approved to the unit that starts it.
 //! * [`prepare`]: what an app stands on: its user, network, settings and images.
 //! * [`plan`]: what a deploy makes of an app: its contents, its ports, and what there is to go back to.
 //! * [`deploy`]: a new version beside the old one, the switch, and the way back.
+//! * [`remove`]: the end of an app.
 //! * [`seen`]: how the containers of an app are, and how that makes the app.
 //! * [`bounds`] and [`filter`]: the memory of all apps, and what keeps them from the server itself.
 //! * [`load`]: the load and the memory of a container.
@@ -50,6 +51,7 @@ pub mod load;
 pub mod logs;
 pub mod plan;
 pub mod prepare;
+pub mod remove;
 mod rules;
 pub mod runs;
 pub mod seen;

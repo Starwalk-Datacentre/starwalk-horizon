@@ -32,6 +32,8 @@ const OLD: [u8; 32] = [0xaa; 32];
 const NEW: [u8; 32] = [0xbb; 32];
 const SIDE: [u8; 32] = [0xcc; 32];
 const OLD_UNIT: &str = "starwalk-web.service";
+/// Where Podman keeps what it has, in the home of an app's user.
+const STORAGE: &str = ".local";
 
 /// How the content of an image behaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +89,10 @@ struct Ground {
     /// What each unit of the system was given while it runs.
     given: BTreeMap<String, BTreeMap<String, String>>,
     filter: String,
+    /// How often a process that is still ending keeps the user from going.
+    ending: u32,
+    /// The user's manager does not stop its units.
+    deaf: bool,
     no_nft: bool,
     no_pull: bool,
     /// The images have a check of their own.
@@ -338,6 +344,7 @@ impl Fake {
             }
             ["reset-failed", ..] => done(),
             ["start", name] => self.start(ground, name),
+            ["stop", ..] if ground.deaf => failed(1, "timed out"),
             ["stop", names @ ..] => {
                 for name in names {
                     let there = ground.runs.contains_key(*name);
@@ -540,9 +547,18 @@ impl Fake {
                 }
                 done()
             }
-            ["revert", name] => {
-                assert_eq!(*name, slice);
-                ground.given.remove(&slice);
+            ["revert", names @ ..] => {
+                for name in names {
+                    assert!(*name == service || *name == slice, "{name}");
+                    ground.given.remove(*name);
+                }
+                done()
+            }
+            ["stop", name] => {
+                assert_eq!(*name, service);
+                ground.manager = None;
+                ground.runs.clear();
+                ground.loaded.clear();
                 done()
             }
             ["restart", name] => {
@@ -595,6 +611,40 @@ impl Fake {
                 }
                 done()
             }
+            ["/usr/sbin/userdel", USER] => {
+                assert!(ground.manager.is_none() && !ground.lingers);
+                if ground.ending > 0 {
+                    ground.ending -= 1;
+                    return failed(8, "user is currently used by process 1");
+                }
+                for file in ["passwd", "subuid", "subgid"] {
+                    let path = self.folders.etc.join(file);
+                    let old = std::fs::read_to_string(&path).unwrap();
+                    let others = old.lines().filter(|line| !line.starts_with(USER));
+                    let others: String = others.map(|line| format!("{line}\n")).collect();
+                    std::fs::write(path, others).unwrap();
+                }
+                done()
+            }
+            ["/usr/bin/rm", "-rf", "--one-file-system", "--", path] => {
+                assert!(ground.manager.is_none(), "something may still write there");
+                let path = Path::new(path);
+                let home = self.folders.homes.join(USER);
+                assert!(path.starts_with(&home), "{path:?}");
+                // What Podman keeps is in one folder of the home.
+                if home.join(STORAGE).starts_with(path) {
+                    ground.images.clear();
+                    ground.secrets.clear();
+                    ground.networks.clear();
+                    ground.dead.clear();
+                }
+                if path.is_dir() {
+                    std::fs::remove_dir_all(path).unwrap();
+                } else {
+                    std::fs::remove_file(path).unwrap();
+                }
+                done()
+            }
             other => panic!("systemd-run {other:?}"),
         }
     }
@@ -616,7 +666,9 @@ impl Commands for Fake {
         match (program, args) {
             ("/usr/bin/systemd-run", ["--user", machine, rest @ ..]) => {
                 assert_eq!(*machine, format!("--machine={USER}@.host"));
-                assert!(ground.manager.is_some(), "its manager does not run");
+                if ground.manager.is_none() {
+                    return failed(1, "Failed to connect to bus");
+                }
                 let at = rest.iter().position(|word| *word == "--").unwrap();
                 // The user's manager reads a `$` as the start of a variable, and two of them as one.
                 let words: Vec<String> = rest[at + 1..]
@@ -643,6 +695,12 @@ impl Commands for Fake {
                 }
                 done()
             }
+            ("/usr/bin/loginctl", ["disable-linger", USER]) => {
+                ground.lingers = false;
+                done()
+            }
+            // Without that it is not known to anybody any more.
+            ("/usr/bin/loginctl", ["terminate-user", USER]) => failed(1, "not known"),
             ("/usr/bin/systemctl", args) => self.systemctl(ground, args),
             other => panic!("{other:?}"),
         }
@@ -1952,4 +2010,212 @@ fn a_damaged_app_can_be_stopped() {
     };
     assert_ne!(server.apps.act(&job, &|_| ()), applied().outcome);
     assert!(server.there().runs.is_empty());
+}
+
+/// The home of the app's user, with what is in it on a real server.
+fn furnish(server: &Server, data: bool) -> PathBuf {
+    let home = server.fake.folders.homes.join(USER);
+    for folder in [STORAGE, "logs", "data", "copies"] {
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    std::fs::write(home.join("logs/web"), "a line").unwrap();
+    if data {
+        std::fs::create_dir(home.join("data/db")).unwrap();
+        std::fs::write(home.join("data/db/rows"), "1").unwrap();
+    }
+    home
+}
+
+fn accounts(server: &Server) -> String {
+    let files = ["passwd", "subuid", "subgid"];
+    let read = |file| std::fs::read_to_string(server.fake.folders.etc.join(file));
+    files.map(|file| read(file).unwrap_or_default()).concat()
+}
+
+fn remove(server: &Server, delete: bool) -> (&'static str, &'static str) {
+    // Another helper may have begun it.
+    let ended = Server::helper(&server.fake).remove_app(APP, USER, delete);
+    (ended.result, ended.code)
+}
+
+/// Nothing of the app is left, and nothing of it comes back with the server.
+fn assert_gone(server: &Server, what: &str) {
+    server.power_cut();
+    assert_eq!(server.there(), Server::new().there(), "{what}");
+    assert!(!accounts(server).contains(USER), "{what}");
+    let homes = std::fs::read_dir(&server.fake.folders.homes).unwrap();
+    assert_eq!(homes.count(), 0, "{what}");
+    let ground = server.ground();
+    assert!(ground.given.values().all(BTreeMap::is_empty), "{what}");
+    let system = std::fs::read_dir(&server.fake.folders.system).unwrap();
+    assert_eq!(system.count(), 0, "{what}");
+}
+
+/// C2 3.1 `remove`: with `delete` nothing stays, and with `keep` neither when there is no data.
+#[test]
+fn a_removed_app_leaves_nothing() {
+    for (name, before) in befores() {
+        for (delete, data) in [(true, true), (true, false), (false, false)] {
+            let what = format!("{name} delete={delete} data={data}");
+            let server = Server::with(&before);
+            if !matches!(before, Before::Nothing) {
+                furnish(&server, data);
+                assert_eq!(server.apps.has_data(USER), data, "{what}");
+            }
+            assert_eq!(remove(&server, delete), ("applied", "ok"), "{what}");
+            {
+                let ground = server.ground();
+                // systemd has read that the user's limits are gone.
+                assert_eq!(ground.limits, None, "{what}");
+                // Its programs were asked to stop before everything of the user was ended.
+                let at = |word: &str| ground.ran.iter().position(|line| line.contains(word));
+                if !matches!(before, Before::Nothing) {
+                    let asked = at("@.host stop starwalk-web");
+                    assert!(asked.is_some() && asked < at("disable-linger"), "{what}");
+                }
+            }
+            assert_gone(&server, &what);
+            // And again: there is nothing to take.
+            assert_eq!(remove(&server, delete), ("applied", "ok"), "{what}");
+        }
+    }
+}
+
+/// With `keep` the data stays, and the user whom it belongs to. The next app of this name finds it, and `delete` ends it.
+#[test]
+fn a_removed_app_can_leave_its_data() {
+    let server = Server::with(&today(three()));
+    let home = furnish(&server, true);
+    let file = home.join("data/db/rows");
+    assert_eq!(remove(&server, false), ("applied", "ok"));
+    server.power_cut();
+    assert_eq!(server.there(), Server::new().there());
+    assert!(file.exists() && server.apps.has_data(USER));
+    assert_eq!(accounts(&server).matches(USER).count(), 3);
+    assert!(!home.join("logs").exists() && !home.join(STORAGE).exists());
+
+    let change = change(Before::Nothing, one());
+    assert_eq!(server.deploy(&change), applied());
+    assert!(file.exists());
+    assert_eq!(remove(&server, false), ("applied", "ok"));
+    assert!(file.exists());
+    assert_eq!(remove(&server, true), ("applied", "ok"));
+    assert_gone(&server, "deleted later");
+
+    // A copy is data too. A link is none: an app could put one there.
+    let server = Server::with(&today(one()));
+    let home = furnish(&server, false);
+    std::fs::create_dir(home.join("copies/1800000000")).unwrap();
+    assert!(server.apps.has_data(USER));
+    std::fs::remove_dir(home.join("copies/1800000000")).unwrap();
+    std::fs::remove_dir(home.join("data")).unwrap();
+    std::os::unix::fs::symlink(&server.fake.folders.etc, home.join("data")).unwrap();
+    assert!(!server.apps.has_data(USER));
+    assert_eq!(remove(&server, false), ("applied", "ok"));
+    assert!(server.fake.folders.etc.join("passwd").exists());
+}
+
+/// The helper dies, or the power goes, after each command of a removal. The next one goes on from there.
+#[test]
+fn a_removal_that_was_cut_off_is_finished() {
+    for (name, before) in befores() {
+        for (delete, power) in [(true, true), (true, false), (false, true), (false, false)] {
+            let first = Server::with(&before);
+            if !matches!(before, Before::Nothing) {
+                furnish(&first, true);
+            }
+            let mut after = 0;
+            loop {
+                let what = format!("{name} delete={delete} power={power} after {after}");
+                let server = first.twin();
+                let whole = !cut(&server, after, || remove(&server, delete));
+                if whole {
+                    break;
+                }
+                if power {
+                    server.power_cut();
+                }
+                assert_eq!(remove(&server, delete), ("applied", "ok"), "{what}");
+                let data = server.fake.folders.homes.join(USER).join("data/db/rows");
+                if delete || matches!(before, Before::Nothing) {
+                    assert_gone(&server, &what);
+                } else {
+                    server.power_cut();
+                    assert_eq!(server.there(), Server::new().there(), "{what}");
+                    assert!(data.exists(), "{what}");
+                }
+                after += 1;
+            }
+            assert!(after > 0 || matches!(before, Before::Nothing), "{name}");
+        }
+    }
+}
+
+/// What does not listen is ended, and a removal that cannot end says so. Another app's unit is left alone.
+#[test]
+fn a_removal_does_not_ask_twice() {
+    let server = Server::with(&today(three()));
+    furnish(&server, false);
+    let theirs = "ConditionUser=swa-ffffffffffffffff\n";
+    let other = server.fake.folders.units.join("starwalk-web.other.service");
+    std::fs::write(&other, theirs).unwrap();
+    server.ground().deaf = true;
+    server.ground().ending = 4;
+    assert_eq!(remove(&server, true), ("applied", "ok"));
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), theirs);
+    std::fs::remove_file(other).unwrap();
+    assert_gone(&server, "deaf");
+
+    let server = Server::with(&today(three()));
+    furnish(&server, false);
+    server.ground().ending = 5;
+    assert_eq!(remove(&server, true), ("failed", "internal"));
+    // It does not run, now and after a start of the server.
+    server.power_cut();
+    assert!(server.there().runs.is_empty() && server.there().units.is_empty());
+    assert_eq!(remove(&server, true), ("applied", "ok"));
+    assert_gone(&server, "the second try");
+
+    // A unit that cannot be deleted would start again one day.
+    let server = Server::with(&today(one()));
+    let units = &server.fake.folders.units;
+    let mode = |mode| std::fs::set_permissions(units, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o555);
+    assert_eq!(remove(&server, true), ("failed", "internal"));
+    assert!(accounts(&server).contains(USER));
+    mode(0o755);
+    assert_eq!(remove(&server, true), ("applied", "ok"));
+
+    // Only a user of an app is ever touched.
+    let ended = server.apps.remove_app(APP, "root", true);
+    assert_eq!(ended.result, "failed");
+}
+
+/// After a removal that was cut off people may want the app back. A deploy works from every point of it, and finds the
+/// data that is still there.
+#[test]
+fn an_app_comes_back_after_a_removal_that_was_cut_off() {
+    let before = today(three());
+    let first = Server::with(&before);
+    furnish(&first, true);
+    let mut after = 0;
+    loop {
+        let server = first.twin();
+        if !cut(&server, after, || remove(&server, false)) {
+            break;
+        }
+        server.power_cut();
+        let change = change(before.clone(), one());
+        assert_eq!(server.deploy(&change), applied(), "after {after}");
+        server.tidy(&change);
+        let now = server.there();
+        assert!(now.runs.keys().eq(["starwalk-web.web.service"]), "{now:?}");
+        let data = server.fake.folders.homes.join(USER).join("data/db/rows");
+        assert!(data.exists(), "after {after}");
+        let runs = now.runs;
+        server.power_cut();
+        assert_eq!(server.there().runs, runs, "after {after}");
+        after += 1;
+    }
+    assert!(after > 8);
 }

@@ -53,6 +53,10 @@ pub trait Runs: Send + Sync + 'static {
     fn way_back(&self, held: &Held, switched: bool, around: &Around<'_>) -> bool;
     /// Takes away what only the version before needed, but for the contents of `undo`. The receipt is written.
     fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version, undo: &[[u8; 32]]);
+    /// Ends an app: what it runs, its units, its user and its files. With `delete` its data goes too.
+    fn remove(&self, app: &str, user: &str, delete: bool) -> Outcome;
+    /// Whether an app has data on this server.
+    fn has_data(&self, user: &str) -> bool;
     /// How each container of an app is. One without a unit is left out.
     fn look(&self, spot: &Spot) -> Seen;
     /// The counters of each container of an app that runs now.
@@ -282,6 +286,14 @@ impl<C: Commands> Runs for Apps<C> {
 
     fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version, undo: &[[u8; 32]]) {
         Apps::tidy(self, app, user, policy, new, undo);
+    }
+
+    fn remove(&self, app: &str, user: &str, delete: bool) -> Outcome {
+        self.remove_app(app, user, delete)
+    }
+
+    fn has_data(&self, user: &str) -> bool {
+        Apps::has_data(self, user)
     }
 
     fn look(&self, spot: &Spot) -> Seen {

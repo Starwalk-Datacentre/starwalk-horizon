@@ -441,7 +441,7 @@ impl<C: Commands> Apps<C> {
     }
 
     /// The units of this app that are on disk, but for the one of 0.1.0: those of its containers and of first checks.
-    fn units_of(&self, app: &str, user: &str) -> Result<Vec<String>, Stop> {
+    pub(crate) fn units_of(&self, app: &str, user: &str) -> Result<Vec<String>, Stop> {
         let cannot = |error: std::io::Error| internal(format!("cannot read the units: {error}"));
         // No name of an app has a dot in it, so these are no other app's.
         let prefix = format!("starwalk-{app}.");
@@ -465,7 +465,12 @@ impl<C: Commands> Apps<C> {
         Ok(found)
     }
 
-    fn stop_units(&self, until: Instant, user: &str, names: &[String]) -> Result<(), Stop> {
+    pub(crate) fn stop_units(
+        &self,
+        until: Instant,
+        user: &str,
+        names: &[String],
+    ) -> Result<(), Stop> {
         if names.is_empty() {
             return Ok(());
         }

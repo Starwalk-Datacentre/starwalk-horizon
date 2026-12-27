@@ -165,6 +165,14 @@ impl Runs for Ground {
 
     fn tidy(&self, _: &str, _: &str, _: &Policy, _: &Version, _: &[[u8; 32]]) {}
 
+    fn remove(&self, _: &str, _: &str, _: bool) -> Outcome {
+        Outcome::APPLIED
+    }
+
+    fn has_data(&self, _: &str) -> bool {
+        false
+    }
+
     fn look(&self, spot: &Spot) -> Seen {
         [(spot.app.clone(), self.see(&spot.app))].into()
     }
