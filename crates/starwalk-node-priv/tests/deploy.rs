@@ -1,0 +1,1521 @@
+//! A change to an app and the way back from it (C2 3.1 and 3.9) against a stand-in server: the files are real, in a
+//! temporary folder. The stand-in reads the units as systemd and Podman would, and refuses to start what could not start
+//! on a server: without its image, its settings, its network, its port, its filter or its limits.
+//!
+//! The way back is tried from every command of a change, one after the other. What only a real server can show is tried
+//! there, and recorded in the step's transcript.
+#![cfg(test)]
+#![allow(clippy::unwrap_used)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::PermissionsExt;
+use std::panic::{AssertUnwindSafe, catch_unwind, panic_any};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
+use std::time::{Duration, Instant};
+
+use starwalk_node_priv::apps::{Apps, Folders};
+use starwalk_node_priv::bounds;
+use starwalk_node_priv::commands::{Commands, Failed};
+use starwalk_node_priv::deploy::{Around, Before, Change, Ended, Held, Version, not_built};
+use sw_docs::v2::approval::{self, Approval, Ask, Container, Deploy, Health, Need, Until};
+use sw_docs::v2::policy::Policy;
+use sw_docs::v2::{Published, Step};
+use sw_files::Owner;
+
+const APP: &str = "web";
+const USER: &str = "swa-0123456789abcdef";
+const OLD: [u8; 32] = [0xaa; 32];
+const NEW: [u8; 32] = [0xbb; 32];
+const SIDE: [u8; 32] = [0xcc; 32];
+const OLD_UNIT: &str = "starwalk-web.service";
+
+/// How the content of an image behaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    /// It is healthy when it is asked for the nth time.
+    After(u32),
+    /// It never is.
+    Never,
+    /// It does not start.
+    Fails,
+    /// It starts, and ends.
+    Ends,
+    /// It is healthy, and starts again after each question.
+    Restarts,
+    /// It starts again all the time.
+    Flaps,
+}
+
+/// A container that runs.
+#[derive(Clone, Debug)]
+struct Runs {
+    name: String,
+    digest: String,
+    ports: Vec<u16>,
+    network: String,
+    asked: u32,
+    restarts: u32,
+    ended: bool,
+}
+
+#[derive(Clone, Default)]
+struct Ground {
+    ran: Vec<String>,
+    /// The commands that are still carried out. Then the power goes.
+    left: Option<usize>,
+    secrets: BTreeMap<String, Vec<u8>>,
+    networks: BTreeSet<String>,
+    /// References with a digest.
+    images: BTreeSet<String>,
+    /// The slice in which the user's manager runs.
+    manager: Option<&'static str>,
+    lingers: bool,
+    /// The limits of that manager as systemd read them.
+    limits: Option<String>,
+    /// The units as the user's manager read them.
+    loaded: BTreeMap<String, String>,
+    enabled: BTreeSet<String>,
+    runs: BTreeMap<String, Runs>,
+    /// What each unit of the system was given while it runs.
+    given: BTreeMap<String, BTreeMap<String, String>>,
+    filter: String,
+    no_nft: bool,
+    no_pull: bool,
+    /// The images have a check of their own.
+    own_check: bool,
+    /// How an image behaves in a first check, and on its own ports.
+    how: BTreeMap<[u8; 32], (How, How)>,
+    /// The most memory that the user's manager had while two versions stood beside each other.
+    beside: BTreeSet<String>,
+    /// How many units ran at the same time as a first check.
+    at_check: BTreeSet<Vec<String>>,
+}
+
+#[derive(Clone)]
+struct Fake {
+    folders: Folders,
+    ground: Arc<Mutex<Ground>>,
+}
+
+/// The power went.
+struct Cut;
+
+type Said = Result<Vec<u8>, Failed>;
+
+fn failed(status: i32, said: &str) -> Said {
+    Err(Failed {
+        status: Some(status),
+        said: said.to_owned(),
+    })
+}
+
+fn done() -> Said {
+    Ok(Vec::new())
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// What stands after a word in a unit, up to the end of the option.
+fn after<'a>(unit: &'a str, word: &str) -> Vec<&'a str> {
+    let parts = unit.split(word).skip(1);
+    parts
+        .map(|rest| rest.split(['"', ' ', '\n']).next().unwrap())
+        .collect()
+}
+
+impl Fake {
+    fn uid() -> u32 {
+        Owner::current().uid
+    }
+
+    fn unit(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.folders.units.join(name)).ok()
+    }
+
+    /// Root's limits for the user's manager, as they are on disk.
+    fn limits(&self) -> Option<String> {
+        let file = self.folders.system.join(bounds::manager_file(Fake::uid()));
+        std::fs::read_to_string(file).ok()
+    }
+
+    /// The manager of the app's user starts, with the units that start with it.
+    fn manager_starts(&self, ground: &mut Ground) {
+        ground.manager = Some(match &ground.limits {
+            Some(text) if text.contains("Slice=starwalk-apps.slice") => "starwalk-apps.slice",
+            _ => "user.slice",
+        });
+        let moved = self.moved();
+        if ground.manager == Some("user.slice") {
+            let _ = std::fs::remove_dir_all(&moved);
+        } else {
+            std::fs::create_dir_all(&moved).unwrap();
+        }
+        ground.loaded.clear();
+        ground.runs.clear();
+        for name in ground.enabled.clone() {
+            // systemd goes on without one that does not start.
+            let _ = self.start(ground, &name);
+        }
+    }
+
+    /// The kernel's group of the manager, when it is in the slice of all apps.
+    fn moved(&self) -> PathBuf {
+        let uid = Fake::uid();
+        let below = format!("starwalk.slice/starwalk-apps.slice/user@{uid}.service");
+        self.folders.groups.join(below)
+    }
+
+    fn start(&self, ground: &mut Ground, name: &str) -> Said {
+        if ground.runs.get(name).is_some_and(|one| !one.ended) {
+            return done();
+        }
+        if !ground.loaded.contains_key(name) {
+            let Some(text) = self.unit(name) else {
+                return failed(5, "not found");
+            };
+            ground.loaded.insert(name.to_owned(), text);
+        }
+        let unit = ground.loaded[name].clone();
+        assert_eq!(Some(&unit), self.unit(name).as_ref(), "{name} is not read");
+        let owner = after(&unit, "ConditionUser=")[0];
+        if owner != USER {
+            // systemd leaves out a unit whose condition does not hold, and calls that a success.
+            return done();
+        }
+        let trial = name.ends_with(".check.service");
+        let of_today = name != OLD_UNIT;
+        if of_today {
+            assert!(
+                ground.filter.contains(&Fake::uid().to_string()),
+                "{name} would start without the filter"
+            );
+            assert!(
+                trial || ground.manager == Some("starwalk-apps.slice"),
+                "{name} would start outside the slice"
+            );
+        }
+        let digest = after(&unit, "@sha256:")[0].to_owned();
+        if !ground.images.iter().any(|image| image.ends_with(&digest)) {
+            return failed(1, "no such image");
+        }
+        for secret in after(&unit, "\"--secret=") {
+            let secret = secret.split(',').next().unwrap();
+            if !ground.secrets.contains_key(secret) {
+                return failed(1, "no such secret");
+            }
+        }
+        let network = after(&unit, "\"--network=")
+            .first()
+            .copied()
+            .unwrap_or("none");
+        if let Some(owner) = network.strip_prefix("container:") {
+            assert!(ground.runs.values().any(|one| one.name == owner), "{owner}");
+        } else if of_today && !ground.networks.contains(network) {
+            return failed(1, "no such network");
+        }
+        let ports = after(&unit, "publish").into_iter();
+        let ports: Vec<u16> = ports
+            .filter_map(|port| {
+                let port = port.trim_start_matches('=');
+                port.strip_prefix("127.0.0.1:")?
+                    .split(':')
+                    .next()?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        for other in ground.runs.values().filter(|one| !one.ended) {
+            assert!(!other.ports.iter().any(|port| ports.contains(port)));
+        }
+        let how = ground.how.iter().find(|(of, _)| hex(*of) == digest);
+        let how = how.map_or(How::After(1), |(_, how)| if trial { how.0 } else { how.1 });
+        if unit.contains("Type=oneshot") {
+            return match how {
+                How::Fails => failed(1, "it ended with 1"),
+                _ => done(),
+            };
+        }
+        if how == How::Fails {
+            return failed(1, "it did not start");
+        }
+        let one = Runs {
+            name: after(&unit, "\"--name=")
+                .first()
+                .copied()
+                .unwrap_or("sw-web")
+                .to_owned(),
+            digest,
+            ports,
+            network: network.to_owned(),
+            asked: 0,
+            restarts: 0,
+            ended: how == How::Ends,
+        };
+        ground.runs.insert(name.to_owned(), one);
+        if trial {
+            let all = ground.runs.keys().cloned().collect();
+            ground.at_check.insert(all);
+            let limits = self.limits().unwrap();
+            let memory = limits.lines().find(|line| line.starts_with("MemoryMax="));
+            let memory = memory.unwrap_or("none").to_owned();
+            ground.beside.insert(memory);
+        }
+        done()
+    }
+
+    /// The app's user asks its manager.
+    fn manager(&self, ground: &mut Ground, args: &[&str]) -> Said {
+        if ground.manager.is_none() {
+            return failed(1, "no such machine");
+        }
+        match args {
+            ["show", "-p", "Version"] => done(),
+            ["show", name, "-p", "ActiveState", "-p", "NRestarts"] => {
+                let how = &ground.how;
+                if let Some(one) = ground.runs.get_mut(*name)
+                    && how
+                        .iter()
+                        .any(|(of, how)| hex(of) == one.digest && how.0 == How::Flaps)
+                {
+                    one.restarts += 1;
+                }
+                let (state, restarts) = match ground.runs.get(*name) {
+                    Some(one) if one.ended => ("failed", one.restarts),
+                    Some(one) => ("active", one.restarts),
+                    None => ("inactive", 0),
+                };
+                // The order is not the one that was asked for.
+                Ok(format!("NRestarts={restarts}\nActiveState={state}\n").into_bytes())
+            }
+            ["daemon-reload"] => {
+                ground.loaded.clear();
+                done()
+            }
+            ["reset-failed", ..] => done(),
+            ["start", name] => self.start(ground, name),
+            ["stop", names @ ..] => {
+                for name in names {
+                    let there = ground.runs.contains_key(*name);
+                    if !there && self.unit(name).is_none() && !ground.loaded.contains_key(*name) {
+                        return failed(5, "not loaded");
+                    }
+                    ground.runs.remove(*name);
+                }
+                done()
+            }
+            other => panic!("the manager of the user: {other:?}"),
+        }
+    }
+
+    /// One question to a container.
+    fn ask(ground: &mut Ground, name: &str) -> Said {
+        let how = &ground.how;
+        let Some(one) = ground.runs.values_mut().find(|one| one.name == name) else {
+            return failed(125, "no such container");
+        };
+        let how = how.iter().find(|(of, _)| hex(*of) == one.digest);
+        let how = how.map_or(How::After(1), |(_, how)| {
+            if name.ends_with(".check") {
+                how.0
+            } else {
+                how.1
+            }
+        });
+        one.asked += 1;
+        match how {
+            How::After(times) if one.asked >= times => done(),
+            How::Restarts => {
+                one.restarts += 1;
+                done()
+            }
+            _ => failed(1, "it is not healthy"),
+        }
+    }
+
+    fn podman(&self, ground: &mut Ground, args: &[&str], input: &[u8]) -> Said {
+        match args {
+            ["network", "exists", name] if ground.networks.contains(*name) => done(),
+            ["network", "exists", _] => failed(1, ""),
+            ["network", "create", name] => {
+                assert!(ground.networks.insert((*name).to_owned()), "made twice");
+                done()
+            }
+            ["network", "rm", "--force", name] => {
+                let mut runs = ground.runs.values();
+                assert!(!runs.any(|one| one.network == *name), "{name} is in use");
+                ground.networks.remove(*name);
+                done()
+            }
+            ["secret", "ls", ..] => {
+                let names = ground.secrets.keys().map(|name| format!("{name}\n"));
+                Ok(names.collect::<String>().into_bytes())
+            }
+            ["secret", "rm", names @ ..] => {
+                for name in names {
+                    assert!(ground.secrets.remove(*name).is_some(), "no secret {name}");
+                }
+                done()
+            }
+            ["secret", "create", name, "-"] => {
+                let twice = ground.secrets.insert((*name).to_owned(), input.to_vec());
+                assert!(twice.is_none(), "Podman makes none twice: {name}");
+                done()
+            }
+            ["pull", "--quiet", "--signature-policy", _, _] if ground.no_pull => {
+                failed(125, "manifest unknown")
+            }
+            ["pull", "--quiet", "--signature-policy", _, reference] => {
+                ground.images.insert((*reference).to_owned());
+                done()
+            }
+            ["image", "exists", reference] if ground.images.contains(*reference) => done(),
+            ["image", "exists", _] => failed(1, ""),
+            // The id of an image is its content here.
+            ["image", "ls", "--quiet", "--no-trunc"] => {
+                let ids = ground
+                    .images
+                    .iter()
+                    .map(|image| image.split_once('@').unwrap().1);
+                Ok(ids
+                    .map(|id| format!("{id}\n"))
+                    .collect::<String>()
+                    .into_bytes())
+            }
+            ["image", "inspect", _, _, which] => {
+                let mut all = ground.images.iter();
+                match all.find(|image| image.ends_with(*which)) {
+                    Some(image) => {
+                        Ok(format!("sha256:{} [{image}]\n", "0".repeat(64)).into_bytes())
+                    }
+                    None => failed(125, "no such image"),
+                }
+            }
+            ["image", "rm", id] => {
+                let digest = id.strip_prefix("sha256:").unwrap();
+                if ground.runs.values().any(|one| one.digest == digest) {
+                    return failed(2, "image is in use");
+                }
+                ground.images.retain(|image| !image.ends_with(digest));
+                done()
+            }
+            ["container", "inspect", "--format", format, name] => {
+                if !ground.runs.values().any(|one| one.name == *name) {
+                    return failed(125, "no such container");
+                }
+                Ok(if format.contains("Healthcheck") {
+                    let own = ground.own_check;
+                    if own {
+                        b"[CMD-SHELL true]\n".to_vec()
+                    } else {
+                        b"[NONE]\n".to_vec()
+                    }
+                } else {
+                    b"10.89.0.2\n".to_vec()
+                })
+            }
+            [
+                "unshare",
+                "--rootless-netns",
+                program,
+                "ask",
+                "10.89.0.2",
+                "80",
+            ] => {
+                assert!(program.ends_with("/starwalk-node-priv"));
+                // The one that was looked at last is the one that is asked.
+                let last = ground.ran.iter().rev().nth(1).unwrap();
+                let name = last.rsplit(' ').next().unwrap().to_owned();
+                Fake::ask(ground, &name)
+            }
+            ["exec", name, "test", "$WORD"] => Fake::ask(ground, name),
+            ["healthcheck", "run", name] if ground.own_check => Fake::ask(ground, name),
+            other => panic!("podman {other:?}"),
+        }
+    }
+
+    fn systemctl(&self, ground: &mut Ground, args: &[&str]) -> Said {
+        let service = format!("user@{}.service", Fake::uid());
+        let slice = format!("user-{}.slice", Fake::uid());
+        match args {
+            ["daemon-reload"] => {
+                ground.limits = self.limits();
+                done()
+            }
+            ["is-active", "--quiet", name] => {
+                assert_eq!(*name, service);
+                if ground.manager.is_some() {
+                    done()
+                } else {
+                    failed(3, "")
+                }
+            }
+            ["set-property", rest @ ..] => {
+                // Without `--runtime` systemd writes a file, and a limit that is lifted stands in it too.
+                let lasts = rest[0] != "--runtime";
+                let rest = rest.strip_prefix(&["--runtime"]).unwrap_or(rest);
+                assert!(rest[0] == service || rest[0] == slice, "{rest:?}");
+                let given = ground.given.entry(rest[0].to_owned()).or_default();
+                for one in &rest[1..] {
+                    let (key, value) = one.split_once('=').unwrap();
+                    if !lasts && matches!(value, "" | "infinity") {
+                        given.remove(key);
+                    } else {
+                        given.insert(key.to_owned(), value.to_owned());
+                    }
+                }
+                done()
+            }
+            ["revert", name] => {
+                assert_eq!(*name, slice);
+                ground.given.remove(&slice);
+                done()
+            }
+            ["restart", name] => {
+                assert_eq!(*name, service);
+                self.manager_starts(ground);
+                done()
+            }
+            ["--global", "enable", names @ ..] => {
+                for name in names {
+                    let unit = self.unit(name).expect("a unit that is not there");
+                    assert!(unit.contains("WantedBy=default.target"), "{name}");
+                    ground.enabled.insert((*name).to_owned());
+                }
+                done()
+            }
+            ["--global", "disable", names @ ..] => {
+                for name in names {
+                    ground.enabled.remove(*name);
+                }
+                done()
+            }
+            ["--user", machine, args @ ..] => {
+                assert_eq!(*machine, format!("--machine={USER}@.host"));
+                self.manager(ground, args)
+            }
+            other => panic!("systemctl {other:?}"),
+        }
+    }
+
+    fn system(&self, ground: &mut Ground, args: &[&str], input: &[u8]) -> Said {
+        match args {
+            ["/usr/sbin/nft", "-f", "-"] => {
+                if ground.no_nft {
+                    return failed(1, "no such file");
+                }
+                ground.filter = String::from_utf8(input.to_vec()).unwrap();
+                done()
+            }
+            ["/usr/sbin/nft", ..] => Ok(ground.filter.clone().into_bytes()),
+            ["/usr/sbin/useradd", .., user] => {
+                let Owner { uid, gid } = Owner::current();
+                for (file, line) in [
+                    ("passwd", format!("{user}:x:{uid}:{gid}::/x:/bin/false\n")),
+                    ("subuid", format!("{user}:100000:65536\n")),
+                    ("subgid", format!("{user}:100000:65536\n")),
+                ] {
+                    let path = self.folders.etc.join(file);
+                    let old = std::fs::read_to_string(&path).unwrap_or_default();
+                    std::fs::write(path, old + &line).unwrap();
+                }
+                done()
+            }
+            other => panic!("systemd-run {other:?}"),
+        }
+    }
+}
+
+impl Commands for Fake {
+    fn run_with(&self, program: &str, args: &[&str], input: &[u8], within: Duration) -> Said {
+        assert!(!within.is_zero());
+        let mut ground = self.ground.lock().unwrap();
+        if let Some(left) = &mut ground.left {
+            if *left == 0 {
+                drop(ground);
+                panic_any(Cut);
+            }
+            *left -= 1;
+        }
+        ground.ran.push(format!("{program} {}", args.join(" ")));
+        let ground = &mut *ground;
+        match (program, args) {
+            ("/usr/bin/systemd-run", ["--user", machine, rest @ ..]) => {
+                assert_eq!(*machine, format!("--machine={USER}@.host"));
+                assert!(ground.manager.is_some(), "its manager does not run");
+                let at = rest.iter().position(|word| *word == "--").unwrap();
+                // The user's manager reads a `$` as the start of a variable, and two of them as one.
+                let words: Vec<String> = rest[at + 1..]
+                    .iter()
+                    .map(|word| word.replace("$$", "\0"))
+                    .collect();
+                assert!(!words.iter().any(|word| word.contains('$')), "{words:?}");
+                let words: Vec<String> = words.iter().map(|w| w.replace('\0', "$")).collect();
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                match words.as_slice() {
+                    ["/usr/bin/podman", args @ ..] => self.podman(ground, args, input),
+                    ["/usr/bin/mkdir", ..] => done(),
+                    other => panic!("as the user: {other:?}"),
+                }
+            }
+            ("/usr/bin/systemd-run", args) => {
+                let at = args.iter().position(|word| word.starts_with('/')).unwrap();
+                self.system(ground, &args[at..], input)
+            }
+            ("/usr/bin/loginctl", ["enable-linger", USER]) => {
+                ground.lingers = true;
+                if ground.manager.is_none() {
+                    self.manager_starts(ground);
+                }
+                done()
+            }
+            ("/usr/bin/systemctl", args) => self.systemctl(ground, args),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct Server {
+    base: PathBuf,
+    fake: Fake,
+    apps: Apps<Fake>,
+    /// The steps that were written down.
+    steps: Mutex<Vec<Step>>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn quiet(_: &str) {}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+/// What there is of an app on a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct There {
+    units: BTreeMap<String, String>,
+    enabled: BTreeSet<String>,
+    runs: BTreeMap<String, (String, Vec<u16>)>,
+    secrets: BTreeSet<String>,
+    networks: BTreeSet<String>,
+    images: BTreeSet<String>,
+    manager: Option<&'static str>,
+    limits: Option<String>,
+    slice: BTreeMap<String, String>,
+}
+
+impl Server {
+    fn new() -> Server {
+        let server = Server::empty();
+        let folders = &server.fake.folders;
+        for folder in [
+            &folders.units,
+            &folders.lib,
+            &folders.homes,
+            &folders.etc,
+            &folders.system,
+        ] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(folders.etc.join("passwd"), "root:x:0:0::/root:/bin/sh\n").unwrap();
+        std::fs::write(folders.etc.join("group"), "root:x:0:\n").unwrap();
+        server
+    }
+
+    /// The same server once more, so that each try begins with the same one.
+    fn twin(&self) -> Server {
+        let twin = Server::empty();
+        copy(&self.base, &twin.base);
+        *twin.ground() = self.ground().clone();
+        twin
+    }
+
+    fn empty() -> Server {
+        let number = NEXT.fetch_add(1, Ordering::SeqCst);
+        let base = std::env::temp_dir().join(format!("swdep{}-{number}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let folders = Folders {
+            units: base.join("units"),
+            lib: base.join("lib"),
+            homes: base.join("homes"),
+            etc: base.join("etc"),
+            groups: base.join("groups"),
+            system: base.join("system"),
+            horizon: base.join("horizon"),
+        };
+        let fake = Fake {
+            folders,
+            ground: Arc::default(),
+        };
+        Server {
+            apps: Server::helper(&fake),
+            base,
+            fake,
+            steps: Mutex::default(),
+        }
+    }
+
+    /// The helper, as it is after a start.
+    fn helper(fake: &Fake) -> Apps<Fake> {
+        let folders = fake.folders.clone();
+        let apps = Apps::new(fake.clone(), folders, Owner::current(), quiet);
+        apps.steady_after(Duration::from_millis(20))
+    }
+
+    fn ground(&self) -> MutexGuard<'_, Ground> {
+        self.fake.ground.lock().unwrap()
+    }
+
+    fn behaves(&self, digest: [u8; 32], check: How, own: How) {
+        self.ground().how.insert(digest, (check, own));
+    }
+
+    /// Something was there before.
+    fn with(before: &Before) -> Server {
+        let server = Server::new();
+        match before {
+            Before::Nothing => {}
+            Before::Version(version) => {
+                let change = Change {
+                    held: held(Before::Nothing),
+                    check_ports: ports(&version.deploy, 29_000),
+                    new: (**version).clone(),
+                };
+                assert_eq!(server.deploy(&change), applied());
+                server.tidy(&change);
+            }
+            Before::Of010 => server.lay_010(),
+        }
+        server.steps.lock().unwrap().clear();
+        let mut ground = server.ground();
+        ground.ran.clear();
+        ground.at_check.clear();
+        ground.beside.clear();
+        drop(ground);
+        server
+    }
+
+    /// An app as 0.1.0 left it.
+    fn lay_010(&self) {
+        let unit = format!(
+            "[Unit]\nConditionUser={USER}\n[Service]\nExecStart=/usr/bin/podman run --name sw-web \
+             --memory=256m --memory-swap=256m --cpus=0.500 --publish 127.0.0.1:20000:80 \
+             docker.io/library/nginx@sha256:{}\n[Install]\nWantedBy=default.target\n",
+            hex(&OLD)
+        );
+        std::fs::write(self.fake.folders.units.join(OLD_UNIT), unit).unwrap();
+        let mut ground = self.ground();
+        let done = self
+            .fake
+            .system(&mut ground, &["/usr/sbin/useradd", USER], b"");
+        done.unwrap();
+        ground.lingers = true;
+        ground.enabled.insert(OLD_UNIT.to_owned());
+        let image = format!("docker.io/library/nginx@sha256:{}", hex(&OLD));
+        ground.images.insert(image);
+        let slice = format!("user-{}.slice", Fake::uid());
+        let args = [
+            "set-property",
+            &slice,
+            "MemoryMax=320M",
+            "MemorySwapMax=0",
+            "TasksMax=320",
+            "CPUQuota=50%",
+        ];
+        self.fake.systemctl(&mut ground, &args).unwrap();
+        self.fake.manager_starts(&mut ground);
+        assert!(ground.runs.contains_key(OLD_UNIT));
+    }
+
+    fn around<T>(&self, what: impl FnOnce(&Around<'_>) -> T) -> T {
+        let step = |step: Step| self.steps.lock().unwrap().push(step);
+        what(&Around {
+            step: &step,
+            let_through: &Vec::new,
+        })
+    }
+
+    fn deploy(&self, change: &Change) -> Ended {
+        self.around(|around| self.apps.deploy_version(change, around))
+    }
+
+    fn tidy(&self, change: &Change) {
+        let Held {
+            app, user, policy, ..
+        } = &change.held;
+        self.apps.tidy(app, user, policy, &change.new);
+    }
+
+    /// The last step that was written down is all that the helper knows after a crash.
+    fn back(&self, held: &Held) -> bool {
+        let last = self.steps.lock().unwrap().last().copied();
+        let switched = last.is_some_and(|step| step != Step::Fetch);
+        let helper = Server::helper(&self.fake);
+        self.around(|around| helper.way_back(held, switched, around))
+    }
+
+    /// The server starts anew.
+    fn power_cut(&self) {
+        let mut ground = self.ground();
+        ground.runs.clear();
+        ground.loaded.clear();
+        ground.manager = None;
+        ground.limits = self.fake.limits();
+        let _ = std::fs::remove_dir_all(self.fake.moved());
+        if ground.lingers {
+            self.fake.manager_starts(&mut ground);
+        }
+    }
+
+    fn there(&self) -> There {
+        let ground = self.ground();
+        let mut units = BTreeMap::new();
+        for entry in std::fs::read_dir(&self.fake.folders.units).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let text = self.fake.unit(&name).unwrap();
+            units.insert(name, text);
+        }
+        let runs = ground.runs.iter().filter(|(_, one)| !one.ended);
+        let slice = format!("user-{}.slice", Fake::uid());
+        There {
+            units,
+            enabled: ground.enabled.clone(),
+            runs: runs
+                .map(|(name, one)| (name.clone(), (one.digest.clone(), one.ports.clone())))
+                .collect(),
+            secrets: ground.secrets.keys().cloned().collect(),
+            networks: ground.networks.clone(),
+            images: ground.images.clone(),
+            manager: ground.manager,
+            limits: self.fake.limits(),
+            slice: ground.given.get(&slice).cloned().unwrap_or_default(),
+        }
+    }
+}
+
+fn applied() -> Ended {
+    ended("applied", "ok", None)
+}
+
+fn ended(result: &'static str, code: &'static str, container: Option<&str>) -> Ended {
+    Ended {
+        outcome: starwalk_node_priv::actions::Outcome { result, code },
+        container: container.map(str::to_owned),
+    }
+}
+
+fn read(name: &str) -> Vec<u8> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/contracts/examples");
+    std::fs::read(folder.join(name)).unwrap()
+}
+
+/// An app of one container, `web`, with a port, a setting and a limit.
+fn one() -> Deploy {
+    let mut deploy = match Approval::parse(&read("intent-2")).unwrap().ask {
+        Ask::App(_, approval::Change::Deploy(deploy)) => *deploy,
+        _ => panic!("the example is a deploy"),
+    };
+    let web = &mut deploy.containers[0];
+    web.settings.insert("WORD".to_owned(), "tulip".to_owned());
+    web.memory_mb = Some(200);
+    web.health = Some(Health::Tcp(80));
+    deploy
+}
+
+fn beside(name: &str, health: Health) -> Container {
+    let mut container = one().containers.remove(0);
+    container.name = name.to_owned();
+    container.ports.clear();
+    container.health = Some(health);
+    container
+}
+
+/// An app of three: `db`, `init` that runs once when `db` is healthy, and `web` after both.
+fn three() -> Deploy {
+    let mut deploy = one();
+    let need = |container: &str, until| Need {
+        container: container.to_owned(),
+        until,
+    };
+    let db = beside(
+        "db",
+        Health::Run(vec!["test".to_owned(), "$WORD".to_owned()]),
+    );
+    let mut init = beside("init", Health::Running);
+    init.health = None;
+    init.once = true;
+    init.needs = vec![need("db", Until::Healthy)];
+    deploy.containers[0].needs = vec![need("db", Until::Healthy), need("init", Until::Done)];
+    deploy.containers.insert(0, init);
+    deploy.containers.insert(0, db);
+    deploy
+}
+
+fn ports(deploy: &Deploy, from: u16) -> Vec<Published> {
+    let all = deploy.containers.iter();
+    let all = all.flat_map(|one| one.ports.iter().map(move |port| (one, port)));
+    all.zip(from..)
+        .map(|((one, port), host)| Published {
+            container: one.name.clone(),
+            inner: *port,
+            host,
+        })
+        .collect()
+}
+
+/// A version whose `web` starts this content, and all others `SIDE`.
+fn version(generation: u32, deploy: Deploy, web: [u8; 32]) -> Version {
+    let digest = |name: &str| if name == "web" { web } else { SIDE };
+    let all = deploy.containers.iter();
+    Version {
+        generation,
+        digests: all
+            .map(|one| (one.name.clone(), digest(&one.name)))
+            .collect(),
+        ports: ports(&deploy, 20_000),
+        deploy,
+    }
+}
+
+fn held(before: Before) -> Held {
+    let mut policy = Policy::parse(&read("policy-2")).unwrap();
+    policy.registries = vec!["docker.io".to_owned()];
+    policy.mirrors.clear();
+    policy.memory_mb_per_app = None;
+    policy.cpu_millis_per_app = None;
+    Held {
+        app: APP.to_owned(),
+        user: USER.to_owned(),
+        policy,
+        before,
+        stopped: false,
+    }
+}
+
+fn change(before: Before, deploy: Deploy) -> Change {
+    Change {
+        held: held(before),
+        check_ports: ports(&deploy, 29_000),
+        new: version(7, deploy, NEW),
+    }
+}
+
+fn today(deploy: Deploy) -> Before {
+    Before::Version(Box::new(version(3, deploy, OLD)))
+}
+
+/// Every kind of thing that can be there before.
+fn befores() -> Vec<(&'static str, Before)> {
+    vec![
+        ("nothing", Before::Nothing),
+        ("0.1.0", Before::Of010),
+        ("one", today(one())),
+        ("three", today(three())),
+    ]
+}
+
+#[test]
+fn a_new_version_takes_over_when_it_is_healthy() {
+    for (name, before) in befores() {
+        let server = Server::with(&before);
+        let was = server.there();
+        let change = change(before.clone(), three());
+        assert_eq!(server.deploy(&change), applied(), "{name}");
+        assert_eq!(*server.steps.lock().unwrap(), [Step::Start, Step::Check]);
+
+        // Until the receipt is written, nothing is gone that the old version needs to come back.
+        let now = server.there();
+        assert!(now.images.is_superset(&was.images), "{name}");
+        assert!(now.secrets.is_superset(&was.secrets), "{name}");
+        server.tidy(&change);
+        let now = server.there();
+        let units = ["starwalk-web.db.service", "starwalk-web.web.service"];
+        assert!(now.runs.keys().eq(units), "{name}: {:?}", now.runs);
+        assert!(now.enabled.iter().eq(units), "{name}: {:?}", now.enabled);
+        assert_eq!(now.runs[units[1]], (hex(&NEW), vec![20_000]));
+        assert_eq!(now.units.len(), 3);
+        assert!(!now.units.contains_key(OLD_UNIT));
+        let secrets = ["db.7.0", "init.7.0", "web.7.0"];
+        assert!(now.secrets.iter().eq(secrets), "{:?}", now.secrets);
+        assert!(now.networks.iter().eq(["starwalk"]));
+        assert_eq!(now.images.len(), 2);
+        assert_eq!(now.manager, Some("starwalk-apps.slice"));
+        assert!(now.limits.unwrap().contains("MemoryMax=792M\n"));
+        // Only 0.1.0 bounded the slice of a user.
+        assert!(now.slice.is_empty(), "{name}: {:?}", now.slice);
+        // And it is what the server starts.
+        let runs = now.runs;
+        server.power_cut();
+        assert_eq!(server.there().runs, runs);
+    }
+}
+
+/// C2 3.1 step 2: what runs is not touched, and has the room that it had.
+#[test]
+fn the_old_version_serves_during_the_first_check() {
+    for (before, old, memory) in [
+        (Before::Of010, OLD_UNIT, "MemoryMax=640M"),
+        (today(one()), "starwalk-web.web.service", "MemoryMax=528M"),
+    ] {
+        let server = Server::with(&before);
+        assert_eq!(server.deploy(&change(before, one())), applied());
+        let ground = server.ground();
+        let both = vec!["starwalk-web.web.check.service".to_owned(), old.to_owned()];
+        let mut both = both;
+        both.sort();
+        assert!(ground.at_check.iter().eq([&both]), "{:?}", ground.at_check);
+        assert!(ground.beside.iter().eq([memory]), "{:?}", ground.beside);
+    }
+}
+
+#[test]
+fn a_version_that_fails_changes_nothing() {
+    let troubles = [
+        // In the first check, and after it on the app's own port.
+        (How::Never, How::After(1), "health_failed"),
+        (How::Ends, How::After(1), "health_failed"),
+        (How::Fails, How::After(1), "start_failed"),
+        (How::After(1), How::Never, "health_failed"),
+        (How::After(1), How::Ends, "health_failed"),
+        (How::After(1), How::Fails, "start_failed"),
+        (How::After(1), How::Restarts, "health_failed"),
+    ];
+    for (name, before) in befores() {
+        let ready = Server::with(&before);
+        for (check, own, code) in troubles {
+            let server = ready.twin();
+            let was = server.there();
+            server.behaves(NEW, check, own);
+            let mut change = change(before.clone(), three());
+            for one in &mut change.new.deploy.containers {
+                one.health_wait = Some(1);
+            }
+            let first = matches!(before, Before::Nothing);
+            let result = if first { "failed" } else { "rolled_back" };
+            let what = format!("{name}, {check:?}, {own:?}");
+            assert_eq!(
+                server.deploy(&change),
+                ended(result, code, Some("web")),
+                "{what}"
+            );
+            if first {
+                assert_nothing(&server, &what);
+            } else {
+                assert_eq!(server.there(), was, "{what}");
+            }
+            let steps = server.steps.lock().unwrap().clone();
+            let switched = check == How::After(1);
+            assert_eq!(steps.contains(&Step::Start), switched, "{what}");
+            assert_eq!(steps.last() == Some(&Step::Back), switched, "{what}");
+        }
+    }
+}
+
+/// Nothing of the app is left but its user, whose manager starts below root's limits.
+fn assert_nothing(server: &Server, what: &str) {
+    let now = server.there();
+    assert!(now.units.is_empty(), "{what}: {:?}", now.units);
+    assert!(now.enabled.is_empty(), "{what}: {:?}", now.enabled);
+    assert!(now.runs.is_empty(), "{what}: {:?}", now.runs);
+    assert!(now.secrets.is_empty(), "{what}: {:?}", now.secrets);
+    assert!(now.networks.is_empty(), "{what}: {:?}", now.networks);
+    assert!(now.images.is_empty(), "{what}: {:?}", now.images);
+    if now.manager.is_some() {
+        assert_eq!(now.manager, Some("starwalk-apps.slice"), "{what}");
+        assert!(now.limits.is_some(), "{what}");
+    }
+}
+
+#[test]
+fn what_cannot_be_fetched_is_not_tried() {
+    for (name, before) in befores() {
+        let server = Server::with(&before);
+        let was = server.there();
+        server.ground().no_pull = true;
+        let change = change(before.clone(), one());
+        assert_eq!(server.deploy(&change), ended("failed", "pull_failed", None));
+        if matches!(before, Before::Nothing) {
+            assert_nothing(&server, name);
+        } else {
+            assert_eq!(server.there(), was, "{name}");
+        }
+        assert!(server.steps.lock().unwrap().is_empty());
+        assert!(server.ground().at_check.is_empty());
+    }
+    // The same content with another setting needs no registry.
+    let before = today(one());
+    let server = Server::with(&before);
+    server.ground().no_pull = true;
+    let mut change = change(before, one());
+    change.new.digests = [("web".to_owned(), OLD)].into();
+    assert_eq!(server.deploy(&change), applied());
+}
+
+#[test]
+fn nothing_starts_without_the_filter() {
+    let server = Server::with(&Before::Nothing);
+    server.ground().no_nft = true;
+    let change = change(Before::Nothing, one());
+    assert_eq!(server.deploy(&change), ended("failed", "no_filter", None));
+    let ground = server.ground();
+    assert!(ground.runs.is_empty() && ground.manager.is_none());
+}
+
+fn silence() {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !info.payload().is::<Cut>() {
+                before(info);
+            }
+        }));
+    });
+}
+
+/// Runs it with so many commands and no more. Says whether it was cut off.
+fn cut<T>(server: &Server, after: usize, what: impl FnOnce() -> T) -> bool {
+    server.ground().left = Some(after);
+    let ended = catch_unwind(AssertUnwindSafe(what));
+    server.ground().left = None;
+    match ended {
+        Ok(_) => false,
+        Err(why) if why.is::<Cut>() => true,
+        Err(why) => std::panic::resume_unwind(why),
+    }
+}
+
+/// C10 6.4: the helper, or the whole server, goes at every single command of a change. The old version comes back each
+/// time, with everything that it had, and nothing of the new one is left.
+#[test]
+fn the_way_back_works_from_every_command() {
+    silence();
+    std::thread::scope(|scope| {
+        for (name, before) in befores() {
+            for power in [false, true] {
+                let before = before.clone();
+                scope.spawn(move || {
+                    let ready = Server::with(&before);
+                    let mut commands = 0;
+                    loop {
+                        let server = ready.twin();
+                        let was = server.there();
+                        let change = change(before.clone(), three());
+                        if !cut(&server, commands, || server.deploy(&change)) {
+                            break;
+                        }
+                        let what = format!("{name}, power {power}, after {commands}");
+                        if power {
+                            server.power_cut();
+                        }
+                        assert!(server.back(&change.held), "{what}");
+                        if matches!(before, Before::Nothing) {
+                            assert_nothing(&server, &what);
+                        } else {
+                            assert_eq!(server.there(), was, "{what}");
+                        }
+                        commands += 1;
+                    }
+                    assert!(commands > 40, "{commands}");
+                });
+            }
+        }
+    });
+}
+
+/// The way back can be cut off as well, at each of its commands. The next one ends it.
+#[test]
+fn a_way_back_that_was_cut_off_is_taken_again() {
+    silence();
+    std::thread::scope(|scope| {
+        for (name, before) in befores() {
+            for power in [false, true] {
+                let before = before.clone();
+                scope.spawn(move || cut_the_way_back(name, &before, power));
+            }
+        }
+    });
+}
+
+fn cut_the_way_back(name: &str, before: &Before, power: bool) {
+    let change = change(before.clone(), three());
+    // The change is cut off when the last container of the new version starts in its own place.
+    let ready = Server::with(before);
+    let probe = ready.twin();
+    probe.deploy(&change);
+    let start = |line: &String| line.ends_with("start starwalk-web.web.service");
+    let at = probe.ground().ran.iter().rposition(start).unwrap();
+    let mut commands = 0;
+    loop {
+        let server = ready.twin();
+        let was = server.there();
+        assert!(cut(&server, at, || server.deploy(&change)));
+        assert!(server.steps.lock().unwrap().contains(&Step::Start));
+        let again = cut(&server, commands, || server.back(&change.held));
+        if power {
+            server.power_cut();
+        }
+        let what = format!("{name}, power {power}, after {commands}");
+        assert!(server.back(&change.held), "{what}");
+        if matches!(before, Before::Nothing) {
+            assert_nothing(&server, &what);
+        } else {
+            assert_eq!(server.there(), was, "{what}");
+        }
+        if !again {
+            break;
+        }
+        commands += 1;
+    }
+    assert!(commands > 10, "{commands}");
+}
+
+#[test]
+fn an_app_that_was_stopped_stays_stopped() {
+    let before = today(three());
+    let server = Server::with(&before);
+    let names = ["starwalk-web.db.service", "starwalk-web.web.service"];
+    {
+        let mut ground = server.ground();
+        ground.runs.clear();
+        for name in names {
+            ground.enabled.remove(name);
+        }
+    }
+    let was = server.there();
+    for how in [How::Never, How::After(1)] {
+        server.behaves(NEW, how, How::Never);
+        let mut change = change(before.clone(), one());
+        change.held.stopped = true;
+        change.new.deploy.containers[0].health_wait = Some(1);
+        let end = ended("rolled_back", "health_failed", Some("web"));
+        assert_eq!(server.deploy(&change), end);
+        assert_eq!(server.there(), was);
+    }
+    // A deploy that works starts it.
+    server.behaves(NEW, How::After(1), How::After(1));
+    let mut change = change(before, one());
+    change.held.stopped = true;
+    assert_eq!(server.deploy(&change), applied());
+    assert!(server.there().runs.keys().eq([names[1]]));
+}
+
+/// The power can go when the user is there and its limits are not. No command stands between the two.
+#[test]
+fn a_user_without_limits_gets_them_before_its_manager() {
+    silence();
+    let server = Server::with(&Before::Nothing);
+    let change = change(Before::Nothing, one());
+    let probe = server.twin();
+    probe.deploy(&change);
+    let made = |line: &String| line.contains("useradd");
+    let at = probe.ground().ran.iter().position(made).unwrap();
+    assert!(cut(&server, at + 1, || server.deploy(&change)));
+    let limits = bounds::manager_file(Fake::uid());
+    std::fs::remove_file(server.fake.folders.system.join(limits)).unwrap();
+    server.power_cut();
+    assert!(server.there().manager.is_none());
+    assert!(server.back(&change.held));
+    assert_nothing(&server, "no limits yet");
+    assert!(server.there().manager.is_some());
+}
+
+/// The limits can be on the disk while systemd has not read them: the helper ended twice between the two.
+#[test]
+fn limits_that_systemd_did_not_read_are_read() {
+    silence();
+    let server = Server::with(&Before::Nothing);
+    let change = change(Before::Nothing, one());
+    let reload = |line: &String| line.ends_with("systemctl daemon-reload");
+    let probe = server.twin();
+    probe.deploy(&change);
+    let at = probe.ground().ran.iter().position(reload).unwrap();
+    assert!(cut(&server, at, || server.deploy(&change)));
+    let probe = server.twin();
+    let before = probe.ground().ran.len();
+    probe.back(&change.held);
+    let at = probe.ground().ran[before..]
+        .iter()
+        .position(reload)
+        .unwrap();
+    assert!(cut(&server, at, || server.back(&change.held)));
+    assert!(server.there().limits.is_some());
+    assert!(server.ground().limits.is_none());
+    assert!(server.back(&change.held));
+    assert_nothing(&server, "cut twice");
+    assert!(server.there().manager.is_some());
+}
+
+/// No container protects the image of an app that is stopped.
+#[test]
+fn a_stopped_app_of_010_keeps_its_image() {
+    let server = Server::with(&Before::Of010);
+    {
+        let mut ground = server.ground();
+        ground.runs.clear();
+        ground.enabled.remove(OLD_UNIT);
+    }
+    let was = server.there();
+    assert_eq!(was.images.len(), 1);
+    for how in [How::Never, How::After(1)] {
+        server.behaves(NEW, how, How::Never);
+        let mut change = change(Before::Of010, one());
+        change.held.stopped = true;
+        change.new.deploy.containers[0].health_wait = Some(1);
+        let end = ended("rolled_back", "health_failed", Some("web"));
+        assert_eq!(server.deploy(&change), end);
+        assert_eq!(server.there(), was);
+    }
+}
+
+/// A container may have a name that sounds like a first check.
+#[test]
+fn a_container_with_the_name_check_is_no_first_check() {
+    let mut old = one();
+    for name in ["check", "canary"] {
+        let more = beside(name, Health::Running);
+        old.containers.push(more);
+    }
+    old.containers.sort_by(|a, b| a.name.cmp(&b.name));
+    let before = today(old);
+    let server = Server::with(&before);
+    let was = server.there();
+    assert_eq!(was.runs.len(), 3);
+    server.behaves(NEW, How::Never, How::Never);
+    let mut change = change(before, one());
+    change.new.deploy.containers[0].health_wait = Some(1);
+    server.deploy(&change);
+    assert_eq!(server.there(), was);
+    let ran = server.ground().ran.join("\n");
+    for name in ["check", "canary"] {
+        let stop = format!("stop starwalk-web.{name}.service");
+        assert!(!ran.contains(&stop), "{stop}");
+    }
+}
+
+/// One that stayed before and runs once now does not start with the server any more.
+#[test]
+fn one_that_runs_once_now_starts_with_the_server_no_more() {
+    let mut old = three();
+    let init = &mut old.containers[1];
+    init.once = false;
+    init.health = Some(Health::Running);
+    old.containers[2].needs.clear();
+    let before = today(old);
+    let server = Server::with(&before);
+    assert_eq!(server.there().enabled.len(), 3);
+    assert_eq!(server.deploy(&change(before, three())), applied());
+    let names = ["starwalk-web.db.service", "starwalk-web.web.service"];
+    assert!(server.there().enabled.iter().eq(names));
+}
+
+/// C2 3.10 `image`: the image's own check, and without one it only has to run.
+#[test]
+fn the_check_of_an_image_is_asked_when_it_has_one() {
+    for own_check in [false, true] {
+        let server = Server::with(&Before::Nothing);
+        server.ground().own_check = own_check;
+        server.behaves(NEW, How::Never, How::Never);
+        let mut change = change(Before::Nothing, one());
+        let web = &mut change.new.deploy.containers[0];
+        web.health = Some(Health::Image);
+        web.health_wait = Some(1);
+        let end = if own_check {
+            ended("failed", "health_failed", Some("web"))
+        } else {
+            applied()
+        };
+        assert_eq!(server.deploy(&change), end);
+    }
+}
+
+/// C2 3.10: one that ended is seen at once, and not only when its time is over. One that starts again and again has
+/// not run for 10 seconds.
+#[test]
+fn one_that_ends_or_starts_again_is_not_healthy() {
+    for (how, wait) in [(How::Ends, 300), (How::Flaps, 1)] {
+        let server = Server::with(&Before::Nothing);
+        server.behaves(NEW, how, how);
+        let mut change = change(Before::Nothing, one());
+        let web = &mut change.new.deploy.containers[0];
+        web.health = Some(Health::Running);
+        web.health_wait = Some(wait);
+        let began = Instant::now();
+        let end = ended("failed", "health_failed", Some("web"));
+        assert_eq!(server.deploy(&change), end);
+        assert!(began.elapsed() < Duration::from_secs(30), "{how:?}");
+        let steps = server.steps.lock().unwrap();
+        assert!(steps.is_empty(), "{how:?} got past the first check");
+    }
+}
+
+/// Settings do not stand in a unit, but its commands and names do: only root and the app's user read it.
+#[test]
+fn others_cannot_read_a_unit() {
+    let server = Server::with(&today(three()));
+    for name in server.there().units.keys() {
+        let path = server.fake.folders.units.join(name);
+        let mode = std::fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640, "{name}");
+    }
+}
+
+#[test]
+fn the_unit_of_another_app_is_not_touched() {
+    let server = Server::with(&Before::Nothing);
+    let path = server.fake.folders.units.join("starwalk-web.web.service");
+    let other = "[Unit]\nConditionUser=swa-fedcba9876543210\n";
+    std::fs::write(&path, other).unwrap();
+    let name = "starwalk-web.web.service".to_owned();
+    server.ground().enabled.insert(name.clone());
+    let end = server.deploy(&change(Before::Nothing, one()));
+    assert_eq!(end, ended("failed", "internal", None));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), other);
+    assert!(server.there().enabled.contains(&name));
+    assert!(server.there().runs.is_empty());
+}
+
+/// A first check that nobody took away is not taken for that of the next version.
+#[test]
+fn what_an_earlier_try_left_goes_first() {
+    silence();
+    let before = today(one());
+    let server = Server::with(&before);
+    let was = server.there();
+    let first = change(before, one());
+    let check = "start starwalk-web.web.check.service";
+    let probe = server.twin();
+    probe.deploy(&first);
+    let start = |line: &String| line.ends_with(check);
+    let at = probe.ground().ran.iter().position(start).unwrap();
+    assert!(cut(&server, at + 1, || server.deploy(&first)));
+    assert_eq!(server.there().runs.len(), 2);
+
+    server.behaves(SIDE, How::Never, How::Never);
+    let mut next = first.clone();
+    next.new.generation = 8;
+    next.new.digests = [("web".to_owned(), SIDE)].into();
+    next.new.deploy.containers[0].health_wait = Some(1);
+    let end = ended("rolled_back", "health_failed", Some("web"));
+    assert_eq!(server.deploy(&next), end);
+    assert!(
+        server.steps.lock().unwrap().is_empty(),
+        "nothing was switched"
+    );
+    assert_eq!(server.there(), was);
+}
+
+/// The rules may have changed since the image was fetched.
+#[test]
+fn an_image_that_is_here_still_needs_its_registry() {
+    let before = today(one());
+    let server = Server::with(&before);
+    let was = server.there();
+    let mut change = change(before, one());
+    change.new.digests = [("web".to_owned(), OLD)].into();
+    change.held.policy.registries.clear();
+    let end = ended("failed", "policy_denied", None);
+    assert_eq!(server.deploy(&change), end);
+    assert_eq!(server.there(), was);
+}
+
+/// The longest time holds everything that can happen in it, one after the other.
+#[test]
+fn a_change_has_time_for_all_its_containers() {
+    let mut deploy = three();
+    for one in &mut deploy.containers {
+        one.health_wait = Some(3600);
+    }
+    let long = change(today(deploy.clone()), deploy).limit();
+    let short = change(Before::Nothing, one()).limit();
+    let hours = |hours: u64| Duration::from_secs(hours * 3600);
+    // One for the downloads, three for each check, and three for the old version.
+    assert!(long > hours(10) && long < hours(11), "{long:?}");
+    assert!(short > hours(1) && short < hours(2), "{short:?}");
+}
+
+/// The containers start in their order, and each waits for what it needs (C2 3.1).
+#[test]
+fn each_container_waits_for_what_it_needs() {
+    let server = Server::with(&Before::Nothing);
+    server.behaves(SIDE, How::After(3), How::After(2));
+    let change = change(Before::Nothing, three());
+    assert_eq!(server.deploy(&change), applied());
+    let ground = server.ground();
+    let say = |check: &str| {
+        let lines = ground.ran.iter().filter_map(|line| {
+            let start =
+                |name: &str| line.ends_with(&format!(" start starwalk-web.{name}{check}.service"));
+            let asks = line.ends_with(&format!(" exec db{check} test $$WORD"));
+            match () {
+                () if start("db") => Some("db"),
+                () if start("init") => Some("init"),
+                () if start("web") => Some("web"),
+                () if asks => Some("?"),
+                () => None,
+            }
+        });
+        lines.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(say(".check"), "db ? ? ? init web");
+    // The last question is the second one of C2 3.1 step 4.
+    assert_eq!(say(""), "db ? ? init web ?");
+}
+
+/// What a container needs and does not run any more is not left out in silence.
+#[test]
+fn one_that_fails_before_the_others_is_named() {
+    let server = Server::with(&Before::Nothing);
+    server.behaves(SIDE, How::Never, How::Never);
+    let mut change = change(Before::Nothing, three());
+    change.new.deploy.containers[0].health_wait = Some(1);
+    let end = ended("failed", "health_failed", Some("db"));
+    assert_eq!(server.deploy(&change), end);
+    let ran = server.ground().ran.join("\n");
+    assert!(!ran.contains("start starwalk-web.init"));
+}
+
+/// What comes with a later part is refused by name, before anything is done.
+#[test]
+fn what_is_not_built_is_said() {
+    assert_eq!(not_built(&three()), None);
+    let mut with = one();
+    with.containers[0].image_id = Some(NEW);
+    assert_eq!(not_built(&with), Some("a move from Docker"));
+    let mut with = one();
+    with.open_home = true;
+    assert_eq!(not_built(&with), Some("open"));
+    for (what, built) in [
+        (approval::What::Memory(8), true),
+        (approval::What::Data("d".to_owned()), false),
+        (approval::What::File("f".to_owned()), false),
+        (approval::What::Lent("l".to_owned()), false),
+    ] {
+        let mut with = one();
+        with.containers[0].mounts.push(approval::Mount {
+            path: "/x".to_owned(),
+            what,
+            write: true,
+        });
+        assert_eq!(not_built(&with).is_none(), built);
+    }
+}

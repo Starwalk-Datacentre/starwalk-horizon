@@ -13,8 +13,9 @@
 //! * [`runs`]: what starts, stops and restarts an app.
 //! * [`actions`] and [`apps`]: how an app of 0.1.0 is deployed and removed, and how it is seen. Nothing asks for a
 //!   deploy or a removal until approvals of version 2 do.
-//! * [`container`]: from a container that people approved to the unit that starts it. Nothing uses it yet.
-//! * [`prepare`]: what an app stands on: its user, network, settings and images. Nothing uses it yet.
+//! * [`container`]: from a container that people approved to the unit that starts it.
+//! * [`prepare`]: what an app stands on: its user, network, settings and images.
+//! * [`deploy`]: a new version beside the old one, the switch, and the way back. Nothing asks for it yet.
 //! * [`bounds`] and [`filter`]: the memory of all apps, and what keeps them from the server itself.
 //! * [`load`]: the load and the memory of a container.
 //! * [`logs`]: the lines of an app's log, read by a part without rights.
@@ -33,6 +34,7 @@ pub mod chain;
 pub mod client;
 pub mod commands;
 pub mod container;
+pub mod deploy;
 pub mod disk;
 mod doors;
 mod enrol;

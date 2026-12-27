@@ -5,6 +5,9 @@
 //! A connection alone proves nothing, because a port forwarder accepts before the app listens
 //! (spike S1). So the listener on `127.0.0.1` must belong to the app's user, and then the
 //! connection must stay open (`tcp`) or answer with a good status line (`http:`).
+//!
+//! An app of today is asked in its own network, by [`ask`], which runs as the app's user (C2 3.10). There is no
+//! forwarder in between, so a connection is one to the container. What it answers is the app's own word.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -20,6 +23,11 @@ const CONNECT: Duration = Duration::from_secs(1);
 const HOLD: Duration = Duration::from_millis(500);
 /// How long the first line of an answer may take.
 const ANSWER: Duration = Duration::from_secs(2);
+/// How long a connection to a container of today may take. It stays inside this server. When the container has just ended,
+/// its network is gone too, and nobody would ever refuse the connection.
+const CONNECT_INSIDE: Duration = Duration::from_secs(5);
+/// How long an app of today may take for all of it. Its check has 60 seconds with the start of the program (C2 3.10).
+const PATIENCE: Duration = Duration::from_secs(55);
 /// The most bytes read of an answer's first line.
 const LINE_MAX: usize = 256;
 
@@ -83,7 +91,25 @@ pub fn once(port: u16, uid: u32, check: &Health, table: &str) -> Result<(), Stri
         .map_err(|e| format!("cannot connect: {}", e.kind()))?;
     match check {
         Health::Tcp => held(&mut stream),
-        Health::Http(path) => answered(&mut stream, path),
+        Health::Http(path) => answered(&mut stream, path, ANSWER),
+    }
+}
+
+/// One question to a container of today, at its address in the app's network: whether it takes a connection and keeps
+/// it, or with a path, whether it answers there. The reason never holds anything that the app sent.
+///
+/// # Errors
+/// Why the container is not healthy.
+pub fn ask(at: SocketAddr, path: Option<&str>) -> Result<(), String> {
+    let until = Instant::now() + PATIENCE;
+    let mut stream = TcpStream::connect_timeout(&at, CONNECT_INSIDE)
+        .map_err(|e| format!("cannot connect: {}", e.kind()))?;
+    match path {
+        None => held(&mut stream),
+        Some(path) => {
+            let left = until.saturating_duration_since(Instant::now());
+            answered(&mut stream, path, left.max(HOLD))
+        }
     }
 }
 
@@ -102,10 +128,10 @@ fn held(stream: &mut TcpStream) -> Result<(), String> {
 
 /// A `GET` of the path, answered with a good status line. The path is from a signed intent, and
 /// its type allows no space and no line end.
-fn answered(stream: &mut TcpStream, path: &str) -> Result<(), String> {
-    let until = Instant::now() + ANSWER;
+fn answered(stream: &mut TcpStream, path: &str, within: Duration) -> Result<(), String> {
+    let until = Instant::now() + within;
     let failed = |e: std::io::Error| format!("the connection failed: {}", e.kind());
-    stream.set_write_timeout(Some(ANSWER)).map_err(failed)?;
+    stream.set_write_timeout(Some(within)).map_err(failed)?;
     let request = format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n");
     stream.write_all(request.as_bytes()).map_err(failed)?;
     let mut answer = Vec::new();

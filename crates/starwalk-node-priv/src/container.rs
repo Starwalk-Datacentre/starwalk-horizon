@@ -5,13 +5,13 @@
 //! outside is written in quotes with [`word`], and it always follows an `=` or stands after the image, where Podman
 //! reads no options. The values of settings do not stand in a unit at all: they are Podman's secrets.
 //!
-//! Nothing starts such a unit yet. What an approval asks for and is not built yet is refused here by name, and never
-//! left out in silence.
+//! What an approval asks for and is not built yet is refused here by name, and never left out in silence.
 
 use std::fmt::Write as _;
 
 use sw_docs::v2::Published;
-use sw_docs::v2::approval::{Container, Deploy, Health, Mount, Rights, Ulimit, Until, What};
+pub(crate) use sw_docs::v2::approval::What;
+use sw_docs::v2::approval::{Container, Deploy, Health, Mount, Rights, Ulimit, Until};
 use sw_docs::v2::policy::Policy;
 use sw_text::{InnerPort, Refusal};
 
@@ -25,7 +25,7 @@ pub const NETWORK: &str = "starwalk";
 pub const TRIAL_NETWORK: &str = "starwalk-check";
 
 /// How long a container may take until it is healthy, when the approval does not say it (C2 3.3).
-const HEALTH_WAIT: u32 = 300;
+pub(crate) const HEALTH_WAIT: u32 = 300;
 
 /// How long a container has to end by itself, when the approval does not say it.
 const STOP_WAIT: u32 = 10;
@@ -201,7 +201,7 @@ fn can_be_told(text: &str) -> bool {
 }
 
 /// What comes with a later part of this version. It is refused by name.
-fn not_built(deploy: &Deploy, container: &Container) -> Result<(), Cannot> {
+pub(crate) fn not_built(deploy: &Deploy, container: &Container) -> Result<(), Cannot> {
     let kept = container.kept_start
         || !container.kept.is_empty()
         || !container.kept_labels.is_empty()
@@ -258,7 +258,7 @@ fn order(place: &Place<'_>, deploy: &Deploy, container: &Container) -> String {
 }
 
 /// The container whose network this one is in: itself, or the one at the end of `network_of`.
-fn owner_of<'a>(deploy: &'a Deploy, container: &'a Container) -> Option<&'a Container> {
+pub(crate) fn owner_of<'a>(deploy: &'a Deploy, container: &'a Container) -> Option<&'a Container> {
     let mut owner = container;
     // The format allows no circle. The count is for a caller that did not read one.
     for _ in 0..=deploy.containers.len() {
@@ -282,7 +282,7 @@ fn sharers<'a>(
 }
 
 /// The name of a container in Podman.
-fn name_of(container: &Container, trial: bool) -> String {
+pub(crate) fn name_of(container: &Container, trial: bool) -> String {
     format!("{}{}", container.name, if trial { ".check" } else { "" })
 }
 

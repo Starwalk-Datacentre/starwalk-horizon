@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use starwalk_node_priv::health::{good_status, listeners, once, wait};
+use starwalk_node_priv::health::{ask, good_status, listeners, once, wait};
 use sw_text::Health;
 
 /// The app's user.
@@ -151,6 +151,32 @@ fn health_check() {
     let never = wait(1, APP, &http(), Duration::from_secs(1), || table(2, APP));
     assert!(never.unwrap_err().starts_with("nothing listens"));
     assert!(started.elapsed() >= Duration::from_millis(700));
+}
+
+/// C2 3.10 `tcp` and `http` for an app of today. Any answer counts for a connection, and 200 to 399 for a path.
+#[test]
+fn a_container_is_asked_at_its_address() {
+    let at = |port: u16| ([127, 0, 0, 1], port).into();
+    let good = answers("HTTP/1.1 204 No Content\r\n\r\n");
+    let missing = answers("HTTP/1.1 404 Not Found\r\n\r\nHTTP/1.1 200 OK\r\n");
+    let closes = listener(drop);
+    assert_eq!(ask(at(holds()), None), Ok(()));
+    assert_eq!(ask(at(good), Some("/healthz")), Ok(()));
+    assert!(ask(at(missing), Some("/healthz")).is_err());
+    assert!(ask(at(closes), None).is_err());
+    assert!(ask(at(closes), Some("/")).is_err());
+    // Nobody listens there.
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    assert!(ask(at(port), None).is_err());
+    // An app may take longer for its answer than the check of 0.1.0 allowed.
+    let slow = listener(|mut stream| {
+        let _ = stream.read(&mut [0u8; 512]);
+        thread::sleep(Duration::from_millis(2500));
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+    });
+    assert_eq!(ask(at(slow), Some("/")), Ok(()));
 }
 
 #[test]

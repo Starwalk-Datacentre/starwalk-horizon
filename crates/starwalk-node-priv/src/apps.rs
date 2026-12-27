@@ -39,8 +39,8 @@ const SUBID_FLOOR: u32 = 100_000;
 const SUBID_COUNT: u32 = 65_536;
 /// The most bytes of a file with settings of the container tools.
 const SETTINGS_MAX: u64 = 256 * 1024;
-/// The most bytes of a unit file.
-const UNIT_MAX: u64 = 16 * 1024;
+/// The most bytes of a unit file. An approval has up to 128 KiB, and a letter of it can become four.
+const UNIT_MAX: u64 = 1024 * 1024;
 
 /// Where the files of the apps are (C9 9).
 #[derive(Clone, Debug)]
@@ -318,7 +318,9 @@ impl<C: Commands> Apps<C> {
         ];
         all.extend_from_slice(options);
         all.push("--");
-        all.extend_from_slice(command);
+        // The user's manager would put a variable of its own in the place of a `$`. Two of them are one.
+        let command: Vec<String> = command.iter().map(|word| word.replace('$', "$$")).collect();
+        all.extend(command.iter().map(String::as_str));
         let limit = limit + Duration::from_secs(5);
         self.commands
             .run_with("/usr/bin/systemd-run", &all, input, limit)
@@ -679,7 +681,7 @@ impl<C: Commands> Apps<C> {
     }
 
     /// Removes a unit of this app, if it is there.
-    fn delete_unit(&self, name: &str, user: &str) {
+    pub(crate) fn delete_unit(&self, name: &str, user: &str) {
         if let Ok(Some(text)) = self.read_unit(name)
             && unit::belongs_to(&text, user)
             && let Err(error) = std::fs::remove_file(self.folders.units.join(name))
@@ -688,7 +690,7 @@ impl<C: Commands> Apps<C> {
         }
     }
 
-    fn reload(&self, until: Instant, user: &str) -> Result<(), Stop> {
+    pub(crate) fn reload(&self, until: Instant, user: &str) -> Result<(), Stop> {
         self.manager(until, SHORT, user, &["daemon-reload"])
             .map_err(|f| internal(brief("daemon-reload", &f)))?;
         Ok(())

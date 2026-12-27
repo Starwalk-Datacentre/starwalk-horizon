@@ -5,7 +5,7 @@
 //! the home of an app belongs to the app's user, who could put a link in its place. So nothing here writes or deletes
 //! there as root: the app's user does it, through its own manager.
 //!
-//! Nothing calls these steps yet. The deploy will.
+//! [`crate::deploy`] takes these steps.
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
@@ -22,7 +22,7 @@ use crate::commands::{Commands, Failed};
 use crate::container::{self, NETWORK, TRIAL_NETWORK};
 
 /// The time that an action has for its downloads (C10 4.5).
-const DOWNLOADS: Duration = Duration::from_secs(3600);
+pub(crate) const DOWNLOADS: Duration = Duration::from_secs(3600);
 
 /// The most names in one command.
 const AT_ONCE: usize = 100;
@@ -38,12 +38,12 @@ pub struct Wanted<'a> {
     pub digest: &'a [u8; 32],
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Whether one of the digests that Podman names for an image is this one.
-fn is_among(said: &str, digest: &str) -> bool {
+pub(crate) fn is_among(said: &str, digest: &str) -> bool {
     let mut words = said.split(|c: char| c.is_whitespace() || "[]".contains(c));
     words.any(|word| word.rsplit('@').next() == Some(digest))
 }
@@ -119,7 +119,12 @@ impl<C: Commands> Apps<C> {
         let path = self.folders.system.join(bounds::manager_file(uid));
         let text = bounds::manager(bound);
         let there = sw_files::read(&path, 16 * 1024).ok().flatten();
-        if there.as_deref() != Some(text.as_bytes()) {
+        let reload = || {
+            self.run_program(until, SHORT, "/usr/bin/systemctl", &["daemon-reload"])
+                .map_err(|failed| internal(brief("daemon-reload", &failed)))
+        };
+        let changed = there.as_deref() != Some(text.as_bytes());
+        if changed {
             let cannot = |error: std::io::Error| {
                 internal(format!("cannot write the limits of user {uid}: {error}"))
             };
@@ -129,8 +134,7 @@ impl<C: Commands> Apps<C> {
                 std::fs::set_permissions(folder, open).map_err(cannot)?;
             }
             sw_files::replace(&path, None, text.as_bytes(), 0o644, self.root).map_err(cannot)?;
-            self.run_program(until, SHORT, "/usr/bin/systemctl", &["daemon-reload"])
-                .map_err(|failed| internal(brief("daemon-reload", &failed)))?;
+            reload()?;
         }
         let service = format!("user@{uid}.service");
         let active = ["is-active", "--quiet", &service];
@@ -138,6 +142,11 @@ impl<C: Commands> Apps<C> {
             .run_program(until, SHORT, "/usr/bin/systemctl", &active)
             .is_err()
         {
+            // An earlier run may have ended between the file and this, and nobody would see it: the manager would start
+            // without its limits.
+            if !changed {
+                reload()?;
+            }
             return Ok(());
         }
         // Newer versions of systemd do not hand a changed file on to what runs. This does, until the server restarts,

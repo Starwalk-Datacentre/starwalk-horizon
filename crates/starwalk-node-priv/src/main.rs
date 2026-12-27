@@ -1,6 +1,7 @@
 //! `starwalk-node-priv`: the node helper, and the command line that asks it.
 
 use std::io::{self, BufRead, Read, Write};
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -20,7 +21,8 @@ const POLICY: &str = "/etc/starwalk-node/policy";
 
 const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> | \
 enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
-reload | version | health <port> <uid> <check> <seconds> | fresh <folder> | filter | \
+reload | version | health <port> <uid> <check> <seconds> | ask <address> <port> [<path>] | \
+fresh <folder> | filter | \
 read-log <form> <home> <container>...";
 
 fn say(line: &str) {
@@ -116,6 +118,19 @@ fn healthy(port: &str, uid: &str, check: &str, seconds: &str) -> Result<(), Stri
     )
 }
 
+/// One question to a container, which the app's user asks in the app's own network (C2 3.10).
+fn ask_container(address: &str, port: &str, path: Option<&str>) -> Result<(), String> {
+    let usage = || USAGE.to_owned();
+    let address: Ipv4Addr = address.parse().map_err(|_| usage())?;
+    let port: u16 = port.parse().map_err(|_| usage())?;
+    // It becomes a line of a request. The type of the approval allows neither (C2 3.10).
+    let bad = |c: char| c.is_control() || c.is_whitespace();
+    if path.is_some_and(|path| !path.starts_with('/') || path.contains(bad)) {
+        return Err(usage());
+    }
+    health::ask((address, port).into(), path)
+}
+
 /// Reads the log of an app, as the app's user: the helper starts this and gives the question (C6 7.1).
 fn read_log(form: &str, home: &str, containers: &[&str]) -> Result<(), String> {
     let mut question = Vec::new();
@@ -144,6 +159,9 @@ fn run(args: &[String]) -> Result<(), String> {
         ["serve"] => serve(),
         ["check"] => install::check(),
         ["health", port, uid, check, seconds] => healthy(port, uid, check, seconds),
+        // As the app's user, in the network of its app.
+        ["ask", address, port] => ask_container(address, port, None),
+        ["ask", address, port, path] => ask_container(address, port, Some(path)),
         ["read-log", form, home, containers @ ..] => read_log(form, home, containers),
         // As the app's user, from the unit of an app.
         ["fresh", runtime] => {

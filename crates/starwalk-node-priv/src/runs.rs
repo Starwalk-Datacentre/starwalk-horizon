@@ -63,7 +63,8 @@ pub trait Runs: Send + Sync + 'static {
 }
 
 /// What an app's unit says at one moment.
-enum Now {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Now {
     Runs(u32),
     Starts,
     Ended,
@@ -71,7 +72,7 @@ enum Now {
 
 impl<C: Commands> Apps<C> {
     /// The name of the app's unit, when it is there and belongs to the app's user.
-    fn own_unit(&self, app: &str, user: &str) -> Result<String, Stop> {
+    pub(crate) fn own_unit(&self, app: &str, user: &str) -> Result<String, Stop> {
         if !is_app_user(user) {
             return Err(internal("not the name of an app's user"));
         }
@@ -85,18 +86,28 @@ impl<C: Commands> Apps<C> {
 
     /// Whether the app starts when the server does.
     fn at_boot(&self, until: Instant, name: &str, yes: bool) -> Result<(), Stop> {
+        self.all_at_boot(until, &[name], yes)
+    }
+
+    /// The same for several units.
+    pub(crate) fn all_at_boot(
+        &self,
+        until: Instant,
+        names: &[&str],
+        yes: bool,
+    ) -> Result<(), Stop> {
+        if names.is_empty() {
+            return Ok(());
+        }
         let verb = if yes { "enable" } else { "disable" };
-        self.run_program(
-            until,
-            SHORT,
-            "/usr/bin/systemctl",
-            &["--global", verb, name],
-        )
-        .map_err(|failed| internal(brief(&format!("systemctl {verb}"), &failed)))?;
+        let mut args = vec!["--global", verb];
+        args.extend_from_slice(names);
+        self.run_program(until, SHORT, "/usr/bin/systemctl", &args)
+            .map_err(|failed| internal(brief(&format!("systemctl {verb}"), &failed)))?;
         Ok(())
     }
 
-    fn now(&self, until: Instant, user: &str, name: &str) -> Result<Now, Failed> {
+    pub(crate) fn now(&self, until: Instant, user: &str, name: &str) -> Result<Now, Failed> {
         let args = ["show", name, "-p", "ActiveState", "-p", "NRestarts"];
         let said = self.manager(until, SHORT, user, &args)?;
         let said = String::from_utf8_lossy(&said);
@@ -152,7 +163,7 @@ impl<C: Commands> Apps<C> {
     }
 
     /// Off, now and after a start of the server.
-    fn take_down(&self, until: Instant, user: &str, name: &str) -> Result<(), Stop> {
+    pub(crate) fn take_down(&self, until: Instant, user: &str, name: &str) -> Result<(), Stop> {
         self.at_boot(until, name, false)?;
         self.manager(until, START, user, &["stop", name])
             .map_err(|failed| internal(brief("systemctl stop", &failed)))?;
@@ -203,7 +214,7 @@ impl<C: Commands> Apps<C> {
         })
     }
 
-    fn bring_back(&self, app: &str, user: &str, stopped: bool) -> Result<bool, Stop> {
+    pub(crate) fn bring_back(&self, app: &str, user: &str, stopped: bool) -> Result<bool, Stop> {
         let until = Instant::now() + BUDGET;
         let name = self.own_unit(app, user)?;
         // Right after a start of the server the user's manager may not be there yet.
