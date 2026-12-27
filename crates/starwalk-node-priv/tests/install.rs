@@ -2,7 +2,7 @@
 //! makes, and the two doors. That they are so on a node is shown in the step's transcript.
 #![cfg(test)]
 
-use starwalk_node_priv::install::{AGENT_FOLDER, FOLDERS, PROGRAMS, UNITS, settings};
+use starwalk_node_priv::install::{AGENT_FOLDER, FOLDERS, PROGRAMS, UNITS, USERS, settings};
 use sw_frame::v2::{AGENT_DOOR, ROOT_DOOR};
 
 fn unit(name: &str) -> &'static str {
@@ -74,6 +74,34 @@ fn node_install() {
         ["CAP_CHOWN", "CAP_DAC_OVERRIDE"]
     );
     assert!(has(helper, "NoNewPrivileges=yes") && has(helper, "PrivateNetwork=yes"));
+    // The lookup answers root, and has a user of its own without rights, files or another way out than the internet.
+    let door = unit("starwalk-node-lookup.socket");
+    for line in [
+        "ListenStream=/run/starwalk-node/lookup.sock",
+        "SocketUser=root",
+        "SocketGroup=root",
+        "SocketMode=0600",
+        "Accept=no",
+    ] {
+        assert!(has(door, line), "{line}");
+    }
+    let lookup = unit("starwalk-node-lookup.service");
+    for line in [
+        "User=swn-lookup",
+        "NoNewPrivileges=yes",
+        "CapabilityBoundingSet=",
+        "TemporaryFileSystem=/:ro",
+        "RestrictAddressFamilies=AF_INET AF_INET6",
+    ] {
+        assert!(has(lookup, line), "{line}");
+    }
+    // Any of these would put the system back in place of the empty one, as systemd 252 to 257 do it.
+    assert!(!lookup.lines().any(|l| l.starts_with("ProtectSystem=")));
+    assert!(!lookup.contains("ReadWritePaths") && !lookup.contains("/var/lib"));
+    assert_eq!(
+        USERS,
+        [("swn-agent", AGENT_FOLDER), ("swn-lookup", "/nonexistent")]
+    );
     // The files beside the programs. Until a policy says otherwise, nothing may be pulled.
     let settings = settings();
     let text = |name: &str| &settings.iter().find(|(n, _)| *n == name).unwrap().1;

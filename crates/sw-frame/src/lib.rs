@@ -26,9 +26,10 @@ use std::fmt;
 use std::io::{self, Read};
 
 pub use local::{
-    AGENT_DOOR, ANSWER_ANY, ERROR_TYPE, ISSUER_DOOR, OK_TYPE, ROOT_DOOR, answers, issuer_answers,
+    AGENT_DOOR, ANSWER_ANY, ERROR_TYPE, ISSUER_DOOR, LOOKUP_ANSWER, LOOKUP_DOOR, OK_TYPE,
+    ROOT_DOOR, answers, issuer_answers,
 };
-pub use stream::{Deadline, Decoder, Timed, ask, ask_issuer, ask_v2};
+pub use stream::{Deadline, Decoder, Timed, ask, ask_issuer, ask_lookup, ask_v2};
 pub use wire::{Kind, from_horizon, from_node};
 
 /// The most parts in any frame of the local sockets (C10 3.1). The agent protocol has fewer.

@@ -98,6 +98,7 @@ jobs:
           cargo build --locked --release --target ${{ matrix.target }} -p swh
           cargo build --locked --profile release-agent --target ${{ matrix.target }} -p starwalk-node
           cargo build --locked --profile release-agent --target ${{ matrix.target }} -p starwalk-node-priv
+          cargo build --locked --profile release-agent --target ${{ matrix.target }} -p starwalk-node-lookup
       - name: size, start-up and static linking budgets
         run: |
           cargo xtask budgets target/${{ matrix.target }}/release

@@ -1,0 +1,18 @@
+# The door to the lookup (contract C10 5.1). Only root may open it, so only the helper asks.
+[Unit]
+Description=StarWalk registry lookup, its socket
+
+[Socket]
+ListenStream=/run/starwalk-node/lookup.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0755
+Accept=no
+Service=starwalk-node-lookup.service
+RemoveOnStop=yes
+# The program answers one question and ends, so many starts in a row are what it is for.
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

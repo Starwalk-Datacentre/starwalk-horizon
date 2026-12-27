@@ -18,6 +18,7 @@ pub mod docs;
 pub mod ecdsa_cases;
 pub mod evaluate;
 pub mod frame_cases;
+mod lookup_cases;
 pub mod more;
 pub mod mutations;
 pub mod sig_cases;

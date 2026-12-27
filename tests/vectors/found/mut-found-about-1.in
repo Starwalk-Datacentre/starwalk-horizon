@@ -1,0 +1,10 @@
+format = starwalk-found
+version = 1
+ask = about
+result = ok
+port = 53
+port = 53/udp
+port = 8080
+folder = /confi
+
+folder = /data

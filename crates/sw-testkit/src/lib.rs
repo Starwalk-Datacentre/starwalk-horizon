@@ -10,6 +10,8 @@ pub mod before;
 pub mod horizon;
 #[cfg(feature = "horizon")]
 pub mod node;
+#[cfg(feature = "horizon")]
+pub mod site;
 
 use aws_lc_rs::agreement::{ECDH_P256, PrivateKey};
 use aws_lc_rs::digest::{SHA256, SHA512, digest};

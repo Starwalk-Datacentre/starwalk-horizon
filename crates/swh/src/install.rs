@@ -98,7 +98,7 @@ pub const UNITS: [(&str, &str); 11] = [
 ];
 
 /// The programs of the release.
-pub const PROGRAMS: [&str; 8] = [
+pub const PROGRAMS: [&str; 9] = [
     "starwalk-horizon-web",
     "starwalk-horizon-agent",
     "starwalk-horizon-parse",
@@ -107,6 +107,7 @@ pub const PROGRAMS: [&str; 8] = [
     "swh",
     "starwalk-node",
     "starwalk-node-priv",
+    "starwalk-node-lookup",
 ];
 
 /// Setup's port, on the loopback, and the two ports people and servers use unless setup changes them.

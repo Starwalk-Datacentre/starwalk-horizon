@@ -19,7 +19,12 @@ const ALLOWED: &[&str] = &["aws-lc-rs"];
 const READER: &str = "sw-ref";
 
 /// The crates of others in each node program. A rise needs a written reason.
-const NODE_CRATES: &[(&str, usize)] = &[("starwalk-node", 17), ("starwalk-node-priv", 12)];
+const NODE_CRATES: &[(&str, usize)] = &[
+    ("starwalk-node", 17),
+    ("starwalk-node-priv", 12),
+    // An HTTPS client, in a program without files and rights (docs/plan-0.2.0.md section 5).
+    ("starwalk-node-lookup", 25),
+];
 
 const NODE_TARGETS: &[&str] = &["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"];
 

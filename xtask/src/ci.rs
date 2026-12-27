@@ -86,7 +86,7 @@ pub(crate) fn run(args: &[String]) -> u8 {
 
 /// The programs that ship, each with its build profile. Each is built on its own, so that no
 /// feature of one reaches another (spike S3), and the node programs with the size profile.
-pub(crate) const PROGRAMS: [(&str, &str); 9] = [
+pub(crate) const PROGRAMS: [(&str, &str); 10] = [
     ("release", "sw-cli"),
     ("release", "starwalk-horizon-issuer"),
     ("release", "starwalk-horizon-agent"),
@@ -96,6 +96,7 @@ pub(crate) const PROGRAMS: [(&str, &str); 9] = [
     ("release", "swh"),
     ("release-agent", "starwalk-node"),
     ("release-agent", "starwalk-node-priv"),
+    ("release-agent", "starwalk-node-lookup"),
 ];
 
 /// Each program on its own, with `cargo auditable` for a release, which names the crates inside it.

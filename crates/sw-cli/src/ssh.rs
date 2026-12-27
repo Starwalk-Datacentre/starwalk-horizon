@@ -231,7 +231,7 @@ fn begin_script(token: &str, sent: Option<&Sent<'_>>, node: &str, replace: bool)
              cd \"$d\"\n\
              echo '{}  release.tar.gz' | sha256sum -c --quiet -\n\
              echo '{}  {INSTALLER}' | sha256sum -c --quiet -\n\
-             tar -xzf release.tar.gz --no-same-owner --strip-components=2 '{name}/bin/starwalk-node-priv' '{name}/bin/starwalk-node'\n\
+             tar -xzf release.tar.gz --no-same-owner --strip-components=2 --wildcards '{name}/bin/starwalk-node*'\n\
              sh {INSTALLER}\n\
              cd /\n",
             hex(&sent.release.archive_digest),
@@ -794,7 +794,7 @@ mod tests {
                 "cp -- '/tmp/tmp.abc/release.tar.gz' '/tmp/tmp.abc/node-install.sh'",
                 &format!("{}  release.tar.gz' | sha256sum -c", "ab".repeat(32)),
                 &format!("{}  node-install.sh' | sha256sum -c", "cd".repeat(32)),
-                "'starwalk-0.1.0-aarch64/bin/starwalk-node-priv'",
+                "--wildcards 'starwalk-0.1.0-aarch64/bin/starwalk-node*'",
                 "sh node-install.sh",
                 "enrol-begin app-3 >/run/starwalk-enrol-t0k3n/enrol",
             ],

@@ -1,0 +1,6 @@
+format = starwalk-found
+version = 1
+ask = digest
+result = ok
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+port = 80

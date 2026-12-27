@@ -18,6 +18,10 @@ publish = false
 # The one crypto library (CLAUDE.md). Step 1.1: signature checks in sw-sig, and raw primitives
 # (hashes, signing from a fixed test seed) in the second reader sw-ref.
 aws-lc-rs = "1.20"
+# Version 0.2.0, the lookup of a node (docs/plan-0.2.0.md section 5): an HTTPS client, because registries send answers
+# in pieces and lead to other hosts. No defaults: no compression, no cookies, no list of certificates of its own, and
+# TLS by the same rustls and AWS-LC. Only the lookup uses it, as a user without files and rights.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider"] }
 # Step 1.2, the node programs (docs/phase1-plan.md section 4). Safe system calls: peer
 # credentials, locks, file owners, disk use, waiting on a socket. It lets our crates keep
 # `unsafe_code = "forbid"`.

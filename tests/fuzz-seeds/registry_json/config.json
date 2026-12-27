@@ -1,0 +1,1 @@
+{"architecture":"amd64","os":"linux","config":{"Env":["PATH=/bin"],"ExposedPorts":{"80/tcp":{},"53/udp":{},"7000-7003/tcp":{}},"Volumes":{"/data":{},"/var/lib/a b/":{}},"Labels":null},"history":[{"empty_layer":true}],"rootfs":{"type":"layers","diff_ids":[]}}

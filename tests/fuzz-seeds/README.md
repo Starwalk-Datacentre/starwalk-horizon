@@ -14,6 +14,8 @@ method, a target and header lines, and three responses) and `parts_parse/` (list
 `string/` and `line/` hold a text, its written form, and version lines with a few tags below them (C1 3.4.1, 3.4.2).
 `log_file/` holds the log files of one and of two containers as Podman writes them (C9 9.2), with a byte for the size
 of a page before them and 0xFF between two files.
+`registry_json/` holds, made by hand, what a registry sends to the lookup (C10 5.1): how to sign in, the word that lets
+one in, a list of tags, an image for many kinds of computer and for one, and what it says about itself.
 `backup_parse/` holds the two headers of C9 10.2 and a body of made up entries. Its keys are single letters.
 
 The certificates are public data: one of each kind that Horizon makes, for a made up organisation and address.

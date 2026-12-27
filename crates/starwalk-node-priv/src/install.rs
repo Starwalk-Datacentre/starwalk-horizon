@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::unit;
 
 /// The units of a node, as `packaging/node/` holds them.
-pub const UNITS: [(&str, &str); 4] = [
+pub const UNITS: [(&str, &str); 6] = [
     (
         "starwalk-node-priv.socket",
         include_str!("../../../packaging/node/starwalk-node-priv.socket"),
@@ -19,6 +19,14 @@ pub const UNITS: [(&str, &str); 4] = [
     (
         "starwalk-node-priv.service",
         include_str!("../../../packaging/node/starwalk-node-priv.service"),
+    ),
+    (
+        "starwalk-node-lookup.socket",
+        include_str!("../../../packaging/node/starwalk-node-lookup.socket"),
+    ),
+    (
+        "starwalk-node-lookup.service",
+        include_str!("../../../packaging/node/starwalk-node-lookup.service"),
     ),
     (
         "starwalk-node.service",
@@ -34,7 +42,14 @@ pub const APPS: (&str, &str) = (
 );
 
 /// The programs of a node.
-pub const PROGRAMS: [&str; 2] = ["starwalk-node-priv", "starwalk-node"];
+pub const PROGRAMS: [&str; 3] = [
+    "starwalk-node-priv",
+    "starwalk-node",
+    "starwalk-node-lookup",
+];
+
+/// The users of a node's programs, and the folder that stands as their home. The lookup has none.
+pub const USERS: [(&str, &str); 2] = [("swn-agent", AGENT_FOLDER), ("swn-lookup", "/nonexistent")];
 
 /// Root's command on a server: the helper's program under a shorter name (C10 4.6).
 pub const SWN: &str = "/usr/bin/swn";
@@ -181,7 +196,8 @@ mod linux {
     use sw_files::Owner;
 
     use super::{
-        AGENT_FOLDER, APPS, FOLDERS, Host, PROGRAMS, SWN, UNITS, app_users, link, missing, settings,
+        AGENT_FOLDER, APPS, FOLDERS, Host, PROGRAMS, SWN, UNITS, USERS, app_users, link, missing,
+        settings,
     };
 
     const MAX_PROGRAM: u64 = 64 * 1024 * 1024;
@@ -258,10 +274,10 @@ mod linux {
         }
     }
 
-    fn agent_owner() -> Option<Owner> {
+    fn owner(user: &str) -> Option<Owner> {
         read("/etc/passwd").lines().find_map(|line| {
             let mut fields = line.split(':');
-            if fields.next() != Some("swn-agent") {
+            if fields.next() != Some(user) {
                 return None;
             }
             let uid = fields.nth(1)?.parse().ok()?;
@@ -294,32 +310,39 @@ mod linux {
         if rustix::process::geteuid().as_raw() != 0 {
             return Err("the node is installed by root".to_owned());
         }
-        if agent_owner().is_none() {
-            run(
-                "/usr/sbin/useradd",
-                &[
-                    "--system",
-                    "--user-group",
-                    "--no-create-home",
-                    "--home-dir",
-                    "/var/lib/starwalk-agent",
-                    "--shell",
-                    "/usr/sbin/nologin",
-                    "swn-agent",
-                ],
-            )?;
-            say("made the user swn-agent");
+        for (user, home) in USERS {
+            if owner(user).is_none() {
+                run(
+                    "/usr/sbin/useradd",
+                    &[
+                        "--system",
+                        "--user-group",
+                        "--no-create-home",
+                        "--home-dir",
+                        home,
+                        "--shell",
+                        "/usr/sbin/nologin",
+                        user,
+                    ],
+                )?;
+                say(&format!("made the user {user}"));
+            }
         }
-        let agent = agent_owner().ok_or("there is no user swn-agent")?;
+        let agent = owner("swn-agent").ok_or("there is no user swn-agent")?;
         for (path, mode) in FOLDERS {
             let owner = if path == AGENT_FOLDER { agent } else { root };
             folder(path, mode, owner)?;
         }
+        // All are read before one is replaced, so that a folder that lacks one changes nothing.
+        let mut programs = Vec::new();
         for program in PROGRAMS {
             let path = from.join(program);
             let bytes = sw_files::read(&path, MAX_PROGRAM)
                 .map_err(|e| format!("{}: {e}", path.display()))?
                 .ok_or_else(|| format!("{} is not there", path.display()))?;
+            programs.push((program, bytes));
+        }
+        for (program, bytes) in programs {
             let to = Path::new("/usr/lib/starwalk-node").join(program);
             sw_files::replace(&to, None, &bytes, 0o755, root)
                 .map_err(|e| format!("{}: {e}", to.display()))?;
@@ -363,6 +386,7 @@ mod linux {
                 "--now",
                 "starwalk-node-priv.socket",
                 "starwalk-node-priv-root.socket",
+                "starwalk-node-lookup.socket",
             ],
         )?;
         run("/usr/bin/systemctl", &["enable", "starwalk-node.service"])?;

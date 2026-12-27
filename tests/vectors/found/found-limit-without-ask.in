@@ -1,0 +1,5 @@
+format = starwalk-found
+version = 1
+result = registry_limit
+retry = 3600
+

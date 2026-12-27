@@ -1,0 +1,6 @@
+format = starwalk-lookup
+version = 1
+ask = digest
+source = docker.io/library/nginx
+tag = 1.31.2-alpine
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

@@ -25,6 +25,7 @@ sw-pki = { path = "../crates/sw-pki" }
 sw-pkcs12 = { path = "../crates/sw-pkcs12" }
 sw-release = { path = "../crates/sw-release" }
 sw-backup = { path = "../crates/sw-backup" }
+starwalk-node-lookup = { path = "../crates/starwalk-node-lookup" }
 
 # Step 1.1, contracts C1 to C4 and C10. The targets of later steps are added with the crates they test.
 
@@ -383,6 +384,20 @@ bench = false
 [[bin]]
 name = "work_2"
 path = "fuzz_targets/work_2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "versions"
+path = "fuzz_targets/versions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "registry_json"
+path = "fuzz_targets/registry_json.rs"
 test = false
 doc = false
 bench = false

@@ -1,0 +1,5 @@
+format = starwalk-found
+version = 
+ask = tags
+result = registry_limit
+retry = 3600

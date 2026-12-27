@@ -7,8 +7,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Frame, ReadError, Reject, Table, answers, check_lengths, check_start, issuer_answers,
-    read_frame, v2,
+    Frame, LOOKUP_ANSWER, ReadError, Reject, Table, answers, check_lengths, check_start,
+    issuer_answers, read_frame, v2,
 };
 
 /// Takes bytes as they arrive and gives whole frames, so that half a frame is not lost when a read
@@ -97,6 +97,15 @@ pub fn ask_v2(socket: &Path, request: &Frame, within: Duration) -> Result<Frame,
 pub fn ask_issuer(socket: &Path, request: &Frame, within: Duration) -> Result<Frame, ReadError> {
     let table = issuer_answers(request.ftype).ok_or(ReadError::Refused(Reject::BadFormat))?;
     exchange(socket, request, &table, within)
+}
+
+/// Asks the lookup its one question (contract C10 5.1.1) and reads the answer: `OK` or `ERROR`.
+///
+/// # Errors
+/// The socket failed, or the answer is no frame of the lookup.
+pub fn ask_lookup(socket: &Path, question: Vec<u8>, within: Duration) -> Result<Frame, ReadError> {
+    let request = Frame::new(0x01, vec![question]);
+    exchange(socket, &request, &LOOKUP_ANSWER, within)
 }
 
 fn exchange(

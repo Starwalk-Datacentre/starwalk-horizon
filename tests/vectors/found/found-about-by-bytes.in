@@ -1,0 +1,8 @@
+format = starwalk-found
+version = 1
+ask = about
+result = ok
+port = 8080
+port = 9
+folder = /config
+folder = /data

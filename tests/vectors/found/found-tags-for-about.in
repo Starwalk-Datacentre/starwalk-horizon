@@ -1,0 +1,8 @@
+format = starwalk-found
+version = 1
+ask = about
+result = ok
+left_out = 2
+tag = 1.31.1
+tag = 1.31.2
+tag = latest

@@ -1,0 +1,5 @@
+format = starwalk-lookup
+version = 1
+ask = digest
+source = 10.0.0.7:5000/library/nginx
+tag = 1.31.2-alpine

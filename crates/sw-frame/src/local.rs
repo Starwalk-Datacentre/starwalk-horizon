@@ -66,6 +66,15 @@ pub const ISSUER_DOOR: Table = Table {
     other_door: &[],
 };
 
+/// The one question of the lookup (C10 5.1.1), which is a document of its own and no call.
+const LOOKUP: [Spec; 1] = [Spec::new(0x01, 1, 1, 1024)];
+
+/// What the lookup accepts on its socket.
+pub const LOOKUP_DOOR: Table = Table {
+    specs: &LOOKUP,
+    other_door: &[],
+};
+
 macro_rules! answer_table {
     ($name:ident, $min:expr, $max:expr, $total:expr) => {
         const $name: [Spec; 2] = [Spec::new(OK_TYPE, $min, $max, $total), ERROR];
@@ -83,6 +92,13 @@ answer_table!(INSTALL_OK, 3, 3, 24_576);
 answer_table!(RELOAD_OK, 1, 3, 24_576);
 answer_table!(KEY_OK, 2, 2, 8192);
 answer_table!(ANY_OK, 1, 32, 528_384);
+answer_table!(LOOKUP_OK, 1, 1, 1_048_576);
+
+/// What the lookup answers.
+pub const LOOKUP_ANSWER: Table = Table {
+    specs: &LOOKUP_OK,
+    other_door: &[],
+};
 
 /// An answer whose verb is not known to the reader: the largest of the limits.
 pub const ANSWER_ANY: Table = Table {

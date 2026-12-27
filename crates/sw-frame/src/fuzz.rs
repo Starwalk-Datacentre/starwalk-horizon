@@ -8,8 +8,8 @@
 use std::io::Cursor;
 
 use crate::{
-    AGENT_DOOR, ANSWER_ANY, ISSUER_DOOR, ROOT_DOOR, ReadError, Table, answers, from_horizon,
-    from_node, issuer_answers, parse, read_frame, v2,
+    AGENT_DOOR, ANSWER_ANY, ISSUER_DOOR, LOOKUP_ANSWER, LOOKUP_DOOR, ROOT_DOOR, ReadError, Table,
+    answers, from_horizon, from_node, issuer_answers, parse, read_frame, v2,
 };
 
 /// An invariant that broke. The fuzz target turns it into a crash.
@@ -81,6 +81,8 @@ pub fn lframe_parse(data: &[u8]) -> Result<(), Fault> {
         AGENT_DOOR,
         ROOT_DOOR,
         ISSUER_DOOR,
+        LOOKUP_DOOR,
+        LOOKUP_ANSWER,
         ANSWER_ANY,
         v2::AGENT_DOOR,
         v2::ROOT_DOOR,

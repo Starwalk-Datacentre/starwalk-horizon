@@ -20,7 +20,7 @@ ReadWritePaths=/var/lib/starwalk-node /etc/starwalk-node /var/lib/starwalk-agent
 ReadWritePaths=/etc/systemd/user /var/lib/starwalk-apps /usr/lib/starwalk-node
 # Never its own programs or the templates.
 ReadOnlyPaths=/usr/lib/starwalk-node/starwalk-node-priv /usr/lib/starwalk-node/starwalk-node
-ReadOnlyPaths=/usr/lib/starwalk-node/templates
+ReadOnlyPaths=/usr/lib/starwalk-node/starwalk-node-lookup /usr/lib/starwalk-node/templates
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

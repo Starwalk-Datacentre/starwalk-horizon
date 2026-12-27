@@ -18,6 +18,7 @@ const BUDGETS: &[(&str, u64)] = &[
     ("swh", 8 * MIB),
     ("starwalk-node", 3 * MIB),
     ("starwalk-node-priv", 3 * MIB),
+    ("starwalk-node-lookup", 3 * MIB),
     ("starwalk-horizon-web", 12 * MIB),
     ("starwalk-horizon-agent", 12 * MIB),
     ("starwalk-horizon-parse", 12 * MIB),

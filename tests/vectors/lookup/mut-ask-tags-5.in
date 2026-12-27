@@ -1,0 +1,5 @@
+format = starwalk-lookup
+versibn = 1
+ask = tags
+source = registry.example.com:5000/team/web
+private = yes

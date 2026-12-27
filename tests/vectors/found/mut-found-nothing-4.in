@@ -1,0 +1,4 @@
+format = starwak-found
+version = 1
+ask = digest
+result = not_found

@@ -3,9 +3,9 @@
 //! a rule of the contract is about, and with one byte changed.
 
 use super::Set;
-use super::approval_cases;
 use super::docs::Group;
 use super::mutations::mutate_once;
+use super::{approval_cases, lookup_cases};
 use crate::examples::Built;
 use crate::internal::user_of;
 use crate::rng::Rng;
@@ -472,7 +472,7 @@ fn bases(built: &Built) -> Vec<Base> {
     // Last, because each base takes its random changes from one row of numbers.
     out.push(("ask", None, "ask", file("api/ask")));
     out.push(("answer", None, "answer", file("api/answer")));
-    for (group, name, text) in approval_cases::BASES {
+    for (group, name, text) in approval_cases::BASES.iter().chain(lookup_cases::BASES) {
         out.push((group, None, name, fill(text)));
     }
     out
@@ -2499,7 +2499,11 @@ pub fn add_all(set: &mut Set, built: &Built) -> Result<(), String> {
             want,
         ));
     }
-    for (which, name, changes, want) in CASES.iter().chain(approval_cases::CASES) {
+    for (which, name, changes, want) in CASES
+        .iter()
+        .chain(approval_cases::CASES)
+        .chain(lookup_cases::CASES)
+    {
         let (group, verb, base, text) = find(which)?;
         let mut changed = text.clone();
         for (from, to) in *changes {
@@ -2529,7 +2533,11 @@ pub fn add_all(set: &mut Set, built: &Built) -> Result<(), String> {
         .into_iter()
         .for_each(|e| wrong.push(e));
     }
-    for (which, name, from, line, most) in LIMITS.iter().chain(approval_cases::LIMITS) {
+    for (which, name, from, line, most) in LIMITS
+        .iter()
+        .chain(approval_cases::LIMITS)
+        .chain(lookup_cases::LIMITS)
+    {
         let (group, verb, base, text) = find(which)?;
         for (count, want) in [(*most, true), (most.saturating_add(1), false)] {
             let full = text.replacen(&fill(from), &many(&fill(line), count), 1);

@@ -1,0 +1,8 @@
+format = starwalk-versions
+version = 1
+source = docker.io/library/nginx
+looked = 1799000000
+code = ok
+seen = 1.31.1 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+seen = 1.31.2 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1798500000
+seen = 1.31.2 sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 1798400000

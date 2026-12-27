@@ -702,6 +702,36 @@ pub fn list(data: &[u8]) -> Result<(), Fault> {
     )
 }
 
+/// The fuzz target `versions`: arbitrary bytes into the readers of a question to the lookup, of its answer, and of what
+/// a server saw.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn versions(data: &[u8]) -> Result<(), Fault> {
+    use v2::lookup::{FOUND_SCHEMA, Found, LOOKUP_SCHEMA, Lookup, VERSIONS_SCHEMA, Versions};
+    both(
+        data,
+        "format = starwalk-lookup\nversion = 1\n",
+        LOOKUP_SCHEMA.max_bytes,
+        Lookup::parse,
+        Lookup::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-found\nversion = 1\n",
+        FOUND_SCHEMA.max_bytes,
+        Found::parse,
+        Found::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-versions\nversion = 1\n",
+        VERSIONS_SCHEMA.max_bytes,
+        Versions::parse,
+        Versions::to_bytes,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::intent_parse;

@@ -1,0 +1,5 @@
+format = starwalk-lookup
+version = 1
+ask = about
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+

@@ -1,0 +1,5 @@
+format = starwalk-found
+version = 1
+ask = digest
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+

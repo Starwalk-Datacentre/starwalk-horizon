@@ -15,6 +15,7 @@ pub mod checks;
 pub mod examples;
 pub mod frames;
 pub mod internal;
+pub mod lookup;
 pub mod policy;
 pub mod prim;
 pub mod rng;

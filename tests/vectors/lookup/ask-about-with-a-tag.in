@@ -1,0 +1,6 @@
+format = starwalk-lookup
+version = 1
+ask = about
+source = ghcr.io/example/photos
+tag = latest
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

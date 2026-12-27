@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::approval;
 use crate::caps::is_refusal_of_version_1;
 use crate::internal::user_of;
+use crate::lookup;
 use crate::schemas::{POLICY_APP, POLICY_SIGNER};
 use crate::text::{
     self, Doc, Key, Kind, MAX_LINE_BYTES, Order, Refuse, Schema, Section, many, opt, req,
@@ -1163,7 +1164,7 @@ pub(crate) fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
 }
 
 /// The groups of cases, each with its schema. The cases of `hcall-2` and `hcall-2-answer` name a verb.
-pub static GROUPS: [(&str, &Schema); 16] = [
+pub static GROUPS: [(&str, &Schema); 19] = [
     ("policy-2", &POLICY),
     ("click", &CLICK),
     ("ask", &ASK),
@@ -1180,6 +1181,9 @@ pub static GROUPS: [(&str, &Schema); 16] = [
     ("appstate", &APPSTATE),
     ("intent-2", &approval::APPROVAL),
     ("list", &approval::LIST),
+    ("lookup", &lookup::LOOKUP),
+    ("found", &lookup::FOUND),
+    ("versions", &lookup::VERSIONS),
 ];
 
 /// The schema of a group of this file.
@@ -1231,6 +1235,9 @@ pub fn check(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Doc, Refuse>
         "appstate" => appstate_rules(&doc),
         "intent-2" => approval::approval_rules(&doc),
         "list" => must(doc.all("approval").count() > 1, "a list of one"),
+        "lookup" => lookup::question_rules(&doc),
+        "found" => lookup::answer_rules(&doc),
+        "versions" => lookup::versions_rules(&doc),
         _ => Ok(()),
     }
     .map_err(Refuse::bad)?;

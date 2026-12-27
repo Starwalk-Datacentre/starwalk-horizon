@@ -21,7 +21,7 @@ use sw_text::PublicKey;
 
 use crate::Fault;
 
-fn fault<E>(what: &'static str) -> impl Fn(E) -> Fault {
+pub(crate) fn fault<E>(what: &'static str) -> impl Fn(E) -> Fault {
     move |_| Fault(what)
 }
 
@@ -112,7 +112,7 @@ impl Ca {
     }
 
     /// The listener's certificate and key, for an IP address or a name.
-    fn server(
+    pub(crate) fn server(
         &self,
         address: &str,
     ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), Fault> {

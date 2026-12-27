@@ -39,6 +39,7 @@ Documents. The input is `<case>.in`, and the verdict is `accept sha256:...` or `
 | `receipt-2`, `report-2`, `logs-2` | C6 5 to 7.1 | The same documents as above in version 2. At most 500 apps and 1,000 of their containers in a report |
 | `nodestate-2`, `appstate` | C10 6.1 | What a server keeps about itself and about one app |
 | `intent-2`, `list` | C2 3 and 4.2 | An approval of version 2, with the rules of C2 3.5, and a list of 2 to 24 approvals. That the files are there and match is the node's check |
+| `lookup`, `found`, `versions` | C10 5.1.1 and 6.1 | A question to the lookup, its answer, and what a server saw of one source |
 | `hcall-2`, `hcall-2-answer` | C10 4.2 and 4.3 | A call of version 2 and the call document of an `OK` answer, for the verb in `<case>.verb` |
 | `types` | C1 3.3, 3.4 and 3.6 | A small format that no contract has, with one key for each type that revision 23 added. Its keys are below |
 
