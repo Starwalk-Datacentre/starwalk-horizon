@@ -115,6 +115,10 @@ pub struct Ground {
     pub homes: Mutex<PathBuf>,
     /// What the reader of a log says instead of what is in the files.
     pub said: Mutex<Option<Vec<u8>>>,
+    /// The filter cannot be loaded.
+    pub no_filter: AtomicBool,
+    /// What was asked last for what stands around the apps: the memory, and the users that are let through.
+    pub walls: Mutex<(u32, Vec<String>)>,
 }
 
 impl Ground {
@@ -235,6 +239,11 @@ impl Runs for Ground {
 
     fn settle(&self, app: &str, _user: &str) {
         self.note(format!("settle {app}"));
+    }
+
+    fn walls(&self, memory_mb: u32, let_through: &[String]) -> bool {
+        *self.walls.lock().unwrap() = (memory_mb, let_through.to_vec());
+        !self.no_filter.load(Ordering::SeqCst)
     }
 }
 

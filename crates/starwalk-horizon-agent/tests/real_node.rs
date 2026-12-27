@@ -143,6 +143,10 @@ impl Runs for Gate {
     }
 
     fn settle(&self, _app: &str, _user: &str) {}
+
+    fn walls(&self, _memory_mb: u32, _let_through: &[String]) -> bool {
+        true
+    }
 }
 
 fn key(seed: u8) -> TestKey {

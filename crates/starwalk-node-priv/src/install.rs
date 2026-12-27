@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::{container, unit};
 
 /// The units of a node, as `packaging/node/` holds them.
-pub const UNITS: [(&str, &str); 6] = [
+pub const UNITS: [(&str, &str); 7] = [
     (
         "starwalk-node-priv.socket",
         include_str!("../../../packaging/node/starwalk-node-priv.socket"),
@@ -27,6 +27,10 @@ pub const UNITS: [(&str, &str); 6] = [
     (
         "starwalk-node-lookup.service",
         include_str!("../../../packaging/node/starwalk-node-lookup.service"),
+    ),
+    (
+        "starwalk-node-filter.service",
+        include_str!("../../../packaging/node/starwalk-node-filter.service"),
     ),
     (
         "starwalk-node.service",
@@ -106,8 +110,13 @@ pub struct Host {
     pub slirp4netns: bool,
     /// The kernel allows user namespaces.
     pub user_namespaces: bool,
-    /// The controllers that user managers are given.
-    pub delegated: Vec<String>,
+    /// The limits that the kernel offers. The settings of each app's user hand them on (C9 9.3), so it does not matter
+    /// what this system hands on by itself.
+    pub controllers: Vec<String>,
+    /// `nft` is there.
+    pub nftables: bool,
+    /// Podman's network with names: `netavark` and `aardvark-dns`.
+    pub names: bool,
 }
 
 /// What a host lacks, one line each, with the package to install. An empty list means the node
@@ -137,14 +146,26 @@ pub fn missing(host: &Host) -> Vec<String> {
         None => {}
     }
     need(host.user_namespaces, "user namespaces in the kernel");
-    let delegated = ["cpu", "memory", "pids"]
+    let limits = ["cpu", "memory", "pids"]
         .iter()
-        .all(|c| host.delegated.iter().any(|d| d == c));
-    need(
-        delegated,
-        "cgroup v2 with cpu, memory and pids delegated to user managers",
-    );
+        .all(|limit| host.controllers.iter().any(|there| there == limit));
+    need(limits, "cgroup v2 with cpu, memory and pids in the kernel");
     lines
+}
+
+/// What a host lacks for the apps of this version, as [`missing`] says it. A server that 0.1.0 set up may lack it: its
+/// apps run on, and it takes no other ones (C9 9.1).
+#[must_use]
+pub fn missing_for_apps(host: &Host) -> Vec<String> {
+    let needs = [
+        (host.nftables, "nft: the package nftables"),
+        (
+            host.names,
+            "names in the network of an app: the packages netavark and aardvark-dns",
+        ),
+    ];
+    let lacks = needs.iter().filter(|(there, _)| !there);
+    lacks.map(|(_, what)| (*what).to_owned()).collect()
 }
 
 /// The users of apps in the text of `/etc/passwd`.
@@ -201,8 +222,9 @@ mod linux {
 
     use super::{
         AGENT_FOLDER, APPS, FOLDERS, Host, PROGRAMS, SWN, UNITS, USERS, app_users, link, missing,
-        settings,
+        missing_for_apps, settings,
     };
+    use crate::filter::NFT;
 
     const MAX_PROGRAM: u64 = 64 * 1024 * 1024;
 
@@ -226,26 +248,6 @@ mod linux {
 
     fn read(path: &str) -> String {
         std::fs::read_to_string(path).unwrap_or_default()
-    }
-
-    /// The controllers that systemd gives to user managers, with what root has added to their unit.
-    fn delegated() -> Vec<String> {
-        let words = output(
-            "/usr/bin/systemctl",
-            &[
-                "show",
-                "user@0.service",
-                "--property=DelegateControllers",
-                "--value",
-            ],
-        )
-        .unwrap_or_default();
-        let available = read("/sys/fs/cgroup/cgroup.controllers");
-        words
-            .split_whitespace()
-            .filter(|w| available.split_whitespace().any(|a| a == *w))
-            .map(str::to_owned)
-            .collect()
     }
 
     /// The host as it is.
@@ -274,7 +276,17 @@ mod linux {
                 .trim()
                 .parse()
                 .is_ok_and(|n: u64| n > 0),
-            delegated: delegated(),
+            controllers: read("/sys/fs/cgroup/cgroup.controllers")
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+            nftables: exists(NFT),
+            names: ["/usr/lib/podman", "/usr/libexec/podman"]
+                .iter()
+                .any(|folder| {
+                    let there = |name| Path::new(folder).join(name).exists();
+                    there("netavark") && there("aardvark-dns")
+                }),
         }
     }
 
@@ -303,7 +315,19 @@ mod linux {
     /// # Errors
     /// The host lacks something, or a step failed.
     pub fn install(from: &Path, say: fn(&str)) -> Result<(), String> {
-        let lacking = missing(&look());
+        let host = look();
+        let enrolled = Path::new("/etc/starwalk-node/node.conf").exists();
+        let mut lacking = missing(&host);
+        let for_apps = missing_for_apps(&host);
+        if enrolled {
+            for line in &for_apps {
+                say(&format!(
+                    "apps that were added before run on. For new ones this server lacks {line}"
+                ));
+            }
+        } else {
+            lacking.extend(for_apps);
+        }
         if !lacking.is_empty() {
             return Err(format!(
                 "this host cannot be a node yet. It lacks:\n  {}",
@@ -393,7 +417,14 @@ mod linux {
                 "starwalk-node-lookup.socket",
             ],
         )?;
-        run("/usr/bin/systemctl", &["enable", "starwalk-node.service"])?;
+        run(
+            "/usr/bin/systemctl",
+            &[
+                "enable",
+                "starwalk-node.service",
+                "starwalk-node-priv.service",
+            ],
+        )?;
         // A node that is updated keeps its state, and runs the new programs from now.
         run(
             "/usr/bin/systemctl",
@@ -403,7 +434,7 @@ mod linux {
                 "starwalk-node.service",
             ],
         )?;
-        say(if Path::new("/etc/starwalk-node/node.conf").exists() {
+        say(if enrolled {
             "the node is updated. It is enrolled already, and its rules and apps are as they were"
         } else {
             "the node is installed. Enrol it from your own machine"
@@ -414,7 +445,7 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
-    use super::{APPS, Host, UNITS, app_users, link, missing};
+    use super::{APPS, Host, UNITS, app_users, link, missing, missing_for_apps};
 
     fn good() -> Host {
         Host {
@@ -426,7 +457,9 @@ mod tests {
             pasta: true,
             slirp4netns: false,
             user_namespaces: true,
-            delegated: ["cpu", "memory", "pids"].map(str::to_owned).to_vec(),
+            controllers: ["cpu", "memory", "pids"].map(str::to_owned).to_vec(),
+            nftables: true,
+            names: true,
         }
     }
 
@@ -451,10 +484,20 @@ mod tests {
         };
         assert_eq!(missing(&no_pasta), ["pasta: the package passt"]);
         let part = Host {
-            delegated: vec!["memory".to_owned(), "pids".to_owned()],
+            controllers: vec!["memory".to_owned(), "pids".to_owned()],
             ..good()
         };
         assert_eq!(missing(&part).len(), 1);
+        // What only the apps of this version need stands by itself: an older server goes on without it.
+        assert!(missing_for_apps(&good()).is_empty());
+        let older = Host {
+            nftables: false,
+            names: false,
+            ..good()
+        };
+        assert!(missing(&older).is_empty());
+        let lacks = missing_for_apps(&older);
+        assert!(lacks.len() == 2 && lacks[0].contains("nftables") && lacks[1].contains("netavark"));
     }
 
     /// The command `swn` is a link, put in place of an earlier link and never of somebody's file (C9 9.1).

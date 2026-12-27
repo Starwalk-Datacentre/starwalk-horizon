@@ -597,8 +597,9 @@ fn can_do(
     known: Option<&AppState>,
     now: u64,
 ) -> Result<(), Code> {
+    let look = (server.look)(&of.name);
     if matches!(change, Change::Deploy(_)) {
-        return Ok(());
+        return deny(look.no_filter, Code::NoFilter);
     }
     let app = known.ok_or(Code::UnknownApp)?;
     let removed = app.removed.is_some();
@@ -611,6 +612,7 @@ fn can_do(
             return deny(removed || over, Code::NothingToDo);
         }
         Change::Restore(time) => {
+            deny(app.form != 1 && look.no_filter, Code::NoFilter)?;
             let there = app.copies.iter().any(|copy| copy.time == *time);
             return deny(!there, Code::CopyGone);
         }
@@ -624,8 +626,11 @@ fn can_do(
     // Nothing is left of it but its data, or its first deploy failed.
     deny(removed || app.runs.is_empty(), Code::NothingToDo)?;
     match change {
-        Change::Update(take) if !take.is_empty() => can_take(app, take),
-        _ => something_to_do(verb, app, &(server.look)(&of.name), now),
+        Change::Update(take) if !take.is_empty() => {
+            deny(look.no_filter, Code::NoFilter)?;
+            can_take(app, take)
+        }
+        _ => something_to_do(verb, app, &look, now),
     }
 }
 

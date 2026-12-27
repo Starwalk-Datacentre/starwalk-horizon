@@ -1,5 +1,6 @@
-# The node helper (contracts C9 9 and C10). systemd starts it once, on the first connection to
-# either socket, and it stays running as the only writer of its state and journal.
+# The node helper (contracts C9 9 and C10). systemd starts it once, with the server or on the first connection to a
+# socket, and it stays running as the only writer of its state and journal. It looks after the filter between the apps
+# and the server (C9 9.4), so it does not wait for the agent.
 [Unit]
 Description=StarWalk node helper
 Requires=starwalk-node-priv.socket starwalk-node-priv-root.socket
@@ -18,6 +19,8 @@ UMask=0077
 ProtectSystem=strict
 ReadWritePaths=/var/lib/starwalk-node /etc/starwalk-node /var/lib/starwalk-agent
 ReadWritePaths=/etc/systemd/user /var/lib/starwalk-apps /usr/lib/starwalk-node
+# The slice of all apps, and the settings of their users' managers.
+ReadWritePaths=/etc/systemd/system
 # Never its own programs or the templates.
 ReadOnlyPaths=/usr/lib/starwalk-node/starwalk-node-priv /usr/lib/starwalk-node/starwalk-node
 ReadOnlyPaths=/usr/lib/starwalk-node/starwalk-node-lookup /usr/lib/starwalk-node/templates
@@ -37,3 +40,6 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

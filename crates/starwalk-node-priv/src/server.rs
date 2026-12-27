@@ -163,6 +163,21 @@ fn look(system: &dyn System, runs: &dyn Runs, table: &Mutex<Table>) -> bool {
     counts
 }
 
+/// Looks after what stands around the apps (C9 9.3 and 9.4).
+fn walls(runs: &dyn Runs, table: &Mutex<Table>) {
+    let (memory, let_through) = table
+        .lock()
+        .map(|t| {
+            let memory = t.facts.as_ref().map_or(0, |facts| facts.memory_mb);
+            (memory, t.let_through.clone())
+        })
+        .unwrap_or_default();
+    let there = runs.walls(memory, &let_through);
+    if let Ok(mut table) = table.lock() {
+        table.filter = there;
+    }
+}
+
 /// Starts the writer, the monitor and the two sockets. The state is read and reconciled, and every app was looked at
 /// once, before either socket is served.
 ///
@@ -183,6 +198,7 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
         log: options.log,
     })?;
     look(options.system.as_ref(), options.runs.as_ref(), &table);
+    walls(options.runs.as_ref(), &table);
     let stop = Arc::new(AtomicBool::new(false));
     let writer = thread::Builder::new()
         .name("starwalk-writer".to_owned())
@@ -244,7 +260,12 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
             .name("starwalk-monitor".to_owned())
             .spawn(move || {
                 let mut next = Instant::now() + MONITOR;
+                let mut next_walls = Instant::now() + options.timing.walls;
                 while !monitor_stop.load(Ordering::SeqCst) {
+                    if Instant::now() >= next_walls {
+                        walls(runs.as_ref(), &table);
+                        next_walls = Instant::now() + options.timing.walls;
+                    }
                     if Instant::now() >= next && look(system.as_ref(), runs.as_ref(), &table) {
                         next = Instant::now() + MONITOR;
                     }

@@ -56,6 +56,10 @@ pub trait Runs: Send + Sync + 'static {
     /// After an action of 0.1.0 that was interrupted: sets root's bound back to what the unit runs. It starts and
     /// stops nothing.
     fn settle(&self, app: &str, user: &str);
+    /// Keeps what stands around all apps in place: the slice with their memory, for a server that has this much, and
+    /// the filter that keeps their users from the server, but for the users that are let through. Says whether the
+    /// filter is there (C9 9.3 and 9.4).
+    fn walls(&self, memory_mb: u32, let_through: &[String]) -> bool;
 }
 
 /// What an app's unit says at one moment.
@@ -260,5 +264,10 @@ impl<C: Commands> Runs for Apps<C> {
 
     fn settle(&self, app: &str, user: &str) {
         Actions::settle(self, app, user);
+    }
+
+    fn walls(&self, memory_mb: u32, let_through: &[String]) -> bool {
+        self.keep_slice(memory_mb);
+        self.keep_filter(let_through)
     }
 }

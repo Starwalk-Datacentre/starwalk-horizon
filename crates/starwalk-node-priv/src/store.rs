@@ -20,6 +20,7 @@ use sw_text::{Refusal, Source, Type};
 
 use crate::chain::JournalView;
 use crate::disk;
+use crate::filter;
 use crate::layout::Layout;
 use crate::unit;
 
@@ -326,6 +327,22 @@ fn hex(digest: &[u8; 32]) -> String {
 fn versions_file(layout: &Layout, source: &Source) -> io::Result<PathBuf> {
     let digest = sha256(source.to_string().as_bytes()).map_err(io::Error::other)?;
     Ok(layout.versions().join(hex(&digest)))
+}
+
+/// The users of apps whom the filter lets through, read when the server starts and the helper does not run yet. `None`
+/// while the state is still one of 0.1.0, which has no app that is kept out. It changes no file.
+///
+/// # Errors
+/// The folder of the apps could not be read.
+pub fn let_through(layout: &Layout, log: fn(&str)) -> io::Result<Option<Vec<String>>> {
+    if Old::is_there(layout) {
+        return Ok(None);
+    }
+    let mut loaded = Loaded::default();
+    read_apps(layout, &mut loaded, log)?;
+    read_approvals(layout, &mut loaded, log);
+    let users = filter::let_through(loaded.apps.values(), &loaded.deploys);
+    Ok(Some(users))
 }
 
 /// What this server saw of a source. A file that cannot be used is as none: the wait starts anew (C10 6).

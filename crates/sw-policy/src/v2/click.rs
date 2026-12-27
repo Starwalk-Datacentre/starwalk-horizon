@@ -60,6 +60,8 @@ pub struct Look {
     pub up: Option<bool>,
     /// Whether a version is ready.
     pub ready: bool,
+    /// The filter between the apps and the server is not in place (C9 9.4).
+    pub no_filter: bool,
     /// The approval in force. `None` for an app of 0.1.0, and when its text cannot be used.
     pub in_force: Option<InForce>,
 }
@@ -345,6 +347,12 @@ pub(super) fn something_to_do(
     look: &Look,
     now: u64,
 ) -> Result<(), Code> {
+    let starts = matches!(
+        verb,
+        Allowed::Start | Allowed::Restart | Allowed::Update | Allowed::Undo
+    );
+    // An app of 0.1.0 goes on as it did before there was a filter.
+    deny(starts && app.form != 1 && look.no_filter, Code::NoFilter)?;
     match verb {
         Allowed::Start => deny(!app.stopped && look.up == Some(true), Code::NothingToDo),
         Allowed::Stop => deny(app.stopped && look.up != Some(true), Code::NothingToDo),
@@ -393,7 +401,7 @@ fn is_here(app: &AppState) -> bool {
 /// limits and the lock. What nobody can do to the app at this moment is still refused.
 ///
 /// # Errors
-/// `unknown_app`, `policy_denied`, `nothing_to_do` and `busy`.
+/// `unknown_app`, `policy_denied`, `no_filter`, `nothing_to_do` and `busy`.
 pub fn by_root(server: &Server<'_>, name: &str, verb: Action) -> Result<(), Code> {
     let verb = verb_of(verb).ok_or(Code::BadFormat)?;
     let known = server.apps.get(name).filter(|app| is_here(app));

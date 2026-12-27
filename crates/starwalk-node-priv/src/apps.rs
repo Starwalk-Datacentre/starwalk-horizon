@@ -21,6 +21,7 @@ use crate::actions::{Actions, Job, Outcome, Running};
 use crate::commands::{Commands, Failed, podman_version};
 use crate::logs::READING;
 use crate::unit::{self, Limits, Network, Values};
+use crate::walls::Filter;
 
 /// The whole of one action. It is under the 1800 seconds of C10 5 rule 4, so that the helper
 /// never gives up on an action whose programs still run.
@@ -51,6 +52,10 @@ pub struct Folders {
     pub etc: PathBuf,
     /// The kernel's groups of programs: `/sys/fs/cgroup`.
     pub groups: PathBuf,
+    /// The units of the system: `/etc/systemd/system`.
+    pub system: PathBuf,
+    /// The programs of Horizon, when it runs on this machine too: `/opt/starwalk/current`.
+    pub horizon: PathBuf,
 }
 
 impl Folders {
@@ -63,6 +68,8 @@ impl Folders {
             homes: PathBuf::from("/var/lib/starwalk-apps"),
             etc: PathBuf::from("/etc"),
             groups: PathBuf::from("/sys/fs/cgroup"),
+            system: PathBuf::from("/etc/systemd/system"),
+            horizon: PathBuf::from("/opt/starwalk/current"),
         }
     }
 }
@@ -101,7 +108,7 @@ pub(crate) fn brief(what: &str, failed: &Failed) -> String {
         .collect();
     match failed.status {
         Some(status) => format!("{what} ended with {status}: {said}"),
-        None => format!("{what} did not end in time: {said}"),
+        None => format!("{what} did not start or did not end in time: {said}"),
     }
 }
 
@@ -155,8 +162,9 @@ fn free_block(ranges: &[Range], ids: &[u32]) -> Option<u32> {
 #[derive(Debug)]
 pub struct Apps<C> {
     commands: C,
-    folders: Folders,
-    root: Owner,
+    pub(crate) folders: Folders,
+    pub(crate) root: Owner,
+    pub(crate) filter: Mutex<Filter>,
     major: Mutex<Option<u32>>,
     pub(crate) log: fn(&str),
     /// How long an app has to run without a restart to count as healthy (C2 3.10).
@@ -171,6 +179,7 @@ impl<C: Commands> Apps<C> {
             commands,
             folders,
             root,
+            filter: Mutex::default(),
             major: Mutex::new(None),
             log,
             steady: Duration::from_secs(10),
@@ -182,6 +191,22 @@ impl<C: Commands> Apps<C> {
     pub fn steady_after(mut self, steady: Duration) -> Apps<C> {
         self.steady = steady;
         self
+    }
+
+    /// A program with bytes for its standard input.
+    pub(crate) fn program_with(
+        &self,
+        program: &str,
+        args: &[&str],
+        input: &[u8],
+        within: Duration,
+    ) -> Result<Vec<u8>, Failed> {
+        self.commands.run_with(program, args, input, within)
+    }
+
+    /// The list of users.
+    pub(crate) fn passwd(&self) -> Option<String> {
+        std::fs::read_to_string(self.folders.etc.join("passwd")).ok()
     }
 
     pub(crate) fn run_program(
@@ -268,8 +293,7 @@ impl<C: Commands> Apps<C> {
 
     /// The uid and gid of a user, from the local list.
     pub(crate) fn account(&self, name: &str) -> Option<(u32, u32)> {
-        let list = std::fs::read_to_string(self.folders.etc.join("passwd")).ok()?;
-        list.lines().find_map(|line| {
+        self.passwd()?.lines().find_map(|line| {
             let mut fields = line.split(':');
             if fields.next()? != name {
                 return None;

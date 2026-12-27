@@ -61,6 +61,8 @@ pub enum Code {
     UnknownApp,
     /// A click may not do this here.
     ClickDenied,
+    /// The filter between the apps and the server is not in place.
+    NoFilter,
     /// No version is ready.
     NothingReady,
     /// There is no step to go back.
@@ -111,7 +113,7 @@ impl Code {
 
     /// The refusals of an approval that this crate decides, in the order of C2 5. The others of step 10 are found out
     /// by the helper.
-    pub const APPROVAL: [Code; 30] = [
+    pub const APPROVAL: [Code; 31] = [
         Code::TooLarge,
         Code::BadSignature,
         Code::UnknownSigner,
@@ -137,6 +139,7 @@ impl Code {
         Code::GenerationGap,
         Code::BaseChanged,
         Code::PolicyDenied,
+        Code::NoFilter,
         Code::CopiesFull,
         Code::CopyGone,
         Code::NothingReady,
@@ -157,9 +160,9 @@ impl Code {
         Code::PowerWidened,
     ];
 
-    /// The refusals of a click that this crate decides, in the order of C2 9.3. `no_filter` and `no_space` are found
-    /// out by the helper.
-    pub const CLICK: [Code; 17] = [
+    /// The refusals of a click that this crate decides, in the order of C2 9.3. `no_space` is found out by the
+    /// helper.
+    pub const CLICK: [Code; 18] = [
         Code::TooLarge,
         Code::BadFormat,
         Code::BadVersion,
@@ -172,6 +175,7 @@ impl Code {
         Code::UnknownApp,
         Code::ClickDenied,
         Code::PolicyDenied,
+        Code::NoFilter,
         Code::NothingReady,
         Code::NothingToUndo,
         Code::NothingToDo,
@@ -210,6 +214,7 @@ impl Code {
             Code::Rate => "rate",
             Code::UnknownApp => "unknown_app",
             Code::ClickDenied => "click_denied",
+            Code::NoFilter => "no_filter",
             Code::NothingReady => "nothing_ready",
             Code::NothingToUndo => "nothing_to_undo",
             Code::NothingToDo => "nothing_to_do",

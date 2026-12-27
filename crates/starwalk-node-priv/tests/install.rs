@@ -61,6 +61,7 @@ fn node_install() {
         "/etc/systemd/user",
         "/var/lib/starwalk-apps",
         "/usr/lib/starwalk-node",
+        "/etc/systemd/system",
     ] {
         assert!(writes.contains(&path), "{path}");
     }
@@ -74,6 +75,24 @@ fn node_install() {
         ["CAP_CHOWN", "CAP_DAC_OVERRIDE"]
     );
     assert!(has(helper, "NoNewPrivileges=yes") && has(helper, "PrivateNetwork=yes"));
+    // It guards the filter from the start of the server, whether the agent runs or not.
+    assert!(has(helper, "WantedBy=multi-user.target"));
+    // What loads the filter before any app has the right for that and no other. It never fails: the apps wait for it.
+    let filter = unit("starwalk-node-filter.service");
+    for line in [
+        "ExecStart=/usr/lib/starwalk-node/starwalk-node-priv filter",
+        "Type=oneshot",
+        "RemainAfterExit=yes",
+        "TimeoutStartSec=infinity",
+        "RefuseManualStop=yes",
+        "NoNewPrivileges=yes",
+        "CapabilityBoundingSet=CAP_NET_ADMIN",
+        "RestrictAddressFamilies=AF_NETLINK",
+        "ProtectSystem=strict",
+    ] {
+        assert!(has(filter, line), "{line}");
+    }
+    assert!(!filter.contains("ReadWritePaths") && !filter.contains("WantedBy"));
     // The lookup answers root, and has a user of its own without rights, files or another way out than the internet.
     let door = unit("starwalk-node-lookup.socket");
     for line in [

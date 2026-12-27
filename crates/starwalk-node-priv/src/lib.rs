@@ -14,6 +14,7 @@
 //! * [`actions`] and [`apps`]: how an app of 0.1.0 is deployed and removed, and how it is seen. Nothing asks for a
 //!   deploy or a removal until approvals of version 2 do.
 //! * [`container`]: from a container that people approved to the unit that starts it. Nothing uses it yet.
+//! * [`bounds`] and [`filter`]: the memory of all apps, and what keeps them from the server itself.
 //! * [`load`]: the load and the memory of a container.
 //! * [`logs`]: the lines of an app's log, read by a part without rights.
 //! * [`store`]: the state with one file for each app, and the move from the state of 0.1.0.
@@ -26,6 +27,7 @@
 
 pub mod actions;
 pub mod apps;
+pub mod bounds;
 pub mod chain;
 pub mod client;
 pub mod commands;
@@ -33,6 +35,7 @@ pub mod container;
 pub mod disk;
 mod doors;
 mod enrol;
+pub mod filter;
 pub mod fresh;
 pub mod health;
 pub mod install;
@@ -48,4 +51,5 @@ pub mod swn;
 pub mod system;
 pub mod unit;
 pub mod versions;
+mod walls;
 pub mod writer;

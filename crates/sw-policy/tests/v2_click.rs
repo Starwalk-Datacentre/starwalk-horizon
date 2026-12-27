@@ -99,6 +99,7 @@ impl World {
             look: Look {
                 up: Some(true),
                 ready: true,
+                no_filter: false,
                 in_force: Some(FITS),
             },
             minute: Minute::default(),
@@ -416,6 +417,24 @@ fn click_cannot_add_a_power() {
     }
     let more = text.replace("app = shop\n", "app = shop\nport = 443\n");
     assert_eq!(world.decide(more.as_bytes()), Err(Code::BadFormat));
+}
+
+/// Without the filter no app of today starts, by whomever it is asked, and each can still be stopped and copied. An app
+/// of 0.1.0 goes on (C9 9.4).
+#[test]
+fn without_the_filter_nothing_new_starts() {
+    let starts = [Action::Start, Action::Restart, Action::Update, Action::Undo];
+    for verb in starts.into_iter().chain([Action::Stop, Action::Backup]) {
+        let mut world = World::new();
+        world.look.no_filter = true;
+        let refused = starts.contains(&verb);
+        let code = refused.then_some(Code::NoFilter);
+        assert_eq!(world.press(verb, "shop").err(), code, "{verb:?}");
+        assert_eq!(world.root(verb).err(), code, "{verb:?}");
+    }
+    let mut world = World::new();
+    world.look.no_filter = true;
+    assert!(world.press(Action::Restart, "old").is_ok());
 }
 
 /// The approval in force is read again with today's rules at every click. Once the owners take away something that it

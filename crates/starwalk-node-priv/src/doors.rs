@@ -22,6 +22,8 @@ const BODY: Duration = Duration::from_secs(10);
 const BETWEEN_LOGS: Duration = Duration::from_millis(1900);
 /// Five minutes (C5 10), a little less for the same reason.
 const BETWEEN_LOOKS: Duration = Duration::from_secs(290);
+/// The filter has to be back within 10 seconds (C9 9.4), and a look at many apps takes a moment too.
+const WALLS: Duration = Duration::from_secs(5);
 const WRITE: Duration = Duration::from_secs(10);
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -36,6 +38,8 @@ pub struct Timing {
     pub logs: Duration,
     /// From one look for versions that somebody asked for to the next.
     pub looks: Duration,
+    /// From one look at what stands around the apps to the next (C9 9.4).
+    pub walls: Duration,
 }
 
 impl Default for Timing {
@@ -45,6 +49,7 @@ impl Default for Timing {
             body: BODY,
             logs: BETWEEN_LOGS,
             looks: BETWEEN_LOOKS,
+            walls: WALLS,
         }
     }
 }

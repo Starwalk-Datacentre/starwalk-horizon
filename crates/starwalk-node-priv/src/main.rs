@@ -20,7 +20,7 @@ const POLICY: &str = "/etc/starwalk-node/policy";
 
 const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> | \
 enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
-reload | version | health <port> <uid> <check> <seconds> | fresh <folder> | \
+reload | version | health <port> <uid> <check> <seconds> | fresh <folder> | filter | \
 read-log <form> <home> <container>...";
 
 fn say(line: &str) {
@@ -155,6 +155,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        // By systemd, when the server starts.
+        ["filter"] => filter(),
         ["install", folder] => install::install(Path::new(folder)),
         ["version"] => {
             out(format!("starwalk-node-priv {}\n", env!("CARGO_PKG_VERSION")).as_bytes())
@@ -200,6 +202,16 @@ fn serve() -> Result<(), String> {
     linux::serve()
 }
 
+#[cfg(target_os = "linux")]
+fn filter() -> Result<(), String> {
+    linux::filter()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn filter() -> Result<(), String> {
+    serve()
+}
+
 #[cfg(not(target_os = "linux"))]
 fn serve() -> Result<(), String> {
     Err("the helper runs on Linux only".to_owned())
@@ -210,16 +222,22 @@ mod linux {
     use std::os::unix::net::UnixListener;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
+    use std::thread;
+    use std::time::Duration;
 
     use listenfd::ListenFd;
     use starwalk_node_priv::apps::{Apps, Folders};
     use starwalk_node_priv::commands::Programs;
+    use starwalk_node_priv::filter;
     use starwalk_node_priv::layout::{Layout, Owner};
     use starwalk_node_priv::server::{self, Options};
     use starwalk_node_priv::system::Linux;
     use starwalk_node_priv::versions::Door;
 
     use super::say;
+
+    /// Between two tries to load the filter when the server starts.
+    const AGAIN: Duration = Duration::from_secs(2);
 
     /// The agent's user, from the local user list, where the installer makes it.
     fn agent() -> Result<Owner, String> {
@@ -276,6 +294,25 @@ mod linux {
         )
     }
 
+    /// It ends when the rule is loaded, and tries again until then: the apps wait for it.
+    pub(super) fn filter() -> Result<(), String> {
+        let mut told = String::new();
+        loop {
+            let passwd = std::fs::read_to_string("/etc/passwd").map_err(|e| e.to_string());
+            let loaded = agent().and_then(|agent| {
+                filter::at_start(&Layout::system(agent), &passwd?, &Programs, say)
+            });
+            let Err(why) = loaded else {
+                return Ok(());
+            };
+            if why != told {
+                say(&format!("no app starts before this is mended: {why}"));
+                told = why;
+            }
+            thread::sleep(AGAIN);
+        }
+    }
+
     pub(super) fn serve() -> Result<(), String> {
         let layout = Layout::system(agent()?);
         let (agent, root) = sockets()?;
@@ -312,8 +349,10 @@ mod linux {
 mod install {
     #[cfg(target_os = "linux")]
     pub(super) fn check() -> Result<(), String> {
-        use starwalk_node_priv::install::{look, missing};
-        let lacking = missing(&look());
+        use starwalk_node_priv::install::{look, missing, missing_for_apps};
+        let host = look();
+        let mut lacking = missing(&host);
+        lacking.extend(missing_for_apps(&host));
         if lacking.is_empty() {
             super::out(b"this host can be a node\n")
         } else {

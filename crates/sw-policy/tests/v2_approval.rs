@@ -179,6 +179,7 @@ impl World {
             look: Look {
                 up: Some(true),
                 ready: true,
+                no_filter: false,
                 in_force: Some(InForce {
                     fits: true,
                     updates_by_touch: false,
@@ -505,7 +506,10 @@ fn nothing_to_do() -> Vec<(Code, World)> {
             digest: [digest; 32],
         }])
     };
-    vec![
+    let mut deploy = World::new();
+    deploy.look.no_filter = true;
+    let mut found = vec![
+        (Code::NoFilter, deploy),
         (
             Code::NothingToDo,
             with(Change::Stop, |w| {
@@ -553,7 +557,21 @@ fn nothing_to_do() -> Vec<(Code, World)> {
             Code::CopyGone,
             with(Change::Restore(MADE - 500), |w| w.shop().copies.clear()),
         ),
-    ]
+    ];
+    // Whatever starts an app needs the filter.
+    for change in [
+        Change::Start,
+        Change::Restart,
+        Change::Undo,
+        Change::Update(Vec::new()),
+        take("web", 6),
+        Change::Restore(MADE - 500),
+    ] {
+        let mut world = World::asking(change);
+        world.look.no_filter = true;
+        found.push((Code::NoFilter, world));
+    }
+    found
 }
 
 /// The version that runs already.

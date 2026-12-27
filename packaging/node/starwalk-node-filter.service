@@ -1,0 +1,36 @@
+# The door to the server itself (contract C9 9.4): no app reaches what listens on this server for somebody else. The
+# user manager of each app requires this unit, so after a start of the server no app runs before the rule is there. From
+# then on the helper looks after it. While the rule cannot be loaded this unit goes on trying, and the apps wait. If it
+# failed instead, systemd before 257 would try to start their managers again and again without a pause.
+[Unit]
+Description=StarWalk filter between the apps and this server
+# These empty the packet filter when they start.
+After=nftables.service firewalld.service ufw.service
+# A stop would stop every app.
+RefuseManualStop=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+ExecStart=/usr/lib/starwalk-node/starwalk-node-priv filter
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_NETLINK
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

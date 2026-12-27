@@ -353,6 +353,8 @@ impl Node {
             homes: base.join("homes"),
             etc: base.join("etc"),
             groups: base.join("groups"),
+            system: base.join("system"),
+            horizon: base.join("horizon"),
         };
         for folder in [
             &folders.units,

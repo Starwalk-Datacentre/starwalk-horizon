@@ -20,7 +20,7 @@ use sw_docs::v2::logs::Logs;
 use sw_docs::v2::nodestate::NodeState;
 use sw_docs::v2::policy::Policy;
 use sw_docs::v2::receipt::{self, Kind, Receipt};
-use sw_docs::v2::report::{App, Container, Docker, Doing, MAX_APPS, Report};
+use sw_docs::v2::report::{Ability, App, Container, Docker, Doing, MAX_APPS, Report};
 use sw_docs::v2::wire::Parts as WorkParts;
 use sw_docs::v2::{Action, State, Step};
 use sw_docs::wire::WorkKind;
@@ -37,6 +37,7 @@ use crate::actions::{Outcome, Running};
 use crate::chain::{Chain, JournalView, Pair};
 use crate::disk;
 use crate::enrol::{self, Key, read_key, read_node};
+use crate::filter;
 use crate::layout::Layout;
 use crate::load::{self, Reading};
 use crate::rules::{Files, Installing, read_owner};
@@ -233,6 +234,10 @@ pub struct Table {
     pub apps: BTreeMap<String, Option<Running>>,
     /// The apps that the server has, with their users, for the monitor.
     pub known: Vec<(String, String)>,
+    /// The users whom the filter lets through to the server (C9 9.4).
+    pub let_through: Vec<String>,
+    /// The filter is in place.
+    pub filter: bool,
     /// One more for each action that ended. A look that began before one says nothing about the apps after it.
     pub ended: u64,
 }
@@ -784,6 +789,7 @@ impl Writer {
     fn tell_monitor(&self) {
         if let Ok(mut table) = self.parts.table.lock() {
             let there = self.apps.values().filter(|app| app.removed.is_none());
+            table.let_through = filter::let_through(self.apps.values(), &self.deploys);
             table.known = there
                 .map(|app| (app.app.clone(), app.user.clone()))
                 .chain(
@@ -1190,13 +1196,17 @@ impl Writer {
 
     fn look(&self, app: &str) -> Look {
         let table = self.parts.table.lock().ok();
-        let seen = table.and_then(|table| table.apps.get(app).cloned());
+        // Nobody can say how the server is: then nothing of the new form starts.
+        let (seen, filter) = table.map_or((None, false), |table| {
+            (table.apps.get(app).cloned(), table.filter)
+        });
         let up = seen.map(|now| now.is_some_and(|now| matches!(now.state, "running" | "starting")));
         Look {
             up,
             // The update itself comes with the apps of today. Until then a click finds nothing to take, whatever the
             // report says.
             ready: false,
+            no_filter: !filter,
             in_force: self.apps.get(app).and_then(|app| {
                 let deploy = self.deploys.get(&app.app)?;
                 let policy = &self.policy.as_ref()?.policy;
@@ -1618,8 +1628,12 @@ impl Writer {
             cores: facts.cores.max(1),
             memory_mb: facts.memory_mb,
             disk_free_mb: facts.disk_free_mb,
-            // An address at home, lending and the lock around apps come with the apps of today.
-            can: Vec::new(),
+            // An address at home and lending come with the apps of today.
+            can: if table.filter {
+                vec![Ability::Lock]
+            } else {
+                Vec::new()
+            },
             locked: state.locked,
             home_address: None,
             clicks_refused: self.clicks_refused,
