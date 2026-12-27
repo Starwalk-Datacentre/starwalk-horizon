@@ -1,6 +1,6 @@
 # C11 The CA link
 
-Status: **frozen.** Approved by Rohan, 26 Dec 2026: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". A change starts here, as a dated revision. Written by the platform agent, 26 Dec 2026, from the receiving plan that Rohan approved the same day: asked "Do you approve the receiving plan with my five recommendations?", he answered "Approve the plan". The CA agent agreed to its side on 26 Dec 2026. Revision 28 of 26 Dec 2026 was approved by Rohan on 26 Dec 2026: asked "Do you approve the C11 revision, points A to E?", he answered "Approve A to E". Nothing of it is built.
+Status: **frozen.** Approved by Rohan, 26 Dec 2026: asked "Do you approve contract C11, the CA link, with the changes it names?", he answered "approve c11". A change starts here, as a dated revision. Written by the platform agent, 26 Dec 2026, from the receiving plan that Rohan approved the same day: asked "Do you approve the receiving plan with my five recommendations?", he answered "Approve the plan". The CA agent agreed to its side on 26 Dec 2026. Revision 28 of 26 Dec 2026 was approved by Rohan on 26 Dec 2026: asked "Do you approve the C11 revision, points A to E?", he answered "Approve A to E". Revision 31 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve C12 with my view on the six choices, and C11 changes A to C?", he answered "Approve all". Nothing of it is built.
 
 Uses the rules in `conventions.md` (C1). Terms: **the CA** is a host with StarWalk CA, **root** is root on the Horizon host.
 
@@ -8,7 +8,7 @@ Uses the rules in `conventions.md` (C1). Terms: **the CA** is a host with StarWa
 
 How a CA hands its signed snapshots to Horizon. The CA connects, Horizon answers with a status number. Horizon never connects to a CA and can ask it for nothing. The pairing gives neither side any power over the other.
 
-Requests to the CA are not part of this contract.
+Requests to the CA are not part of this contract. They are in C12, and use the same connection with calls of their own under `/link/v2/`.
 
 ## 2. Who does what
 
@@ -29,7 +29,7 @@ Requests to the CA are not part of this contract.
 - Horizon ends the handshake for a key that is not the paired one. While root pairs a CA, it also accepts one unknown key at a time. That ends when root has answered, and at the latest with the 15 minutes. Such a key can make only the pair call. A snapshot call from it gets 409, decided from the headers. Its body is thrown away and never stored.
 - The CA sends no server name. A connection that does not agree on `http/1.1` is ended. A CA whose key is refused sees a closed connection and no number. It treats that like 403 for a snapshot: it tries again slowly and warns.
 - HTTP/1.1. `Content-Length` is required. No `Transfer-Encoding`, `Content-Encoding`, `Expect` or upgrade. The request line and the headers are at most 8192 bytes together.
-- An answer has a status number and no body. It has `Content-Length: 0`, except 204, where HTTP does not allow that header. The CA reads the number and nothing else.
+- An answer has a status number and no body. It has `Content-Length: 0`, except 204, where HTTP does not allow that header. For `/link/v1/` the CA reads the number and nothing else. One call of C12 6 has an answer with a body.
 
 ## 4. The pairing string
 
@@ -143,6 +143,7 @@ Horizon needs every key that core's page names, except these, which may be left 
 |---|---|
 | `heads.ledger` | There is no ledger yet |
 | `heads.ledger.chain` | The CA is older than this key |
+| `heads.results`, `results`, `requests`, `hosts`, `grants`, and `platform_intermediate` in `pki` | The CA is older than these keys. Also where C12 5 says so |
 | `certs`, `nodes`, `routes`, `ledger` | With `own`. In a later part that has none of them |
 | `ledger` | `heads.ledger` is null |
 | `certs_by_signer` in `pki`, `entries` in `lists` | With `own` |
@@ -158,7 +159,9 @@ These may be null, and the page then says "none" or "unknown":
 | `number`, `next_update` and `issuer_sha256` in `lists` | The list has none, or the CA does not know who signed it |
 | In `certs`, `nodes` and `routes`: all but `id` of a certificate and `name` of a node or route, and a name in a list | The CA does not know it, or its registry was damaged by hand |
 
-**Parts.** The parts of a snapshot have consecutive `seq` and the same `parts`, `made_at`, `epoch` and `heads`. `pki`, `trust`, `lists` and `doctor` are in part 1. Horizon reads one part at a time and collects `certs`, `nodes` and `routes` beside the picture. After the last part it exchanges the picture, in one transaction. A new part 1 before the last part, or a part that does not continue, throws the collection away and is noted as incomplete. A part that does not continue is skipped, and so are those after it up to the next part 1.
+**What the CA says about requests** is in the keys `heads.results`, `results`, `requests`, `hosts`, `grants` and `pki.platform_intermediate`. C12 5 says what they hold.
+
+**Parts.** The parts of a snapshot have consecutive `seq` and the same `parts`, `made_at`, `epoch` and `heads`. `pki`, `trust`, `lists`, `doctor`, `results` and `requests` are in part 1. Horizon reads one part at a time and collects `certs`, `nodes`, `routes`, `hosts` and `grants` beside the picture. After the last part it exchanges the picture, in one transaction. A new part 1 before the last part, or a part that does not continue, throws the collection away and is noted as incomplete. A part that does not continue is skipped, and so are those after it up to the next part 1.
 
 **The ledger with `all`.** Lines are checked across parts and snapshots. A line follows if its `seq` is one higher and its `prev` is the SHA-256 of the line before, without its LF. Three breaks are accepted, each only as written:
 
@@ -194,11 +197,11 @@ A **note** is shown in yellow. Snapshots go on.
 
 | Note | Ends |
 |---|---|
-| `late`: nothing complete for 10 minutes after `next_due`, or for two hours when it is null | With the next complete snapshot |
+| `late`: nothing complete for 10 minutes after `next_due`. When that is null: for two hours after `made_at` or the arrival, whichever is earlier | With the next complete snapshot that is not out of date itself |
 | `incomplete`, `ledger_untrusted`, `clock` (`made_at` more than 5 minutes ahead) | With the next complete snapshot without it |
 | `gap`, `ledger_starts_late`, `ledger_skips`, `ledger_restarted`, `ledger_lost`, `ledger_differs` | With a new pairing |
 
-A **stop** is shown in red. The last good picture stays and is marked as old, and the link program answers 403.
+A **stop** is shown in red. The last good picture stays and is marked as old, and the link program answers 403 to a snapshot. Requests go on (C12 6).
 
 | Stop | Ends |
 |---|---|

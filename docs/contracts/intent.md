@@ -1,6 +1,6 @@
 # C2 Intent
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 29 of 27 Dec 2026, points A, B, C, D, G and H, was approved by Rohan on 27 Dec 2026: asked "Release 0.1.2 now, including the six small contract changes it needs?", he answered "Yes, release it". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch A approved by Rohan, 18 Dec 2026: asked "Do you approve batch A?", he answered "Approve it". A change starts here, as a dated revision. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 5 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 5, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 29 of 27 Dec 2026, points A, B, C, D, G and H, was approved by Rohan on 27 Dec 2026: asked "Release 0.1.2 now, including the six small contract changes it needs?", he answered "Yes, release it". Revision 31 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve C12 with my view on the six choices, and C11 changes A to C?", he answered "Approve all". See `conventions.md` section 11.
 
 **Revision 23 is approved and not built yet.** This text is what gets built next. What release 0.1.0 does, with version 1 of the format, is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/intent.md).
 
@@ -147,7 +147,7 @@ The name is the container's name in the app's own network.
 
 ### 3.4 Folders and files
 
-`mount` is `<what> <read or write> <path inside>`. `<what>` is `data <name>`, `lent <name>`, `file <name>`, or `memory <MB>`, which is a folder in memory. With `memory 0` it has no number of its own. No two mounts of a container have the same path.
+`mount` is `<what> <read or write> <path inside>`. `<what>` is `data <name>`, `lent <name>`, `file <name>`, `memory <MB>`, which is a folder in memory, or `certificate <name>` (3.15). With `memory 0` it has no number of its own. No two mounts of a container have the same path.
 
 | Section | Keys, in this order | Meaning |
 |---|---|---|
@@ -282,6 +282,24 @@ Docker's settings hold passwords, and so do start commands, health checks and la
 | `kept_label = NAME` | the value of this label |
 
 In a move it takes them from Docker's container, writes them down for this app and this container, and keeps them for later approvals. A name it does not know is `no_value`. A new value is a `setting` instead.
+
+### 3.15 Certificates
+
+Added in revision 31. It is built after release 0.2.0. Until then a server refuses such an approval as `bad_format`.
+
+An app that uses certificates of a CA has one section `[certificate <name>]` for each:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `ca` | 32 lowercase hex | The CA |
+| `grant` | `id` | The standing permission on that CA (C12 3.1) |
+| `name` | `host` | Repeats, sorted, 1 to 16. The names in the certificate, the same as in the grant |
+| `use` | `server` or `both` | Without it `server`. `sw` shows `both` as a power of its own |
+| `renewed` | `restart` or `keep` | What happens after a renewal. `sw` writes `restart`. `keep` is for an app that was tried and reads the files again by itself |
+
+A container gets it with `mount = certificate <name> read <path inside>`. The folder holds `key.pem`, `chain.pem` and `ca.pem`, and only the app can read them. The key is made on the server and never leaves it.
+
+An app starts when it has its certificates. After 10 minutes without one the change fails as `no_certificate`, and the old version goes on. An app is never stopped because its certificate ran out. The rest is in C12 9.
 
 ## 4. Signing
 
