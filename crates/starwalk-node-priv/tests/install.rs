@@ -108,6 +108,7 @@ fn node_install() {
     assert!(text("containers-policy.json").starts_with("{\"default\":[{\"type\":\"reject\"}]"));
     assert!(text("containers-policy.json").contains("\"docker\":{}"));
     assert!(text("templates/app.service").contains("ExecStart=/usr/bin/podman run "));
+    assert!(text("templates/container.service").contains("ExecStart=/usr/bin/podman run {flags}"));
     // A verb of one door is not of the other.
     for verb in 0x11..=0x19 {
         assert!(AGENT_DOOR.other_door.contains(&verb));

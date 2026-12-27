@@ -1,0 +1,22 @@
+# One container of an app (contract C9 9.2). The helper fills the words in braces from the signed approval, the rules
+# of the server and its own state, and writes the unit to /etc/systemd/user/. Only root and the app's user can read it.
+[Unit]
+Description=StarWalk app {app}, {container}{trial}
+ConditionUser={user}
+RequiresMountsFor=%t/containers
+# It is tried again for as long as somebody wants it to run.
+StartLimitIntervalSec=0
+{order}
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+Environment=CONTAINERS_CONF=/usr/lib/starwalk-node/containers.conf
+Environment=CONTAINERS_REGISTRIES_CONF=/usr/lib/starwalk-node/registries.conf
+{before}{life}
+NotifyAccess=all
+Delegate=yes
+KillMode=mixed
+TimeoutStopSec={stop}
+ExecStart=/usr/bin/podman run {flags}
+ExecStop=/usr/bin/podman rm -v -f -i{sharers} --cidfile=%t/%N.cid
+ExecStopPost=-/usr/bin/podman rm -v -f -i{sharers} --cidfile=%t/%N.cid
+{install}

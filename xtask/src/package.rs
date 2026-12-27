@@ -17,7 +17,7 @@ const OUT: &str = "target/package";
 
 /// What the release archive holds besides its programs: where it is in the repository and where it goes.
 /// The programs carry their own copies of the lists and templates. These are for people to read.
-const FILES: [(&str, &str); 14] = [
+const FILES: [(&str, &str); 15] = [
     ("LICENSE", "LICENSE"),
     ("NOTICE", "NOTICE"),
     ("README.md", "README.md"),
@@ -55,6 +55,10 @@ const FILES: [(&str, &str); 14] = [
     (
         "packaging/node/templates/app-canary.service",
         "templates/app-canary.service",
+    ),
+    (
+        "packaging/node/templates/container.service",
+        "templates/container.service",
     ),
 ];
 

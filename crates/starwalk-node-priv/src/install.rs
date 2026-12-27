@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use crate::unit;
+use crate::{container, unit};
 
 /// The units of a node, as `packaging/node/` holds them.
 pub const UNITS: [(&str, &str); 6] = [
@@ -70,12 +70,16 @@ pub const AGENT_FOLDER: &str = "/var/lib/starwalk-agent";
 /// The templates and container settings beside the programs (C9 9). The helper writes
 /// `containers-policy.json` again from the node's policy before each pull.
 #[must_use]
-pub fn settings() -> [(&'static str, String); 5] {
+pub fn settings() -> [(&'static str, String); 6] {
     [
         ("templates/app.service", unit::APP_TEMPLATE.to_owned()),
         (
             "templates/app-canary.service",
             unit::CANARY_TEMPLATE.to_owned(),
+        ),
+        (
+            "templates/container.service",
+            container::TEMPLATE.to_owned(),
         ),
         ("registries.conf", unit::REGISTRIES_CONF.to_owned()),
         ("containers.conf", unit::CONTAINERS_CONF.to_owned()),
