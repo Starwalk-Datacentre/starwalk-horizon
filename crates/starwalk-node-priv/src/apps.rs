@@ -13,6 +13,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sw_docs::intent::DEFAULT_HEALTH_WAIT;
+use sw_docs::v2::policy::Mirror;
 use sw_docs::{Action, Deploy};
 use sw_files::Owner;
 use sw_text::{Health, Image};
@@ -36,6 +37,8 @@ const SECOND_MARGIN: Duration = Duration::from_secs(10);
 /// The first subordinate id an app's user may be given, and how many it gets.
 const SUBID_FLOOR: u32 = 100_000;
 const SUBID_COUNT: u32 = 65_536;
+/// The most bytes of a file with settings of the container tools.
+const SETTINGS_MAX: u64 = 256 * 1024;
 /// The most bytes of a unit file.
 const UNIT_MAX: u64 = 16 * 1024;
 
@@ -82,9 +85,12 @@ enum Switched {
 }
 
 /// Why an action ended early: how, and a line for the log.
-pub(crate) struct Stop {
-    pub(crate) outcome: Outcome,
-    pub(crate) why: String,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stop {
+    /// How the action ends.
+    pub outcome: Outcome,
+    /// What happened.
+    pub why: String,
 }
 
 pub(crate) fn internal(why: impl Into<String>) -> Stop {
@@ -166,6 +172,8 @@ pub struct Apps<C> {
     pub(crate) root: Owner,
     pub(crate) filter: Mutex<Filter>,
     major: Mutex<Option<u32>>,
+    /// Held while the settings that all apps share are written.
+    shared: Mutex<()>,
     pub(crate) log: fn(&str),
     /// How long an app has to run without a restart to count as healthy (C2 3.10).
     pub(crate) steady: Duration,
@@ -181,6 +189,7 @@ impl<C: Commands> Apps<C> {
             root,
             filter: Mutex::default(),
             major: Mutex::new(None),
+            shared: Mutex::new(()),
             log,
             steady: Duration::from_secs(10),
         }
@@ -236,21 +245,63 @@ impl<C: Commands> Apps<C> {
 
     /// A Podman command as the app's user, through its manager (C9 9 item 3), with the root
     /// owned settings.
-    fn podman(
+    pub(crate) fn podman(
         &self,
         until: Instant,
         limit: Duration,
         user: &str,
         args: &[&str],
     ) -> Result<Vec<u8>, Failed> {
-        let machine = format!("--machine={user}@.host");
-        let runtime = format!("RuntimeMaxSec={}", limit.as_secs().max(1));
+        self.podman_with(until, limit, user, &[], args, b"")
+    }
+
+    /// As [`Apps::podman`], with more options for the unit around it, and bytes for Podman's standard input.
+    pub(crate) fn podman_with(
+        &self,
+        until: Instant,
+        limit: Duration,
+        user: &str,
+        around: &[&str],
+        args: &[&str],
+        input: &[u8],
+    ) -> Result<Vec<u8>, Failed> {
         let setting = |name: &str, file: &str| {
             let path = self.folders.lib.join(file);
             format!("--setenv={name}={}", path.display())
         };
         let conf = setting("CONTAINERS_CONF", "containers.conf");
         let registries = setting("CONTAINERS_REGISTRIES_CONF", "registries.conf");
+        let mut options = vec![conf.as_str(), registries.as_str()];
+        options.extend_from_slice(around);
+        let mut all = vec!["/usr/bin/podman"];
+        all.extend_from_slice(args);
+        self.as_user_with(until, limit, user, &options, &all, input)
+    }
+
+    /// A program as the app's user, through its manager.
+    pub(crate) fn as_user(
+        &self,
+        until: Instant,
+        limit: Duration,
+        user: &str,
+        command: &[&str],
+    ) -> Result<Vec<u8>, Failed> {
+        self.as_user_with(until, limit, user, &[], command, b"")
+    }
+
+    fn as_user_with(
+        &self,
+        until: Instant,
+        limit: Duration,
+        user: &str,
+        options: &[&str],
+        command: &[&str],
+        input: &[u8],
+    ) -> Result<Vec<u8>, Failed> {
+        // The unit ends by itself, also when the helper does not live to see it.
+        let limit = limit.min(until.saturating_duration_since(Instant::now()));
+        let machine = format!("--machine={user}@.host");
+        let runtime = format!("RuntimeMaxSec={}", limit.as_secs().max(1));
         let mut all = vec![
             "--user",
             machine.as_str(),
@@ -264,14 +315,13 @@ impl<C: Commands> Apps<C> {
             "OOMScoreAdjust=1000",
             "-p",
             runtime.as_str(),
-            conf.as_str(),
-            registries.as_str(),
-            "--",
-            "/usr/bin/podman",
         ];
-        all.extend_from_slice(args);
+        all.extend_from_slice(options);
+        all.push("--");
+        all.extend_from_slice(command);
         let limit = limit + Duration::from_secs(5);
-        self.run_program(until, limit, "/usr/bin/systemd-run", &all)
+        self.commands
+            .run_with("/usr/bin/systemd-run", &all, input, limit)
     }
 
     /// A program that changes users or deletes files, run by the system's manager, outside the
@@ -419,8 +469,15 @@ impl<C: Commands> Apps<C> {
         Ok(())
     }
 
-    /// The app's user, its home and its manager (C9 9 item 1). Running it again changes nothing.
+    /// The app's user, its home and its manager, as 0.1.0 made them (C9 9 item 1). Running it again changes nothing.
     fn user(&self, until: Instant, user: &str) -> Result<u32, Stop> {
+        let uid = self.own_account(until, user)?;
+        self.start_manager(until, user)?;
+        Ok(uid)
+    }
+
+    /// The app's user and its home.
+    pub(crate) fn own_account(&self, until: Instant, user: &str) -> Result<u32, Stop> {
         if !is_app_user(user) {
             return Err(internal("not the name of an app's user"));
         }
@@ -451,6 +508,11 @@ impl<C: Commands> Apps<C> {
         self.subids(until, user)?;
         self.home(&home, uid, gid)
             .map_err(|e| internal(format!("cannot make the home of {user}: {e}")))?;
+        Ok(uid)
+    }
+
+    /// The manager of the app's user, now and with each start of the server. It waits until the manager answers.
+    pub(crate) fn start_manager(&self, until: Instant, user: &str) -> Result<(), Stop> {
         self.run_program(until, SHORT, "/usr/bin/loginctl", &["enable-linger", user])
             .map_err(|f| internal(brief("loginctl", &f)))?;
         let soon = Instant::now() + SHORT;
@@ -460,7 +522,7 @@ impl<C: Commands> Apps<C> {
             }
             sleep(Duration::from_millis(200));
         }
-        Ok(uid)
+        Ok(())
     }
 
     /// The home, which the user owns: Podman stops if it cannot write there. A new one is closed
@@ -511,16 +573,21 @@ impl<C: Commands> Apps<C> {
     }
 
     /// The root owned settings of the container tools (C9 9 item 4).
-    fn settings(&self, registries: &[String]) -> Result<(), Stop> {
+    pub(crate) fn settings(&self, registries: &[String], mirrors: &[Mirror]) -> Result<(), Stop> {
+        let _one_at_a_time = self.shared.lock().map_err(|_| internal("lock"))?;
         for (name, text) in [
             (
                 "containers-policy.json",
                 unit::containers_policy(registries),
             ),
-            ("registries.conf", unit::REGISTRIES_CONF.to_owned()),
+            ("registries.conf", unit::registries_conf(mirrors)),
             ("containers.conf", unit::CONTAINERS_CONF.to_owned()),
         ] {
             let path = self.folders.lib.join(name);
+            let there = sw_files::read(&path, SETTINGS_MAX).ok().flatten();
+            if there.as_deref() == Some(text.as_bytes()) {
+                continue;
+            }
             sw_files::replace(&path, None, text.as_bytes(), 0o644, self.root)
                 .map_err(|e| internal(format!("cannot write {name}: {e}")))?;
         }
@@ -788,7 +855,7 @@ impl<C: Commands> Apps<C> {
         let old = previous
             .as_deref()
             .map(|text| unit::limits_of(text).unwrap_or(new));
-        self.settings(&job.registries)?;
+        self.settings(&job.registries, &[])?;
         self.pull(until, &job.user, image)?;
         // A first deploy has nothing running: its bound comes once the image is here, so that a
         // small limit cannot starve the pull.

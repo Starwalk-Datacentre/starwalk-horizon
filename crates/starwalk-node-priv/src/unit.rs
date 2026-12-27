@@ -1,6 +1,9 @@
 //! The files the helper writes for an app (C9 9): its unit from a root owned template, and the
 //! container tools' settings, which an app user's own files cannot override.
 
+use std::fmt::Write as _;
+
+use sw_docs::v2::policy::Mirror;
 use sw_text::Image;
 
 /// The template of an app's unit, installed as `templates/app.service`.
@@ -10,11 +13,25 @@ pub const APP_TEMPLATE: &str = include_str!("../../../packaging/node/templates/a
 pub const CANARY_TEMPLATE: &str =
     include_str!("../../../packaging/node/templates/app-canary.service");
 
-/// `registries.conf`: no name is looked up anywhere by itself.
-pub const REGISTRIES_CONF: &str = "unqualified-search-registries = []\n";
+/// `registries.conf`: no name is looked up anywhere by itself, and the images of a registry with a mirror come from the
+/// mirror and from nowhere else (C3 3.1). Both are values without a quote and without a backslash.
+#[must_use]
+pub fn registries_conf(mirrors: &[Mirror]) -> String {
+    let mut text = "unqualified-search-registries = []\n".to_owned();
+    for Mirror { registry, from } in mirrors {
+        let _ = write!(
+            text,
+            "\n[[registry]]\nprefix = \"{registry}\"\nlocation = \"{from}\"\n"
+        );
+    }
+    text
+}
 
-/// `containers.conf`: the defaults, so that a user's own file is not read.
-pub const CONTAINERS_CONF: &str = "[containers]\n";
+/// `containers.conf`, so that a user's own file is not read. A network of an app does not lead to what listens on the
+/// server's `127.0.0.1` (C9 9.2). Podman 4 reads the second part, Podman 5 the third, and each leaves the other alone.
+pub const CONTAINERS_CONF: &str = "[containers]\n\n\
+    [engine]\nnetwork_cmd_options = [\"allow_host_loopback=false\"]\n\n\
+    [network]\npasta_options = [\"--no-map-gw\"]\n";
 
 /// The network option that keeps the node's loopback closed to a container (C9 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

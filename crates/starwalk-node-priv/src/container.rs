@@ -100,16 +100,18 @@ pub fn unit_name(app: &str, container: &str, trial: bool) -> String {
 }
 
 /// The secrets of a container: the name of each in Podman, the setting that gets it, and its value. An empty value is
-/// none: Podman has no empty secret, and there is nothing to hide.
+/// none: Podman has no empty secret, and there is nothing to hide. The name has the number of the setting in the
+/// approval and not its name, which is too long for Podman 4.3: it takes less than 64 characters.
 pub fn secrets(
     generation: u32,
     container: &Container,
 ) -> impl Iterator<Item = (String, &str, &str)> {
     let settings = container.settings.iter();
     settings
-        .filter(|(_, value)| !value.is_empty())
-        .map(move |(setting, value)| {
-            let name = format!("{}.{generation}.{setting}", container.name);
+        .enumerate()
+        .filter(|(_, (_, value))| !value.is_empty())
+        .map(move |(at, (setting, value))| {
+            let name = format!("{}.{generation}.{at}", container.name);
             (name, setting.as_str(), value.as_str())
         })
 }

@@ -334,26 +334,28 @@ fn settings_stand_in_no_unit() {
         assert!(!unit.contains(value));
     }
     let (options, _) = both(&unit);
-    let secret = |name: &str| format!("--secret=web.7.{name},type=env,target={name}");
-    assert!(options.contains(&secret("DB_PASSWORD")));
-    assert!(options.contains(&secret("with.dot-dash")));
+    let secret = |at: u32, name: &str| format!("--secret=web.7.{at},type=env,target={name}");
+    assert!(options.contains(&secret(0, "DB_PASSWORD")));
+    assert!(options.contains(&secret(2, "with.dot-dash")));
     assert!(options.contains(&"--env=EMPTY=".to_owned()));
-    assert!(!unit.contains("web.7.EMPTY"));
+    assert!(!unit.contains("web.7.1"));
     let web = deploy.containers.remove(0);
     let made: Vec<_> = secrets(7, &web).collect();
     assert_eq!(
         made,
         [
-            (
-                "web.7.DB_PASSWORD".to_owned(),
-                "DB_PASSWORD",
-                "tulip\norbit"
-            ),
-            ("web.7.with.dot-dash".to_owned(), "with.dot-dash", "quartz"),
+            ("web.7.0".to_owned(), "DB_PASSWORD", "tulip\norbit"),
+            ("web.7.2".to_owned(), "with.dot-dash", "quartz"),
         ]
     );
     // Those of the approval before stay beside them, for the way back.
-    assert_eq!(secrets(8, &web).next().unwrap().0, "web.8.DB_PASSWORD");
+    assert_eq!(secrets(8, &web).next().unwrap().0, "web.8.0");
+    // Podman 4.3 takes less than 64 characters.
+    let mut long = web;
+    long.name = "a".repeat(40);
+    long.settings = BTreeMap::from([("S".repeat(128), "x".to_owned())]);
+    let name = secrets(u32::MAX, &long).next().unwrap().0;
+    assert!(name.len() < 60, "{name}");
 }
 
 #[test]

@@ -14,6 +14,7 @@
 //! * [`actions`] and [`apps`]: how an app of 0.1.0 is deployed and removed, and how it is seen. Nothing asks for a
 //!   deploy or a removal until approvals of version 2 do.
 //! * [`container`]: from a container that people approved to the unit that starts it. Nothing uses it yet.
+//! * [`prepare`]: what an app stands on: its user, network, settings and images. Nothing uses it yet.
 //! * [`bounds`] and [`filter`]: the memory of all apps, and what keeps them from the server itself.
 //! * [`load`]: the load and the memory of a container.
 //! * [`logs`]: the lines of an app's log, read by a part without rights.
@@ -43,6 +44,7 @@ pub mod layout;
 mod lists;
 pub mod load;
 pub mod logs;
+pub mod prepare;
 mod rules;
 pub mod runs;
 pub mod server;

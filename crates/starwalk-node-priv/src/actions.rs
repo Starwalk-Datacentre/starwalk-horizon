@@ -57,6 +57,26 @@ impl Outcome {
         result: "failed",
         code: "digest_mismatch",
     };
+    /// The disk of the server is full.
+    pub const NO_SPACE: Outcome = Outcome {
+        result: "failed",
+        code: "no_space",
+    };
+    /// The registry was asked too often, by this server or by its network.
+    pub const REGISTRY_LIMIT: Outcome = Outcome {
+        result: "failed",
+        code: "registry_limit",
+    };
+    /// The rules of the server do not allow it.
+    pub const NOT_ALLOWED: Outcome = Outcome {
+        result: "failed",
+        code: "policy_denied",
+    };
+    /// Nothing keeps the apps from this server (C9 9.4), so none is started.
+    pub const NO_FILTER: Outcome = Outcome {
+        result: "failed",
+        code: "no_filter",
+    };
     /// A health check failed, and what ran before runs.
     pub const UNHEALTHY: Outcome = Outcome {
         result: "rolled_back",

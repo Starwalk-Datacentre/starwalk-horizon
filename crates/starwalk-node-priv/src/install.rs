@@ -85,7 +85,7 @@ pub fn settings() -> [(&'static str, String); 6] {
             "templates/container.service",
             container::TEMPLATE.to_owned(),
         ),
-        ("registries.conf", unit::REGISTRIES_CONF.to_owned()),
+        ("registries.conf", unit::registries_conf(&[])),
         ("containers.conf", unit::CONTAINERS_CONF.to_owned()),
         ("containers-policy.json", unit::containers_policy(&[])),
     ]

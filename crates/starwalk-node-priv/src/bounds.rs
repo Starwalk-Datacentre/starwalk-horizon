@@ -71,6 +71,26 @@ pub fn manager_file(uid: u32) -> String {
     format!("user@{uid}.service.d/starwalk.conf")
 }
 
+/// The limits of [`manager`] as properties, for a manager that runs. Each is there, so that one that is gone goes.
+#[must_use]
+pub fn now(bound: Bound) -> [String; 3] {
+    let (memory, swap) = bound.memory_mb.map_or_else(
+        || ("infinity".to_owned(), "infinity"),
+        |mb| (format!("{mb}M"), "0"),
+    );
+    let cpu = bound.cpu_millis.map(percent).unwrap_or_default();
+    [
+        format!("MemoryMax={memory}"),
+        format!("MemorySwapMax={swap}"),
+        format!("CPUQuota={cpu}"),
+    ]
+}
+
+/// Thousandths of a processor in the words of systemd.
+fn percent(millis: u64) -> String {
+    format!("{}%", millis.div_ceil(10).max(1))
+}
+
 /// What root sets for the manager of an app's user. It starts after the filter (9.4) and not without it.
 #[must_use]
 pub fn manager(bound: Bound) -> String {
@@ -84,7 +104,7 @@ pub fn manager(bound: Bound) -> String {
         let _ = write!(text, "MemoryMax={mb}M\nMemorySwapMax=0\n");
     }
     if let Some(millis) = bound.cpu_millis {
-        let _ = writeln!(text, "CPUQuota={}%", millis.div_ceil(10).max(1));
+        let _ = writeln!(text, "CPUQuota={}", percent(millis));
     }
     text
 }
