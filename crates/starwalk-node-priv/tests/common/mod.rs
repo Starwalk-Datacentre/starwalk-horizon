@@ -20,10 +20,12 @@ use std::time::{Duration, Instant};
 
 use starwalk_node_priv::actions::{Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
+use starwalk_node_priv::deploy::{self, Ended, Held, Version};
 use starwalk_node_priv::layout::{Layout, Owner};
 use starwalk_node_priv::load::Reading;
 use starwalk_node_priv::logs::{self, Places};
 use starwalk_node_priv::runs::{Job, Runs};
+use starwalk_node_priv::seen::{Readings, Seen, Spot};
 use starwalk_node_priv::server::{self, Handle, Options, Timing};
 use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
@@ -45,7 +47,7 @@ use sw_docs::{OwnerFile, nodestate::app_user};
 use sw_sig::{Namespace, Require, sha256, verify};
 use sw_testkit::TestKey;
 use sw_testkit::before::{App as OldApp, Before};
-use sw_text::{Image, InnerPort};
+use sw_text::InnerPort;
 
 pub const NODE: &str = "app-1";
 pub const START: u64 = 1_800_000_000;
@@ -119,6 +121,31 @@ pub struct Ground {
     pub no_filter: AtomicBool,
     /// What was asked last for what stands around the apps: the memory, and the users that are let through.
     pub walls: Mutex<(u32, Vec<String>)>,
+    /// Apps whose next version fails in the first check, beside what runs.
+    pub broken_beside: Mutex<BTreeSet<String>>,
+    /// Apps that do not come back.
+    pub lost: Mutex<BTreeSet<String>>,
+    /// Every change that the helpers asked for, with the users that were let through at each moment that asks for them.
+    pub changes: Mutex<Vec<deploy::Change>>,
+    pub let_through: Mutex<Vec<Vec<String>>>,
+    /// What each app was brought back to, and whether it had been switched.
+    pub brought_back: Mutex<Vec<(Held, bool)>>,
+    /// The versions for which the old things were taken away.
+    pub tidied: Mutex<Vec<Version>>,
+    /// The gate before the old things are taken away.
+    pub shut_tidy: AtomicBool,
+    /// One more for each helper that died. Its workers do nothing after that.
+    pub lives: AtomicUsize,
+}
+
+/// The containers of an app, each with its unit as the stand-in names it.
+fn parts(spot: &Spot) -> Vec<(String, String)> {
+    let unit = |container: &String| match spot.form {
+        1 => spot.app.clone(),
+        _ => format!("{}.{container}", spot.app),
+    };
+    let containers = spot.containers.iter();
+    containers.map(|one| (one.clone(), unit(one))).collect()
 }
 
 impl Ground {
@@ -163,14 +190,10 @@ impl Ground {
         std::mem::take(&mut self.asked.lock().unwrap())
     }
 
-    pub fn see(&self, app: &str) -> Option<Running> {
-        let up = *self.up.lock().unwrap().get(app)?;
+    /// How a unit is, by its name without `starwalk-`: the app, or the app and the container.
+    pub fn see(&self, unit: &str) -> Option<Running> {
+        let up = *self.up.lock().unwrap().get(unit)?;
         Some(Running {
-            image: Image {
-                registry: "registry.example.com".to_owned(),
-                path: format!("team/{app}"),
-                digest: [1; 32],
-            },
             state: if up { "running" } else { "failed" },
             since: START - 50,
             restarts: 0,
@@ -178,7 +201,138 @@ impl Ground {
     }
 }
 
+/// The units of a version, and whether each of them stays.
+fn units(app: &str, version: &Version) -> Vec<(String, bool)> {
+    let containers = version.deploy.containers.iter();
+    containers
+        .map(|one| (format!("{app}.{}", one.name), !one.once))
+        .collect()
+}
+
+impl Ground {
+    /// Puts what there was before in the place of whatever is there.
+    fn put_back(&self, held: &Held, tried: Option<&Version>) {
+        let mut up = self.up.lock().unwrap();
+        let is_part = |unit: &String| {
+            unit.strip_prefix(&held.app)
+                .is_some_and(|r| r.starts_with('.'))
+        };
+        if tried.is_none() || !matches!(held.before, deploy::Before::Version(_)) {
+            up.retain(|unit, _| !is_part(unit));
+        }
+        match &held.before {
+            deploy::Before::Nothing => {}
+            deploy::Before::Of010 => {
+                up.insert(held.app.clone(), !held.stopped);
+            }
+            deploy::Before::Version(version) => {
+                up.retain(|unit, _| !is_part(unit));
+                for (unit, stays) in units(&held.app, version) {
+                    up.insert(unit, stays && !held.stopped);
+                }
+            }
+        }
+    }
+
+    fn change(&self, change: &deploy::Change, around: &deploy::Around<'_>) -> Ended {
+        let life = self.lives.load(Ordering::SeqCst);
+        // A helper that died does nothing any more.
+        let dead = |step| {
+            self.pass(step);
+            self.lives.load(Ordering::SeqCst) != life
+        };
+        let deploy::Change { held, new, .. } = change;
+        let app = held.app.as_str();
+        self.note(format!("deploy {app} {}", new.generation));
+        self.changes.lock().unwrap().push(change.clone());
+        let ask = || {
+            let open = (around.let_through)();
+            self.let_through.lock().unwrap().push(open);
+        };
+        ask();
+        let fails = |code| Ended {
+            outcome: Outcome {
+                result: match held.before {
+                    deploy::Before::Nothing => "failed",
+                    _ => "rolled_back",
+                },
+                code,
+            },
+            container: Some(new.deploy.containers[0].name.clone()),
+        };
+        if dead(Step::Fetch) {
+            return Outcome::STOPPED.into();
+        }
+        if self.broken_beside.lock().unwrap().contains(app) {
+            return fails("health_failed");
+        }
+        (around.step)(Step::Start);
+        if dead(Step::Start) {
+            return Outcome::STOPPED.into();
+        }
+        let part = format!("{app}.");
+        for (unit, up) in self.up.lock().unwrap().iter_mut() {
+            if unit == app || unit.starts_with(&part) {
+                *up = false;
+            }
+        }
+        for (unit, stays) in units(app, new) {
+            self.set(&unit, stays);
+        }
+        (around.step)(Step::Check);
+        if dead(Step::Check) {
+            return Outcome::STOPPED.into();
+        }
+        if !self.broken.lock().unwrap().contains(app) {
+            return Outcome::APPLIED.into();
+        }
+        (around.step)(Step::Back);
+        ask();
+        if dead(Step::Back) {
+            return Outcome::STOPPED.into();
+        }
+        self.put_back(held, Some(new));
+        fails("start_failed")
+    }
+}
+
 impl Runs for Ground {
+    fn deploy(&self, change: &deploy::Change, around: &deploy::Around<'_>) -> Ended {
+        self.change(change, around)
+    }
+
+    fn way_back(&self, held: &Held, switched: bool, around: &deploy::Around<'_>) -> bool {
+        let life = self.lives.load(Ordering::SeqCst);
+        self.note(format!("way back {} switched={switched}", held.app));
+        self.let_through
+            .lock()
+            .unwrap()
+            .push((around.let_through)());
+        self.pass(Step::Back);
+        if self.lives.load(Ordering::SeqCst) != life
+            || self.lost.lock().unwrap().contains(&held.app)
+        {
+            return false;
+        }
+        let mut back = self.brought_back.lock().unwrap();
+        back.push((held.clone(), switched));
+        self.put_back(held, None);
+        true
+    }
+
+    fn tidy(&self, app: &str, _user: &str, _policy: &Policy, new: &Version) {
+        let life = self.lives.load(Ordering::SeqCst);
+        self.note(format!("tidy {app} {}", new.generation));
+        while self.shut_tidy.load(Ordering::SeqCst) {
+            sleep(Duration::from_millis(2));
+        }
+        if self.lives.load(Ordering::SeqCst) != life {
+            return;
+        }
+        self.tidied.lock().unwrap().push(new.clone());
+        self.forget(app);
+    }
+
     fn act(&self, job: &Job, step: &dyn Fn(Step)) -> Outcome {
         self.note(format!("{} {}", job.verb.as_str(), job.app));
         self.pass(Step::Start);
@@ -208,13 +362,18 @@ impl Runs for Ground {
         true
     }
 
-    fn look(&self, app: &str, _user: &str) -> Option<Running> {
-        self.see(app)
+    fn look(&self, spot: &Spot) -> Seen {
+        let seen = parts(spot).into_iter();
+        seen.filter_map(|(container, unit)| Some((container, self.see(&unit)?)))
+            .collect()
     }
 
-    fn load(&self, app: &str, _user: &str) -> Option<Reading> {
+    fn load(&self, spot: &Spot) -> Readings {
         let loads = self.loads.lock().unwrap();
-        loads.get(app).filter(|_| self.is_up(app)).cloned()
+        let running = parts(spot).into_iter().filter(|(_, unit)| self.is_up(unit));
+        running
+            .filter_map(|(container, unit)| Some((container, loads.get(&unit)?.clone())))
+            .collect()
     }
 
     fn read_log(
@@ -396,6 +555,7 @@ pub struct World {
 impl Drop for World {
     fn drop(&mut self) {
         self.ground.open();
+        self.ground.shut_tidy.store(false, Ordering::SeqCst);
         if let Some(handle) = self.handle.take() {
             handle.stop();
         }
@@ -538,6 +698,7 @@ impl World {
 
     /// As a crash would: what is open stays open, and a worker that waits at the gate says nothing any more.
     pub fn stop(&mut self) {
+        self.ground.lives.fetch_add(1, Ordering::SeqCst);
         self.handle.take().unwrap().stop();
     }
 
@@ -783,6 +944,13 @@ impl World {
 
     pub fn newest(&self) -> Receipt {
         Receipt::parse(self.journal().last().unwrap()).unwrap()
+    }
+
+    /// The receipt about this approval.
+    pub fn newest_of(&self, digest: [u8; 32]) -> Receipt {
+        let all = self.journal().into_iter().rev();
+        let mut all = all.map(|bytes| Receipt::parse(&bytes).unwrap());
+        all.find(|receipt| receipt.digest == digest).unwrap()
     }
 
     pub fn app(&self, name: &str) -> AppState {

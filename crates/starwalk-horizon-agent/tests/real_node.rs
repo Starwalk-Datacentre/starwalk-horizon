@@ -22,8 +22,10 @@ use starwalk_node::config::{Paths, Timing as AgentTiming};
 use starwalk_node::run::Agent;
 use starwalk_node_priv::actions::{Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
+use starwalk_node_priv::deploy::{self, Around, Ended, Held, Version};
 use starwalk_node_priv::layout::{Layout, Owner};
 use starwalk_node_priv::runs::{Job, Runs};
+use starwalk_node_priv::seen::{Readings, Seen, Spot};
 use starwalk_node_priv::server::{self, Options as HelperOptions};
 use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
@@ -125,17 +127,27 @@ impl Runs for Gate {
         true
     }
 
-    fn look(&self, _app: &str, _user: &str) -> Option<Running> {
-        Some(Running {
-            image: image(),
+    fn deploy(&self, _: &deploy::Change, _: &Around<'_>) -> Ended {
+        self.act().into()
+    }
+
+    fn way_back(&self, _: &Held, _: bool, _: &Around<'_>) -> bool {
+        true
+    }
+
+    fn tidy(&self, _: &str, _: &str, _: &sw_docs::v2::policy::Policy, _: &Version) {}
+
+    fn look(&self, spot: &Spot) -> Seen {
+        let running = Running {
             state: "running",
             since: now() - 50,
             restarts: 0,
-        })
+        };
+        [(spot.app.clone(), running)].into()
     }
 
-    fn load(&self, _: &str, _: &str) -> Option<starwalk_node_priv::load::Reading> {
-        None
+    fn load(&self, _: &Spot) -> Readings {
+        Readings::new()
     }
 
     fn read_log(&self, _: &str, _: u32, _: &[&str], _: &[u8]) -> Option<Vec<u8>> {

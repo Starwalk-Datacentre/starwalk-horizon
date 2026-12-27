@@ -1,7 +1,6 @@
 //! The two sockets (contract C10 3, 4 and 5): the call document, the limits and the rates. The readers
 //! answer what only reads, and hand everything else to the writer.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -12,7 +11,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sw_docs::hcall::Direction;
-use sw_docs::v2::appstate::AppState;
 use sw_docs::v2::click::Target;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::wire::WorkKind;
@@ -24,8 +22,9 @@ use crate::doors::{self, Rates, Socket};
 pub use crate::doors::{Handle, Timing};
 use crate::layout::Layout;
 use crate::lists;
+use crate::plan;
 use crate::runs::Runs;
-use crate::store;
+use crate::store::{self, Loaded};
 use crate::system::System;
 use crate::versions::{Looker, Registry};
 use crate::writer::{
@@ -146,9 +145,9 @@ fn look(system: &dyn System, runs: &dyn Runs, table: &Mutex<Table>) -> bool {
         .unwrap_or_default();
     let apps = known
         .into_iter()
-        .map(|(name, user)| {
-            let now = runs.look(&name, &user);
-            (name, now)
+        .map(|spot| {
+            let now = runs.look(&spot);
+            (spot.app, now)
         })
         .collect();
     let Ok(mut table) = table.lock() else {
@@ -400,21 +399,27 @@ fn request(frame: Frame, shared: &Shared) -> Answer {
             ask(shared, other, |reply| Command::Rules { rule, reply })
         }
         Verb::Apps => {
-            let (apps, damaged) = here(shared)?;
+            let here = here(shared)?;
             let table = shared.table.lock().map_err(|_| "internal")?;
             let docker = table.facts.as_ref().is_some_and(|facts| facts.docker);
-            let list = lists::apps(&apps, &damaged, &table.apps, docker);
+            let list = lists::apps(&here, &table.apps, docker);
             Ok(vec![empty_call(), list.into_bytes()])
         }
         Verb::Export => {
             let Target::App(name) = call.target else {
                 return Err("bad_format");
             };
-            let (apps, _) = here(shared)?;
-            let app = apps.get(&name).filter(|app| app.removed.is_none());
-            let app = app.ok_or("unknown_app")?;
-            let limits = store::limits(&shared.units, app);
-            Ok(vec![empty_call(), lists::compose(app, limits).into_bytes()])
+            let mut here = here(shared)?;
+            let app = here.apps.remove(&name).filter(|app| app.removed.is_none());
+            let mut app = app.ok_or("unknown_app")?;
+            if let Some(approved) = here.approved.get(&name) {
+                app.ports = plan::named(&approved.deploy, &app.ports);
+            }
+            let limits = store::limits(&shared.units, &app);
+            Ok(vec![
+                empty_call(),
+                lists::compose(&app, limits).into_bytes(),
+            ])
         }
         Verb::Logs => logs(&call, &first, shared),
         Verb::Look => look_for_versions(shared),
@@ -426,7 +431,7 @@ fn request(frame: Frame, shared: &Shared) -> Answer {
 }
 
 /// The apps as the state has them now, and those whose file is damaged.
-fn here(shared: &Shared) -> Result<(BTreeMap<String, AppState>, BTreeSet<String>), &'static str> {
+fn here(shared: &Shared) -> Result<Loaded, &'static str> {
     store::apps(&shared.layout, shared.log).map_err(|error| {
         (shared.log)(&format!("cannot read the apps: {error}"));
         "internal"
@@ -439,8 +444,8 @@ fn logs(call: &Hcall, question: &[u8], shared: &Shared) -> Answer {
     let Target::App(name) = &call.target else {
         return Err("not_found");
     };
-    let (apps, _) = here(shared)?;
-    let app = apps.get(name).filter(|app| app.removed.is_none());
+    let here = here(shared)?;
+    let app = here.apps.get(name).filter(|app| app.removed.is_none());
     let app = app.ok_or("not_found")?;
     // An app of 0.1.0 has one container with its own name (C6 6).
     let mut containers: Vec<String> = if app.form == 1 {

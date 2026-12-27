@@ -43,7 +43,7 @@ const NOT_OUT_YET: [&str; 10] = [
 
 /// The codes that the next release brings: those of a click (C2 9.3) and of an update (C6). The guide is about the
 /// release that people have. This list goes with the next one, and the page explains them then.
-const NOT_IN_USE_YET: [&str; 16] = [
+const NOT_IN_USE_YET: [&str; 17] = [
     "base_changed",
     "busy",
     "click_denied",
@@ -51,6 +51,7 @@ const NOT_IN_USE_YET: [&str; 16] = [
     "copy_gone",
     "locked",
     "no_filter",
+    "no_port",
     "no_space",
     "not_in_list",
     "nothing_ready",

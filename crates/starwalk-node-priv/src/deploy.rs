@@ -103,6 +103,15 @@ pub struct Around<'a> {
     pub let_through: &'a dyn Fn() -> Vec<String>,
 }
 
+impl From<Outcome> for Ended {
+    fn from(outcome: Outcome) -> Ended {
+        Ended {
+            outcome,
+            container: None,
+        }
+    }
+}
+
 impl fmt::Debug for Around<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Around").finish_non_exhaustive()
@@ -260,19 +269,18 @@ impl<C: Commands> Apps<C> {
             (around.step)(Step::Back);
         }
         let back = self.way_back(&change.held, switched, around);
-        // Nothing was there, or it is not there again.
-        let failed = matches!(change.held.before, Before::Nothing) || !back;
-        let (code, container, ran) = match trouble {
+        let (code, container) = match trouble {
             Trouble::With(container, code) => {
                 (self.log)(&format!("{}: {container}: {code}", change.held.app));
-                (code, Some(container), true)
+                (code, Some(container))
             }
             Trouble::Else(stop) => {
                 (self.log)(&format!("{}: {}", change.held.app, stop.why));
-                (stop.outcome.code, None, switched)
+                (stop.outcome.code, None)
             }
         };
-        let result = if ran && !failed {
+        // `failed` says that nothing was there before, or that it is not there again (C6 5).
+        let result = if back && !matches!(change.held.before, Before::Nothing) {
             "rolled_back"
         } else {
             "failed"
@@ -809,9 +817,36 @@ impl<C: Commands> Apps<C> {
             }
             say(self.limit(until, uid, bounds::of(policy, &new.deploy, false)));
         }
+        say(self.drop_containers(until, user, &new.deploy));
         say(self.drop_settings(until, user, &[new.generation]));
         let digests: Vec<[u8; 32]> = new.digests.values().copied().collect();
         say(self.keep_images(until, user, &digests));
+    }
+
+    /// Removes the containers that are none of this version. Each goes when it ends, but one that a power cut left behind
+    /// stays when nothing starts under its name again, and holds its image.
+    fn drop_containers(&self, until: Instant, user: &str, deploy: &Deploy) -> Result<(), Stop> {
+        let failed = |failed: Failed| internal(brief("podman ps", &failed));
+        let list = [
+            "ps",
+            "--all",
+            "--no-trunc",
+            "--format",
+            "{{.ID}} {{.Names}}",
+        ];
+        let said = self.podman(until, SHORT, user, &list).map_err(failed)?;
+        let said = String::from_utf8_lossy(&said);
+        let all = said.lines().filter_map(|line| line.trim().split_once(' '));
+        for (id, name) in all {
+            if !is_id(id) || deploy.container(name).is_some() {
+                continue;
+            }
+            let args = ["rm", "--force", "--time=0", id];
+            if let Err(failed) = self.podman(until, SHORT, user, &args) {
+                (self.log)(&brief("podman rm", &failed));
+            }
+        }
+        Ok(())
     }
 
     /// Removes the images of this app that are none of these. Podman refuses it for one that a container runs.

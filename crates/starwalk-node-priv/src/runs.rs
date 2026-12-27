@@ -5,12 +5,15 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use sw_docs::v2::policy::Policy;
 use sw_docs::v2::{Action, Step};
 
-use crate::actions::{Actions, Outcome, Running};
+use crate::actions::{Actions, Outcome};
 use crate::apps::{Apps, SHORT, START, Stop, brief, internal, is_app_user};
 use crate::commands::{Commands, Failed};
+use crate::deploy::{Around, Change, Ended, Held, Version};
 use crate::load::Reading;
+use crate::seen::{Readings, Seen, Spot};
 use crate::unit;
 
 /// The longest that one of these actions takes. It is well under the limit of the writer, so the writer never gives up
@@ -40,10 +43,17 @@ pub trait Runs: Send + Sync + 'static {
     /// Brings an app back to how it was before an action that was interrupted: stopped, or running. Says whether it is
     /// so now.
     fn back(&self, app: &str, user: &str, stopped: bool) -> bool;
-    /// How an app is, or `None` when it has no unit.
-    fn look(&self, app: &str, user: &str) -> Option<Running>;
-    /// The counters of an app's container now, or `None` when it does not run.
-    fn load(&self, app: &str, user: &str) -> Option<Reading>;
+    /// Makes an app what people approved, and goes back when it does not work. It returns when all has ended.
+    fn deploy(&self, change: &Change, around: &Around<'_>) -> Ended;
+    /// Brings an app back to how it was before a `deploy` that was interrupted. `switched` says that the old version may
+    /// have been stopped. Says whether it is so now.
+    fn way_back(&self, held: &Held, switched: bool, around: &Around<'_>) -> bool;
+    /// Takes away what only the version before needed. The receipt of the `deploy` is written.
+    fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version);
+    /// How each container of an app is. One without a unit is left out.
+    fn look(&self, spot: &Spot) -> Seen;
+    /// The counters of each container of an app that runs now.
+    fn load(&self, spot: &Spot) -> Readings;
     /// Has the log of these containers of an app read by the app's user, for a `logs` call. What comes back is from
     /// that user, and is not checked yet. `None` when the reader did not do its work.
     fn read_log(
@@ -249,13 +259,34 @@ impl<C: Commands> Runs for Apps<C> {
         })
     }
 
-    fn look(&self, app: &str, user: &str) -> Option<Running> {
-        Actions::observe(self, app, user)
+    fn deploy(&self, change: &Change, around: &Around<'_>) -> Ended {
+        self.deploy_version(change, around)
     }
 
-    fn load(&self, app: &str, user: &str) -> Option<Reading> {
-        let (uid, _) = self.account(user).filter(|_| is_app_user(user))?;
-        Reading::of(&self.group(app, uid))
+    fn way_back(&self, held: &Held, switched: bool, around: &Around<'_>) -> bool {
+        Apps::way_back(self, held, switched, around)
+    }
+
+    fn tidy(&self, app: &str, user: &str, policy: &Policy, new: &Version) {
+        Apps::tidy(self, app, user, policy, new);
+    }
+
+    fn look(&self, spot: &Spot) -> Seen {
+        self.observe_all(spot)
+    }
+
+    fn load(&self, spot: &Spot) -> Readings {
+        let user = spot.user.as_str();
+        let Some((uid, _)) = self.account(user).filter(|_| is_app_user(user)) else {
+            return Readings::new();
+        };
+        spot.units()
+            .filter_map(|(container, unit)| {
+                let mut groups = self.groups(&unit, uid).into_iter();
+                let reading = groups.find_map(|group| Reading::of(&group))?;
+                Some((container.clone(), reading))
+            })
+            .collect()
     }
 
     fn read_log(

@@ -21,8 +21,10 @@ use starwalk_node::config::{Paths, Timing};
 use starwalk_node::run::Agent;
 use starwalk_node_priv::actions::{Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
+use starwalk_node_priv::deploy::{self, Around, Ended, Held, Version};
 use starwalk_node_priv::layout::{Layout, Owner};
 use starwalk_node_priv::runs::{Job, Runs};
+use starwalk_node_priv::seen::{Readings, Seen, Spot};
 use starwalk_node_priv::server::{self, Handle, Options};
 use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
@@ -122,7 +124,6 @@ impl Ground {
     pub fn see(&self, app: &str) -> Running {
         let stopped = self.stopped.lock().unwrap().iter().any(|name| name == app);
         Running {
-            image: image(app),
             state: if stopped { "failed" } else { "running" },
             since: now() - 50,
             restarts: 0,
@@ -150,12 +151,22 @@ impl Runs for Ground {
         true
     }
 
-    fn look(&self, app: &str, _user: &str) -> Option<Running> {
-        Some(self.see(app))
+    fn deploy(&self, _: &deploy::Change, _: &Around<'_>) -> Ended {
+        Outcome::STOPPED.into()
     }
 
-    fn load(&self, _: &str, _: &str) -> Option<starwalk_node_priv::load::Reading> {
-        None
+    fn way_back(&self, _: &Held, _: bool, _: &Around<'_>) -> bool {
+        true
+    }
+
+    fn tidy(&self, _: &str, _: &str, _: &Policy, _: &Version) {}
+
+    fn look(&self, spot: &Spot) -> Seen {
+        [(spot.app.clone(), self.see(&spot.app))].into()
+    }
+
+    fn load(&self, _: &Spot) -> Readings {
+        Readings::new()
     }
 
     fn read_log(&self, _: &str, _: u32, _: &[&str], _: &[u8]) -> Option<Vec<u8>> {

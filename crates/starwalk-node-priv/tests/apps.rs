@@ -14,6 +14,7 @@ use starwalk_node_priv::actions::{Actions, Job, Outcome};
 use starwalk_node_priv::apps::{Apps, Folders};
 use starwalk_node_priv::commands::{Commands, Failed};
 use starwalk_node_priv::runs::{self, Runs};
+use starwalk_node_priv::seen::Spot;
 use starwalk_node_priv::unit;
 use sw_docs::{Action, Deploy, nodestate::app_user as user_name};
 use sw_files::Owner;
@@ -185,7 +186,7 @@ impl Fake {
                     0
                 };
                 Ok(format!(
-                    "ActiveState={state}\nNRestarts={restarts}\nActiveEnterTimestamp=@1800000000\n\
+                    "Id={name}\nActiveState={state}\nNRestarts={restarts}\nActiveEnterTimestamp=@1800000000\n\
                      InactiveEnterTimestamp=\n"
                 )
                 .into_bytes())
@@ -526,12 +527,16 @@ fn deploy_switch() {
             .any(|c| c.contains("--global disable starwalk-blog.service"))
     );
 
-    // What runs is reported with its image.
-    let running = node.apps.observe("shop", &user).unwrap();
-    assert_eq!((running.image, running.state), (image(2), "running"));
+    let spot = Spot::of_010("shop", &user);
+    let state = |node: &Node| {
+        Runs::look(&node.apps, &spot)
+            .get("shop")
+            .map(|now| now.state)
+    };
+    assert_eq!(state(&node), Some("running"));
     // An app whose manager does not answer is reported as failed, not left out.
     node.ground().no_manager = true;
-    assert_eq!(node.apps.observe("shop", &user).unwrap().state, "failed");
+    assert_eq!(state(&node), Some("failed"));
     node.ground().no_manager = false;
 
     // `remove` takes the units, the user and the home.
@@ -540,7 +545,7 @@ fn deploy_switch() {
     assert!(node.unit("starwalk-shop.service").is_empty());
     assert!(!read(node.fake.folders.etc.join("passwd")).contains(&user));
     assert!(!node.fake.folders.homes.join(&user).exists());
-    assert!(node.apps.observe("shop", &user).is_none());
+    assert_eq!(state(&node), None);
     // And again, and for an app that was never deployed: nothing to take.
     assert_eq!(node.apps.run(&removal), Outcome::APPLIED);
     assert_eq!(
@@ -973,8 +978,13 @@ fn load_matches_the_kernel() {
         let user = user_of(app);
         let line = passwd.lines().find(|l| l.starts_with(&user)).unwrap();
         let uid = line.split(':').nth(2).unwrap();
+        // A user's manager stands in the slice of all apps since 0.2.0, and before that in the user's own.
+        let slice = match app {
+            "idle" => "starwalk.slice/starwalk-apps.slice".to_owned(),
+            _ => format!("user.slice/user-{uid}.slice"),
+        };
         node.base.join(format!(
-            "groups/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/starwalk-{app}.service"
+            "groups/{slice}/user@{uid}.service/app.slice/starwalk-{app}.service"
         ))
     };
     let counts = |app: &str, cpu: u64| {
@@ -997,7 +1007,7 @@ fn load_matches_the_kernel() {
             }
         }
     };
-    let look = |app: &str| Runs::load(&node.apps, app, &user_of(app));
+    let look = |app: &str| Runs::load(&node.apps, &Spot::of_010(app, &user_of(app))).remove(app);
     counts("busy", 7_000_000);
     counts("idle", 7_000_000);
     let before = ["busy", "idle"].map(|app| look(app).unwrap());
@@ -1016,7 +1026,7 @@ fn load_matches_the_kernel() {
     node.ran();
     assert_eq!(look("off"), None);
     assert_eq!(look("shop"), None);
-    assert_eq!(Runs::load(&node.apps, "busy", "root"), None);
+    assert!(Runs::load(&node.apps, &Spot::of_010("busy", "root")).is_empty());
     assert!(node.ran().is_empty(), "no program is run for it");
 }
 

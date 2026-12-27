@@ -10,7 +10,7 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-use sw_docs::v2::approval::{self, Approval, Ask, Change, Deploy};
+use sw_docs::v2::approval::{self, Approval, Ask, Change};
 use sw_docs::v2::appstate::AppState;
 use sw_docs::v2::lookup::Versions;
 use sw_docs::v2::nodestate::NodeState;
@@ -22,6 +22,7 @@ use crate::chain::JournalView;
 use crate::disk;
 use crate::filter;
 use crate::layout::Layout;
+use crate::plan::Approved;
 use crate::unit;
 
 /// The most bytes in the state and in the file of an app (C10 6).
@@ -43,7 +44,7 @@ pub struct Loaded {
     /// The apps whose file cannot be used. The others are not touched by it.
     pub damaged: BTreeSet<String>,
     /// What people approved for each app of today, by its name.
-    pub deploys: BTreeMap<String, Deploy>,
+    pub approved: BTreeMap<String, Approved>,
     /// The state was one of 0.1.0, and was written anew.
     pub moved: bool,
 }
@@ -285,9 +286,9 @@ fn read_approvals(layout: &Layout, loaded: &mut Loaded, log: fn(&str)) {
         let Some(digest) = app.approval.filter(|_| app.removed.is_none()) else {
             continue;
         };
-        match read_deploy(layout, app, &digest) {
-            Ok(deploy) => {
-                loaded.deploys.insert(app.app.clone(), deploy);
+        match read_approved(layout, &app.app, &digest) {
+            Ok(approved) => {
+                loaded.approved.insert(app.app.clone(), approved);
             }
             Err(why) => {
                 log(&format!(
@@ -304,7 +305,15 @@ fn read_approvals(layout: &Layout, loaded: &mut Loaded, log: fn(&str)) {
     }
 }
 
-fn read_deploy(layout: &Layout, app: &AppState, digest: &[u8; 32]) -> Result<Deploy, String> {
+/// Reads an approval that is kept here: a `deploy` of this app.
+///
+/// # Errors
+/// Why it cannot be used.
+pub(crate) fn read_approved(
+    layout: &Layout,
+    app: &str,
+    digest: &[u8; 32],
+) -> Result<Approved, String> {
     let most = u64::try_from(approval::MAX_BYTES).unwrap_or(u64::MAX);
     let bytes = disk::read(&layout.approvals().join(hex(digest)), most)
         .map_err(|error| error.to_string())?
@@ -313,10 +322,42 @@ fn read_deploy(layout: &Layout, app: &AppState, digest: &[u8; 32]) -> Result<Dep
         return Err("it was changed".to_owned());
     }
     match Approval::parse(&bytes).map(|approval| approval.ask) {
-        Ok(Ask::App(of, Change::Deploy(deploy))) if of.name == app.app => Ok(*deploy),
+        Ok(Ask::App(of, Change::Deploy(deploy))) if of.name == app => Ok(Approved {
+            generation: of.generation,
+            deploy: *deploy,
+        }),
         Ok(_) => Err("it is about something else".to_owned()),
         Err(refusal) => Err(refusal.to_string()),
     }
+}
+
+/// Keeps the text of an approval, before any state names it.
+pub(crate) fn save_approval(layout: &Layout, digest: &[u8; 32], text: &[u8]) -> io::Result<()> {
+    make_folder(&layout.approvals())?;
+    save(layout, &layout.approvals().join(hex(digest)), text)
+}
+
+/// Removes the approvals that nothing needs any more. Their settings are in them.
+pub(crate) fn keep_approvals(layout: &Layout, needed: &BTreeSet<[u8; 32]>) -> io::Result<()> {
+    let entries = match fs::read_dir(layout.approvals()) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let needed: BTreeSet<String> = needed.iter().map(hex).collect();
+    for entry in entries {
+        let entry = entry?;
+        let over = |name: &str| is_digest(name) && !needed.contains(name);
+        if entry.file_name().to_str().is_some_and(over) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    disk::sync_folder(&layout.approvals())
+}
+
+fn is_digest(name: &str) -> bool {
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    name.len() == 64 && name.bytes().all(hex)
 }
 
 fn hex(digest: &[u8; 32]) -> String {
@@ -341,7 +382,7 @@ pub fn let_through(layout: &Layout, log: fn(&str)) -> io::Result<Option<Vec<Stri
     let mut loaded = Loaded::default();
     read_apps(layout, &mut loaded, log)?;
     read_approvals(layout, &mut loaded, log);
-    let users = filter::let_through(loaded.apps.values(), &loaded.deploys);
+    let users = filter::let_through(loaded.apps.values(), &loaded.approved);
     Ok(Some(users))
 }
 
@@ -368,19 +409,32 @@ pub(crate) fn save_versions(layout: &Layout, versions: &Versions) -> io::Result<
     save(layout, &versions_file(layout, &versions.source)?, &bytes)
 }
 
-/// The apps as they are on disk now, and the names of those whose file cannot be used. Each file is replaced whole, so
-/// a reader finds the one from before a change or the one after it.
+/// The apps as they are on disk now, what people approved for them, and the names of those whose file cannot be used.
+/// Each file is replaced whole, so a reader finds the one from before a change or the one after it.
 ///
 /// # Errors
 /// The folder could not be read.
-pub fn apps(
-    layout: &Layout,
-    log: fn(&str),
-) -> io::Result<(BTreeMap<String, AppState>, BTreeSet<String>)> {
+pub fn apps(layout: &Layout, log: fn(&str)) -> io::Result<Loaded> {
     let mut loaded = Loaded::default();
     read_apps(layout, &mut loaded, log)?;
     read_approvals(layout, &mut loaded, log);
-    Ok((loaded.apps, loaded.damaged))
+    Ok(loaded)
+}
+
+/// The ports that the units of an app lead to, for one whose own file is damaged (C10 6.4). A unit that cannot be read
+/// has none.
+pub(crate) fn ports_of_units(units: &Path, app: &str) -> BTreeSet<u16> {
+    let is_its = |name: &str| {
+        let rest = name.strip_prefix("starwalk-");
+        let rest = rest.and_then(|rest| rest.strip_prefix(app)?.strip_suffix("service"));
+        rest.is_some_and(|rest| rest.starts_with('.'))
+    };
+    let entries = fs::read_dir(units).into_iter().flatten().flatten();
+    entries
+        .filter(|entry| entry.file_name().to_str().is_some_and(is_its))
+        .filter_map(|entry| disk::read(&entry.path(), MAX_UNIT).ok().flatten())
+        .flat_map(|unit| unit::ports_of(&String::from_utf8_lossy(&unit)))
+        .collect()
 }
 
 /// The limits that the unit of an app of 0.1.0 has.

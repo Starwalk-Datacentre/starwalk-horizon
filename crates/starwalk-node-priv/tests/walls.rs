@@ -17,6 +17,7 @@ use starwalk_node_priv::bounds::{self, Bound};
 use starwalk_node_priv::commands::{Commands, Failed};
 use starwalk_node_priv::filter::{at_start, is_whole, kept_out, let_through, rules};
 use starwalk_node_priv::layout::Owner;
+use starwalk_node_priv::plan::Approved;
 use starwalk_node_priv::runs::Runs;
 use starwalk_node_priv::server::Timing;
 use sw_docs::v2::approval::{Approval, Ask, Change, Deploy, Power};
@@ -247,7 +248,14 @@ table inet starwalk {
     allowed.containers[0].access = vec![Power::AllRights, Power::ServerNetwork];
     let mut other = example();
     other.containers[0].access = vec![Power::AllRights, Power::ServerDocker];
-    let deploys = BTreeMap::from([("net".to_owned(), allowed), ("other".to_owned(), other)]);
+    let approved = |deploy| Approved {
+        generation: 1,
+        deploy,
+    };
+    let deploys = BTreeMap::from([
+        ("net".to_owned(), approved(allowed)),
+        ("other".to_owned(), approved(other)),
+    ]);
     let apps = [app("old", 1), app("new", 2), app("net", 2), app("other", 2)];
     assert_eq!(let_through(&apps, &deploys), [user("old"), user("net")]);
 }

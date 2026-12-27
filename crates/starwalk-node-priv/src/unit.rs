@@ -123,6 +123,15 @@ pub fn render(template: &str, values: &Values<'_>) -> Result<String, &'static st
     Ok(filled)
 }
 
+/// The ports of the server that a unit of either form publishes on `127.0.0.1`.
+#[must_use]
+pub fn ports_of(unit: &str) -> Vec<u16> {
+    unit.split("127.0.0.1:")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(':')?.0.parse().ok())
+        .collect()
+}
+
 /// Whether a unit on disk is one of this user's: it pins itself to the user.
 #[must_use]
 pub fn belongs_to(unit: &str, user: &str) -> bool {

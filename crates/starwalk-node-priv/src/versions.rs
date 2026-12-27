@@ -28,6 +28,7 @@ use sw_policy::v2::versions::{
 use sw_text::Source;
 
 use crate::layout::Layout;
+use crate::plan::Approved;
 use crate::store;
 use crate::system::System;
 use crate::writer::{Command, Reply, empty_call};
@@ -145,7 +146,7 @@ pub enum Step {
 pub(crate) struct Here<'a> {
     pub(crate) layout: &'a Layout,
     pub(crate) apps: &'a BTreeMap<String, AppState>,
-    pub(crate) deploys: &'a BTreeMap<String, Deploy>,
+    pub(crate) approved: &'a BTreeMap<String, Approved>,
     pub(crate) policy: &'a Policy,
     pub(crate) clock: Reading,
     pub(crate) log: fn(&str),
@@ -153,7 +154,7 @@ pub(crate) struct Here<'a> {
 
 impl Here<'_> {
     fn each(&self) -> impl Iterator<Item = (&AppState, &Deploy)> {
-        let deploy = |(name, app)| Some((app, self.deploys.get(name)?));
+        let deploy = |(name, app)| Some((app, &self.approved.get(name)?.deploy));
         self.apps.iter().filter_map(deploy)
     }
 }
@@ -178,6 +179,24 @@ impl Known {
         clock: Reading,
     ) -> Offer {
         offer(app, deploy, policy, &self.market, clock)
+    }
+
+    /// When this server first saw a content of a source, under any tag.
+    pub(crate) fn first_seen(
+        &self,
+        layout: &Layout,
+        source: &Source,
+        digest: &[u8; 32],
+        log: fn(&str),
+    ) -> Option<u64> {
+        let first = |versions: &Versions| {
+            let same = versions.seen.iter().filter(|seen| seen.digest == *digest);
+            same.map(|seen| seen.first).min()
+        };
+        match self.market.seen.get(&source.to_string()) {
+            Some(versions) => first(versions),
+            None => first(&store::read_versions(layout, source, log)?),
+        }
     }
 
     /// What has to be asked, source by source.

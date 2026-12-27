@@ -19,8 +19,10 @@ use sw_files::Owner;
 use sw_text::{Health, Image};
 
 use crate::actions::{Actions, Job, Outcome, Running};
+use crate::bounds;
 use crate::commands::{Commands, Failed, podman_version};
 use crate::logs::READING;
+use crate::seen::{Seen, Spot};
 use crate::unit::{self, Limits, Network, Values};
 use crate::walls::Filter;
 
@@ -403,12 +405,19 @@ impl<C: Commands> Apps<C> {
             .run_with("/usr/bin/systemd-run", &args, question, limit)
     }
 
-    /// The kernel's group of an app's unit, in the manager of the app's user. It is worked out here and not asked from
-    /// that manager, which belongs to the user.
-    pub(crate) fn group(&self, app: &str, uid: u32) -> PathBuf {
-        self.folders.groups.join(format!(
-            "user.slice/user-{uid}.slice/user@{uid}.service/app.slice/starwalk-{app}.service"
-        ))
+    /// Where the kernel's group of a unit of an app can be: in the manager of the app's user, which stands in the slice
+    /// of all apps, or in the user's own when 0.1.0 started it. It is worked out here and not asked from that manager,
+    /// which belongs to the user.
+    pub(crate) fn groups(&self, unit: &str, uid: u32) -> [PathBuf; 2] {
+        [
+            format!("starwalk.slice/{}", bounds::SLICE),
+            format!("user.slice/user-{uid}.slice"),
+        ]
+        .map(|slice| {
+            self.folders.groups.join(format!(
+                "{slice}/user@{uid}.service/app.slice/{unit}.service"
+            ))
+        })
     }
 
     /// Every uid and gid of an account or a group.
@@ -1043,55 +1052,74 @@ impl<C: Commands> Actions for Apps<C> {
             (self.log)(&format!("{app}: {}", stop.why));
         }
     }
+}
 
-    fn observe(&self, app: &str, user: &str) -> Option<Running> {
-        let unit = format!("starwalk-{app}.service");
-        let text = self.read_unit(&unit).ok()??;
-        if !unit::belongs_to(&text, user) {
-            return None;
+impl<C: Commands> Apps<C> {
+    /// How the containers of an app are, all with one question to its user's manager.
+    pub(crate) fn observe_all(&self, spot: &Spot) -> Seen {
+        let user = spot.user.as_str();
+        let mut units: Vec<(&String, String)> = spot
+            .units()
+            .map(|(container, unit)| (container, format!("{unit}.service")))
+            .collect();
+        units.retain(|(_, unit)| {
+            let text = self.read_unit(unit).ok().flatten();
+            text.is_some_and(|text| unit::belongs_to(&text, user))
+        });
+        if units.is_empty() || self.account(user).is_none() {
+            return Seen::new();
         }
-        let image = unit::image_of(&text)?;
-        self.account(user)?;
         let until = Instant::now() + SHORT;
-        let args = [
-            "show",
-            &unit,
-            "--timestamp=unix",
-            "-p",
+        let mut args = vec!["show"];
+        args.extend(units.iter().map(|(_, unit)| unit.as_str()));
+        args.push("--timestamp=unix");
+        for key in [
+            "Id",
             "ActiveState",
-            "-p",
             "NRestarts",
-            "-p",
             "ActiveEnterTimestamp",
-            "-p",
             "InactiveEnterTimestamp",
-        ];
-        // An app whose user's manager does not answer is not running: it is not left out.
-        let said = self.manager(until, SHORT, user, &args);
-        let answered = said.is_ok();
-        let said = said.unwrap_or_default();
+        ] {
+            args.extend(["-p", key]);
+        }
+        let said = self.manager(until, SHORT, user, &args).unwrap_or_default();
         let said = String::from_utf8_lossy(&said);
-        let value = |key: &str| {
-            said.lines()
-                .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-                .unwrap_or_default()
-        };
-        let (state, since) = match value("ActiveState") {
-            _ if !answered => ("failed", ""),
-            "active" => ("running", "ActiveEnterTimestamp"),
-            "activating" | "reloading" => ("starting", "InactiveEnterTimestamp"),
-            "failed" => ("failed", "InactiveEnterTimestamp"),
-            _ => ("stopped", "InactiveEnterTimestamp"),
-        };
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(1, |d| d.as_secs());
-        Some(Running {
-            image,
-            state,
-            since: seconds_of(value(since)).unwrap_or(now),
-            restarts: value("NRestarts").parse().unwrap_or(0),
-        })
+        units
+            .iter()
+            .map(|(container, unit)| {
+                let id = format!("Id={unit}");
+                let mut blocks = said.split("\n\n");
+                let block = blocks.find(|block| block.lines().any(|line| line == id));
+                ((*container).clone(), running_of(block, now))
+            })
+            .collect()
+    }
+}
+
+/// How a unit is by what its user's manager says of it. One of whom the manager says nothing does not run: it is not
+/// left out.
+fn running_of(block: Option<&str>, now: u64) -> Running {
+    let value = |key: &str| {
+        block
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            .unwrap_or_default()
+    };
+    let (state, since) = match value("ActiveState") {
+        _ if block.is_none() => ("failed", ""),
+        "active" => ("running", "ActiveEnterTimestamp"),
+        "activating" | "reloading" => ("starting", "InactiveEnterTimestamp"),
+        "failed" => ("failed", "InactiveEnterTimestamp"),
+        _ => ("stopped", "InactiveEnterTimestamp"),
+    };
+    Running {
+        state,
+        since: seconds_of(value(since)).unwrap_or(now),
+        restarts: value("NRestarts").parse().unwrap_or(0),
     }
 }
 

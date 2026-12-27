@@ -2,7 +2,6 @@
 //! Podman, are in [`crate::apps`]. What a click does is in [`crate::runs`].
 
 use sw_docs::Action;
-use sw_text::Image;
 
 /// An accepted intent, as a worker needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,11 +98,9 @@ impl Outcome {
     };
 }
 
-/// An app as it runs, for a report.
+/// A container as it runs, for a report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
-    /// The image that is running.
-    pub image: Image,
     /// `running`, `starting`, `failed` or `stopped`.
     pub state: &'static str,
     /// Since when it has been so.
@@ -116,8 +113,6 @@ pub struct Running {
 pub trait Actions: Send + Sync + 'static {
     /// Carries out an accepted intent. It returns when it has ended, well or not.
     fn run(&self, job: &Job) -> Outcome;
-    /// How an app is running, for the monitor, or `None` when nothing of it runs.
-    fn observe(&self, app: &str, user: &str) -> Option<Running>;
     /// After a restart, for an app whose action was interrupted: brings root's bound back to
     /// what its unit runs (C9 9 item 5). It starts and stops nothing.
     fn settle(&self, _app: &str, _user: &str) {}

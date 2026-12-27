@@ -10,12 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use sw_docs::v2::approval::{Deploy, Power};
+use sw_docs::v2::approval::Power;
 use sw_docs::v2::appstate::AppState;
+use sw_docs::v2::{Action, Step};
 
 use crate::apps::{brief, is_app_user};
 use crate::commands::Commands;
 use crate::layout::Layout;
+use crate::plan::Approved;
 use crate::store;
 
 /// The program that loads and shows the rule.
@@ -28,20 +30,33 @@ pub const LOAD: [&str; 2] = ["-f", "-"];
 pub const SHOW: [&str; 5] = ["-s", "list", "table", "inet", "starwalk"];
 
 /// The users that the rule lets through: of an app that 0.1.0 started, until its next `deploy`, and of an app that
-/// people allowed the server's network.
+/// people allowed the server's network. While that `deploy` runs, the new version starts below the rule (C9 9.4), and
+/// when it goes back, the old one gets what it had.
 pub fn let_through<'a>(
     apps: impl IntoIterator<Item = &'a AppState>,
-    deploys: &BTreeMap<String, Deploy>,
+    approved: &BTreeMap<String, Approved>,
 ) -> Vec<String> {
     let allowed = |app: &AppState| {
-        let deploy = deploys.get(&app.app);
-        deploy.is_some_and(|deploy| {
-            let mut powers = deploy.containers.iter().flat_map(|one| &one.access);
+        let approved = approved.get(&app.app);
+        approved.is_some_and(|approved| {
+            let containers = approved.deploy.containers.iter();
+            let mut powers = containers.flat_map(|one| &one.access);
             powers.any(|power| *power == Power::ServerNetwork)
         })
     };
+    // What 0.1.0 left open is no change of today: its approval is not among those of the app.
+    let changes = |app: &AppState| {
+        app.open.as_ref().is_some_and(|open| {
+            open.action == Action::Deploy
+                && open.step != Step::Back
+                && app
+                    .used
+                    .iter()
+                    .any(|used| Some(&used.id) == open.id.as_ref())
+        })
+    };
     apps.into_iter()
-        .filter(|app| app.form == 1 || allowed(app))
+        .filter(|app| (app.form == 1 && !changes(app)) || allowed(app))
         .map(|app| app.user.clone())
         .collect()
 }

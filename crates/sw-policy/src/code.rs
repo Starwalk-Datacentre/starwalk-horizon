@@ -63,6 +63,8 @@ pub enum Code {
     ClickDenied,
     /// The filter between the apps and the server is not in place.
     NoFilter,
+    /// The range of the policy has no free port. The helper finds it out.
+    NoPort,
     /// No version is ready.
     NothingReady,
     /// There is no step to go back.
@@ -215,6 +217,7 @@ impl Code {
             Code::UnknownApp => "unknown_app",
             Code::ClickDenied => "click_denied",
             Code::NoFilter => "no_filter",
+            Code::NoPort => "no_port",
             Code::NothingReady => "nothing_ready",
             Code::NothingToUndo => "nothing_to_undo",
             Code::NothingToDo => "nothing_to_do",

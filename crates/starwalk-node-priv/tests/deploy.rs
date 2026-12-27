@@ -19,6 +19,8 @@ use starwalk_node_priv::apps::{Apps, Folders};
 use starwalk_node_priv::bounds;
 use starwalk_node_priv::commands::{Commands, Failed};
 use starwalk_node_priv::deploy::{Around, Before, Change, Ended, Held, Version, not_built};
+use starwalk_node_priv::runs::Runs as _;
+use starwalk_node_priv::seen::Spot;
 use sw_docs::v2::approval::{self, Approval, Ask, Container, Deploy, Health, Need, Until};
 use sw_docs::v2::policy::Policy;
 use sw_docs::v2::{Published, Step};
@@ -69,6 +71,8 @@ struct Ground {
     networks: BTreeSet<String>,
     /// References with a digest.
     images: BTreeSet<String>,
+    /// Containers that a power cut left behind, by their id: the name, and the content of the image.
+    dead: BTreeMap<String, (String, String)>,
     /// The slice in which the user's manager runs.
     manager: Option<&'static str>,
     lingers: bool,
@@ -291,6 +295,33 @@ impl Fake {
                 // The order is not the one that was asked for.
                 Ok(format!("NRestarts={restarts}\nActiveState={state}\n").into_bytes())
             }
+            [
+                "show",
+                all @ ..,
+                "--timestamp=unix",
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+            ] => {
+                let block = |name: &&str| {
+                    let (state, at) = match ground.runs.get(*name) {
+                        Some(one) if one.ended => ("failed", "InactiveEnterTimestamp"),
+                        Some(_) => ("active", "ActiveEnterTimestamp"),
+                        None => ("inactive", "InactiveEnterTimestamp"),
+                    };
+                    format!("{at}=@1800000000\nNRestarts=0\nActiveState={state}\nId={name}\n")
+                };
+                // Not in the order that was asked for either.
+                let blocks: Vec<String> = all.iter().rev().map(block).collect();
+                Ok(blocks.join("\n").into_bytes())
+            }
             ["daemon-reload"] => {
                 ground.loaded.clear();
                 done()
@@ -396,12 +427,32 @@ impl Fake {
             }
             ["image", "rm", id] => {
                 let digest = id.strip_prefix("sha256:").unwrap();
-                if ground.runs.values().any(|one| one.digest == digest) {
+                let runs = ground.runs.values().any(|one| one.digest == digest);
+                if runs || ground.dead.values().any(|(_, image)| image == digest) {
                     return failed(2, "image is in use");
                 }
                 ground.images.retain(|image| !image.ends_with(digest));
                 done()
             }
+            [
+                "ps",
+                "--all",
+                "--no-trunc",
+                "--format",
+                "{{.ID}} {{.Names}}",
+            ] => {
+                let runs = ground.runs.values().zip(1_u32..);
+                let runs = runs.map(|(one, n)| format!("{n:064x} {}\n", one.name));
+                let dead = ground
+                    .dead
+                    .iter()
+                    .map(|(id, (name, _))| format!("{id} {name}\n"));
+                Ok(runs.chain(dead).collect::<String>().into_bytes())
+            }
+            ["rm", "--force", "--time=0", id] => match ground.dead.remove(*id) {
+                Some(_) => done(),
+                None => failed(1, "that one runs"),
+            },
             ["container", "inspect", "--format", format, name] => {
                 if !ground.runs.values().any(|one| one.name == *name) {
                     return failed(125, "no such container");
@@ -1052,7 +1103,13 @@ fn what_cannot_be_fetched_is_not_tried() {
         let was = server.there();
         server.ground().no_pull = true;
         let change = change(before.clone(), one());
-        assert_eq!(server.deploy(&change), ended("failed", "pull_failed", None));
+        // The old version runs, so nothing is lost (C6 5).
+        let result = if matches!(before, Before::Nothing) {
+            "failed"
+        } else {
+            "rolled_back"
+        };
+        assert_eq!(server.deploy(&change), ended(result, "pull_failed", None));
         if matches!(before, Before::Nothing) {
             assert_nothing(&server, name);
         } else {
@@ -1433,7 +1490,7 @@ fn an_image_that_is_here_still_needs_its_registry() {
     let mut change = change(before, one());
     change.new.digests = [("web".to_owned(), OLD)].into();
     change.held.policy.registries.clear();
-    let end = ended("failed", "policy_denied", None);
+    let end = ended("rolled_back", "policy_denied", None);
     assert_eq!(server.deploy(&change), end);
     assert_eq!(server.there(), was);
 }
@@ -1517,5 +1574,71 @@ fn what_is_not_built_is_said() {
             write: true,
         });
         assert_eq!(not_built(&with).is_none(), built);
+    }
+}
+
+/// One question for all containers, and each gets its own answer. A manager that says nothing does not hide an app: it
+/// is there, and it does not run.
+#[test]
+fn every_container_is_seen() {
+    let server = Server::with(&Before::Nothing);
+    let change = change(Before::Nothing, three());
+    let spot = Spot {
+        app: change.held.app.clone(),
+        user: change.held.user.clone(),
+        form: 2,
+        containers: ["db", "init", "web"].map(str::to_owned).to_vec(),
+    };
+    assert!(server.apps.look(&spot).is_empty());
+    assert_eq!(server.deploy(&change), applied());
+    server.tidy(&change);
+    let states = || -> Vec<(String, &str)> {
+        let seen = server.apps.look(&spot).into_iter();
+        seen.map(|(name, now)| (name, now.state)).collect()
+    };
+    let [db, init, web] = ["db", "init", "web"].map(str::to_owned);
+    let after = states();
+    assert_eq!(after.len(), 3, "{after:?}");
+    assert!(after.contains(&(db.clone(), "running")) && after.contains(&(web.clone(), "running")));
+    assert!(!after.contains(&(init, "running")));
+    let seen = server.apps.look(&spot);
+    assert_eq!(seen["web"].since, 1_800_000_000);
+    server
+        .ground()
+        .runs
+        .get_mut("starwalk-web.db.service")
+        .unwrap()
+        .ended = true;
+    assert!(states().contains(&(db, "failed")) && states().contains(&(web, "running")));
+    // Another user's name finds none of them.
+    let other = Spot {
+        user: "swa-fedcba9876543210".to_owned(),
+        ..spot.clone()
+    };
+    assert!(server.apps.look(&other).is_empty());
+    // A unit under the same name that is another user's is not this app's.
+    let unit = server.base.join("units/starwalk-web.db.service");
+    let text = std::fs::read_to_string(&unit).unwrap();
+    std::fs::write(&unit, text.replace(&spot.user, &other.user)).unwrap();
+    assert!(!server.apps.look(&spot).contains_key("db"));
+}
+
+/// A power cut leaves containers behind that never end. One whose name the new version does not have would stay, and hold
+/// its image, for ever.
+#[test]
+fn what_a_power_cut_left_behind_goes() {
+    for (before, name) in [(Before::Of010, "sw-web"), (today(three()), "side")] {
+        let server = Server::with(&before);
+        let old = server.there().images;
+        let (id, content) = ("ab".repeat(32), hex(&OLD));
+        server.ground().dead.insert(id, (name.to_owned(), content));
+        let change = change(before, one());
+        assert_eq!(server.deploy(&change), applied());
+        server.tidy(&change);
+        assert!(server.ground().dead.is_empty(), "{name}");
+        let now = server.there();
+        assert!(now.images.is_disjoint(&old), "{name}: {:?}", now.images);
+        // What runs was not touched.
+        assert!(now.runs.keys().eq(["starwalk-web.web.service"]), "{name}");
     }
 }
