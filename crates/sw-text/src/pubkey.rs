@@ -8,25 +8,28 @@ use crate::refusal::Refusal;
 
 const SOFTWARE_TYPE: &str = "ssh-ed25519";
 const HARDWARE_TYPE: &str = "sk-ssh-ed25519@openssh.com";
+const HARDWARE_P256_TYPE: &str = "sk-ecdsa-sha2-nistp256@openssh.com";
 
-/// The two key types of C1 section 6.5.
+/// The name of the curve inside a key on P-256.
+const P256: &[u8] = b"nistp256";
+
+/// What a key is worth (C1 section 6.5), whatever its mathematics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyKind {
     /// `ssh-ed25519`: a software key.
     Software,
-    /// `sk-ssh-ed25519@openssh.com`: a hardware key.
+    /// `sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`: a hardware key.
     Hardware,
 }
 
-impl KeyKind {
-    /// The type name that OpenSSH writes in front of the key.
-    #[must_use]
-    pub const fn type_name(self) -> &'static str {
-        match self {
-            KeyKind::Software => SOFTWARE_TYPE,
-            KeyKind::Hardware => HARDWARE_TYPE,
-        }
-    }
+/// The public half itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Point {
+    /// Ed25519, 32 bytes.
+    Ed25519([u8; 32]),
+    /// P-256: 65 bytes that start with `0x04`. Whether they are a point of the curve shows only
+    /// when a signature is checked, and one that is not verifies nothing.
+    P256([u8; 65]),
 }
 
 /// A public key that is valid under the `pubkey` type.
@@ -36,7 +39,7 @@ impl KeyKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicKey {
     kind: KeyKind,
-    key: [u8; 32],
+    point: Point,
     application: String,
     blob: Vec<u8>,
 }
@@ -78,6 +81,11 @@ fn application_ok(a: &[u8]) -> bool {
     (1..=64).contains(&a.len()) && a.iter().all(|c| (0x20..=0x7e).contains(c))
 }
 
+/// A public key on P-256 is written in full, which its first byte says.
+fn uncompressed(key: &[u8; 65]) -> bool {
+    key.first() == Some(&0x04)
+}
+
 impl PublicKey {
     /// A software key (`ssh-ed25519`) from its 32 byte public key.
     ///
@@ -89,7 +97,7 @@ impl PublicKey {
         put_string(&mut blob, &key)?;
         Ok(PublicKey {
             kind: KeyKind::Software,
-            key,
+            point: Point::Ed25519(key),
             application: String::new(),
             blob,
         })
@@ -111,29 +119,62 @@ impl PublicKey {
         put_string(&mut blob, application.as_bytes())?;
         Ok(PublicKey {
             kind: KeyKind::Hardware,
-            key,
+            point: Point::Ed25519(key),
             application: application.to_owned(),
             blob,
         })
     }
 
-    /// Reads a key blob in the SSH wire format. The blob must be exactly one key of one of the two
-    /// types, with nothing after it.
+    /// A hardware key on P-256 (`sk-ecdsa-sha2-nistp256@openssh.com`) from its 65 byte public key
+    /// and the application string. A key in a computer's own chip is one, and so are many older
+    /// security keys.
+    ///
+    /// # Errors
+    /// `bad_format` if the key does not start with `0x04`, and for the application as in
+    /// [`PublicKey::hardware`].
+    pub fn hardware_p256(key: [u8; 65], application: &str) -> Result<PublicKey, Refusal> {
+        if !uncompressed(&key) || !application_ok(application.as_bytes()) {
+            return Err(Refusal::BadFormat);
+        }
+        let mut blob = Vec::with_capacity(123usize.saturating_add(application.len()));
+        put_string(&mut blob, HARDWARE_P256_TYPE.as_bytes())?;
+        put_string(&mut blob, P256)?;
+        put_string(&mut blob, &key)?;
+        put_string(&mut blob, application.as_bytes())?;
+        Ok(PublicKey {
+            kind: KeyKind::Hardware,
+            point: Point::P256(key),
+            application: application.to_owned(),
+            blob,
+        })
+    }
+
+    /// Reads a key blob in the SSH wire format. The blob must be exactly one key of one of the
+    /// three types, with nothing after it.
     ///
     /// # Errors
     /// `bad_format` for anything else.
     pub fn from_blob(blob: &[u8]) -> Result<PublicKey, Refusal> {
         let mut wire = Wire(blob);
-        let kind = match wire.string().ok_or(Refusal::BadFormat)? {
-            t if t == SOFTWARE_TYPE.as_bytes() => KeyKind::Software,
-            t if t == HARDWARE_TYPE.as_bytes() => KeyKind::Hardware,
+        let (kind, p256) = match wire.string().ok_or(Refusal::BadFormat)? {
+            t if t == SOFTWARE_TYPE.as_bytes() => (KeyKind::Software, false),
+            t if t == HARDWARE_TYPE.as_bytes() => (KeyKind::Hardware, false),
+            t if t == HARDWARE_P256_TYPE.as_bytes() => (KeyKind::Hardware, true),
             _ => return Err(Refusal::BadFormat),
         };
-        let key: [u8; 32] = wire
-            .string()
-            .ok_or(Refusal::BadFormat)?
-            .try_into()
-            .map_err(|_| Refusal::BadFormat)?;
+        if p256 && wire.string() != Some(P256) {
+            return Err(Refusal::BadFormat);
+        }
+        let key = wire.string().ok_or(Refusal::BadFormat)?;
+        let point = if p256 {
+            let key = key.try_into().map_err(|_| Refusal::BadFormat)?;
+            if !uncompressed(&key) {
+                return Err(Refusal::BadFormat);
+            }
+            Point::P256(key)
+        } else {
+            Point::Ed25519(key.try_into().map_err(|_| Refusal::BadFormat)?)
+        };
         let application = match kind {
             KeyKind::Software => String::new(),
             KeyKind::Hardware => {
@@ -149,15 +190,14 @@ impl PublicKey {
         }
         Ok(PublicKey {
             kind,
-            key,
+            point,
             application,
             blob: blob.to_vec(),
         })
     }
 
-    /// Reads the text form: `ssh-ed25519 <base64>` or `sk-ssh-ed25519@openssh.com <base64>`, with
-    /// one space and no comment. The base64 must decode to a blob of that type and encode back to
-    /// the same text.
+    /// Reads the text form: the name of one of the three types, one space and the base64, with no
+    /// comment. The base64 must decode to a blob of that type and encode back to the same text.
     ///
     /// # Errors
     /// `too_large` for text over the value limit, and `bad_format` for anything else that is not
@@ -166,16 +206,10 @@ impl PublicKey {
         if text.len() > MAX_VALUE_CHARS {
             return Err(Refusal::TooLarge);
         }
-        let (kind, rest) = if let Some(rest) = text.strip_prefix("ssh-ed25519 ") {
-            (KeyKind::Software, rest)
-        } else if let Some(rest) = text.strip_prefix("sk-ssh-ed25519@openssh.com ") {
-            (KeyKind::Hardware, rest)
-        } else {
-            return Err(Refusal::BadFormat);
-        };
+        let (name, rest) = text.split_once(' ').ok_or(Refusal::BadFormat)?;
         let blob = base64::decode(rest.as_bytes()).ok_or(Refusal::BadFormat)?;
         let key = PublicKey::from_blob(&blob)?;
-        if key.kind != kind {
+        if key.type_name() != name {
             return Err(Refusal::BadFormat);
         }
         Ok(key)
@@ -187,10 +221,29 @@ impl PublicKey {
         self.kind
     }
 
-    /// The 32 byte Ed25519 public key.
+    /// The type name that OpenSSH writes in front of the key.
     #[must_use]
-    pub fn key(&self) -> &[u8; 32] {
-        &self.key
+    pub const fn type_name(&self) -> &'static str {
+        match (self.kind, self.point) {
+            (KeyKind::Software, _) => SOFTWARE_TYPE,
+            (KeyKind::Hardware, Point::Ed25519(_)) => HARDWARE_TYPE,
+            (KeyKind::Hardware, Point::P256(_)) => HARDWARE_P256_TYPE,
+        }
+    }
+
+    /// The public half itself.
+    #[must_use]
+    pub const fn point(&self) -> &Point {
+        &self.point
+    }
+
+    /// The 32 bytes of an Ed25519 key, and `None` for a key on P-256. Every software key is Ed25519.
+    #[must_use]
+    pub const fn ed25519(&self) -> Option<&[u8; 32]> {
+        match &self.point {
+            Point::Ed25519(key) => Some(key),
+            Point::P256(_) => None,
+        }
     }
 
     /// The application string of a hardware key, and `None` for a software key.
@@ -211,12 +264,7 @@ impl PublicKey {
 
 impl fmt::Display for PublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} {}",
-            self.kind.type_name(),
-            base64::encode(&self.blob)
-        )
+        write!(f, "{} {}", self.type_name(), base64::encode(&self.blob))
     }
 }
 
@@ -247,10 +295,10 @@ mod tests {
     #[test]
     fn built_keys_equal_parsed_keys() {
         let parsed = PublicKey::parse(SOFTWARE);
-        let key = parsed.as_ref().map_or([0; 32], |k| *k.key());
+        let key = parsed.as_ref().map_or([0; 32], |k| *k.ed25519().unwrap());
         assert_eq!(PublicKey::software(key), parsed);
         let hw = PublicKey::parse(HARDWARE);
-        let hw_key = hw.as_ref().map_or([0; 32], |k| *k.key());
+        let hw_key = hw.as_ref().map_or([0; 32], |k| *k.ed25519().unwrap());
         assert_eq!(PublicKey::hardware(hw_key, "ssh:"), hw);
     }
 

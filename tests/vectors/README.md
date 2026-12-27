@@ -53,6 +53,7 @@ More than one input.
 | `lframe` | C10 3.2 | `.in` one frame, `.table` is `agent`, `root`, `answer` or `issuer`, or one of the first three with `-2` at its end for version 2, and an LF. For `agent` the verbs of the root door are `wrong_door`, and the other way round | The same |
 | `sshsig-file` | C1 6.2 | `.in` a signature file | `accept sha256:` of the blob inside it, or the refusal |
 | `sshsig-blob` | C1 6.3 | `.in` the blob, as the file decodes | `accept sha256:` of the blob, or the refusal. Only the shape of the blob is read here, so a non empty reserved string still parses |
+| `sshsig-ecdsa` | C1 6.4 step 6 | `.in` the signature blob of a hardware key on P-256 | `accept sha256:` of the blob, or the refusal. Only its form is read here: the type, the two numbers, the flags and the counter |
 | `receipt-position` | C10 9.3 | `.in` a receipt | `accept epoch=<n> rseq=<n>`, or `refuse bad_format` |
 | `line-order` | C1 3.4.2 | `.in` three lines: a `line`, a `tag` and a second `tag` | `accept first` or `accept second` for the tag that is higher, `accept same` for one tag twice, `accept outside` when one of them is not in the line. `refuse bad_format` when the first is no `line` or another is no `tag` |
 

@@ -1,13 +1,16 @@
 //! The raw primitives, and nothing else: SHA-256, SHA-512, Ed25519 signing from a fixed test
-//! seed, and Ed25519 verification. All of it comes from aws-lc-rs. This crate writes no
+//! seed, and verification of Ed25519 and of ECDSA on P-256. All of it comes from aws-lc-rs. This crate writes no
 //! cryptography of its own.
 //!
-//! One check is written here by hand, because C1 6.4 asks for it in so many words: the second
-//! half of an Ed25519 signature must be below the group order. It is a comparison of two 32 byte
-//! numbers, not cryptography.
+//! Two checks are written here by hand, because C1 6.4 asks for them in so many words: the second
+//! half of an Ed25519 signature must be below the group order, and both numbers of an ECDSA
+//! signature must be from 1 to the order of the curve minus 1. They compare numbers of 32 bytes,
+//! and are not cryptography.
 
 use aws_lc_rs::digest::{self, SHA256, SHA512};
-use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_FIXED, ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey,
+};
 
 /// SHA-256 of `data`.
 #[must_use]
@@ -119,6 +122,31 @@ pub fn ed25519_verify(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
     }
     UnparsedPublicKey::new(&ED25519, public)
         .verify(message, signature)
+        .is_ok()
+}
+
+/// The order of the curve P-256 in hex, as NIST writes it.
+const P256_ORDER: &str = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551";
+
+/// Is this number, as 32 bytes with the most significant first, from 1 to the order of P-256
+/// minus 1?
+#[must_use]
+pub fn p256_number(n: &[u8; 32]) -> bool {
+    // Hex of one length sorts as the numbers do.
+    let text = hex(n);
+    text.bytes().any(|c| c != b'0') && text.as_str() < P256_ORDER
+}
+
+/// ECDSA on P-256 with SHA-256: a key of 65 bytes that starts with 4, and two numbers in range,
+/// which is checked here first. The curve arithmetic is aws-lc-rs.
+#[must_use]
+pub fn p256_verify(public: &[u8], message: &[u8], r: &[u8; 32], s: &[u8; 32]) -> bool {
+    if public.len() != 65 || public.first() != Some(&4) || !p256_number(r) || !p256_number(s) {
+        return false;
+    }
+    let both = [r.as_slice(), s.as_slice()].concat();
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public)
+        .verify(message, &both)
         .is_ok()
 }
 

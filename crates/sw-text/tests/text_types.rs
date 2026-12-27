@@ -1002,6 +1002,36 @@ fn text_types() {
         Type::PUBKEY,
         &key_text("sk-ssh-ed25519@openssh.com", &extra),
     );
+    // A hardware key on P-256: the curve by its name, and the point written in full.
+    let p256 = "sk-ecdsa-sha2-nistp256@openssh.com";
+    let chip = |curve: &[u8], first: u8, more: usize, app: &[u8]| {
+        let point = [vec![first], vec![9; more]].concat();
+        key_text(p256, &wire(&[p256.as_bytes(), curve, &point, app]))
+    };
+    c.accept(Type::PUBKEY, &chip(b"nistp256", 4, 64, b"ssh:"));
+    c.accept(Type::PUBKEY, &chip(b"nistp256", 4, 64, &[b'a'; 64]));
+    for refused in [
+        chip(b"nistp256", 4, 64, &[b'a'; 65]),
+        chip(b"nistp256", 4, 64, b""),
+        chip(b"nistp256", 4, 63, b"ssh:"),
+        chip(b"nistp256", 4, 65, b"ssh:"),
+        chip(b"nistp256", 2, 32, b"ssh:"),
+        chip(b"nistp256", 6, 64, b"ssh:"),
+        chip(b"nistp384", 4, 64, b"ssh:"),
+        chip(b"", 4, 64, b"ssh:"),
+        key_text(p256, &hardware(b"ssh:")),
+        key_text(p256, &wire(&[p256.as_bytes(), b"nistp256", &[4; 65]])),
+        key_text(
+            p256,
+            &wire(&[p256.as_bytes(), b"nistp256", &[4; 65], b"ssh:", b"x"]),
+        ),
+        key_text(
+            "ecdsa-sha2-nistp256",
+            &wire(&[b"ecdsa-sha2-nistp256", b"nistp256", &[4; 65]]),
+        ),
+    ] {
+        c.refuse(Type::PUBKEY, &refused);
+    }
     // The base64 must be the canonical text of the blob: the padding bits must be zero.
     let canonical = key_text("sk-ssh-ed25519@openssh.com", &hardware(b"ssh:"));
     let loosened = canonical.replacen("o=", "p=", 1);

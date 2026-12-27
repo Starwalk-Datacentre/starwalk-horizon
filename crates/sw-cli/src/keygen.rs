@@ -114,7 +114,7 @@ pub fn public_key(keygen: &Path, key: &str) -> Result<PublicKey, Fail> {
         .and_then(|(kind, blob)| PublicKey::parse(&format!("{kind} {blob}")).ok())
         .ok_or_else(|| {
             Fail::Refused(format!(
-                "{key} holds no key that StarWalk takes. It takes ed25519 keys, and ed25519 security keys (ssh-keygen -t ed25519-sk)."
+                "{key} holds no key that StarWalk takes. It takes ed25519 keys, and security keys (ssh-keygen -t ed25519-sk, or -t ecdsa-sk for an older one)."
             ))
         })
 }

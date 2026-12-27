@@ -4,9 +4,9 @@
 //! All signatures in the platform are SSH signatures. People make theirs with `ssh-keygen -Y
 //! sign`, and a node signs with its own keys in the same form. This crate is the one verifier. It
 //! checks the signature file strictly (section 6.2), reads the blob
-//! (6.3) and runs the steps of 6.4 in their order, for both key types: `ssh-ed25519` (a software
-//! key) and `sk-ssh-ed25519@openssh.com` (a hardware key). It uses aws-lc-rs for Ed25519 and
-//! SHA-2, and nothing else.
+//! (6.3) and runs the steps of 6.4 in their order, for the three key types: `ssh-ed25519` (a
+//! software key), and `sk-ssh-ed25519@openssh.com` and `sk-ecdsa-sha2-nistp256@openssh.com`
+//! (hardware keys). It uses aws-lc-rs for Ed25519, ECDSA and SHA-2, and nothing else.
 //!
 //! The caller passes the namespace it expects and the keys it trusts, as key blobs from its own
 //! state. A key is never taken from the signature. On success the caller gets the place of the
@@ -28,12 +28,14 @@
 
 pub mod armor;
 mod blob;
+mod ecdsa;
 mod ed25519;
 pub mod fuzz;
 mod sign;
 mod verify;
 mod wire;
 
+pub use ecdsa::check_ecdsa;
 pub use sign::{Signer, new_id, new_seed, private_key_pem};
 pub use verify::{
     FLAG_USER_PRESENT, FLAG_USER_VERIFIED, Namespace, Require, Verified, check_blob, claimed_key,

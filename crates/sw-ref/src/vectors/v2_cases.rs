@@ -34,6 +34,8 @@ pub(super) type Case = (
 );
 
 const HW: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGYaYlf5Fn5PmI+TgRayFXdFzUHP5rGD2q0KEKcO+ckrAAAABHNzaDo=";
+/// A hardware key on P-256.
+const CHIP: &str = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc+Ob9ip8DUNDhS+2NRoKjTYNTi9/1uW6JpmZuwNtXRdAvoSEAct91oAAAAEc3NoOg==";
 const SW: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILuzMYltmBY1OIbmW8lqVJZ5ffUDnWEGXHCWigqCHfIX";
 
 /// `<a>` is a digest of 64 `a`, `{a}` a container in Docker with an id of 64 `a`.
@@ -44,7 +46,9 @@ fn fill(text: &str) -> String {
             .replace(&format!("<{c}>"), &format!("sha256:{}", c.repeat(64)))
             .replace(&format!("{{{c}}}"), &c.repeat(64));
     }
-    out.replace("<hw>", HW).replace("<sw>", SW)
+    out.replace("<hw>", HW)
+        .replace("<sw>", SW)
+        .replace("<chip>", CHIP)
 }
 
 const POLICY: &str = "format = starwalk-policy
@@ -972,6 +976,12 @@ const CASES: &[Case] = &[
             ("power_software_keys = no", "power_software_keys = yes"),
         ],
         Bad,
+    ),
+    (
+        "policy",
+        "signer-chip-key",
+        &[("apps = *", "key_2 = <chip>\napps = *")],
+        Good,
     ),
     (
         "policy",

@@ -78,7 +78,8 @@ pub enum Ty {
     Version,
     /// A lowercase DNS name, or an IPv4 address with no leading zeros, at most 253 characters.
     Host,
-    /// `ssh-ed25519 <base64>` or `sk-ssh-ed25519@openssh.com <base64>`.
+    /// The type of a key, a space and base64: `ssh-ed25519`, `sk-ssh-ed25519@openssh.com` or
+    /// `sk-ecdsa-sha2-nistp256@openssh.com`.
     Pubkey,
     /// A `pubkey` of the type `ssh-ed25519` only.
     PubkeySw,
@@ -834,33 +835,43 @@ pub fn higher_in_line(line: &str, a: &str, b: &str) -> Option<Ordering> {
     )
 }
 
-/// The key blob of a `pubkey` (C1 3.4): the text must be `ssh-ed25519` or
-/// `sk-ssh-ed25519@openssh.com`, a space, and base64 that decodes to a blob of that type and
-/// encodes back to the same text. A hardware key's application string is 1 to 64 bytes.
+/// The key blob of a `pubkey` (C1 3.4): the text must be `ssh-ed25519`,
+/// `sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`, a space, and base64 that
+/// decodes to a blob of that type and encodes back to the same text. A hardware key's application
+/// string is 1 to 64 bytes.
 #[must_use]
 pub fn pubkey_blob(v: &str) -> Option<Vec<u8>> {
     if v.len() > 400 {
         return None;
     }
     let (kind, text) = v.split_once(' ')?;
-    if kind != "ssh-ed25519" && kind != "sk-ssh-ed25519@openssh.com" {
-        return None;
-    }
+    let (hardware, p256) = match kind {
+        "ssh-ed25519" => (false, false),
+        "sk-ssh-ed25519@openssh.com" => (true, false),
+        "sk-ecdsa-sha2-nistp256@openssh.com" => (true, true),
+        _ => return None,
+    };
     let blob = b64::decode(text.as_bytes())?;
     if blob.is_empty() || b64::encode(&blob) != text {
         return None;
     }
     let mut r = Reader::new(&blob);
-    let ok = r.string()? == kind.as_bytes() && r.string()?.len() == 32 && {
-        if kind == "ssh-ed25519" {
-            r.is_done()
-        } else {
-            r.string().is_some_and(|app| {
-                (1..=64).contains(&app.len()) && app.iter().all(|c| (0x20..=0x7e).contains(c))
-            }) && r.is_done()
+    if r.string()? != kind.as_bytes() {
+        return None;
+    }
+    let key_fits = if p256 {
+        r.string()? == b"nistp256" && {
+            let q = r.string()?;
+            q.len() == 65 && q.first() == Some(&4)
         }
+    } else {
+        r.string()?.len() == 32
     };
-    ok.then_some(blob)
+    let application_fits = !hardware
+        || r.string().is_some_and(|app| {
+            (1..=64).contains(&app.len()) && app.iter().all(|c| (0x20..=0x7e).contains(c))
+        });
+    (key_fits && application_fits && r.is_done()).then_some(blob)
 }
 
 #[cfg(test)]

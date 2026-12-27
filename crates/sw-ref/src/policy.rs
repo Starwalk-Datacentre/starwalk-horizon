@@ -13,7 +13,15 @@ use crate::sshsig;
 use crate::text::{self, Code, Doc, Refuse};
 use crate::types::{time_value, uint_value};
 
-const SK: &str = "sk-ssh-ed25519@openssh.com ";
+/// Is this the line of a hardware key (C1 6.5)?
+fn is_hardware(key: &str) -> bool {
+    [
+        "sk-ssh-ed25519@openssh.com ",
+        "sk-ecdsa-sha2-nistp256@openssh.com ",
+    ]
+    .iter()
+    .any(|name| key.starts_with(name))
+}
 
 /// The value of a key as a number, if it is there.
 fn number(doc: &Doc, key: &str) -> Option<u64> {
@@ -198,7 +206,7 @@ pub fn signers_hold(doc: &Doc) -> Result<(), Refuse> {
             if !seen_keys.insert(key) {
                 return Err(bad("a key appears twice in the file"));
             }
-            if !software_allowed && !key.starts_with(SK) {
+            if !software_allowed && !is_hardware(key) {
                 return Err(bad("a software key while power_software_keys is no"));
             }
         }
@@ -226,7 +234,7 @@ pub fn check_owner(raw: &[u8]) -> Result<Doc, Refuse> {
     if usize::try_from(required).is_ok_and(|r| r > keys.len()) {
         return Err(bad("required is more than the number of keys"));
     }
-    if keys.iter().any(|k| !k.starts_with(SK)) {
+    if keys.iter().any(|k| !is_hardware(k)) {
         return Err(bad("an owner key that is not a hardware key"));
     }
     // A key counts once toward `required`, so a key may appear once, as in a policy (C3 3.2).

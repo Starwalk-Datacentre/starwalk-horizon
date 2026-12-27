@@ -198,6 +198,22 @@ fn bundle_quorum() {
         two(&[(OWNER, &policy), (DEV, &policy)]).code(),
         Some(Code::NotEnoughSigners)
     );
+    // An owner key may be one on P-256, as the chip of a computer makes them.
+    let mut chip = Case::good();
+    let line = key(OWNER).chip().unwrap();
+    chip.owner = OwnerFile::parse(
+        format!("format = starwalk-owner\nversion = 1\nrequired = 1\nkey_1 = {line}\n").as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(chip.code(), Some(Code::UnknownSigner));
+    for (flags, code) in [(0x01, None), (0x00, Some(Code::NotEnoughSigners))] {
+        chip.signatures = vec![
+            key(OWNER)
+                .sign_chip(Namespace::Policy, chip.policy.as_bytes(), flags, 1)
+                .unwrap(),
+        ];
+        assert_eq!(chip.code(), code);
+    }
     // A signature with no touch does not count.
     let mut untouched = Case::good();
     untouched.signatures = vec![

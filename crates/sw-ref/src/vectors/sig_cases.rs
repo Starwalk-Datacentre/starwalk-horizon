@@ -16,7 +16,7 @@ use crate::wire::put_string;
 
 /// What a case is meant to come out as, and checked when the set is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Want {
+pub(super) enum Want {
     Accept,
     Refuse(Code),
 }
@@ -34,7 +34,7 @@ fn check(group: &str, case: &str, line: &str, want: Want) -> Result<(), String> 
 }
 
 /// The text of a `.keys` file: one public key, in OpenSSH text, on each line.
-fn keys_file(lines: &[&str]) -> Vec<u8> {
+pub(super) fn keys_file(lines: &[&str]) -> Vec<u8> {
     lines
         .iter()
         .map(|l| format!("{l}\n"))
@@ -58,12 +58,12 @@ fn verification(file: &[u8], message: &[u8], namespace: &[u8], keys: &[u8]) -> S
 }
 
 /// The cases of the three groups that read one signature.
-struct Sigs<'a> {
-    set: &'a mut Set,
+pub(super) struct Sigs<'a> {
+    pub(super) set: &'a mut Set,
 }
 
 impl Sigs<'_> {
-    fn verify_case(
+    pub(super) fn verify_case(
         &mut self,
         name: &str,
         message: &[u8],
@@ -151,7 +151,7 @@ fn scalar_plus_order(signature_blob: &[u8]) -> Vec<u8> {
     out
 }
 
-fn flip(bytes: &[u8], at: usize, mask: u8) -> Vec<u8> {
+pub(super) fn flip(bytes: &[u8], at: usize, mask: u8) -> Vec<u8> {
     let mut out = bytes.to_vec();
     if let Some(b) = out.get_mut(at) {
         *b ^= mask;
@@ -207,6 +207,7 @@ pub fn add_all(set: &mut Set, built: &Built, fixed: &Fixed) -> Result<(), String
     verification_cases(&mut s, built, fixed, &keys)?;
     bundle_cases(s.set, built, &keys)?;
     intent_cases(s.set, built, &keys)?;
+    super::ecdsa_cases::add_all(s.set)?;
     Ok(())
 }
 

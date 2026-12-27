@@ -18,7 +18,7 @@ use sw_docs::{
     Read, Receipt, Report as NodeReport, SessionDoc, Stored, Welcome, Work, WorkAck, v2,
 };
 use sw_policy::{bundle, intent};
-use sw_sig::{Namespace, Require, armor, check_blob, sha256, verify};
+use sw_sig::{Namespace, Require, armor, check_blob, check_ecdsa, sha256, verify};
 use sw_text::{
     Cell, Field, Fields, Order, PublicKey, Refusal, Scalar, Schema, SectionKind, Type, Value,
     VersionLine,
@@ -191,6 +191,7 @@ fn is_covered(group: &str) -> bool {
             | "sshsig"
             | "sshsig-file"
             | "sshsig-blob"
+            | "sshsig-ecdsa"
             | "bundle"
             | "intent-signed"
             | "hello"
@@ -294,6 +295,10 @@ pub fn verdict(group: &str, files: &Files) -> Option<String> {
         },
         "sshsig-file" => match armor::decode(input) {
             Ok(blob) => accepted(&blob),
+            Err(code) => refused(code),
+        },
+        "sshsig-ecdsa" => match check_ecdsa(input) {
+            Ok(()) => accepted(input),
             Err(code) => refused(code),
         },
         "sshsig-blob" => match check_blob(input) {

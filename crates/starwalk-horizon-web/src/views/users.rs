@@ -521,7 +521,7 @@ pub(crate) fn add_key(
     let hint = if software {
         "The line in the .pub file. This Horizon also takes software keys, and labels them."
     } else {
-        "The line in the .pub file. It begins with sk-ssh-ed25519@openssh.com."
+        "The line in the .pub file. It begins with sk-ssh-ed25519 or sk-ecdsa-sha2."
     };
     html! {
         (head("Add security key", html! { "It approves changes, and signs you in with sw. Up to 4 per user." }, html! {}))

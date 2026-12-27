@@ -15,6 +15,7 @@ use crate::text::Refuse;
 
 mod approval_cases;
 pub mod docs;
+pub mod ecdsa_cases;
 pub mod evaluate;
 pub mod frame_cases;
 pub mod more;

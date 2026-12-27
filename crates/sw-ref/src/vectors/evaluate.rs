@@ -70,6 +70,7 @@ pub fn evaluate(group: &str, files: &Files) -> String {
             Ok(_) => accepted_digest(get("in")),
             Err(e) => refused(e),
         },
+        "sshsig-ecdsa" => super::ecdsa_cases::verdict(get("in")),
         "bundle" => {
             let sigs: Vec<Vec<u8>> = ["sig1", "sig2", "sig3", "sig4"]
                 .iter()

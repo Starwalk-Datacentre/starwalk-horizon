@@ -38,6 +38,8 @@ enum With {
     NoTouch(u8),
     Pin(u8),
     Software(u8),
+    /// The key on P-256 of the same seed, with these flags.
+    Chip(u8, u8),
 }
 
 /// A server that knows the app `shop`, and an approval that changes it, signed by the two people whom production
@@ -275,6 +277,7 @@ impl World {
                     With::NoTouch(seed) => key(seed).sign_hardware(namespace, bytes, 0x00, 1),
                     With::Pin(seed) => key(seed).sign_hardware(namespace, bytes, 0x05, 1),
                     With::Software(seed) => key(seed).sign_software(namespace, bytes),
+                    With::Chip(seed, flags) => key(seed).sign_chip(namespace, bytes, flags, 1),
                 })
                 .map(Result::unwrap)
                 .collect()
@@ -785,6 +788,34 @@ fn files_match_their_digests() {
     let mut world = World::asking(Change::Stop);
     world.files = b"x".to_vec();
     assert_eq!(world.code(), Some(Code::BadFormat));
+}
+
+#[test]
+fn a_key_in_a_chip_is_a_hardware_key() {
+    let mut world = World::new();
+    let chip = key(OPS).chip().unwrap();
+    world.policy().signers[0].keys.push(chip.clone());
+    world.signers = vec![With::Touch(LEAD), With::Chip(OPS, 0x01)];
+    let accepted = world.run().unwrap();
+    let ended = &accepted.signatures[1];
+    assert_eq!(ended.person.as_deref(), Some("admin-dev"));
+    assert_eq!((ended.flags, ended.counter), (Some(1), Some(1)));
+    assert_eq!(ended.fingerprint, Some(sha256(chip.blob()).unwrap()));
+
+    // It counts once, although no two of its signatures have the same bytes.
+    world.signers = vec![With::Chip(OPS, 0x01), With::Chip(OPS, 0x01)];
+    assert_eq!(world.refused().code, Code::NotEnoughSigners);
+    // It wants a touch, and the fingerprint where the server asks for it.
+    world.signers = vec![With::Chip(OPS, 0x00)];
+    assert_eq!(world.refused().code, Code::TouchRequired);
+    world.environment().verify_required = true;
+    world.signers = vec![With::Chip(OPS, 0x01)];
+    assert_eq!(world.refused().code, Code::VerifyRequired);
+    world.signers = vec![With::Pin(LEAD), With::Chip(OPS, 0x05)];
+    assert_eq!(world.code(), None);
+    // One that no rule names signs nothing.
+    world.signers = vec![With::Pin(LEAD), With::Chip(STRANGER, 0x05)];
+    assert_eq!(world.refused().code, Code::NotEnoughSigners);
 }
 
 #[test]

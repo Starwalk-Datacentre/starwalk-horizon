@@ -595,7 +595,11 @@ impl Issuer {
         } = inner;
         let ready = ready_of(keys)?;
         let node = call.node.as_deref().ok_or(Fail::BAD_FORMAT)?;
-        let public = call.public_key.as_ref().ok_or(Fail::BAD_FORMAT)?;
+        let public = call
+            .public_key
+            .as_ref()
+            .and_then(sw_text::PublicKey::ed25519)
+            .ok_or(Fail::BAD_FORMAT)?;
         let time = unsigned(now);
         let known = self.known_serials(node);
         // The listener renews for the certificate of a session and names it. The others enrol, and name none.
@@ -606,10 +610,7 @@ impl Issuer {
         };
         rates.take("issue-node", 60, mono).map_err(Fail::rate)?;
         // Built from these two values and nothing else (C5 9).
-        let issued = ready
-            .agent
-            .node(node, public.key(), now)
-            .map_err(pki_fail)?;
+        let issued = ready.agent.node(node, public, now).map_err(pki_fail)?;
         let serial = issued.serial.to_hex();
         // What falls out of the record can no longer be revoked by name, so it is cut off now: a node never has
         // more than two certificates that open anything.

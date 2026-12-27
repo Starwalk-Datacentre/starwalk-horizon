@@ -104,8 +104,9 @@ impl Ca {
     /// The library refused.
     pub fn node_certificate(&self, node: &str, key: &PublicKey) -> Result<String, Fault> {
         let params = leaf(&format!("node-{node}"), ExtendedKeyUsagePurpose::ClientAuth)?;
+        let key = *key.ed25519().ok_or(Fault("a node key is Ed25519"))?;
         let cert = params
-            .signed_by(&NodeKey(*key.key()), &self.issuer)
+            .signed_by(&NodeKey(key), &self.issuer)
             .map_err(fault("node certificate"))?;
         Ok(cert.pem())
     }

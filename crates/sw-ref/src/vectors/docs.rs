@@ -282,6 +282,8 @@ fn v(label: &'static str, value: impl Into<String>, edge: Edge) -> (&'static str
 
 const SK: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGYaYlf5Fn5PmI+TgRayFXdFzUHP5rGD2q0KEKcO+ckrAAAABHNzaDo=";
 const SW: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILuzMYltmBY1OIbmW8lqVJZ5ffUDnWEGXHCWigqCHfIX";
+/// A hardware key on P-256, of the test key in `ecdsa_cases`.
+const CHIP: &str = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc+Ob9ip8DUNDhS+2NRoKjTYNTi9/1uW6JpmZuwNtXRdAvoSEAct91oAAAAEc3NoOg==";
 
 fn digest_of(c: char, n: usize) -> String {
     format!("sha256:{}", c.to_string().repeat(n))
@@ -647,6 +649,54 @@ fn type_sets() -> Vec<TypeSet> {
                 v("spare-bits-set", SK.replace("HNzaDo=", "HNzaDp="), Out),
                 v("truncated", SW.get(..SW.len() - 1).unwrap_or(""), Out),
                 v("extra-padding", format!("{SW}="), Out),
+                v("chip-key", CHIP, In),
+                v(
+                    "chip-key-application-of-64-characters",
+                    chip_key(b"nistp256", 4, 64, 64),
+                    In,
+                ),
+                v(
+                    "chip-key-application-of-65-characters",
+                    chip_key(b"nistp256", 4, 64, 65),
+                    Out,
+                ),
+                v(
+                    "chip-key-no-application",
+                    chip_key(b"nistp256", 4, 64, 0),
+                    Out,
+                ),
+                v(
+                    "chip-key-of-another-curve",
+                    chip_key(b"nistp384", 4, 64, 4),
+                    Out,
+                ),
+                v("chip-key-without-a-curve", chip_key(b"", 4, 64, 4), Out),
+                v("chip-key-compressed", chip_key(b"nistp256", 2, 32, 4), Out),
+                v(
+                    "chip-key-first-byte-6",
+                    chip_key(b"nistp256", 6, 64, 4),
+                    Out,
+                ),
+                v(
+                    "chip-key-a-byte-short",
+                    chip_key(b"nistp256", 4, 63, 4),
+                    Out,
+                ),
+                v("chip-key-a-byte-long", chip_key(b"nistp256", 4, 65, 4), Out),
+                v(
+                    "chip-key-type-word-swapped",
+                    CHIP.replacen(
+                        "sk-ecdsa-sha2-nistp256@openssh.com ",
+                        "sk-ssh-ed25519@openssh.com ",
+                        1,
+                    ),
+                    Out,
+                ),
+                v(
+                    "ecdsa-software-key",
+                    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc+Ob9ip8DUNDhS+2NRoKjTYNTi9/1uW6JpmZuwNtXRdAvoSEAct91o=",
+                    Out,
+                ),
             ],
         },
         TypeSet {
@@ -654,7 +704,11 @@ fn type_sets() -> Vec<TypeSet> {
             group: "enrol",
             base: "api/enrol",
             key: "public_key",
-            values: vec![v("software-key", SW, In), v("hardware-key", SK, Out)],
+            values: vec![
+                v("software-key", SW, In),
+                v("hardware-key", SK, Out),
+                v("chip-key", CHIP, Out),
+            ],
         },
         TypeSet {
             ty: "health",
@@ -831,6 +885,21 @@ fn hardware_key_named(len: usize) -> String {
     let mut blob = put_string(kind.as_bytes());
     blob.extend(put_string(&[0x5a; 32]));
     blob.extend(put_string("s".repeat(len).as_bytes()));
+    format!("{kind} {}", crate::b64::encode(&blob))
+}
+
+/// The line of a key on P-256 with its parts as they are given: the curve, the first byte and
+/// how many follow it, and how long the application is.
+fn chip_key(curve: &[u8], first: u8, more: usize, application: usize) -> String {
+    let kind = "sk-ecdsa-sha2-nistp256@openssh.com";
+    let point = [vec![first], vec![0x5a; more]].concat();
+    let blob = [
+        put_string(kind.as_bytes()),
+        put_string(curve),
+        put_string(&point),
+        put_string("s".repeat(application).as_bytes()),
+    ]
+    .concat();
     format!("{kind} {}", crate::b64::encode(&blob))
 }
 
@@ -1594,6 +1663,11 @@ fn rule_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
             ),
             false,
         ),
+        (
+            "chip-key-with-the-power-off",
+            sub(&policy, &lead_line, &format!("{lead_line}\nkey_2 = {CHIP}")),
+            true,
+        ),
         ("software-key-with-the-power-off", with_soft.clone(), false),
         ("software-key-with-the-power-on", soft_on(&with_soft), true),
         (
@@ -1685,6 +1759,15 @@ fn rule_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
             "fourth-key",
             format!("{}key_4 = {k_ops}\n", three(1)),
             false,
+        ),
+        (
+            "chip-key",
+            sub(
+                &owner,
+                &format!("key_1 = {k_owner}"),
+                &format!("key_1 = {CHIP}"),
+            ),
+            true,
         ),
         (
             "software-key",

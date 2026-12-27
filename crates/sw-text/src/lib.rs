@@ -65,7 +65,7 @@ pub use limits::{
     MAX_VALUE_CHARS,
 };
 pub use parse::{parse, read_document, read_limited, refused_at};
-pub use pubkey::{KeyKind, PublicKey};
+pub use pubkey::{KeyKind, Point, PublicKey};
 pub use refusal::Refusal;
 pub use schema::{Field, Order, Repeat, Schema, SectionKind};
 pub use types::{Cell, Health, Image, InnerPort, Scalar, Source, Subnet, Type, Value};

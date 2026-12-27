@@ -118,7 +118,7 @@ pub(crate) async fn add(ctx: &Ctx<'_>, form: &Form) -> Reply {
     };
     if key.kind() == KeyKind::Software && !app.config.software_keys {
         return refuse(
-            "That is a software key. This Horizon takes security keys only (sk-ssh-ed25519@openssh.com).",
+            "That is a software key. This Horizon takes security keys only. The line of one begins with sk-.",
         );
     }
     let text = key.to_string();

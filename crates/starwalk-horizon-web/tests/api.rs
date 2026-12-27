@@ -252,6 +252,19 @@ fn login() {
     assert_eq!(listed.status, 200);
     assert_eq!(Proposals::parse(&listed.body).unwrap().items.len(), 0);
 
+    // So does one of a key in a computer's own chip.
+    let line = key.chip().unwrap().to_string();
+    horizon
+        .world
+        .people()
+        .add_key("admin-ops", &line, now())
+        .unwrap();
+    let challenge = api.challenge();
+    let signature = key
+        .sign_chip(Namespace::Request, &challenge.body, 0x01, 1)
+        .unwrap();
+    assert_eq!(api.answer(&challenge.body, &signature).status, 200);
+
     // The challenge names the person and this connection's certificate.
     let challenge = api.challenge();
     let doc = Challenge::parse(&challenge.body).unwrap();

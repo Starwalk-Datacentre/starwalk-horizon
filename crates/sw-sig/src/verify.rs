@@ -4,10 +4,11 @@
 //! list of keys it trusts from its own state. It never takes a key from the signature itself.
 
 use aws_lc_rs::digest::{SHA256, SHA512, digest};
-use sw_text::{KeyKind, MAX_SIGNATURE_FILE_BYTES, MAX_SIGNATURES, PublicKey, Refusal};
+use sw_text::{KeyKind, MAX_SIGNATURE_FILE_BYTES, MAX_SIGNATURES, Point, PublicKey, Refusal};
 
 use crate::armor;
 use crate::blob::Blob;
+use crate::ecdsa;
 use crate::ed25519;
 use crate::wire::{Wire, put_string};
 
@@ -69,7 +70,7 @@ impl Namespace {
 pub enum Require {
     /// A software key or a hardware key.
     Any,
-    /// Only a hardware key (`sk-ssh-ed25519@openssh.com`): an owner key, or an admin when the
+    /// Only a hardware key, of either type: an owner key, or an admin when the
     /// policy does not allow software keys.
     Hardware,
     /// Only a software key (`ssh-ed25519`): a node's report key.
@@ -210,6 +211,23 @@ fn hardware_signature(blob: &[u8]) -> Result<([u8; 64], u8, u32), Refusal> {
     Ok((sig, flags, counter))
 }
 
+/// What a hardware key signs: `X = SHA-256(application) || byte(flags) || uint32(counter) ||
+/// SHA-256(D)`.
+fn hardware_data(
+    key: &PublicKey,
+    flags: u8,
+    counter: u32,
+    signed: &[u8],
+) -> Result<Vec<u8>, Refusal> {
+    let application = key.application().ok_or(Refusal::Internal)?;
+    let mut x = Vec::with_capacity(32 + 1 + 4 + 32);
+    x.extend_from_slice(&sha256(application.as_bytes())?);
+    x.push(flags);
+    x.extend_from_slice(&counter.to_be_bytes());
+    x.extend_from_slice(&sha256(signed)?);
+    Ok(x)
+}
+
 /// Steps 2 to 7, on a signature blob that has been taken out of its file.
 pub(crate) fn verify_blob<T: AsRef<[u8]>>(
     raw: &[u8],
@@ -242,30 +260,32 @@ pub(crate) fn verify_blob<T: AsRef<[u8]>>(
     put_string(&mut signed, b"sha512")?;
     put_string(&mut signed, hash.as_ref())?;
 
-    // Step 6: Ed25519 over D (software), or over X (hardware).
-    let (flags, counter) = match key.kind() {
-        KeyKind::Software => {
+    // Step 6: over D for a software key, or over X for a hardware key.
+    let (holds, flags, counter) = match (key.kind(), key.point()) {
+        (KeyKind::Software, Point::Ed25519(public)) => {
             let sig = software_signature(blob.signature)?;
-            if !ed25519::verify(key.key(), &signed, &sig) {
-                return Err(Refusal::BadSignature);
-            }
-            (None, None)
+            (ed25519::verify(public, &signed, &sig), None, None)
         }
-        KeyKind::Hardware => {
+        (KeyKind::Hardware, Point::Ed25519(public)) => {
             let (sig, flags, counter) = hardware_signature(blob.signature)?;
-            // X = SHA-256(application) || byte(flags) || uint32(counter) || SHA-256(D)
-            let application = key.application().ok_or(Refusal::Internal)?;
-            let mut x = Vec::with_capacity(32 + 1 + 4 + 32);
-            x.extend_from_slice(&sha256(application.as_bytes())?);
-            x.push(flags);
-            x.extend_from_slice(&counter.to_be_bytes());
-            x.extend_from_slice(&sha256(&signed)?);
-            if !ed25519::verify(key.key(), &x, &sig) {
-                return Err(Refusal::BadSignature);
-            }
-            (Some(flags), Some(counter))
+            let x = hardware_data(&key, flags, counter, &signed)?;
+            (
+                ed25519::verify(public, &x, &sig),
+                Some(flags),
+                Some(counter),
+            )
         }
+        (KeyKind::Hardware, Point::P256(public)) => {
+            let sig = ecdsa::Signature::parse(blob.signature)?;
+            let x = hardware_data(&key, sig.flags, sig.counter, &signed)?;
+            (sig.verifies(public, &x), Some(sig.flags), Some(sig.counter))
+        }
+        // No such key is ever read: every software key is Ed25519.
+        (KeyKind::Software, Point::P256(_)) => return Err(Refusal::Internal),
     };
+    if !holds {
+        return Err(Refusal::BadSignature);
+    }
 
     // Step 7: the math holds, so the reader has a key, the flags and the counter.
     Ok(Verified {
@@ -285,8 +305,8 @@ pub(crate) fn verify_blob<T: AsRef<[u8]>>(
 /// 4. The key: its blob must equal, byte for byte, one of `trusted` (key blobs in the SSH wire
 ///    format, from the reader's own state), and be of a kind that `require` allows.
 /// 5. The hash and the signed data.
-/// 6. Ed25519 over them, including the check that the second half of the signature is below the
-///    group order.
+/// 6. Ed25519 or ECDSA over them, by the type of the key, including the checks of the numbers in
+///    the signature.
 /// 7. The result: the key, the flags and the counter.
 ///
 /// `message` must be the exact bytes that were received.

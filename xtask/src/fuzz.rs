@@ -15,7 +15,7 @@ use std::sync::mpsc;
 /// What seeds each target. A plain name is the `.in` files of that folder of `tests/vectors`,
 /// `folder.ext` its files with that extension, and a path with a slash one file (the seeds that are made by
 /// an example of the crate, see `tests/fuzz-seeds/README.md`).
-const SEEDS: [(&str, &[&str]); 49] = [
+const SEEDS: [(&str, &[&str]); 50] = [
     (
         "api_docs",
         &[
@@ -60,6 +60,7 @@ const SEEDS: [(&str, &[&str]); 49] = [
     ("config_parse", &["config"]),
     ("csr_parse", &["csr"]),
     ("denylist_parse", &["denylist"]),
+    ("ecdsa_signature", &["sshsig-ecdsa"]),
     ("frame_parse", &["frame"]),
     ("hcall_2", &["hcall-2", "hcall-2-answer"]),
     ("hcall_parse", &["hcall", "hcall-answer"]),

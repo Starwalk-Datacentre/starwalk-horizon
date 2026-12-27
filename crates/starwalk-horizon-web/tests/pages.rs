@@ -23,6 +23,7 @@ use sw_store::{Role, SessionRule, State};
 /// A password that every rule lets through.
 const PASSWORD: &str = "tulip-orbit-quartz-lamp";
 /// The security key of the worked example of C9 8.
+const CHIP_KEY: &str = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc+Ob9ip8DUNDhS+2NRoKjTYNTi9/1uW6JpmZuwNtXRdAvoSEAct91oAAAAEc3NoOg==";
 const SECURITY_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=";
 
 /// A clock that the test moves forward.
@@ -1016,8 +1017,9 @@ fn people_register_their_own_keys() {
     assert_eq!(junk.status, 422);
     assert!(junk.text().contains("value=\"Desk\"") && junk.text().contains("ssh-rsa AAAA"));
 
-    for n in 1..=3 {
-        assert_eq!(put(&mut admin, "Spare", &made_up(n)).status, 303);
+    // The third is of a computer's own chip.
+    for line in [made_up(1), made_up(2), CHIP_KEY.to_owned()] {
+        assert_eq!(put(&mut admin, "Spare", &line).status, 303);
     }
     let full = admin.get(own).text();
     assert!(full.contains("4 of 4 registered") && !full.contains("href=\"/keys/add\""));

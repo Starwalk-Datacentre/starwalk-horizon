@@ -1,13 +1,17 @@
 //! SSH signatures as C1 section 6 reads them: the armored file, the blob inside it, the data
 //! that is signed, and the verification steps of C1 6.4, in the order the contract lists them.
 //! Plus a software stand-in for a security key, which makes `sk-ssh-ed25519@openssh.com`
-//! signatures that OpenSSH accepts, and a plain software key for `ssh-ed25519`.
+//! signatures that OpenSSH accepts, and a plain software key for `ssh-ed25519`. Signatures of
+//! `sk-ecdsa-sha2-nistp256@openssh.com` are read here and never made: the library signs ECDSA
+//! with a random number, and the vectors must come out the same every time.
 //!
 //! The curve arithmetic and the hashes are aws-lc-rs (see `prim`). Everything else is here, in
 //! the plainest form.
 
 use crate::b64;
-use crate::prim::{ed25519_public, ed25519_sign, ed25519_verify, sha256, sha512};
+use crate::prim::{
+    ed25519_public, ed25519_sign, ed25519_verify, p256_number, p256_verify, sha256, sha512,
+};
 use crate::text::{Code, Refuse};
 use crate::types;
 use crate::wire::{Reader, put_string};
@@ -23,6 +27,8 @@ pub const LINE: usize = 70;
 
 const ED25519: &[u8] = b"ssh-ed25519";
 const SK_ED25519: &[u8] = b"sk-ssh-ed25519@openssh.com";
+/// The type of a hardware key on P-256.
+pub const SK_ECDSA: &[u8] = b"sk-ecdsa-sha2-nistp256@openssh.com";
 
 fn bad(why: &'static str) -> Refuse {
     Refuse::new(Code::BadSignature, why)
@@ -130,6 +136,109 @@ pub fn signed_data(namespace: &[u8], message: &[u8]) -> Vec<u8> {
     data
 }
 
+/// The signature blob of a hardware key on P-256, read (C1 6.4 step 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkEcdsa {
+    /// The first number, with zeros in front.
+    pub r: [u8; 32],
+    /// The second number, with zeros in front.
+    pub s: [u8; 32],
+    /// The flags byte.
+    pub flags: u8,
+    /// The counter.
+    pub counter: u32,
+}
+
+/// An `mpint` as SSH writes it (RFC 4251 section 5), for a number of at most 32 bytes: no byte in
+/// front that could go, and a zero in front when the first bit would make it negative.
+fn write_mpint(n: &[u8; 32]) -> Vec<u8> {
+    let zeros = n.iter().take_while(|b| **b == 0).count();
+    let mut digits = n.iter().skip(zeros).copied().collect::<Vec<u8>>();
+    if digits.first().is_some_and(|b| b & 0x80 != 0) {
+        digits.insert(0, 0);
+    }
+    put_string(&digits)
+}
+
+/// Reads one number: its bytes are taken as they are, and then they must be what `write_mpint`
+/// makes of them.
+fn read_mpint(r: &mut Reader<'_>) -> Result<[u8; 32], Refuse> {
+    let bytes = r.string().ok_or(bad("a number runs past the end"))?;
+    if bytes.len() > 33 {
+        return Err(bad("a number of more than 33 bytes"));
+    }
+    let mut wide = [0u8; 33];
+    for (to, from) in wide.iter_mut().rev().zip(bytes.iter().rev()) {
+        *to = *from;
+    }
+    let [0, n @ ..] = wide else {
+        return Err(bad("a number of more than 256 bits, or a negative one"));
+    };
+    if write_mpint(&n) != put_string(bytes) {
+        return Err(bad("a number that is not in its shortest form"));
+    }
+    if !p256_number(&n) {
+        return Err(bad("a number that is 0, or not below the order"));
+    }
+    Ok(n)
+}
+
+/// Reads the signature blob of a hardware key on P-256.
+///
+/// # Errors
+///
+/// `bad_signature`.
+pub fn read_sk_ecdsa(signature: &[u8]) -> Result<SkEcdsa, Refuse> {
+    let mut sig = Reader::new(signature);
+    if sig.string() != Some(SK_ECDSA) {
+        return Err(bad("the signature is of another type"));
+    }
+    let mut numbers = Reader::new(sig.string().ok_or(bad("the signature blob is damaged"))?);
+    let read = SkEcdsa {
+        r: read_mpint(&mut numbers)?,
+        s: read_mpint(&mut numbers)?,
+        flags: sig.u8().ok_or(bad("no flags byte"))?,
+        counter: sig.u32().ok_or(bad("no counter"))?,
+    };
+    if !numbers.is_done() || !sig.is_done() {
+        return Err(bad("bytes after the numbers or the signature"));
+    }
+    Ok(read)
+}
+
+/// What a hardware key signs: the application, the flags, the counter and `data`.
+fn hardware_data(application: &[u8], flags: u8, counter: u32, data: &[u8]) -> Vec<u8> {
+    let mut x = sha256(application).to_vec();
+    x.push(flags);
+    x.extend_from_slice(&counter.to_be_bytes());
+    x.extend_from_slice(&sha256(data));
+    x
+}
+
+/// Step 6 for a hardware key on P-256. The key blob is a trusted one.
+fn verify_sk_ecdsa(blob: Blob, data: &[u8]) -> Result<Verified, Refuse> {
+    let mut key = Reader::new(&blob.public_key);
+    let (Some(SK_ECDSA), Some(b"nistp256"), Some(point), Some(application), true) = (
+        key.string(),
+        key.string(),
+        key.string(),
+        key.string(),
+        key.is_done(),
+    ) else {
+        return Err(bad("the key blob is damaged"));
+    };
+    let sig = read_sk_ecdsa(&blob.signature)?;
+    let x = hardware_data(application, sig.flags, sig.counter, data);
+    if !p256_verify(point, &x, &sig.r, &sig.s) {
+        return Err(bad("the signature does not check"));
+    }
+    Ok(Verified {
+        flags: Some(sig.flags),
+        counter: Some(sig.counter),
+        key: blob.public_key,
+    })
+}
+
 /// A signature that checked out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
@@ -178,6 +287,9 @@ pub fn verify(
     let mut key = Reader::new(&blob.public_key);
     let mut sig = Reader::new(&blob.signature);
     let key_type = key.string().ok_or(bad("the key blob is damaged"))?;
+    if key_type == SK_ECDSA {
+        return verify_sk_ecdsa(blob, &data);
+    }
     let sig_type = sig.string().ok_or(bad("the signature blob is damaged"))?;
     if key_type != sig_type {
         return Err(bad("the signature is of another type than the key"));
@@ -198,10 +310,7 @@ pub fn verify(
             if !key.is_done() || !sig.is_done() {
                 return Err(bad("bytes after the key or the signature"));
             }
-            let mut x = sha256(application).to_vec();
-            x.push(flags);
-            x.extend_from_slice(&counter.to_be_bytes());
-            x.extend_from_slice(&sha256(&data));
+            let x = hardware_data(application, flags, counter, &data);
             (x, Some(flags), Some(counter))
         }
         _ => return Err(bad("a key type this reader does not know")),
@@ -231,6 +340,34 @@ pub fn sk_blob(key: &[u8; 32], application: &[u8]) -> Vec<u8> {
         put_string(application),
     ]
     .concat()
+}
+
+/// The public key blob of an `sk-ecdsa-sha2-nistp256@openssh.com` key.
+#[must_use]
+pub fn sk_ecdsa_blob(point: &[u8], application: &[u8]) -> Vec<u8> {
+    [
+        put_string(SK_ECDSA),
+        put_string(b"nistp256"),
+        put_string(point),
+        put_string(application),
+    ]
+    .concat()
+}
+
+/// The signature blob of such a key around two numbers as they are written, right or wrong.
+#[must_use]
+pub fn sk_ecdsa_signature(numbers: &[u8], flags: u8, counter: u32) -> Vec<u8> {
+    let mut out = put_string(SK_ECDSA);
+    out.extend_from_slice(&put_string(numbers));
+    out.push(flags);
+    out.extend_from_slice(&counter.to_be_bytes());
+    out
+}
+
+/// The numbers of an ECDSA signature as SSH writes them.
+#[must_use]
+pub fn sk_ecdsa_numbers(r: &[u8; 32], s: &[u8; 32]) -> Vec<u8> {
+    [write_mpint(r), write_mpint(s)].concat()
 }
 
 /// The OpenSSH text of a public key blob: the type, a space and the base64, with no comment.
@@ -277,7 +414,9 @@ pub fn allowed_signers_key(line: &str) -> Option<String> {
     Some(format!("{kind} {key}"))
 }
 
-fn blob_with(public_key: &[u8], namespace: &[u8], signature_blob: &[u8]) -> Vec<u8> {
+/// The signature blob of C1 6.3 around a key and a signature.
+#[must_use]
+pub fn blob_with(public_key: &[u8], namespace: &[u8], signature_blob: &[u8]) -> Vec<u8> {
     let mut blob = b"SSHSIG".to_vec();
     blob.extend_from_slice(&1u32.to_be_bytes());
     blob.extend_from_slice(&put_string(public_key));
@@ -303,10 +442,7 @@ pub fn make_sk_signature(
     let key = ed25519_public(seed)?;
     let public = sk_blob(&key, application);
     let data = signed_data(namespace, message);
-    let mut x = sha256(application).to_vec();
-    x.push(flags);
-    x.extend_from_slice(&counter.to_be_bytes());
-    x.extend_from_slice(&sha256(&data));
+    let x = hardware_data(application, flags, counter, &data);
     let raw = ed25519_sign(seed, &x)?;
     let mut signature = put_string(SK_ED25519);
     signature.extend_from_slice(&put_string(&raw));

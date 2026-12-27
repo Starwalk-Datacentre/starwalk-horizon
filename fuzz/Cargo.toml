@@ -43,6 +43,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ecdsa_signature"
+path = "fuzz_targets/ecdsa_signature.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "sshsig_blob"
 path = "fuzz_targets/sshsig_blob.rs"
 test = false
