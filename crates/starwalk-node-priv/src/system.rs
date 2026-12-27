@@ -40,6 +40,8 @@ pub trait System: Send + Sync + 'static {
     fn now(&self) -> u64;
     /// Whether systemd says the clock is synchronised (C2 5).
     fn clock_synced(&self) -> bool;
+    /// The hour of the day where the server stands, 0 to 23, or `None` if it cannot be told.
+    fn hour(&self) -> Option<u32>;
     /// The user of the other end of a socket, or `None` if it cannot be told.
     fn peer_uid(&self, stream: &UnixStream) -> Option<u32>;
     /// The node's facts, read by the monitor every 10 seconds.
@@ -244,6 +246,12 @@ mod linux {
                 &["show", "--property=NTPSynchronized", "--value"],
             )
             .is_some_and(|v| v == "yes")
+        }
+
+        /// `date` reads the server's time zone each time, so a change of it counts at once.
+        fn hour(&self) -> Option<u32> {
+            let said = output("/usr/bin/date", &["+%H"])?;
+            said.parse().ok().filter(|hour| *hour < 24)
         }
 
         fn peer_uid(&self, stream: &UnixStream) -> Option<u32> {

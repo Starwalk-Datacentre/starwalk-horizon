@@ -22,6 +22,7 @@ use crate::doors::{self, Rates, Socket};
 pub use crate::doors::{Handle, Timing};
 use crate::layout::Layout;
 use crate::lists;
+use crate::night::HOURS;
 use crate::plan;
 use crate::runs::Runs;
 use crate::store::{self, Loaded};
@@ -273,6 +274,7 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
         };
         others.push(doors::open(listener, socket, stop.clone())?);
     }
+    let nights = commands.clone();
     let (system, runs, monitor_stop) = (options.system, options.runs, stop.clone());
     others.push(
         thread::Builder::new()
@@ -280,6 +282,7 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
             .spawn(move || {
                 let mut next = Instant::now() + MONITOR;
                 let mut next_walls = Instant::now() + options.timing.walls;
+                let mut next_night = Instant::now();
                 let mut next_names = Instant::now();
                 let mut names = || {
                     if Instant::now() >= next_names {
@@ -292,6 +295,13 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
                     if Instant::now() >= next_walls {
                         walls(runs.as_ref(), &table);
                         next_walls = Instant::now() + options.timing.walls;
+                    }
+                    if Instant::now() >= next_night {
+                        if system.hour().is_some_and(|hour| HOURS.contains(&hour)) {
+                            // When the writer has too much to do, the next one comes soon.
+                            let _ = nights.try_send(Command::Night);
+                        }
+                        next_night = Instant::now() + options.timing.night;
                     }
                     if Instant::now() >= next
                         && look(system.as_ref(), runs.as_ref(), &table, &mut names)

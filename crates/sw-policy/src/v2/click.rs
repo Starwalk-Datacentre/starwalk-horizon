@@ -49,6 +49,8 @@ pub struct InForce {
     pub fits: bool,
     /// It says `updates = touch`.
     pub updates_by_touch: bool,
+    /// It says `updates = self`.
+    pub updates_by_itself: bool,
     /// The app has `server-docker` or `server-network`.
     pub server_access: bool,
 }
@@ -415,6 +417,27 @@ pub fn by_root(server: &Server<'_>, name: &str, verb: Action) -> Result<(), Code
             deny(look.up == Some(false), Code::NothingToDo)?;
         }
     }
+    not_busy(server, name, known, true)
+}
+
+/// Whether an app takes a ready version by itself now (C2 9.5). A lock does not end it, because it does not come from
+/// Horizon. That the environment's clicks have `update`, and that the app has no access that gives away the server, are
+/// a part of what fits the rules.
+///
+/// # Errors
+/// `unknown_app`, `click_denied` when it does not take versions by itself or somebody ended that, `policy_denied` when
+/// its approval does not fit the rules of today, `no_filter`, `nothing_ready` and `busy`.
+pub fn by_itself(server: &Server<'_>, name: &str) -> Result<(), Code> {
+    let known = server.apps.get(name).filter(|app| is_here(app));
+    let app = known.ok_or(Code::UnknownApp)?;
+    let look = (server.look)(name);
+    let approval = look.in_force.ok_or(Code::PolicyDenied)?;
+    deny(
+        app.self_off || !approval.updates_by_itself,
+        Code::ClickDenied,
+    )?;
+    deny(!approval.fits, Code::PolicyDenied)?;
+    something_to_do(Allowed::Update, app, &look, 0)?;
     not_busy(server, name, known, true)
 }
 

@@ -4,8 +4,8 @@
 //! root through another (C10 4). It verifies every approval, click and bundle itself, decides on the node's own policy,
 //! and signs every report and receipt with the node's report key.
 //!
-//! Not here yet: the approvals that need data or lent folders, which are refused with `bad_version`, updates that an
-//! app takes by itself, and the verb `facts`.
+//! Not here yet: the approvals that need data or lent folders, which are refused with `bad_version`, and the verb
+//! `facts`.
 //!
 //! * [`layout`]: where the files are, and who owns them.
 //! * [`disk`]: opening files without following links, and replacing them in one step.
@@ -23,6 +23,7 @@
 //! * [`load`]: the load and the memory of a container.
 //! * [`logs`]: the lines of an app's log, read by a part without rights.
 //! * `logfiles`: the files that hold them, and which of them go.
+//! * `night`: the updates that apps take by themselves (C2 9.5).
 //! * [`store`]: the state with one file for each app, and the move from the state of 0.1.0.
 //! * [`versions`]: asking registries for new versions, on a thread of its own (C10 5.1).
 //! * [`writer`]: the one thread that decides, signs and writes (C10 5).
@@ -51,6 +52,7 @@ mod lists;
 pub mod load;
 mod logfiles;
 pub mod logs;
+mod night;
 pub mod plan;
 pub mod prepare;
 pub mod remove;

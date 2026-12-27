@@ -14,7 +14,8 @@ use sw_docs::v2::policy::{Environment, Policy, Rights, Set};
 use sw_docs::v2::{Action, CopyReason, DataCopy, Running, Step, Used};
 use sw_policy::Code;
 use sw_policy::v2::click::{
-    self, Accepted, Decision, InForce, Look, Minute, SERVER_DAY, Server, by_root, decide, ended,
+    self, Accepted, Decision, InForce, Look, Minute, SERVER_DAY, Server, by_itself, by_root,
+    decide, ended,
 };
 use sw_sig::sha256;
 use sw_text::Source;
@@ -24,6 +25,7 @@ const NOW: u64 = 1_800_000_000;
 const FITS: InForce = InForce {
     fits: true,
     updates_by_touch: false,
+    updates_by_itself: false,
     server_access: false,
 };
 
@@ -138,6 +140,22 @@ impl World {
             look: &move |_: &str| look,
         };
         by_root(&server, "shop", verb)
+    }
+
+    /// What the night says of `name`.
+    fn night(&self, name: &str) -> Result<(), Code> {
+        let look = self.look;
+        let server = Server {
+            name: "app-1",
+            policy: self.policy.as_ref(),
+            state: &self.state,
+            apps: &self.apps,
+            damaged: &self.damaged,
+            running: &self.running,
+            newest: 41,
+            look: &move |_: &str| look,
+        };
+        by_itself(&server, name)
     }
 
     fn decide(&mut self, bytes: &[u8]) -> Result<Accepted, Code> {
@@ -843,4 +861,51 @@ fn the_order_of_the_checks() {
         ]
     );
     assert!(reached.iter().all(|code| Code::CLICK.contains(code)));
+}
+
+/// C2 9.5: at night an app takes a version by itself when its approval says so. No click is counted, and a lock does
+/// not end it.
+#[test]
+fn an_update_by_itself() {
+    let itself = InForce {
+        updates_by_itself: true,
+        ..FITS
+    };
+    let with = |change: &dyn Fn(&mut World)| {
+        let mut world = World::new();
+        world.look.in_force = Some(itself);
+        change(&mut world);
+        world.night("shop")
+    };
+    let busy = |world: &mut World, count: usize| {
+        world.running = (0..count).map(|n| format!("other-{n}")).collect();
+    };
+    assert_eq!(with(&|_| ()), Ok(()));
+    assert_eq!(with(&|w| w.state.locked = Some(NOW)), Ok(()));
+    assert_eq!(
+        with(&|w| w.state.clicks = Some((20_833, SERVER_DAY))),
+        Ok(())
+    );
+    assert_eq!(with(&|w| w.look.up = Some(false)), Ok(()));
+    assert_eq!(with(&|w| busy(w, 3)), Ok(()));
+
+    let no = |code, change: &dyn Fn(&mut World)| assert_eq!(with(change), Err(code));
+    no(Code::ClickDenied, &|w| w.look.in_force = Some(FITS));
+    no(Code::ClickDenied, &|w| w.app("shop").self_off = true);
+    no(Code::PolicyDenied, &|w| w.look.in_force = None);
+    no(Code::PolicyDenied, &|w| {
+        w.look.in_force = Some(InForce {
+            fits: false,
+            ..itself
+        });
+    });
+    no(Code::UnknownApp, &|w| w.app("shop").removed = Some(NOW));
+    no(Code::UnknownApp, &|w| w.app("shop").runs.clear());
+    no(Code::UnknownApp, &|w| w.apps.clear());
+    no(Code::NothingReady, &|w| w.look.ready = false);
+    no(Code::NoFilter, &|w| w.look.no_filter = true);
+    no(Code::Busy, &|w| busy(w, 4));
+    no(Code::Busy, &|w| {
+        w.running.insert("shop".to_owned());
+    });
 }

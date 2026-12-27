@@ -183,6 +183,7 @@ impl World {
                 in_force: Some(InForce {
                     fits: true,
                     updates_by_touch: false,
+                    updates_by_itself: false,
                     server_access: false,
                 }),
             },

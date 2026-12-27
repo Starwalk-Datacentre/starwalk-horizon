@@ -67,6 +67,10 @@ impl System for TestSystem {
         true
     }
 
+    fn hour(&self) -> Option<u32> {
+        Some(12)
+    }
+
     fn peer_uid(&self, _stream: &UnixStream) -> Option<u32> {
         Some(self.me)
     }

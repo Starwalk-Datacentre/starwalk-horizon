@@ -42,6 +42,7 @@ use crate::enrol::{self, Key, read_key, read_node};
 use crate::filter;
 use crate::layout::Layout;
 use crate::load::{self, Reading};
+use crate::night::Night;
 use crate::plan::{self, Approved, No, Plan};
 use crate::remove::REMOVE;
 use crate::rules::{Files, Installing, read_owner};
@@ -185,6 +186,8 @@ pub enum Command {
     },
     /// The looker wants something, or found something.
     Look(versions::Step),
+    /// It is night, and an app may take its next version by itself (C2 9.5).
+    Night,
     /// The signed report.
     Report {
         /// When the agent's certificate ends.
@@ -403,6 +406,8 @@ pub struct Writer {
     workers: BTreeMap<String, Worker>,
     actions: u64,
     minute: Minute,
+    /// `None` until it was read from the journal, in the first night.
+    night: Option<Night>,
     clicks_refused: u32,
     pending_node: Option<String>,
     _lock: File,
@@ -515,6 +520,7 @@ impl Writer {
             workers: BTreeMap::new(),
             actions: 0,
             minute: Minute::default(),
+            night: None,
             clicks_refused: 0,
             pending_node: None,
             _lock: lock,
@@ -1074,6 +1080,10 @@ impl Writer {
                 self.versions(step);
                 return;
             }
+            Command::Night => {
+                self.at_night();
+                return;
+            }
             Command::Report {
                 cert_expires,
                 reply,
@@ -1450,6 +1460,81 @@ impl Writer {
         Ok(vec![empty_call()])
     }
 
+    /// C2 9.5: the next app that takes a version by itself. One after the other, and none after one that failed.
+    fn at_night(&mut self) {
+        self.check_policy();
+        let Ok(node) = self.enrolled() else {
+            return;
+        };
+        let clock = self.clock();
+        // What only the version before needed is taken away before the next one begins.
+        let mut workers = self.workers.values().map(|worker| &worker.does);
+        let busy = |does: &Option<Pending>| does.as_ref().is_none_or(|p| p.kind == Kind::SelfDone);
+        if !clock.synchronised || workers.any(busy) {
+            return;
+        }
+        let night = self.night.take().unwrap_or_else(|| {
+            Night::read(&self.chain.view, clock.now).unwrap_or_else(|error| {
+                self.log(&format!("cannot read how the last night was: {error}"));
+                let mut night = Night::default();
+                night.ends("", clock.now);
+                night
+            })
+        });
+        let (over, turns) = (
+            night.is_over(clock.now),
+            night.turns(self.apps.keys().cloned().collect()),
+        );
+        self.night = Some(night);
+        if over {
+            return;
+        }
+        for name in turns {
+            let may = self.with_server(&node, |server| click::by_itself(server, &name));
+            if may == Ok(Ok(())) && self.update_by_itself(&name) {
+                return;
+            }
+        }
+    }
+
+    /// Whether the update began. One that has no free port has its turn again a moment later.
+    fn update_by_itself(&mut self, name: &str) -> bool {
+        let Some(mut app) = self.apps.get(name).cloned() else {
+            return false;
+        };
+        let Some(digest) = app.approval else {
+            return false;
+        };
+        let Ok(plan) = self.plan_within(name, Within::Update(&[]), &digest) else {
+            return false;
+        };
+        app.open = Some(Open {
+            id: None,
+            digest,
+            action: Action::Update,
+            step: Step::Fetch,
+            rseq: self.newest(),
+            copy: None,
+        });
+        if self.keep(app).is_err() {
+            return false;
+        }
+        let pending = Pending {
+            kind: Kind::SelfDone,
+            digest,
+            reference: None,
+            by: None,
+            generation: None,
+            action: Action::Update,
+            signatures: Vec::new(),
+            reply: None,
+            change: None,
+            removed: None,
+        };
+        self.begin_change(name, pending, *plan);
+        true
+    }
+
     /// Takes the new state of one app, and gives the old one back when it cannot be saved.
     fn keep(&mut self, app: AppState) -> Result<(), &'static str> {
         let name = app.app.clone();
@@ -1785,6 +1870,14 @@ impl Writer {
     fn end(&mut self, name: &str, pending: Pending, ended: Ended) -> Result<Pair, &'static str> {
         let Ended { outcome, container } = ended;
         let applied = outcome.result == "applied";
+        let now = self.now();
+        // While nobody has read the journal for it, the receipt will say it.
+        if pending.kind == Kind::SelfDone
+            && !applied
+            && let Some(night) = &mut self.night
+        {
+            night.ends(name, now);
+        }
         let before = self.apps.get(name).cloned();
         let mut new = None;
         let removed = pending.removed.filter(|_| !applied);

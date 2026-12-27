@@ -584,6 +584,7 @@ impl InForce {
                 .environment(environment)
                 .is_some_and(|environment| fits(policy, environment, deploy)),
             updates_by_touch: deploy.updates == Updates::Touch,
+            updates_by_itself: deploy.updates == Updates::SelfDone,
             server_access: owns_the_server(deploy),
         }
     }

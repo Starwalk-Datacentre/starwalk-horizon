@@ -57,6 +57,8 @@ pub const APPS: [&str; 3] = ["blog", "shop", "wiki"];
 pub struct TestSystem {
     pub now: AtomicU64,
     pub synced: AtomicBool,
+    /// The hour of the day where the server stands.
+    pub hour: AtomicU32,
     /// The user that every caller has.
     pub peer: AtomicU32,
     pub agent_starts: AtomicUsize,
@@ -69,6 +71,10 @@ impl System for TestSystem {
 
     fn clock_synced(&self) -> bool {
         self.synced.load(Ordering::SeqCst)
+    }
+
+    fn hour(&self) -> Option<u32> {
+        Some(self.hour.load(Ordering::SeqCst))
     }
 
     fn peer_uid(&self, _stream: &UnixStream) -> Option<u32> {
@@ -692,6 +698,7 @@ impl World {
             system: Arc::new(TestSystem {
                 now: AtomicU64::new(START),
                 synced: AtomicBool::new(true),
+                hour: AtomicU32::new(12),
                 peer: AtomicU32::new(me.uid),
                 agent_starts: AtomicUsize::new(0),
             }),

@@ -101,6 +101,19 @@ impl JournalView {
         Ok(found)
     }
 
+    /// Shows the receipts, the newest first, until `more` says that it has seen enough.
+    pub(crate) fn newest_first(&self, mut more: impl FnMut(&[u8]) -> bool) -> io::Result<()> {
+        let index = self.index.read().map_err(|_| io::Error::other("lock"))?;
+        let entries = index.entries().to_vec();
+        drop(index);
+        for entry in entries.iter().rev() {
+            if !more(&self.record(entry)?.0) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// The newest receipt.
     #[must_use]
     pub fn last(&self) -> Option<Entry> {

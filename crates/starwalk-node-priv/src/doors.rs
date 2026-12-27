@@ -24,6 +24,8 @@ const BETWEEN_LOGS: Duration = Duration::from_millis(1900);
 const BETWEEN_LOOKS: Duration = Duration::from_secs(290);
 /// The filter has to be back within 10 seconds (C9 9.4), and a look at many apps takes a moment too.
 const WALLS: Duration = Duration::from_secs(5);
+/// As often as the monitor looks at the apps.
+const NIGHT: Duration = Duration::from_secs(10);
 const WRITE: Duration = Duration::from_secs(10);
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -40,6 +42,8 @@ pub struct Timing {
     pub looks: Duration,
     /// From one look at what stands around the apps to the next (C9 9.4).
     pub walls: Duration,
+    /// From one look at the hour to the next, for what apps do by themselves at night (C2 9.5).
+    pub night: Duration,
 }
 
 impl Default for Timing {
@@ -50,6 +54,7 @@ impl Default for Timing {
             logs: BETWEEN_LOGS,
             looks: BETWEEN_LOOKS,
             walls: WALLS,
+            night: NIGHT,
         }
     }
 }

@@ -1279,11 +1279,15 @@ fn the_lines_of_a_try_that_failed_are_kept() {
     }
 }
 
-/// One that ends well leaves the file in use and no other, and nothing of a container that is no more.
+/// A container that starts again or is replaced writes on in the same file. Nothing stays of one that is no more.
 #[test]
-fn the_log_stays_when_a_container_is_replaced() {
+fn log_outlives_a_restart_and_an_update() {
     let before = today(three());
     let server = Server::that_prints(&before);
+    assert_eq!(
+        server.daily(&held(before.clone()), Action::Restart),
+        applied()
+    );
     let all: Vec<String> = files(&server).into_keys().collect();
     let names = |deploy: Deploy| {
         let mut names: Vec<String> = deploy.containers.into_iter().map(|one| one.name).collect();
@@ -1301,7 +1305,10 @@ fn the_log_stays_when_a_container_is_replaced() {
     server.tidy(&change);
     let there = files(&server);
     assert_eq!(there.keys().collect::<Vec<_>>(), ["web", "web.1"]);
-    assert_eq!(there["web"], ["aa says hello", "bb says hello"]);
+    assert_eq!(
+        there["web"],
+        ["aa says hello", "aa says hello", "bb says hello"]
+    );
 }
 
 /// C9 9.2 point 7: when Podman puts a new file in the place of a full one, the full one is still there.
@@ -1377,9 +1384,55 @@ fn the_file_before_the_one_in_use_is_kept() {
     assert_eq!(server.apps.failed_ones(USER), ["web"]);
 }
 
-/// The helper gives a file another name while its lines are read. They come in their order, and none is missing.
+/// C9 9.2 point 7: after each look of the monitor there are two files, and each holds at most half of `log_mb`, because
+/// Podman begins a new one there. Until that look a third one can be there.
 #[test]
-fn a_log_is_read_while_its_files_get_other_names() {
+fn log_never_outgrows_its_limit() {
+    const HALF: u64 = 512 * 1024;
+    let server = Server::with(&today(one()));
+    let unit = server.there().units.into_values().next().unwrap();
+    assert!(unit.contains("max-size=5120k"), "{unit}");
+    let logs = server.fake.logs();
+    let spot = Spot {
+        app: APP.to_owned(),
+        user: USER.to_owned(),
+        form: 2,
+        containers: vec!["web".to_owned()],
+    };
+    let line = format!("{} stdout F {}\n", utc((1_800_000_000, 0)), "x".repeat(400));
+    let size = |name: &str| std::fs::metadata(logs.join(name)).map_or(0, |file| file.len());
+    let mut most = 0;
+    // Three times as much as the limit, in portions as an app prints them between two looks.
+    for _ in 0..60 {
+        let more = line.repeat(120);
+        if size("web") + more.len() as u64 > HALF {
+            std::fs::write(logs.join("web.tmp"), more).unwrap();
+            std::fs::rename(logs.join("web.tmp"), logs.join("web")).unwrap();
+        } else {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(logs.join("web"))
+                .or_else(|_| std::fs::File::create(logs.join("web")))
+                .unwrap();
+            std::io::Write::write_all(&mut file, more.as_bytes()).unwrap();
+        }
+        server.apps.name_logs(&spot);
+        // The file in use and its second name are one file.
+        let mut files = BTreeMap::new();
+        for entry in std::fs::read_dir(&logs).unwrap() {
+            let found = entry.unwrap().metadata().unwrap();
+            files.insert(std::os::unix::fs::MetadataExt::ino(&found), found.len());
+        }
+        assert!(files.len() <= 2, "{files:?}");
+        most = files.values().sum::<u64>().max(most);
+    }
+    assert!((HALF..=2 * HALF).contains(&most), "{most}");
+}
+
+/// C9 9.2 point 7: a new file takes the place of the full one, and the helper gives the full one another name, all while
+/// the lines are read. They come in their order, and none is missing.
+#[test]
+fn log_has_no_gap_between_two_files() {
     let server = Server::with(&today(one()));
     let logs = server.fake.logs();
     let spot = Spot {
