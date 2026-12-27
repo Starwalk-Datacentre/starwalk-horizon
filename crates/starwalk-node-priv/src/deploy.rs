@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::Ipv4Addr;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sw_docs::v2::approval::{Container, Deploy, Health, Need, Until};
 use sw_docs::v2::policy::Policy;
@@ -28,6 +28,7 @@ use crate::apps::{Apps, SHORT, START, Stop, brief, internal, is_app_user};
 use crate::bounds::{self, Bound};
 use crate::commands::{Commands, Failed};
 use crate::container::{self, Cannot, HEALTH_WAIT, NETWORK, Place};
+use crate::logfiles::{CHECK, FAILED};
 use crate::prepare::{DOWNLOADS, Wanted, hex, is_among};
 use crate::runs::Now;
 use crate::unit;
@@ -318,6 +319,8 @@ impl<C: Commands> Apps<C> {
         // What an earlier try left goes first, so that it holds no port and no name.
         if self.account(user).is_some() {
             self.no_trial(until, held)?;
+            // The lines of the last try that failed are there until this one.
+            self.drop_logs(user, |name| name.ends_with(FAILED));
         }
         self.lay_down(until, change, around)?;
 
@@ -344,6 +347,7 @@ impl<C: Commands> Apps<C> {
             ));
             self.start_all(until, run, &|| {})
         });
+        self.keep_lines(held, &took, true, 0);
         let gone = self.no_trial(until, held);
         let took = took?;
         gone?;
@@ -363,9 +367,33 @@ impl<C: Commands> Apps<C> {
         if change.rests {
             return Ok(self.rest(until, run)?);
         }
-        let well = self.start_all(until, run, &|| (around.step)(Step::Check))?;
+        // The version before wrote into the same files.
+        let from = SystemTime::now().duration_since(UNIX_EPOCH);
+        let from = from.map_or(0, |from| from.as_millis());
+        let well = self.start_all(until, run, &|| (around.step)(Step::Check));
         // Step 4.
-        self.once_more(until, run, &well)
+        let done = well.and_then(|well| self.once_more(until, run, &well));
+        self.keep_lines(held, &done, false, from);
+        done
+    }
+
+    /// C2 3.9: when a container did not get healthy, its last lines are kept, until the next try. It is done while that
+    /// container is still there, so that its lines are not those of its end. When it does not work, the way back is the
+    /// same.
+    fn keep_lines<T>(&self, held: &Held, done: &Result<T, Trouble>, check: bool, from: u128) {
+        let Err(Trouble::With(container, _)) = done else {
+            return;
+        };
+        let program = self.folders.lib.join("starwalk-node-priv");
+        let home = self.folders.homes.join(&held.user);
+        let (program, home) = (program.display().to_string(), home.display().to_string());
+        let (which, from) = (if check { "check" } else { "own" }, from.to_string());
+        let words = [&program, "keep-log", &home, container, which, &from];
+        // The time of the change itself may be over.
+        let until = Instant::now() + SHORT;
+        if let Err(failed) = self.as_user(until, SHORT, &held.user, &words) {
+            (self.log)(&brief("keep-log", &failed));
+        }
     }
 
     /// Everything that a version needs before it can start, while the old one runs.
@@ -507,6 +535,7 @@ impl<C: Commands> Apps<C> {
         let today = matches!(held.before, Before::Version(_));
         units.retain(|name| is_trial(&held.app, name) || (!today && *name == canary));
         self.drop_units(until, &held.user, &units)?;
+        self.drop_logs(&held.user, |name| name.ends_with(CHECK));
         self.drop_trial_network(until, &held.user);
         Ok(())
     }
@@ -954,6 +983,12 @@ impl<C: Commands> Apps<C> {
             say(self.limit(until, uid, bounds::of(policy, &new.deploy, false)));
         }
         say(self.drop_containers(until, user, &new.deploy));
+        // Nobody can ask for the log of a container that the app does not have any more. No container has a dot in its
+        // name.
+        self.drop_logs(user, |name| {
+            let container = name.split('.').next().unwrap_or(name);
+            new.deploy.container(container).is_none()
+        });
         say(self.drop_settings(until, user, &[new.generation]));
         let digests = new.digests.values().chain(undo);
         let digests: Vec<[u8; 32]> = digests.copied().collect();

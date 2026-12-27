@@ -11,20 +11,25 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind, panic_any};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use starwalk_node_priv::apps::{Apps, Folders};
 use starwalk_node_priv::bounds;
 use starwalk_node_priv::commands::{Commands, Failed};
 use starwalk_node_priv::deploy::{Around, Before, Change, Ended, Held, Version, not_built};
+use starwalk_node_priv::logs;
 use starwalk_node_priv::runs::{Job, Runs as _};
 use starwalk_node_priv::seen::Spot;
+use sw_docs::hcall::Direction;
 use sw_docs::v2::approval::{self, Approval, Ask, Container, Deploy, Health, Need, Until};
+use sw_docs::v2::click::Target;
+use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::Policy;
 use sw_docs::v2::{Action, Published, Step};
 use sw_files::Owner;
+use sw_journal::lines::utc;
 
 const APP: &str = "web";
 const USER: &str = "swa-0123456789abcdef";
@@ -95,6 +100,9 @@ struct Ground {
     deaf: bool,
     no_nft: bool,
     no_pull: bool,
+    /// The containers write a line when they start. A disk that is slow for a moment makes such a start slow, and other
+    /// tests measure that.
+    prints: bool,
     /// The images have a check of their own.
     own_check: bool,
     /// How an image behaves in a first check, and on its own ports.
@@ -253,6 +261,9 @@ impl Fake {
         }
         let how = ground.how.iter().find(|(of, _)| hex(*of) == digest);
         let how = how.map_or(How::After(1), |(_, how)| if trial { how.0 } else { how.1 });
+        if ground.prints {
+            self.print(&unit, &format!("{} says hello", &digest[..2]));
+        }
         if unit.contains("Type=oneshot") {
             return match how {
                 How::Fails => failed(1, "it ended with 1"),
@@ -285,6 +296,23 @@ impl Fake {
             ground.beside.insert(memory);
         }
         done()
+    }
+
+    fn logs(&self) -> PathBuf {
+        self.folders.homes.join(USER).join("logs")
+    }
+
+    /// A container prints a line into the file that its unit names, as Podman writes it.
+    fn print(&self, unit: &str, text: &str) {
+        let Some(file) = after(unit, &format!("path=/var/lib/starwalk-apps/{USER}/logs/")).pop()
+        else {
+            return;
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let now = utc((now.as_secs(), u16::try_from(now.subsec_millis()).unwrap()));
+        let path = self.logs().join(file);
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        std::fs::write(path, format!("{old}{now} stdout F {text}\n")).unwrap();
     }
 
     /// The app's user asks its manager.
@@ -680,7 +708,20 @@ impl Commands for Fake {
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
                 match words.as_slice() {
                     ["/usr/bin/podman", args @ ..] => self.podman(ground, args, input),
-                    ["/usr/bin/mkdir", ..] => done(),
+                    ["/usr/bin/mkdir", "-p", "-m", "0700", path] => {
+                        assert_eq!(Path::new(path), self.logs());
+                        std::fs::create_dir_all(path).unwrap();
+                        done()
+                    }
+                    [program, "keep-log", home, container, which, from] => {
+                        assert!(program.ends_with("/starwalk-node-priv"));
+                        assert_eq!(Path::new(home).join("logs"), self.logs());
+                        let from: u64 = from.parse().unwrap();
+                        let from = (from / 1000, u16::try_from(from % 1000).unwrap());
+                        let check = *which == "check";
+                        logs::keep(Path::new(home), container, check, from, logs::READING).unwrap();
+                        done()
+                    }
                     other => panic!("as the user: {other:?}"),
                 }
             }
@@ -820,7 +861,18 @@ impl Server {
 
     /// Something was there before.
     fn with(before: &Before) -> Server {
+        Server::new().before(before)
+    }
+
+    /// The same, and its containers write lines.
+    fn that_prints(before: &Before) -> Server {
         let server = Server::new();
+        server.ground().prints = true;
+        server.before(before)
+    }
+
+    fn before(self, before: &Before) -> Server {
+        let server = self;
         match before {
             Before::Nothing => {}
             Before::Version(version) => {
@@ -1174,6 +1226,213 @@ fn a_version_that_fails_changes_nothing() {
             assert_eq!(steps.last() == Some(&Step::Back), switched, "{what}");
         }
     }
+}
+
+/// The files of the logs, each with the texts of its lines.
+fn files(server: &Server) -> BTreeMap<String, Vec<String>> {
+    let entries = std::fs::read_dir(server.fake.logs()).unwrap();
+    let files = entries.map(|entry| {
+        let entry = entry.unwrap();
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        let lines = text.lines().map(|line| line.splitn(4, ' ').last().unwrap());
+        let name = entry.file_name().into_string().unwrap();
+        (name, lines.map(str::to_owned).collect())
+    });
+    files.collect()
+}
+
+/// C2 3.9: the last lines of the container that failed are there until the next try, and only those of that try.
+#[test]
+fn the_lines_of_a_try_that_failed_are_kept() {
+    for (name, before) in befores() {
+        let ready = Server::that_prints(&before);
+        for (check, own) in [
+            (How::Never, How::After(1)),
+            (How::Fails, How::After(1)),
+            (How::After(1), How::Never),
+            (How::After(1), How::Fails),
+            (How::After(1), How::Restarts),
+        ] {
+            let what = format!("{name}, {check:?}, {own:?}");
+            let server = ready.twin();
+            server.behaves(NEW, check, own);
+            let mut bad = change(before.clone(), one());
+            bad.new.deploy.containers[0].health_wait = Some(1);
+            assert_eq!(server.deploy(&bad).container.as_deref(), Some("web"));
+            let there = files(&server);
+            assert_eq!(there["web.failed"], ["bb says hello"], "{what}");
+            // The file of the first check goes with it.
+            assert!(!there.contains_key("web.check"), "{what}");
+            if matches!(before, Before::Version(_)) {
+                assert_eq!(there["web"][0], "aa says hello", "{what}");
+            }
+
+            // The next one takes them away, also when it does not come as far as starting something.
+            server.ground().no_pull = true;
+            server
+                .ground()
+                .images
+                .retain(|image| image.ends_with(&hex(&OLD)));
+            assert_ne!(server.deploy(&bad), applied());
+            assert!(!files(&server).contains_key("web.failed"), "{what}");
+        }
+    }
+}
+
+/// One that ends well leaves the file in use and no other, and nothing of a container that is no more.
+#[test]
+fn the_log_stays_when_a_container_is_replaced() {
+    let before = today(three());
+    let server = Server::that_prints(&before);
+    let all: Vec<String> = files(&server).into_keys().collect();
+    let names = |deploy: Deploy| {
+        let mut names: Vec<String> = deploy.containers.into_iter().map(|one| one.name).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(all, names(three()));
+    let gone = all.iter().find(|name| *name != "web").unwrap();
+    std::fs::write(server.fake.logs().join(format!("{gone}.1")), "").unwrap();
+    std::fs::write(server.fake.logs().join("web.1"), "").unwrap();
+    let change = change(before, one());
+    assert_eq!(server.deploy(&change), applied());
+    // Until the receipt is written the old version can come back.
+    assert!(files(&server).contains_key(gone));
+    server.tidy(&change);
+    let there = files(&server);
+    assert_eq!(there.keys().collect::<Vec<_>>(), ["web", "web.1"]);
+    assert_eq!(there["web"], ["aa says hello", "bb says hello"]);
+}
+
+/// C9 9.2 point 7: when Podman puts a new file in the place of a full one, the full one is still there.
+#[test]
+fn the_file_before_the_one_in_use_is_kept() {
+    let server = Server::with(&today(one()));
+    let logs = server.fake.logs();
+    let spot = Spot {
+        app: APP.to_owned(),
+        user: USER.to_owned(),
+        form: 2,
+        containers: vec!["web".to_owned(), "never".to_owned()],
+    };
+    let look = || server.apps.name_logs(&spot);
+    let say = |name: &str, text: &str| {
+        // As Podman does it: a new file, and then it gets the name.
+        std::fs::write(logs.join("web.tmp"), format!("x stdout F {text}")).unwrap();
+        std::fs::rename(logs.join("web.tmp"), logs.join(name)).unwrap();
+    };
+    let text = |name: &str| files(&server).get(name).map(|lines| lines.join(","));
+    say("web", "one");
+    look();
+    look();
+    assert_eq!(files(&server).len(), 2, "one file with two names");
+    assert_eq!(text("web.1"), None);
+    for (new, old) in [("two", "one"), ("three", "two"), ("four", "three")] {
+        say("web", new);
+        // Before the next look too: under its second name.
+        assert_eq!(text("web.0").as_deref(), Some(old));
+        look();
+        look();
+        assert_eq!(text("web").as_deref(), Some(new));
+        assert_eq!(text("web.0").as_deref(), Some(new));
+        assert_eq!(text("web.1").as_deref(), Some(old));
+    }
+    assert_eq!(files(&server).len(), 3);
+
+    // What is no file gets no second name, and nothing is touched through a link.
+    std::fs::remove_file(logs.join("web")).unwrap();
+    std::os::unix::fs::symlink(server.base.join("etc/passwd"), logs.join("web")).unwrap();
+    look();
+    assert_eq!(text("web.0").as_deref(), Some("four"));
+    std::fs::remove_file(logs.join("web")).unwrap();
+    say("web", "five");
+    let other = Spot {
+        form: 1,
+        ..spot.clone()
+    };
+    server.apps.name_logs(&other);
+    let other = Spot {
+        user: "../homes/".to_owned() + USER,
+        ..spot.clone()
+    };
+    server.apps.name_logs(&other);
+    assert_eq!(text("web.0").as_deref(), Some("four"));
+
+    // The folder itself is a link to another one.
+    let aside = server.base.join("aside");
+    std::fs::rename(&logs, &aside).unwrap();
+    std::os::unix::fs::symlink(&aside, &logs).unwrap();
+    look();
+    assert_eq!(text("web.0").as_deref(), Some("four"));
+    std::fs::write(aside.join("web.failed"), "").unwrap();
+    assert!(server.apps.failed_ones(USER).is_empty());
+    std::fs::remove_file(&logs).unwrap();
+    std::fs::rename(&aside, &logs).unwrap();
+    look();
+    assert_eq!(text("web.1").as_deref(), Some("four"));
+
+    // Only names that a container can have.
+    std::fs::write(logs.join("Not a name.failed"), "").unwrap();
+    std::fs::create_dir(logs.join("db.failed")).unwrap();
+    assert_eq!(server.apps.failed_ones(USER), ["web"]);
+}
+
+/// The helper gives a file another name while its lines are read. They come in their order, and none is missing.
+#[test]
+fn a_log_is_read_while_its_files_get_other_names() {
+    let server = Server::with(&today(one()));
+    let logs = server.fake.logs();
+    let spot = Spot {
+        app: APP.to_owned(),
+        user: USER.to_owned(),
+        form: 2,
+        containers: vec!["web".to_owned()],
+    };
+    let full = |number: u64| {
+        let text = format!("{} stdout F {number}\n", utc((1_800_000_000 + number, 0)));
+        std::fs::write(logs.join("web.tmp"), text).unwrap();
+        std::fs::rename(logs.join("web.tmp"), logs.join("web")).unwrap();
+        server.apps.name_logs(&spot);
+    };
+    (0..3).for_each(full);
+    let places = logs::Places {
+        home: server.fake.folders.homes.join(USER),
+        runtime: PathBuf::from("/nowhere"),
+    };
+    let question = Hcall {
+        id: Some("3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned()),
+        target: Target::App(APP.to_owned()),
+        ..Hcall::default()
+    };
+    let question = question.to_bytes(Verb::Logs, Direction::Request).unwrap();
+    let read = || {
+        let said = logs::answer(&question, &places, 2, &["web"], logs::READING).unwrap();
+        let said = String::from_utf8(said).unwrap();
+        let body = said.split_once("\n\n").unwrap().1;
+        let numbers = body.lines().map(|line| line.rsplit(' ').next().unwrap());
+        let numbers = numbers.map(|number| number.parse().unwrap());
+        numbers.collect::<Vec<u64>>()
+    };
+    let over = AtomicBool::new(false);
+    let wrong = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for number in 3.. {
+                if over.load(Ordering::SeqCst) {
+                    return;
+                }
+                full(number);
+                std::thread::sleep(Duration::from_micros(400));
+            }
+        });
+        let all: Vec<Vec<u64>> = (0..1500).map(|_| read()).collect();
+        // First of all the other thread ends, whatever was read.
+        over.store(true, Ordering::SeqCst);
+        let follow = |all: &Vec<u64>| all.windows(2).all(|two| two[0] + 1 == two[1]);
+        all.into_iter()
+            .filter(|all| all.len() < 2 || !follow(all))
+            .count()
+    });
+    assert_eq!(wrong, 0);
 }
 
 /// Nothing of the app is left but its user, whose manager starts below root's limits.

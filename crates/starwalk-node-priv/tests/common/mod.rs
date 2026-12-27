@@ -115,6 +115,8 @@ pub struct Ground {
     pub loads: Mutex<BTreeMap<String, Reading>>,
     /// The homes of the apps' users, for their logs.
     pub homes: Mutex<PathBuf>,
+    /// The apps whose log files were looked after, each time.
+    pub named: Mutex<Vec<String>>,
     /// What the reader of a log says instead of what is in the files.
     pub said: Mutex<Option<Vec<u8>>>,
     /// The filter cannot be loaded.
@@ -478,6 +480,21 @@ impl Runs for Ground {
             runtime: homes.join(format!("{user}.run")),
         };
         logs::answer(question, &places, form, containers, logs::READING).ok()
+    }
+
+    fn name_logs(&self, spot: &Spot) {
+        self.named.lock().unwrap().push(spot.app.clone());
+    }
+
+    fn failed_ones(&self, user: &str) -> Vec<String> {
+        let logs = self.homes.lock().unwrap().join(user).join("logs");
+        let Ok(files) = fs::read_dir(logs) else {
+            return Vec::new();
+        };
+        let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        names
+            .filter_map(|name| Some(name.strip_suffix(".failed")?.to_owned()))
+            .collect()
     }
 
     fn settle(&self, app: &str, _user: &str) {

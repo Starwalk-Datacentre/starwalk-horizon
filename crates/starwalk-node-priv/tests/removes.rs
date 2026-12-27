@@ -12,10 +12,14 @@ use std::time::Duration;
 
 use common::{World, lead, policy, says, until, user};
 use starwalk_node_priv::server::Timing;
+use sw_docs::hcall::Direction;
 use sw_docs::v2::approval::{Approval, Ask, Change, Deploy};
 use sw_docs::v2::appstate::AppState;
+use sw_docs::v2::click::Target;
+use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{Environment, Set};
 use sw_docs::v2::receipt::Kind;
+use sw_docs::v2::wire::Lines;
 use sw_docs::v2::{Action, Step};
 use sw_text::Source;
 
@@ -53,6 +57,7 @@ fn server() -> World {
     world.write_policy(&rules);
     world.timing = Timing {
         looks: Duration::ZERO,
+        logs: Duration::ZERO,
         ..Timing::default()
     };
     world.shelf.put(WEB, "1.0.1", 1);
@@ -347,4 +352,54 @@ fn a_crash_in_a_deploy_over_kept_data() {
     change(&mut world, "wiki", app());
     let now = world.app("wiki");
     assert_eq!((now.removed, now.data_kept), (None, false));
+}
+
+/// The lines of a try that failed, by the names in the files: the container may be one that the app does not have, and
+/// the app may be gone again.
+#[test]
+fn the_lines_of_a_failed_try_can_be_read() {
+    let mut world = server();
+    *world.ground.homes.lock().unwrap() = world.base.join("homes");
+    let logs = world.base.join("homes").join(user("web")).join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let line = "2026-12-26T03:15:01.123456789Z stdout F no database\n";
+    let read = |world: &World, container: Option<&str>, failed: bool| {
+        let call = Hcall {
+            id: Some("3q8d5n1w7r2t4y6b9c0e2f4g6h".to_owned()),
+            target: Target::App("web".to_owned()),
+            container: container.map(str::to_owned),
+            lines: Lines {
+                failed,
+                ..Lines::default()
+            },
+            ..Hcall::default()
+        };
+        assert!(call.to_bytes(Verb::Logs, Direction::Request).is_ok());
+        let parts = world.agent(Verb::Logs, &call, Vec::new())?;
+        Ok::<String, String>(String::from_utf8(parts[3].clone()).unwrap())
+    };
+    let missing = Err("not_found".to_owned());
+    // None failed. That is no fault.
+    assert_eq!(read(&world, None, true), Ok("\n".to_owned()));
+    fs::write(logs.join("new.failed"), line).unwrap();
+    let said = Ok("1798254901.123 new no database\n".to_owned());
+    assert_eq!(read(&world, None, true), said);
+    assert_eq!(read(&world, Some("new"), true), said);
+    // One of a container that the app has is there once.
+    fs::write(logs.join("web.failed"), line).unwrap();
+    let web = "1798254901.123 web no database\n";
+    assert_eq!(read(&world, Some("web"), true), Ok(web.to_owned()));
+    fs::remove_file(logs.join("web.failed")).unwrap();
+    // It is no container of the app, and its lines are none of the app's.
+    assert_eq!(read(&world, Some("new"), false), missing);
+    assert_eq!(read(&world, Some("other"), true), missing);
+    assert_eq!(read(&world, None, false), Ok("\n".to_owned()));
+
+    // Removed, and a new first try failed.
+    change(&mut world, "web", DELETE);
+    assert!(world.app("web").removed.is_some());
+    assert_eq!(read(&world, None, true), said);
+    assert_eq!(read(&world, None, false), missing);
+    fs::remove_file(logs.join("new.failed")).unwrap();
+    assert_eq!(read(&world, None, true), missing);
 }

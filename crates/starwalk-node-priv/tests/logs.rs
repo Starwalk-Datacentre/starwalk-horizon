@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{NODE, START, World};
 use starwalk_node_priv::client::{self, AGENT_SOCKET};
-use starwalk_node_priv::logs::{Places, READING, answer};
+use starwalk_node_priv::logs::{Places, READING, answer, keep};
 use starwalk_node_priv::server::Timing;
 use sw_docs::hcall::Direction;
 use sw_docs::nodestate::app_user;
@@ -235,6 +235,98 @@ fn one_log_at_a_time() {
     assert_eq!(ask(), Ok(3));
 }
 
+/// C2 3.9: the last 200 lines, over all files, and with long lines too.
+#[test]
+fn the_last_lines_are_kept() {
+    let world = World::empty();
+    let home = world.base.join("home");
+    let logs = home.join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    // 300 lines in two files, five in each second.
+    let long = "x".repeat(990);
+    let some = |from: u32, to: u32| -> String {
+        let one = |n: u32| {
+            let (second, part) = (n / 5, n % 5);
+            let time = format!("{:02}:{:02}.{part}00000000Z", second / 60, second % 60);
+            format!("2026-12-26T03:{time} stderr F {n:03} {long}\n")
+        };
+        (from..to).map(one).collect()
+    };
+    fs::write(logs.join("web.1"), some(0, 180)).unwrap();
+    fs::write(logs.join("web"), some(180, 300)).unwrap();
+    let kept = |check: bool, from: (u64, u16)| {
+        keep(&home, "web", check, from, READING).unwrap();
+        let text = fs::read_to_string(logs.join("web.failed")).unwrap();
+        let numbers = text.lines().map(|line| {
+            let text = line.split(" stdout F ").nth(1).unwrap();
+            assert_eq!(text.len(), 994);
+            text[..3].parse::<u32>().unwrap()
+        });
+        numbers.collect::<Vec<_>>()
+    };
+    assert_eq!(kept(false, (0, 0)), (100..300).collect::<Vec<_>>());
+    // Only those of this try: from 03:00:50.200 on is line 252.
+    let start = 1_798_254_050;
+    assert_eq!(kept(false, (start, 200)), (252..300).collect::<Vec<_>>());
+    // Nothing was printed since then, and what was kept before goes.
+    assert!(kept(false, (start + 100, 0)).is_empty());
+    // The first check has a file of its own.
+    assert!(kept(true, (0, 0)).is_empty());
+    fs::write(logs.join("web.check"), some(7, 9)).unwrap();
+    assert_eq!(kept(true, (0, 0)), [7, 8]);
+
+    // They are read like every other log, in the place of all the others.
+    let places = Places {
+        home: home.clone(),
+        runtime: PathBuf::from("/nowhere"),
+    };
+    let failed = Lines {
+        failed: true,
+        ..Lines::default()
+    };
+    let question = call("shop", None, failed)
+        .to_bytes(Verb::Logs, Direction::Request)
+        .unwrap();
+    for form in [1, 2] {
+        let said = answer(&question, &places, form, &["web", "db"], READING).unwrap();
+        let said = String::from_utf8(said).unwrap();
+        let body = said.split_once("\n\n").unwrap().1;
+        assert_eq!(body.lines().count(), 2);
+        assert!(body.starts_with("1798254001.200 web 007 x"), "{body:.40}");
+    }
+    // A link in the place of the file is replaced, and not followed.
+    fs::remove_file(logs.join("web.failed")).unwrap();
+    symlink(logs.join("web"), logs.join("web.failed")).unwrap();
+    assert_eq!(kept(true, (0, 0)), [7, 8]);
+    assert_eq!(
+        fs::read_to_string(logs.join("web")).unwrap(),
+        some(180, 300)
+    );
+}
+
+/// Once a second, for every app (C10 5).
+#[test]
+fn the_monitor_looks_after_the_files() {
+    let world = server(Duration::ZERO);
+    let looks = || {
+        let named = world.ground.named.lock().unwrap();
+        named.iter().filter(|app| *app == "shop").count()
+    };
+    let before = looks();
+    std::thread::sleep(Duration::from_millis(3300));
+    let more = looks() - before;
+    assert!((2..=4).contains(&more), "{more}");
+    assert!(
+        world
+            .ground
+            .named
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|app| app == "wiki")
+    );
+}
+
 /// The files of an app of version 2 (C9 9.2 point 7).
 #[test]
 fn log_files_of_version_2() {
@@ -267,6 +359,11 @@ fn log_files_of_version_2() {
     // One file with both names is one file.
     fs::hard_link(logs.join("web.1"), logs.join("web")).unwrap();
     assert_eq!(read(&["web"]).unwrap(), ["web old"]);
+    // Podman put a new file in the place of a full one, and nobody has looked since.
+    for (name, second) in [("job", 7), ("job.0", 6), ("job.1", 5)] {
+        fs::write(logs.join(name), line(second, "job")).unwrap();
+    }
+    assert_eq!(read(&["job"]).unwrap().len(), 3);
     // A link leads nowhere, and what is no file is not waited for.
     symlink(logs.join("kept"), logs.join("link")).unwrap();
     assert!(read(&["link"]).is_err());

@@ -52,6 +52,8 @@ mod limits {
 
 /// How long between two looks of the monitor (C10 5).
 const MONITOR: Duration = Duration::from_secs(10);
+/// How long between two looks at the files of the logs (C9 9.2 point 7).
+const NAMES: Duration = Duration::from_secs(1);
 
 /// What the helper is served with.
 pub struct Options {
@@ -135,8 +137,20 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// One look of the monitor. Says whether it counts for the apps: not when an action ended in the meantime.
-fn look(system: &dyn System, runs: &dyn Runs, table: &Mutex<Table>) -> bool {
+/// Keeps the log before the one in use, of every app.
+fn name_logs(runs: &dyn Runs, table: &Mutex<Table>) {
+    let known = table.lock().map(|t| t.known.clone()).unwrap_or_default();
+    known.iter().for_each(|spot| runs.name_logs(spot));
+}
+
+/// One look of the monitor. Says whether it counts for the apps: not when an action ended in the meantime. `between` is
+/// called before each app, because a look at many of them takes a while.
+fn look(
+    system: &dyn System,
+    runs: &dyn Runs,
+    table: &Mutex<Table>,
+    between: &mut dyn FnMut(),
+) -> bool {
     let clock = system.clock_synced();
     let facts = system.facts();
     let (known, ended) = table
@@ -146,6 +160,7 @@ fn look(system: &dyn System, runs: &dyn Runs, table: &Mutex<Table>) -> bool {
     let apps = known
         .into_iter()
         .map(|spot| {
+            between();
             let now = runs.look(&spot);
             (spot.app, now)
         })
@@ -196,7 +211,12 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
         commands: commands.clone(),
         log: options.log,
     })?;
-    look(options.system.as_ref(), options.runs.as_ref(), &table);
+    look(
+        options.system.as_ref(),
+        options.runs.as_ref(),
+        &table,
+        &mut || {},
+    );
     walls(options.runs.as_ref(), &table);
     let stop = Arc::new(AtomicBool::new(false));
     let writer = thread::Builder::new()
@@ -260,12 +280,22 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
             .spawn(move || {
                 let mut next = Instant::now() + MONITOR;
                 let mut next_walls = Instant::now() + options.timing.walls;
+                let mut next_names = Instant::now();
+                let mut names = || {
+                    if Instant::now() >= next_names {
+                        name_logs(runs.as_ref(), &table);
+                        next_names = Instant::now() + NAMES;
+                    }
+                };
                 while !monitor_stop.load(Ordering::SeqCst) {
+                    names();
                     if Instant::now() >= next_walls {
                         walls(runs.as_ref(), &table);
                         next_walls = Instant::now() + options.timing.walls;
                     }
-                    if Instant::now() >= next && look(system.as_ref(), runs.as_ref(), &table) {
+                    if Instant::now() >= next
+                        && look(system.as_ref(), runs.as_ref(), &table, &mut names)
+                    {
                         next = Instant::now() + MONITOR;
                     }
                     thread::sleep(Duration::from_millis(100));
@@ -445,14 +475,27 @@ fn logs(call: &Hcall, question: &[u8], shared: &Shared) -> Answer {
         return Err("not_found");
     };
     let here = here(shared)?;
-    let app = here.apps.get(name).filter(|app| app.removed.is_none());
-    let app = app.ok_or("not_found")?;
+    let app = here.apps.get(name).ok_or("not_found")?;
+    // An app of which only the first try is there, and failed, has nothing else. One that was removed has that too.
+    let failed = if call.lines.failed {
+        shared.runs.failed_ones(&app.user)
+    } else {
+        Vec::new()
+    };
+    if app.removed.is_some() && failed.is_empty() {
+        return Err("not_found");
+    }
     // An app of 0.1.0 has one container with its own name (C6 6).
     let mut containers: Vec<String> = if app.form == 1 {
         vec![app.app.clone()]
     } else {
         app.runs.iter().map(|runs| runs.container.clone()).collect()
     };
+    for container in failed {
+        if !containers.contains(&container) {
+            containers.push(container);
+        }
+    }
     if let Some(only) = &call.container {
         containers.retain(|container| container == only);
         if containers.is_empty() {

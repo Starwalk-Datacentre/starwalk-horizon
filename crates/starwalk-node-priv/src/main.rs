@@ -23,7 +23,7 @@ const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> 
 enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
 reload | version | health <port> <uid> <check> <seconds> | ask <address> <port> [<path>] | \
 fresh <folder> | filter | \
-read-log <form> <home> <container>...";
+read-log <form> <home> <container>... | keep-log <home> <container> <check|own> <from>";
 
 fn say(line: &str) {
     let _ = writeln!(io::stderr(), "{line}");
@@ -153,6 +153,20 @@ fn read_log(form: &str, home: &str, containers: &[&str]) -> Result<(), String> {
     )?)
 }
 
+/// Keeps the last lines of a container that did not get healthy, as the app's user (C2 3.9). `from` is in thousandths of
+/// a second since 1970.
+fn keep_log(home: &str, container: &str, which: &str, from: &str) -> Result<(), String> {
+    let usage = || USAGE.to_owned();
+    let from: u64 = from.parse().map_err(|_| usage())?;
+    let from = (from / 1000, u16::try_from(from % 1000).unwrap_or(0));
+    let check = match which {
+        "check" => true,
+        "own" => false,
+        _ => return Err(usage()),
+    };
+    logs::keep(Path::new(home), container, check, from, logs::READING)
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -163,6 +177,7 @@ fn run(args: &[String]) -> Result<(), String> {
         ["ask", address, port] => ask_container(address, port, None),
         ["ask", address, port, path] => ask_container(address, port, Some(path)),
         ["read-log", form, home, containers @ ..] => read_log(form, home, containers),
+        ["keep-log", home, container, which, from] => keep_log(home, container, which, from),
         // As the app's user, from the unit of an app.
         ["fresh", runtime] => {
             let uid = sw_files::Owner::current().uid;

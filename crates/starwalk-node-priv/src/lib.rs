@@ -22,6 +22,7 @@
 //! * [`bounds`] and [`filter`]: the memory of all apps, and what keeps them from the server itself.
 //! * [`load`]: the load and the memory of a container.
 //! * [`logs`]: the lines of an app's log, read by a part without rights.
+//! * `logfiles`: the files that hold them, and which of them go.
 //! * [`store`]: the state with one file for each app, and the move from the state of 0.1.0.
 //! * [`versions`]: asking registries for new versions, on a thread of its own (C10 5.1).
 //! * [`writer`]: the one thread that decides, signs and writes (C10 5).
@@ -48,6 +49,7 @@ pub mod install;
 pub mod layout;
 mod lists;
 pub mod load;
+mod logfiles;
 pub mod logs;
 pub mod plan;
 pub mod prepare;

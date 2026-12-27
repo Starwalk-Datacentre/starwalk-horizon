@@ -70,6 +70,10 @@ pub trait Runs: Send + Sync + 'static {
         containers: &[&str],
         question: &[u8],
     ) -> Option<Vec<u8>>;
+    /// Keeps the file before the one in use, for the log of each container of an app (C9 9.2 point 7).
+    fn name_logs(&self, spot: &Spot);
+    /// The containers of an app of which lines of a try that failed are kept (C2 3.9).
+    fn failed_ones(&self, user: &str) -> Vec<String>;
     /// After an action of 0.1.0 that was interrupted: sets root's bound back to what the unit runs. It starts and
     /// stops nothing.
     fn settle(&self, app: &str, user: &str);
@@ -327,6 +331,14 @@ impl<C: Commands> Runs for Apps<C> {
         Apps::read_log(self, user, form, containers, question)
             .map_err(|failed| (self.log)(&brief("read-log", &failed)))
             .ok()
+    }
+
+    fn name_logs(&self, spot: &Spot) {
+        Apps::name_logs(self, spot);
+    }
+
+    fn failed_ones(&self, user: &str) -> Vec<String> {
+        Apps::failed_ones(self, user)
     }
 
     fn settle(&self, app: &str, user: &str) {

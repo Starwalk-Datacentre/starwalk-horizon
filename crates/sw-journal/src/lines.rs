@@ -708,7 +708,10 @@ pub fn answers(header: &Logs, shown: &[Shown<'_>], asked: &Lines) -> bool {
 }
 
 /// The lines of a body that has some.
-pub(crate) fn check_form(body: &[u8]) -> Result<Vec<Shown<'_>>, Refusal> {
+///
+/// # Errors
+/// `bad_format`.
+pub fn check_form(body: &[u8]) -> Result<Vec<Shown<'_>>, Refusal> {
     let text = std::str::from_utf8(body).map_err(|_| Refusal::BadFormat)?;
     let text = text.strip_suffix('\n').ok_or(Refusal::BadFormat)?;
     let lines: Option<Vec<Shown<'_>>> = text.split('\n').map(shown).collect();
