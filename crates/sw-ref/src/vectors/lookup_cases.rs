@@ -126,8 +126,26 @@ pub(super) const CASES: &[Case] = &[
     ),
     (
         "ask-tags",
-        "with-a-tag",
-        &[("= yes\n", "= yes\ntag = latest\n")],
+        "from-a-tag",
+        &[("= yes\n", "= yes\ntag = v2.7.0\n")],
+        Good,
+    ),
+    (
+        "ask-tags",
+        "from-two-tags",
+        &[("= yes\n", "= yes\ntag = v2.7.0\ntag = v2.7.1\n")],
+        Bad,
+    ),
+    (
+        "ask-tags",
+        "from-no-tag",
+        &[("= yes\n", "= yes\ntag = v2&n=9\n")],
+        Bad,
+    ),
+    (
+        "ask-tags",
+        "from-a-tag-and-a-digest",
+        &[("= yes\n", "= yes\ntag = v2.7.0\ndigest = <a>\n")],
         Bad,
     ),
     (

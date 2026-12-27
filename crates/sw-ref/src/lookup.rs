@@ -87,7 +87,8 @@ pub(crate) fn question_rules(doc: &Doc) -> Result<(), &'static str> {
     let row: Row = match doc.get("ask") {
         Some("digest") => (&["tag"], &["private"]),
         Some("about") => (&["digest"], &["private"]),
-        _ => (&[], &["private"]),
+        // The version that runs today may stand there (revision 33).
+        _ => (&[], &["private", "tag"]),
     };
     must(
         stands(doc, &["ask", "source"], row),

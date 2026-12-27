@@ -89,7 +89,7 @@ pub fn answer(question: &Lookup, computer: &str, web: &mut impl Web) -> Found {
         ask,
         result: match &question.ask {
             Ask::Digest(tag) => talk.digest(tag),
-            Ask::Tags => talk.tags(),
+            Ask::Tags(running) => talk.tags(running.as_deref()),
             Ask::About(digest) => talk.about(digest, computer),
         },
     };
@@ -233,31 +233,55 @@ impl<W: Web> Talk<'_, W> {
             .map_err(|_| BAD)
     }
 
-    fn tags(&mut self) -> Result<Said, Miss> {
+    /// Which tags there are. `running` is the version that runs today.
+    fn tags(&mut self, running: Option<&str>) -> Result<Said, Miss> {
+        let mut page = self.page(&format!("tags/list?n={PAGE}"))?;
+        let mut asked = 1;
+        if let Some(tag) = running
+            && page.next.is_some()
+            && !by_name(&page.names)
+        {
+            // This registry lists what was made first. Newer versions stand behind the one that runs.
+            asked += 1;
+            match self.page(&format!("tags/list?n={PAGE}&last={tag}")) {
+                Ok(later) if !later.names.is_empty() => page = later,
+                Ok(_) => {}
+                Err(why) if matches!(why.outcome, Outcome::NotFound | Outcome::BadAnswer) => {}
+                Err(why) => return Err(why),
+            }
+        }
         let mut tags = BTreeSet::new();
         let mut left_out = 0u32;
-        let mut next = Some(format!("tags/list?n={PAGE}"));
-        for _ in 0..MAX_PAGES {
-            let Some(what) = next else { break };
-            let reply = self.content(&what, JSON)?;
-            for name in names_in(&reply.body)? {
+        loop {
+            for name in page.names {
                 if Scalar::Tag.parse(&name).is_ok() {
                     tags.insert(name);
                 } else {
                     left_out = left_out.saturating_add(1);
                 }
             }
-            if tags.len() > MAX_TAGS {
+            let Some(next) = page.next else { break };
+            if tags.len() > MAX_TAGS || asked >= MAX_PAGES {
                 return Err(miss(Outcome::TooLarge));
             }
-            next = self.next_page(reply.link.as_deref())?;
+            page = self.page(&next)?;
+            asked += 1;
         }
-        if next.is_some() {
+        if tags.len() > MAX_TAGS {
             return Err(miss(Outcome::TooLarge));
         }
         Ok(Said::Tags {
             left_out,
             tags: tags.into_iter().collect(),
+        })
+    }
+
+    /// One page of the tags.
+    fn page(&mut self, what: &str) -> Result<Page, Miss> {
+        let reply = self.content(what, JSON)?;
+        Ok(Page {
+            names: names_in(&reply.body)?,
+            next: self.next_page(reply.link.as_deref())?,
         })
     }
 
@@ -318,6 +342,18 @@ impl<W: Web> Talk<'_, W> {
             folders: folders.into_iter().collect(),
         })
     }
+}
+
+/// One page of the tags, as the registry gave them.
+struct Page {
+    names: Vec<String>,
+    /// What to ask for the page after it.
+    next: Option<String>,
+}
+
+/// Whether these names stand in the order of their letters. Some registries put small and capital letters together.
+fn by_name(names: &[String]) -> bool {
+    names.is_sorted() || names.is_sorted_by_key(|name| name.to_ascii_lowercase())
 }
 
 /// What a registry wants before it answers.

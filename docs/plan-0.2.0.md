@@ -165,7 +165,7 @@ Small dated revisions, each shown first:
 |---|---|
 | Part 1 | What the pages need (`docs/ui-plan.md` section 12). **Written:** contracts revision 24 has the exact text of its eleven points, approved on 25 Dec 2026 |
 | Part 2 | How `sw` makes and uses a key in the Mac's chip. C8 refuses Apple's `ssh-keygen` today, and no command makes a key yet. What T2 and T3 change |
-| Part 2 | The question to the lookup and its answer (C10 5.1.1). **Written:** revision 32 |
+| Part 2 | The question to the lookup and its answer (C10 5.1.1). **Written:** revision 32, and revision 33 for long lists |
 | Part 2 | How an app opens in the network at home. **Written:** contracts revision 32, approved on 27 Dec 2026, with the trial `docs/spikes/T5-open-at-home.md` |
 | Part 3 | How a password reaches a server without Horizon being able to read it |
 | Part 4 | The answer of the part that reads Docker's JSON, and how kept values are stored |

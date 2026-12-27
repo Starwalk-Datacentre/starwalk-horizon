@@ -57,8 +57,8 @@ pub enum Ask {
     About([u8; 32]),
     /// Which content this tag has.
     Digest(String),
-    /// Which tags there are.
-    Tags,
+    /// Which tags there are. With the version that runs today, the list may start there.
+    Tags(Option<String>),
 }
 
 impl Ask {
@@ -68,7 +68,7 @@ impl Ask {
         match self {
             Ask::About(_) => Kind::About,
             Ask::Digest(_) => Kind::Digest,
-            Ask::Tags => Kind::Tags,
+            Ask::Tags(_) => Kind::Tags,
         }
     }
 }
@@ -107,7 +107,7 @@ impl Lookup {
         let ask = match (word(&doc, "ask")?, tag, opt_digest(&doc, "digest")) {
             (Kind::About, None, Some(digest)) => Ask::About(digest),
             (Kind::Digest, Some(tag), None) => Ask::Digest(tag),
-            (Kind::Tags, None, None) => Ask::Tags,
+            (Kind::Tags, running, None) => Ask::Tags(running),
             _ => return Err(Refusal::BadFormat),
         };
         Ok(Lookup {
@@ -133,7 +133,7 @@ impl Lookup {
         match &self.ask {
             Ask::About(digest) => doc.set("digest", Value::Digest(*digest)),
             Ask::Digest(tag) => doc.set("tag", Value::Tag(tag.clone())),
-            Ask::Tags => {}
+            Ask::Tags(running) => put_opt(&mut doc, "tag", running.clone().map(Value::Tag)),
         }
         sw_text::write(&doc, &LOOKUP_SCHEMA)
     }

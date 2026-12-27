@@ -207,7 +207,7 @@ fn tags_from(body: impl Fn(&str) -> Vec<u8> + Send + Sync + 'static, within: Dur
     let ca = Ca::new().unwrap();
     let site = Site::open(&ca, "registry.example.com", body).unwrap();
     let book = Book(vec![("registry.example.com", site.address())]);
-    look(&ca, &book, &ask(Ask::Tags, true), within)
+    look(&ca, &book, &ask(Ask::Tags(None), true), within)
 }
 
 #[test]

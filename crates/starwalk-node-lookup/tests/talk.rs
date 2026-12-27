@@ -280,7 +280,7 @@ fn page(tags: &[&str], link: Option<&str>) -> Reply {
 fn all_pages_of_tags() {
     let (found, asked) = play(
         "r.io/a",
-        Ask::Tags,
+        Ask::Tags(None),
         vec![
             page(
                 &["2.0", "1.0", "-x", "a b"],
@@ -311,7 +311,7 @@ fn all_pages_of_tags() {
         tags: Vec::new(),
     };
     assert_eq!(
-        play("r.io/a", Ask::Tags, vec![body("{\"tags\":null}")])
+        play("r.io/a", Ask::Tags(None), vec![body("{\"tags\":null}")])
             .0
             .result,
         Ok(none)
@@ -323,7 +323,7 @@ fn it_signs_in_once_for_one_question() {
     let next = "</v2/a/tags/list?last=1>; rel=\"next\"";
     let (found, asked) = play(
         "r.io/a",
-        Ask::Tags,
+        Ask::Tags(None),
         vec![
             wants("Bearer realm=\"https://r.io/t\""),
             body("{\"token\":\"abc\"}"),
@@ -345,13 +345,13 @@ fn a_next_page_is_one_of_the_same_list() {
         "/v2/a/tags/list?last=1; rel=\"next\"",
         "</v2/a/tags/list?last=1",
     ] {
-        let (found, asked) = play("r.io/a", Ask::Tags, vec![page(&["1"], Some(link))]);
+        let (found, asked) = play("r.io/a", Ask::Tags(None), vec![page(&["1"], Some(link))]);
         assert_eq!(missed(&found), Outcome::BadAnswer, "{link}");
         assert_eq!(asked.len(), 1);
     }
     let (found, _) = play(
         "r.io/a",
-        Ask::Tags,
+        Ask::Tags(None),
         vec![page(&["1"], Some("</v2/a/tags/list?n=1>; rel=\"prev\""))],
     );
     assert!(found.result.is_ok());
@@ -364,7 +364,7 @@ fn a_next_page_is_one_of_the_same_list() {
         let link = format!("<{host}/v2/a/tags/list?last=1>; rel=\"next\"");
         let (found, asked) = play(
             "r.io/a",
-            Ask::Tags,
+            Ask::Tags(None),
             vec![page(&["1"], Some(&link)), page(&["2"], None)],
         );
         assert!(found.result.is_ok());
@@ -372,20 +372,94 @@ fn a_next_page_is_one_of_the_same_list() {
     }
 }
 
+/// A list in the order in which the versions were made starts at the one that runs (revision 33).
+#[test]
+fn a_long_list_starts_at_the_version_that_runs() {
+    let from = |tag: &str| Ask::Tags(Some(tag.to_owned()));
+    let next = |last: &str| format!("</v2/a/tags/list?last={last}&n=1000>; rel=\"next\"");
+    let tags = |found: &Found| match &found.result {
+        Ok(Said::Tags { tags, .. }) => tags.clone(),
+        other => panic!("{other:?}"),
+    };
+    let first = page(&["v1.9", "pr-7", "v1.10"], Some(&next("v1.10")));
+    let (found, asked) = play(
+        "r.io/a",
+        from("v2.0"),
+        vec![
+            first.clone(),
+            page(&["v2.1", "pr-9"], Some(&next("pr-9"))),
+            page(&["v2.2"], None),
+        ],
+    );
+    assert_eq!(tags(&found), ["pr-9", "v2.1", "v2.2"]);
+    assert_eq!(
+        asked,
+        [
+            "GET https://r.io/v2/a/tags/list?n=1000",
+            "GET https://r.io/v2/a/tags/list?n=1000&last=v2.0",
+            "GET https://r.io/v2/a/tags/list?last=pr-9&n=1000",
+        ]
+    );
+    // It gives nothing there, or refuses: then the whole list is read.
+    for reply in [page(&[], None), status(400), status(404), body("no")] {
+        let replies = vec![first.clone(), reply, page(&["v2.0", "v2.1"], None)];
+        let (found, asked) = play("r.io/a", from("v2.0"), replies);
+        assert_eq!(tags(&found), ["pr-7", "v1.10", "v1.9", "v2.0", "v2.1"]);
+        assert_eq!(
+            asked[2],
+            "GET https://r.io/v2/a/tags/list?last=v1.10&n=1000"
+        );
+    }
+    // It does not answer now: that is what we say.
+    for (reply, outcome) in [
+        (status(429), Outcome::RegistryLimit),
+        (status(503), Outcome::Unreachable),
+    ] {
+        let (found, asked) = play("r.io/a", from("v2.0"), vec![first.clone(), reply]);
+        assert_eq!((missed(&found), asked.len()), (outcome, 2));
+    }
+}
+
+/// Where names stand in the order of their letters, `10` comes before `9`, so nothing may be passed over.
+#[test]
+fn a_list_by_name_is_read_from_its_beginning() {
+    let from = || Ask::Tags(Some("9".to_owned()));
+    let next = "</v2/a/tags/list?last=x>; rel=\"next\"";
+    for names in [["10", "11", "8"], ["a", "B", "c"], ["B", "C", "a"]] {
+        let replies = vec![page(&names, Some(next)), page(&["z"], None)];
+        let (found, asked) = play("r.io/a", from(), replies);
+        assert!(found.result.is_ok());
+        assert_eq!(asked[1], "GET https://r.io/v2/a/tags/list?last=x");
+    }
+    // Nor is there a second question when the first page is all there is.
+    let (found, asked) = play("r.io/a", from(), vec![page(&["9", "10"], None)]);
+    assert!(found.result.is_ok());
+    assert_eq!(asked.len(), 1);
+}
+
 #[test]
 fn too_many_pages_and_too_many_tags() {
     let next = Some("</v2/a/tags/list?last=1>; rel=\"next\"");
-    let (found, asked) = play("r.io/a", Ask::Tags, vec![page(&["1"], next); MAX_PAGES]);
+    let (found, asked) = play(
+        "r.io/a",
+        Ask::Tags(None),
+        vec![page(&["1"], next); MAX_PAGES],
+    );
     assert_eq!((missed(&found), asked.len()), (Outcome::TooLarge, 20));
-    let mut pages = vec![page(&["1"], next); MAX_PAGES - 1];
+    // The page that takes the place of the first one counts too.
+    let mut pages = vec![page(&["2", "1"], next); MAX_PAGES];
+    let from = Ask::Tags(Some("1".to_owned()));
+    let (found, asked) = play("r.io/a", from, pages);
+    assert_eq!((missed(&found), asked.len()), (Outcome::TooLarge, 20));
+    pages = vec![page(&["1"], next); MAX_PAGES - 1];
     pages.push(page(&["2"], None));
-    assert!(play("r.io/a", Ask::Tags, pages).0.result.is_ok());
+    assert!(play("r.io/a", Ask::Tags(None), pages).0.result.is_ok());
 
     let many = |count: usize| {
         let tags: Vec<String> = (0..count).map(|n| format!("\"{n}\"")).collect();
         play(
             "r.io/a",
-            Ask::Tags,
+            Ask::Tags(None),
             vec![body(format!("{{\"tags\":[{}]}}", tags.join(",")))],
         )
         .0
@@ -398,13 +472,13 @@ fn too_many_pages_and_too_many_tags() {
         link: next.map(str::to_owned),
         ..body(format!("{{\"tags\":[{}]}}", tags.join(",")))
     };
-    let (found, asked) = play("r.io/a", Ask::Tags, vec![first]);
+    let (found, asked) = play("r.io/a", Ask::Tags(None), vec![first]);
     assert_eq!((missed(&found), asked.len()), (Outcome::TooLarge, 1));
     // They are few enough, and too long together to be handed on.
     let long: Vec<String> = (0..10_000).map(|n| format!("\"{n:0128}\"")).collect();
     let long = body(format!("{{\"tags\":[{}]}}", long.join(",")));
     assert_eq!(
-        missed(&play("r.io/a", Ask::Tags, vec![long]).0),
+        missed(&play("r.io/a", Ask::Tags(None), vec![long]).0),
         Outcome::TooLarge
     );
 }

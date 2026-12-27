@@ -3,4 +3,5 @@ version = 1
 ask = tags
 source = registry.example.com:5000/team/web
 private = yes
-tag = latest
+tag = v2.7.0
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

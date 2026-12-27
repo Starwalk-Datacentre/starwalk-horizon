@@ -1,0 +1,7 @@
+format = starwalk-lookup
+version = 1
+ask = tags
+source = registry.example.com:5000/team/web
+private = yes
+tag = v2.7.0
+tag = v2.7.1
