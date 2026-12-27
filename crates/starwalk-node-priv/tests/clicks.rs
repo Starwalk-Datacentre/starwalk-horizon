@@ -8,7 +8,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::Ordering;
 
-use common::{APPS, START, World, lead, owner_key, policy, says, until};
+use common::{APPS, START, World, owner_key, policy, says, until};
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
 use sw_docs::hcall::Direction;
 use sw_docs::v2::appstate::{AppState, Open};
@@ -17,10 +17,8 @@ use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::Click as Allowed;
 use sw_docs::v2::receipt::{Kind, Receipt};
 use sw_docs::v2::report::Docker;
-use sw_docs::v2::wire::Parts;
 use sw_docs::v2::{Action, State, Step};
-use sw_sig::{Namespace, sha256};
-use sw_testkit::TestKey;
+use sw_sig::sha256;
 use sw_testkit::before::App as OldApp;
 
 /// The number, the epoch and `prev` of a receipt of either version.
@@ -514,31 +512,10 @@ fn a_lost_state_locks_the_server() {
     assert_eq!((first.rseq, first.prev), (1, [0; 32]));
 }
 
-/// An approval gets a signed refusal: this build carries none out. A bundle narrows, and one that widens is refused.
+/// The rules change by a bundle, which narrows, and by root, who may widen.
 #[test]
-fn approvals_wait_and_bundles_narrow() {
+fn bundles_narrow_and_root_widens() {
     let mut world = World::updated();
-    let item = b"format = starwalk-intent\nversion = 2\n";
-    let by = |key: TestKey| key.sign_hardware(Namespace::Intent, item, 0x01, 1).unwrap();
-    let refused = world.receipt(&world.decide("intent", item, vec![by(lead())]).unwrap());
-    assert_eq!(says(&refused), (Kind::Intent, "refused", "bad_version"));
-    assert_eq!(refused.signatures[0].person.as_deref(), Some("admin-lead"));
-    assert_eq!(refused.digest, sha256(item).unwrap());
-    let stranger = world.receipt(&world.decide("intent", item, vec![by(owner_key())]).unwrap());
-    assert_eq!(says(&stranger), (Kind::Intent, "refused", "unknown_signer"));
-    // A count that is not the number of parts.
-    let call = Hcall {
-        kind: Some("intent".to_owned()),
-        parts: Some(Parts {
-            files: None,
-            list: None,
-            signatures: 2,
-        }),
-        ..Hcall::default()
-    };
-    let short = world.agent(Verb::Decide, &call, vec![item.to_vec(), by(lead())]);
-    assert_eq!(short.unwrap_err(), "bad_format");
-
     let mut narrow = policy();
     narrow.policy_version = 3;
     narrow.environments[0].clicks = vec![Allowed::Restart];

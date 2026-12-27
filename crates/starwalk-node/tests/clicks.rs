@@ -8,9 +8,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use common::{
-    DELIVERY, Node, RECEIVED, SOON, ack, bye, click, intent, parts, policy, press, read, receipt,
-    refused, send, signatures, signed_work, stored, welcome, work,
+    DELIVERY, Node, RECEIVED, SOON, ack, bye, click, intent, key, parts, policy, press, read,
+    receipt, refused, send, signatures, signed_work, stored, welcome, work,
 };
+use sw_docs::v2::approval::{Change, List};
 use sw_docs::v2::click::Click;
 use sw_docs::v2::hcall::Verb;
 use sw_docs::v2::policy::Click as Allowed;
@@ -20,7 +21,7 @@ use sw_docs::v2::wire::{Parts, Read, ReadKind};
 use sw_docs::v2::{Action, State};
 use sw_docs::wire::{Bye, WorkKind, WorkStatus};
 use sw_frame::Kind;
-use sw_sig::sha256;
+use sw_sig::{Namespace, sha256};
 use sw_testkit::horizon::Came;
 
 /// The start of a session, a report of version 2, and an older Horizon on the other side.
@@ -146,15 +147,27 @@ fn a_click_acts_once_when_the_connection_is_lost() {
 fn work_of_version_2() {
     let mut node = Node::updated();
     let mut session = node.connected();
-    // This server carries no approval out yet, and says so with a receipt. Asked again, it is a duplicate.
-    let approval = signed_work(WorkKind::Intent, &intent(9, "wiki"), &[1]);
+    // An approval under a list, carried out once. Asked again, it is a duplicate.
+    let stop = intent(9, "blog", Change::Stop);
+    let approvals = [sha256(&stop).unwrap(), [1; 32]].into();
+    let list = List { approvals }.to_bytes().unwrap();
+    let over = key(1)
+        .sign_hardware(Namespace::List, &list, 0x01, 1)
+        .unwrap();
+    let with_list = Parts {
+        files: None,
+        list: Some((sha256(&list).unwrap(), 1)),
+        signatures: 0,
+    };
+    let approval = work(WorkKind::Intent, &[&stop, &list, &over], with_list);
     session.send(Kind::Work, approval.clone()).unwrap();
     assert_eq!(ack(&mut session), RECEIVED);
     let first = receipt(&mut session);
     assert_eq!(
         (first.result.as_str(), first.code.as_str()),
-        ("refused", "bad_version")
+        ("applied", "ok")
     );
+    assert_eq!(first.signatures[0].list, Some(sha256(&list).unwrap()));
     session.send(Kind::Work, approval).unwrap();
     assert_eq!(ack(&mut session), (WorkStatus::Duplicate, None));
     assert_eq!(receipt(&mut session), first);

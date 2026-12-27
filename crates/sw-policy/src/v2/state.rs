@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use sw_docs::nodestate::REMOVED_KEPT_SECONDS;
 use sw_docs::v2::appstate::{AppState, Open};
 use sw_docs::v2::nodestate::NodeState;
-use sw_docs::v2::{Action, Published, Running, Step};
+use sw_docs::v2::{Action, Published, Running, Step, Used};
 use sw_text::{Image, InnerPort, Source};
 
 use crate::state::SEEN_KEPT_SECONDS;
@@ -209,20 +209,25 @@ pub fn waits_until(max_validity: Option<u32>, now: u64) -> u64 {
 /// 86460 seconds ago, and with no data left (C10 6.1).
 #[must_use]
 pub fn prune(node: &mut NodeState, apps: &mut BTreeMap<String, AppState>, now: u64) -> Vec<String> {
-    let live = |until: u64| now <= until.saturating_add(SEEN_KEPT_SECONDS);
-    node.used.retain(|used| live(used.until));
+    node.used.retain(|used| remembered(used, now));
     for app in apps.values_mut() {
-        app.used.retain(|used| live(used.until));
+        app.used.retain(|used| remembered(used, now));
     }
     apps.iter()
-        .filter(|(_, app)| {
-            !app.data_kept
-                && app
-                    .removed
-                    .is_some_and(|at| now > at.saturating_add(REMOVED_KEPT_SECONDS))
-        })
+        .filter(|(_, app)| is_over(app, now))
         .map(|(name, _)| name.clone())
         .collect()
+}
+
+/// An id is remembered until 60 seconds past its time (C2 6).
+pub(super) fn remembered(used: &Used, now: u64) -> bool {
+    now <= used.until.saturating_add(SEEN_KEPT_SECONDS)
+}
+
+/// Nothing needs to be known of this app any more: it was removed 86460 seconds ago, and no data of it is left.
+pub(super) fn is_over(app: &AppState, now: u64) -> bool {
+    let over = |at: u64| now > at.saturating_add(REMOVED_KEPT_SECONDS);
+    !app.data_kept && app.removed.is_some_and(over)
 }
 
 /// The clock as the 32 bit number of an epoch or a report, held at the largest.

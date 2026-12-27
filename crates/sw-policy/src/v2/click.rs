@@ -13,8 +13,8 @@ use sw_docs::v2::policy::{Click as Allowed, Policy};
 use sw_docs::v2::{Action, Step, Used};
 use sw_sig::sha256;
 
+use super::state::remembered;
 use crate::Code;
-use crate::state::SEEN_KEPT_SECONDS;
 
 /// The oldest a click may be.
 pub const OLDEST: u64 = 120;
@@ -161,9 +161,7 @@ fn accept(
 
     // 3. The id was not used. Ids of apps are looked at too, so that no id ever stands for two things.
     let mut state = server.state.clone();
-    state
-        .used
-        .retain(|used| now <= used.until.saturating_add(SEEN_KEPT_SECONDS));
+    state.used.retain(|used| remembered(used, now));
     let is_used = |used: &[Used]| used.iter().any(|used| used.id == click.id);
     let by_app = server.apps.values().any(|app| is_used(&app.used));
     deny(by_app || is_used(&state.used), Code::Replayed)?;
@@ -311,7 +309,7 @@ fn accept(
     })
 }
 
-fn deny(wrong: bool, code: Code) -> Result<(), Code> {
+pub(super) fn deny(wrong: bool, code: Code) -> Result<(), Code> {
     if wrong { Err(code) } else { Ok(()) }
 }
 
@@ -341,7 +339,12 @@ fn first_step(verb: Allowed) -> Step {
     }
 }
 
-fn something_to_do(verb: Allowed, app: &AppState, look: &Look, now: u64) -> Result<(), Code> {
+pub(super) fn something_to_do(
+    verb: Allowed,
+    app: &AppState,
+    look: &Look,
+    now: u64,
+) -> Result<(), Code> {
     match verb {
         Allowed::Start => deny(!app.stopped && look.up == Some(true), Code::NothingToDo),
         Allowed::Stop => deny(app.stopped && look.up != Some(true), Code::NothingToDo),
@@ -376,7 +379,7 @@ fn not_busy(
 }
 
 /// Whether an action runs for this app.
-fn at_work(server: &Server<'_>, name: &str, app: Option<&AppState>) -> bool {
+pub(super) fn at_work(server: &Server<'_>, name: &str, app: Option<&AppState>) -> bool {
     app.is_some_and(|app| app.open.is_some()) || server.running.contains(name)
 }
 

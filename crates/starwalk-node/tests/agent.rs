@@ -14,6 +14,7 @@ use common::{
 };
 use sw_docs::Enrol;
 use sw_docs::v2::Action;
+use sw_docs::v2::approval::Change;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::receipt::Receipt;
 use sw_docs::v2::report::Report;
@@ -136,8 +137,9 @@ fn delivery() {
     assert_eq!((got.rseq, got.policy_version), (held + 2, 4));
     stored(&mut session, got.epoch, got.rseq);
 
-    // An approval, which this build refuses with a receipt, delivered twice.
-    let approval = signed_work(WorkKind::Intent, &intent(1, "wiki"), &[1]);
+    // An approval, whose action this build refuses with a receipt, delivered twice.
+    let remove = intent(1, "blog", Change::Remove { delete: true });
+    let approval = signed_work(WorkKind::Intent, &remove, &[1]);
     session.send(Kind::Work, approval.clone()).unwrap();
     assert_eq!(ack(&mut session), RECEIVED);
     let refused_one = receipt(&mut session);
@@ -427,7 +429,7 @@ fn a_decision_does_not_overtake_an_older_receipt() {
     std::fs::write(node.layout.etc_dir.join("policy"), rules(3)).unwrap();
     node.root(Verb::Reload, &Hcall::default(), Vec::new());
     // Nobody the policy knows signed it, so the server refuses it at once, with a receipt.
-    let work = signed_work(WorkKind::Intent, &intent(901, "wiki"), &[9]);
+    let work = signed_work(WorkKind::Intent, &intent(901, "wiki", Change::Stop), &[9]);
     session.send(Kind::Work, work).unwrap();
     ack(&mut session);
     let (local, decided) = (receipt(&mut session), receipt(&mut session));

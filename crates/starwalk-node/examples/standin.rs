@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use starwalk_node_priv::client;
 use sw_docs::policy::{Environment, Policy as OldPolicy, Signer, Star};
 use sw_docs::v2::Action;
+use sw_docs::v2::approval::{Approval, Ask, Change, OfApp};
 use sw_docs::v2::click::{Click, Target};
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{Click as Allowed, Policy};
@@ -37,8 +38,6 @@ const PORT: u16 = 9443;
 const SOON: Duration = Duration::from_secs(30);
 /// How long a receipt may take: a restart waits until the app has run for a while.
 const ACTION: Duration = Duration::from_secs(150);
-/// The text of an approval, which this build refuses for its version: adding an app is not built yet.
-const APPROVAL: &[u8] = b"format = starwalk-intent\nversion = 2\nid = 7k2f9qxm4a8b6c3d5e1g0h2001\n";
 
 fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
@@ -98,6 +97,27 @@ fn policy(version: u32) -> Result<Policy, String> {
         environment.clicks = vec![Allowed::Restart, Allowed::Start, Allowed::Stop];
     }
     Ok(policy)
+}
+
+/// An approval for an app that is not there, so that nothing runs: adding one is not built yet.
+fn approval() -> Result<Vec<u8>, String> {
+    let created = now();
+    let of = OfApp {
+        name: "web".to_owned(),
+        environment: "production".to_owned(),
+        generation: 1,
+        base: None,
+    };
+    let approval = Approval {
+        id: "7k2f9qxm4a8b6c3d5e1g0h2001".to_owned(),
+        node: NODE.to_owned(),
+        created,
+        expires: created + 3600,
+        proposer: "admin-lead".to_owned(),
+        reason: None,
+        ask: Ask::App(of, Change::Stop),
+    };
+    approval.to_bytes().map_err(text)
 }
 
 /// Enrols the node as `sw node add` will, with a certificate of the stand-in's CA. `again` enrols
@@ -254,6 +274,7 @@ fn run(folder: Option<&str>) -> Result<(), String> {
         report.memory_percent,
         report.disk_percent
     ));
+    let approval = approval()?;
     for (seeds, what) in [
         ([98, 99], "approval signed by strangers"),
         ([1, 2], "approval signed by both admins"),
@@ -262,7 +283,7 @@ fn run(folder: Option<&str>) -> Result<(), String> {
         send(
             &mut session,
             WorkKind::Intent,
-            APPROVAL,
+            &approval,
             &seeds,
             what,
             &mut kept,

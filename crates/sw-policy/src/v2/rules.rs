@@ -233,7 +233,7 @@ fn put<W: Ord>(set: &mut Vec<W>, word: W) {
 }
 
 /// A folder is this one or inside it.
-fn is_in(folder: &str, lent: &str) -> bool {
+pub(super) fn is_in(folder: &str, lent: &str) -> bool {
     folder
         .strip_prefix(lent)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

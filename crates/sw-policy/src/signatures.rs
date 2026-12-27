@@ -30,6 +30,8 @@ pub struct Signature {
     pub flags: Option<u8>,
     /// The counter of a hardware key. It is recorded and not enforced.
     pub counter: Option<u32>,
+    /// The SHA-256 of the list, when it is over one and not over the item itself (C2 4.2).
+    pub list: Option<[u8; 32]>,
     /// What it counted for.
     pub weight: Weight,
 }
@@ -76,6 +78,7 @@ pub(crate) fn look(
                     person: None,
                     flags: found.flags,
                     counter: found.counter,
+                    list: None,
                     weight: Weight::NotWeighed,
                 });
             }
@@ -85,6 +88,7 @@ pub(crate) fn look(
                 person: None,
                 flags: None,
                 counter: None,
+                list: None,
                 weight: Weight::NotCounted(code(file, refusal.into())),
             }),
         }

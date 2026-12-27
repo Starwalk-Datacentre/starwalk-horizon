@@ -27,7 +27,7 @@ use crate::lists;
 use crate::runs::Runs;
 use crate::store;
 use crate::system::System;
-use crate::writer::{ACTION_LIMIT, Answer, Command, Parts, QUEUE, Table, Writer, empty_call};
+use crate::writer::{ACTION_LIMIT, Answer, Command, Parts, QUEUE, Sent, Table, Writer, empty_call};
 
 /// The limits of C10 4.5.
 mod limits {
@@ -297,27 +297,8 @@ fn request(frame: Frame, shared: &Shared) -> Answer {
             let kind = call.kind.as_deref().and_then(WorkKind::from_word);
             let kind = kind.ok_or("bad_format")?;
             let with = call.parts.ok_or("bad_format")?;
-            let over_list = with.list.map_or(0, |(_, signatures)| signatures);
-            // The item, its files, the list, the signatures over the item, and those over the list (C5 5).
-            let (files, list) = (
-                usize::from(with.files.is_some()),
-                usize::from(with.list.is_some()),
-            );
-            let own = usize::try_from(with.signatures).map_err(|_| "bad_format")?;
-            let more = usize::try_from(over_list).map_err(|_| "bad_format")?;
-            if rest.len() != 1 + files + list + own + more {
-                return Err("bad_format");
-            }
-            let mut signatures = rest.split_off(1 + files + list);
-            signatures.truncate(own);
-            let item = rest.swap_remove(0);
-            ask(shared, other, |reply| Command::Decide {
-                kind,
-                item,
-                signatures,
-                list: with.list.is_some(),
-                reply,
-            })
+            let sent = Sent::of(&with, rest).ok_or("bad_format")?;
+            ask(shared, other, |reply| Command::Decide { kind, sent, reply })
         }
         Verb::Click => {
             let click = rest.pop().ok_or("bad_format")?;

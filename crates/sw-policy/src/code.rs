@@ -69,6 +69,14 @@ pub enum Code {
     NothingToDo,
     /// There are as many copies as there may be.
     CopiesFull,
+    /// The list does not name this approval.
+    NotInList,
+    /// A file is another than the approval says.
+    DigestMismatch,
+    /// It was written for another approval than the one in force.
+    BaseChanged,
+    /// There is no copy of this time.
+    CopyGone,
     /// Another action runs, or there is no room to remember one more.
     Busy,
     /// A fault on the node's side.
@@ -99,6 +107,41 @@ impl Code {
         Code::GenerationGap,
         Code::StateLost,
         Code::PolicyDenied,
+    ];
+
+    /// The refusals of an approval that this crate decides, in the order of C2 5. The others of step 10 are found out
+    /// by the helper.
+    pub const APPROVAL: [Code; 30] = [
+        Code::TooLarge,
+        Code::BadSignature,
+        Code::UnknownSigner,
+        Code::KeyTypeDenied,
+        Code::BadVersion,
+        Code::BadFormat,
+        Code::NotInList,
+        Code::DigestMismatch,
+        Code::Clock,
+        Code::NotYet,
+        Code::Expired,
+        Code::WrongNode,
+        Code::UnknownEnvironment,
+        Code::WrongEnvironment,
+        Code::UnknownApp,
+        Code::TouchRequired,
+        Code::VerifyRequired,
+        Code::ScopeDenied,
+        Code::NotEnoughSigners,
+        Code::StateLost,
+        Code::Replayed,
+        Code::OldGeneration,
+        Code::GenerationGap,
+        Code::BaseChanged,
+        Code::PolicyDenied,
+        Code::CopiesFull,
+        Code::CopyGone,
+        Code::NothingReady,
+        Code::NothingToUndo,
+        Code::NothingToDo,
     ];
 
     /// The 9 refusals of a bundle, in the order of C4 5.
@@ -171,6 +214,10 @@ impl Code {
             Code::NothingToUndo => "nothing_to_undo",
             Code::NothingToDo => "nothing_to_do",
             Code::CopiesFull => "copies_full",
+            Code::NotInList => "not_in_list",
+            Code::DigestMismatch => "digest_mismatch",
+            Code::BaseChanged => "base_changed",
+            Code::CopyGone => "copy_gone",
             Code::Busy => "busy",
             Code::Internal => "internal",
         }

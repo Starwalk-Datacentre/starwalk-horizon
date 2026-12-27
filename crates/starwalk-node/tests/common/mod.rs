@@ -29,6 +29,7 @@ use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
 use sw_docs::hcall::Direction;
 use sw_docs::nodestate::app_user;
 use sw_docs::policy::{Environment, Policy as OldPolicy, Signer, Star};
+use sw_docs::v2::approval::{Approval, Ask, Change, OfApp};
 use sw_docs::v2::click::{Click, Target};
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{Click as Allowed, Policy};
@@ -210,10 +211,25 @@ pub fn policy() -> Policy {
     policy
 }
 
-/// The text of an approval, which this build refuses for its version.
-pub fn intent(number: u32, app: &str) -> Vec<u8> {
-    format!("format = starwalk-intent\nversion = 2\nid = 7k2f9qxm4a8b6c3d5e1g0h2{number:03}\napp = {app}\n")
-        .into_bytes()
+/// An approval that changes an app of 0.1.0, made now.
+pub fn intent(number: u32, app: &str, change: Change) -> Vec<u8> {
+    let created = now();
+    let of = OfApp {
+        name: app.to_owned(),
+        environment: "production".to_owned(),
+        generation: 2,
+        base: None,
+    };
+    let approval = Approval {
+        id: format!("7k2f9qxm4a8b6c3d5e1g0h2{number:03}"),
+        node: NODE.to_owned(),
+        created,
+        expires: created + 3600,
+        proposer: "admin-lead".to_owned(),
+        reason: None,
+        ask: Ask::App(of, change),
+    };
+    approval.to_bytes().unwrap()
 }
 
 /// The parts of a `WORK` that has an item, and what else is given.

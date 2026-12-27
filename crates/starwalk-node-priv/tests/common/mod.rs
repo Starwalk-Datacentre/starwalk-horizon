@@ -29,6 +29,7 @@ use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
 use sw_docs::hcall::Direction;
 use sw_docs::policy::{Environment as OldEnvironment, Policy as OldPolicy, Signer, Star};
+use sw_docs::v2::approval::{Approval, Ask, Change, OfApp};
 use sw_docs::v2::appstate::AppState;
 use sw_docs::v2::click::{Click, Target};
 use sw_docs::v2::hcall::{Hcall, Verb};
@@ -526,18 +527,72 @@ impl World {
         item: &[u8],
         signatures: Vec<Vec<u8>>,
     ) -> Result<Vec<Vec<u8>>, String> {
+        self.decide_with(kind, item, None, signatures, None)
+    }
+
+    /// The same with the contents of its files, and with a list and the signatures over that.
+    pub fn decide_with(
+        &self,
+        kind: &str,
+        item: &[u8],
+        files: Option<&[u8]>,
+        signatures: Vec<Vec<u8>>,
+        list: Option<(&[u8], Vec<Vec<u8>>)>,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let count = |all: &[Vec<u8>]| u32::try_from(all.len()).unwrap();
         let call = Hcall {
             kind: Some(kind.to_owned()),
             parts: Some(Parts {
-                files: None,
-                list: None,
-                signatures: u32::try_from(signatures.len()).unwrap(),
+                files: files.map(|files| u32::try_from(files.len()).unwrap()),
+                list: list
+                    .as_ref()
+                    .map(|(list, over)| (sha256(list).unwrap(), count(over))),
+                signatures: count(&signatures),
             }),
             ..Hcall::default()
         };
         let mut parts = vec![item.to_vec()];
+        parts.extend(files.map(<[u8]>::to_vec));
+        let (list, over_list) = list.unzip();
+        parts.extend(list.map(<[u8]>::to_vec));
         parts.extend(signatures);
+        parts.extend(over_list.unwrap_or_default());
         self.agent(Verb::Decide, &call, parts)
+    }
+
+    /// A new approval, an hour long, of this thing.
+    pub fn approval(&mut self, ask: Ask) -> Approval {
+        self.clicks += 1;
+        let created = self.system.now();
+        Approval {
+            id: format!("7k2f9qxm4a8b6c3d5e1g0h{:04}", self.clicks),
+            node: NODE.to_owned(),
+            created,
+            expires: created + 3600,
+            proposer: "admin-lead".to_owned(),
+            reason: None,
+            ask,
+        }
+    }
+
+    /// A new approval that changes an app of 0.1.0.
+    pub fn changes(&mut self, app: &str, generation: u32, change: Change) -> Approval {
+        let of = OfApp {
+            name: app.to_owned(),
+            environment: "production".to_owned(),
+            generation,
+            base: None,
+        };
+        self.approval(Ask::App(of, change))
+    }
+
+    /// Has an approval decided that this key signed.
+    pub fn signed_by(&self, key: &TestKey, approval: &Approval) -> Result<Vec<Vec<u8>>, String> {
+        let bytes = approval.to_bytes().unwrap();
+        let signature = key
+            .sign_hardware(Namespace::Intent, &bytes, 0x01, 7)
+            .unwrap();
+        self.decide("intent", &bytes, vec![signature])
     }
 
     /// The receipt of a bundle that this key signed.

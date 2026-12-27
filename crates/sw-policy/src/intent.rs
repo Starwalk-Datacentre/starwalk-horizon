@@ -84,7 +84,7 @@ pub fn check(
     software_keys: bool,
 ) -> Result<Intent, Code> {
     check_sizes(intent, signatures)?;
-    let looked = verify_all(intent, signatures, keys, software_keys);
+    let looked = verify_all(intent, signatures, Namespace::Intent, keys, software_keys);
     if looked.verified.is_empty() {
         return Err(looked.first_failure().unwrap_or(Code::BadSignature));
     }
@@ -103,16 +103,18 @@ fn check_sizes(intent: &[u8], signatures: &[&[u8]]) -> Result<(), Code> {
     Ok(())
 }
 
+/// Verifies each file over `item` in one namespace against the signer keys of a policy.
 pub(crate) fn verify_all(
-    intent: &[u8],
+    item: &[u8],
     signatures: &[&[u8]],
+    namespace: Namespace,
     keys: &[&[u8]],
     software_keys: bool,
 ) -> Looked {
     look(
-        intent,
+        item,
         signatures,
-        Namespace::Intent,
+        namespace,
         keys,
         Require::Any,
         |file, code| {
@@ -151,7 +153,8 @@ pub fn decide(
         .flat_map(|signer| signer.keys.iter().map(move |key| (key.blob(), signer)))
         .collect();
     let blobs: Vec<&[u8]> = keys.iter().map(|(blob, _)| *blob).collect();
-    let looked = verify_all(intent, signatures, &blobs, policy.power_software_keys);
+    let software = policy.power_software_keys;
+    let looked = verify_all(intent, signatures, Namespace::Intent, &blobs, software);
     if looked.verified.is_empty() {
         let code = looked.first_failure().unwrap_or(Code::BadSignature);
         return refused(code, looked.records);

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use sw_docs::hcall::Direction;
 use sw_docs::nodestate::app_user;
+use sw_docs::v2::approval::{Approval, Ask};
 use sw_docs::v2::appstate::{AppState, Open};
 use sw_docs::v2::click::{Target, VERBS};
 use sw_docs::v2::hcall::{Hcall, Verb};
@@ -20,9 +21,11 @@ use sw_docs::v2::nodestate::NodeState;
 use sw_docs::v2::policy::Policy;
 use sw_docs::v2::receipt::{self, Kind, Receipt};
 use sw_docs::v2::report::{App, Container, Docker, Doing, MAX_APPS, Report};
+use sw_docs::v2::wire::Parts as WorkParts;
 use sw_docs::v2::{Action, State, Step};
 use sw_docs::wire::WorkKind;
 use sw_policy::files::{self, Form, InForce, PolicyFiles};
+use sw_policy::v2::approval::{Item, Signed};
 use sw_policy::v2::click::{self, Decision, Look, Minute, Server};
 use sw_policy::v2::rules::Change;
 use sw_policy::v2::{approval, bundle, state as rules};
@@ -52,6 +55,57 @@ pub type Answer = Result<Vec<Vec<u8>>, &'static str>;
 /// Where the writer sends an answer.
 pub type Reply = Sender<Answer>;
 
+/// An approval or a bundle as it arrived, with what came beside it (C5 5).
+#[derive(Debug)]
+pub struct Sent {
+    /// The item.
+    item: Vec<u8>,
+    /// The contents of its files, one after the other.
+    files: Vec<u8>,
+    /// The list that it was signed with, and the signatures over that.
+    list: Option<(Vec<u8>, Vec<Vec<u8>>)>,
+    /// The signatures over the item.
+    signatures: Vec<Vec<u8>>,
+}
+
+impl Sent {
+    /// The item, its files, the list, the signatures over the item, and those over the list. `None` when the parts are
+    /// not exactly the ones that the call says.
+    #[must_use]
+    pub fn of(with: &WorkParts, mut parts: Vec<Vec<u8>>) -> Option<Sent> {
+        let own = usize::try_from(with.signatures).ok()?;
+        let more = usize::try_from(with.list.map_or(0, |(_, signatures)| signatures)).ok()?;
+        let before = 1 + usize::from(with.files.is_some()) + usize::from(with.list.is_some());
+        if parts.len() != before + own + more {
+            return None;
+        }
+        let mut signatures = parts.split_off(before);
+        let over_list = signatures.split_off(own);
+        let list = match with.list {
+            Some((digest, _)) => {
+                let list = parts.pop()?;
+                if sha256(&list).ok()? != digest {
+                    return None;
+                }
+                Some((list, over_list))
+            }
+            None => None,
+        };
+        let files = match with.files {
+            Some(bytes) => parts
+                .pop()
+                .filter(|files| u32::try_from(files.len()) == Ok(bytes))?,
+            None => Vec::new(),
+        };
+        Some(Sent {
+            item: parts.pop()?,
+            files,
+            list,
+            signatures,
+        })
+    }
+}
+
 /// One thing for the writer to do.
 #[derive(Debug)]
 pub enum Command {
@@ -59,12 +113,8 @@ pub enum Command {
     Decide {
         /// Approval or bundle.
         kind: WorkKind,
-        /// The item, as it arrived.
-        item: Vec<u8>,
-        /// The signatures over it.
-        signatures: Vec<Vec<u8>>,
-        /// Signatures over a list came with it.
-        list: bool,
+        /// The item and what came with it.
+        sent: Sent,
         /// The answer.
         reply: Reply,
     },
@@ -192,6 +242,8 @@ struct Pending {
     by: Option<String>,
     generation: Option<u32>,
     action: Action,
+    /// What the signatures of an approval counted for.
+    signatures: Vec<receipt::Signature>,
     started: Instant,
     /// Root waits for the end.
     reply: Option<Reply>,
@@ -225,6 +277,25 @@ impl Draft {
             generation: None,
             signatures: Vec::new(),
         }
+    }
+}
+
+/// The actions of an approval that this build carries out. The others come with the adding of apps. Until then they are
+/// refused as `bad_version` after every check, because this version cannot do them.
+const CARRIED_OUT: [Action; 4] = [Action::Restart, Action::Start, Action::Stop, Action::Unlock];
+
+/// What the receipt says of an approval that was read.
+fn about(draft: Draft, approval: &Approval) -> Draft {
+    Draft {
+        reference: Some(approval.id.clone()),
+        action: Some(approval.action()),
+        target: match &approval.ask {
+            Ask::App(of, _) => Target::App(of.name.clone()),
+            Ask::Docker { container, .. } => Target::Docker(*container),
+            Ask::Unlock(_) => Target::Server,
+        },
+        generation: approval.app().map(|of| of.generation),
+        ..draft
     }
 }
 
@@ -313,7 +384,7 @@ fn recorded(signatures: &[Signature]) -> Vec<receipt::Signature> {
             person: s.person.clone(),
             flags: s.flags.map(u32::from),
             counter: s.counter,
-            list: None,
+            list: s.list,
             result: match s.weight {
                 Weight::Counted => "counted",
                 Weight::NotCounted(code) => code.as_str(),
@@ -591,6 +662,7 @@ impl Writer {
                 by: None,
                 generation: (kind == Kind::Intent).then_some(app.generation),
                 action: open.action,
+                signatures: Vec::new(),
                 started: Instant::now(),
                 reply: None,
             };
@@ -792,16 +864,10 @@ impl Writer {
     /// Carries out one command.
     pub fn handle(&mut self, command: Command) {
         let (reply, answer) = match command {
-            Command::Decide {
-                kind,
-                item,
-                signatures,
-                list,
-                reply,
-            } => {
+            Command::Decide { kind, sent, reply } => {
                 let answer = match kind {
-                    WorkKind::Intent => self.approval(&item, &signatures, list),
-                    WorkKind::Bundle => self.bundle(&item, &signatures),
+                    WorkKind::Intent => self.approval(&sent),
+                    WorkKind::Bundle => self.bundle(&sent.item, &sent.signatures),
                 };
                 (reply, answer)
             }
@@ -873,18 +939,97 @@ impl Writer {
         }
     }
 
-    /// An approval. No app can be added or changed yet, so each is refused, and its receipt says why.
-    fn approval(&mut self, item: &[u8], signatures: &[Vec<u8>], list: bool) -> Answer {
+    /// C2 5: an approval.
+    fn approval(&mut self, sent: &Sent) -> Answer {
         self.check_policy();
-        self.enrolled()?;
-        let files: Vec<&[u8]> = signatures.iter().map(Vec::as_slice).collect();
-        let policy = self.policy.as_ref().map(|p| &p.policy);
-        let (code, signatures) = approval::refuse(policy, item, &files, list);
-        let digest = digest_of(item, approval::MAX_BYTES)?;
-        self.answer_receipt(Draft {
+        let name = self.enrolled()?;
+        let clock = self.clock();
+        let own: Vec<&[u8]> = sent.signatures.iter().map(Vec::as_slice).collect();
+        let over_list: Vec<&[u8]> = match &sent.list {
+            Some((_, signatures)) => signatures.iter().map(Vec::as_slice).collect(),
+            None => Vec::new(),
+        };
+        let item = Item {
+            text: Signed {
+                bytes: &sent.item,
+                signatures: &own,
+            },
+            files: &sent.files,
+            list: sent.list.as_ref().map(|(list, _)| Signed {
+                bytes: list,
+                signatures: &over_list,
+            }),
+        };
+        let decision = self.with_server(&name, |server| approval::decide(server, &item, &clock))?;
+        let digest = digest_of(&sent.item, approval::MAX_BYTES)?;
+        let (code, signatures, read) = match decision {
+            approval::Decision::Busy => return Err("busy"),
+            approval::Decision::Refused(refused) => {
+                let refused = *refused;
+                (refused.code, refused.signatures, refused.approval)
+            }
+            approval::Decision::Accepted(accepted)
+                if CARRIED_OUT.contains(&accepted.approval.action()) =>
+            {
+                return self.carry_out(*accepted);
+            }
+            // Nothing was written down, so its id is not used.
+            approval::Decision::Accepted(accepted) => (
+                Code::BadVersion,
+                accepted.signatures,
+                Some(accepted.approval),
+            ),
+        };
+        let draft = Draft {
             signatures: recorded(&signatures),
             ..Draft::new(Kind::Intent, digest, "refused", code.as_str())
+        };
+        self.answer_receipt(match read {
+            Some(approval) => about(draft, &approval),
+            None => draft,
         })
+    }
+
+    /// C2 5 step 11: written down, then done.
+    fn carry_out(&mut self, accepted: approval::Accepted) -> Answer {
+        let approval = accepted.approval;
+        if let Some(state) = accepted.state {
+            let before = self.state.replace(state);
+            self.save_node().inspect_err(|_| self.state = before)?;
+        }
+        if accepted.done {
+            let draft = Draft {
+                signatures: recorded(&accepted.signatures),
+                ..Draft::new(Kind::Intent, accepted.digest, "applied", "ok")
+            };
+            return self.answer_receipt(about(draft, &approval));
+        }
+        let app = accepted.app.ok_or("internal")?;
+        let name = app.app.clone();
+        self.keep(app)?;
+        let pending = Pending {
+            number: 0,
+            kind: Kind::Intent,
+            digest: accepted.digest,
+            reference: Some(approval.id.clone()),
+            by: None,
+            generation: approval.app().map(|of| of.generation),
+            action: approval.action(),
+            signatures: recorded(&accepted.signatures),
+            started: Instant::now(),
+            reply: None,
+        };
+        self.begin(&name, pending);
+        Ok(vec![empty_call()])
+    }
+
+    /// The server's clock, and whether systemd says that it is synchronised (C2 5).
+    fn clock(&self) -> sw_policy::Reading {
+        let table = self.parts.table.lock();
+        sw_policy::Reading {
+            now: self.now(),
+            synchronised: table.is_ok_and(|table| table.clock_synced),
+        }
     }
 
     /// C2 9: a click. A refused one gets its code and no receipt.
@@ -935,6 +1080,7 @@ impl Writer {
             by: Some(click.by),
             generation: None,
             action: click.verb,
+            signatures: Vec::new(),
             started: Instant::now(),
             reply: None,
         };
@@ -1058,6 +1204,7 @@ impl Writer {
             by: None,
             generation: None,
             action: verb,
+            signatures: Vec::new(),
             started: Instant::now(),
             reply: Some(reply.clone()),
         };
@@ -1175,6 +1322,7 @@ impl Writer {
             by: pending.by,
             target: Target::App(name.to_owned()),
             generation: pending.generation,
+            signatures: pending.signatures,
             ..Draft::new(pending.kind, pending.digest, outcome.result, outcome.code)
         })?;
         self.close(name, outcome.result == "applied", self.now());

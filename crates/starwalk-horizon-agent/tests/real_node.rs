@@ -29,6 +29,7 @@ use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
 use sw_docs::nodestate::app_user;
 use sw_docs::policy::{Environment, Policy, Signer, Star};
+use sw_docs::v2::approval::{Approval, Ask, Change, OfApp};
 use sw_docs::v2::click::{Click, Target};
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{Click as Allowed, Policy as Policy2};
@@ -201,10 +202,25 @@ fn rules(version: u32, clicks: &[Allowed]) -> Policy2 {
     policy
 }
 
-/// The text of an approval, which this build refuses for its version.
-fn intent(number: u32) -> Vec<u8> {
-    format!("format = starwalk-intent\nversion = 2\nid = 7k2f9qxm4a8b6c3d5e1g0h2{number:03}\n")
-        .into_bytes()
+/// An approval that changes the app of 0.1.0, made now.
+fn intent(number: u32, change: Change) -> Vec<u8> {
+    let created = now();
+    let of = OfApp {
+        name: "shop".to_owned(),
+        environment: "production".to_owned(),
+        generation: 2,
+        base: None,
+    };
+    let approval = Approval {
+        id: format!("7k2f9qxm4a8b6c3d5e1g0h2{number:03}"),
+        node: NODE.to_owned(),
+        created,
+        expires: created + 3600,
+        proposer: "admin-lead".to_owned(),
+        reason: None,
+        ask: Ask::App(of, change),
+    };
+    approval.to_bytes().unwrap()
 }
 
 /// The `WORK` frame of an item, signed with these keys.
@@ -576,15 +592,20 @@ fn delivery() {
     let clean = || starwalk_horizon_web::queue::clean(&world.layout, &parsed(&world), now());
     assert_eq!((clean().unwrap(), node.ran()), (1, 1));
 
-    // An approval, decided on the node, and its receipt back through Horizon. This build takes none yet:
-    // they come with adding an app.
-    let one = intent(2);
+    // An approval, decided and carried out on the node, and its receipt back through Horizon.
+    let one = intent(2, Change::Start);
     let id = "7k2f9qxm4a8b6c3d5e1g0h2002";
     let approval = work(WorkKind::Intent, id, &one, &[1, 2]);
     let queued_at = now();
     queue(&world, id, &approval);
     wait_for("the receipt of the work", || receipts(&world) == before + 2);
-    assert_eq!(decided(&world, &one).unwrap().code, "bad_version");
+    let done = decided(&world, &one).unwrap();
+    assert_eq!(
+        (done.kind, done.result.as_str()),
+        (About::Intent, "applied")
+    );
+    assert_eq!(done.signatures.len(), 2);
+    assert_eq!(node.ran(), 2);
     let item = sha256(&one).unwrap();
     assert!(
         parsed(&world)
@@ -595,13 +616,13 @@ fn delivery() {
 
     // Horizon stops and starts again on the same port. The node comes back, and the same work delivered again
     // is a duplicate: decided once, so no new receipt. A click that was still there does nothing.
-    press(&world, &click(2, Action::Start));
-    wait_for("the second click", || node.ran() == 2);
+    press(&world, &click(2, Action::Restart));
+    wait_for("the second click", || node.ran() == 3);
     first.stop();
     let again = listener(&world, port);
     queue(&world, id, &approval);
     std::thread::sleep(Duration::from_secs(2));
-    assert_eq!((receipts(&world), node.ran()), (before + 3, 2));
+    assert_eq!((receipts(&world), node.ran()), (before + 3, 3));
 
     // A bundle delivered twice is installed once.
     let clicks = [Allowed::Restart, Allowed::Stop];
@@ -628,7 +649,7 @@ fn delivery() {
 
     // Every receipt was confirmed, none refused to the parse process, and the node's queue is empty.
     wait_for("the queue empties", || node.queued() == 0);
-    assert_eq!((receipts(&world), node.ran()), (before + 5, 3));
+    assert_eq!((receipts(&world), node.ran()), (before + 5, 4));
     assert!(set_aside(&world).is_empty(), "{:?}", set_aside(&world));
 
     // Cut off by the web process: the session ends, and the node is not let back.
@@ -657,7 +678,7 @@ fn a_server_of_0_1_0_and_its_update() {
     let world = world("both");
     let listener = listener(&world, 0);
     let mut node = Node::new(&world, listener.address().port());
-    let (id, item) = ("7k2f9qxm4a8b6c3d5e1g0h2002", intent(2));
+    let (id, item) = ("7k2f9qxm4a8b6c3d5e1g0h2002", intent(2, Change::Restart));
     queue(&world, id, &work(WorkKind::Intent, id, &item, &[1, 2]));
     let before = click(1, Action::Stop);
     press(&world, &before);
@@ -670,12 +691,12 @@ fn a_server_of_0_1_0_and_its_update() {
     wait_for("the approval is decided", || {
         decided(&world, &item).is_some()
     });
-    assert_eq!(decided(&world, &item).unwrap().code, "bad_version");
+    assert_eq!(decided(&world, &item).unwrap().result, "applied");
     let of_0_1_0 = parsed(&world).recent_receipts(100).unwrap();
     let of_0_1_0 = of_0_1_0
         .iter()
         .filter(|held| sw_docs::Receipt::parse(&held.document).is_ok());
-    assert_eq!((of_0_1_0.count(), node.ran()), (2, 0));
+    assert_eq!((of_0_1_0.count(), node.ran()), (2, 1));
 
     a_second();
     let stop = click(2, Action::Stop);
@@ -684,7 +705,7 @@ fn a_server_of_0_1_0_and_its_update() {
     wait_for("the click's receipt", || {
         decided(&world, &stop.to_bytes().unwrap()).is_some()
     });
-    assert_eq!(node.ran(), 1);
+    assert_eq!(node.ran(), 2);
     assert_eq!(parsed(&world).answer(NODE, &before.id).unwrap(), None);
     assert!(set_aside(&world).is_empty(), "{:?}", set_aside(&world));
     listener.stop();
@@ -745,7 +766,7 @@ fn refusals() {
         (
             1,
             WorkKind::Intent,
-            &intent(5),
+            &intent(5, Change::Stop),
             &[98, 99][..],
             "unknown_signer",
         ),

@@ -6,10 +6,11 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::example;
+use sw_docs::v2::approval::{Approval, Ask, Change};
 use sw_docs::v2::appstate::{AppState, Open};
 use sw_docs::v2::click::{Click, Target, VERBS};
 use sw_docs::v2::nodestate::NodeState;
-use sw_docs::v2::policy::{Environment, Policy, Set};
+use sw_docs::v2::policy::{Environment, Policy, Rights, Set};
 use sw_docs::v2::{Action, CopyReason, DataCopy, Running, Step, Used};
 use sw_policy::Code;
 use sw_policy::v2::click::{
@@ -415,6 +416,42 @@ fn click_cannot_add_a_power() {
     }
     let more = text.replace("app = shop\n", "app = shop\nport = 443\n");
     assert_eq!(world.decide(more.as_bytes()), Err(Code::BadFormat));
+}
+
+/// The approval in force is read again with today's rules at every click. Once the owners take away something that it
+/// needs, nothing brings the app to life again, and it can still be stopped.
+#[test]
+fn click_needs_a_fitting_approval() {
+    type Narrower = fn(&mut Policy);
+    let approval = Approval::parse(example("intent-2").as_bytes()).unwrap();
+    let Ask::App(_, Change::Deploy(deploy)) = &approval.ask else {
+        panic!("{approval:?}")
+    };
+    let changes: [(&str, Narrower); 5] = [
+        ("nothing", |_| {}),
+        ("the registry", |p| {
+            p.registries = vec!["ghcr.io".to_owned()];
+        }),
+        ("the rights", |p| p.environments[0].rights = Rights::None),
+        ("the waiting time", |p| {
+            p.environments[0].wait_days_min = 90;
+        }),
+        ("a limit that must be named", |p| {
+            p.environments[0].memory_named = true;
+        }),
+    ];
+    for (what, narrower) in changes {
+        let mut world = World::new();
+        let policy = world.policy.as_mut().unwrap();
+        narrower(policy);
+        world.look.in_force = Some(InForce::of(policy, "production", deploy));
+        for verb in [Action::Restart, Action::Update, Action::Undo] {
+            let expected = (what != "nothing").then_some(Code::PolicyDenied);
+            let answer = world.clone().press(verb, "shop").err();
+            assert_eq!(answer, expected, "{what}: {verb:?}");
+        }
+        assert!(world.press(Action::Stop, "shop").is_ok(), "{what}");
+    }
 }
 
 #[test]
