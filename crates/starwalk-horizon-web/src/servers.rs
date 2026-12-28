@@ -5,7 +5,7 @@
 use hyper::StatusCode;
 use sw_api::Fail;
 use sw_docs::NodeRecord;
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_horizon::registry::{self, Lookup};
 use sw_store::Role;
 use sw_ui::page::Told;

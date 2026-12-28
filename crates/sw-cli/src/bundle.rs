@@ -79,7 +79,13 @@ pub fn submit(cx: &mut Cx<'_>, policy: &Path, signatures: &[PathBuf]) -> Result<
         .map_err(|why| Fail::Failed(format!("Cannot pack the bundle: {why}.")))?;
 
     let live = ensure(cx, None)?;
-    let response = call(cx, &live, "POST", "/api/v1/bundles", Some((PARTS, &body)))?;
+    let response = call(
+        &cx.folder,
+        &live,
+        "POST",
+        "/api/v1/bundles",
+        Some((PARTS, &body)),
+    )?;
     match response.status {
         200 => {}
         404 => {

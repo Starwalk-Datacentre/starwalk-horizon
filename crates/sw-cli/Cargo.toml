@@ -25,9 +25,11 @@ sw-policy = { path = "../sw-policy" }
 sw-pki = { path = "../sw-pki" }
 sw-pkcs12 = { path = "../sw-pkcs12" }
 sw-files = { path = "../sw-files" }
+sw-form = { path = "../sw-form" }
 sw-frame = { path = "../sw-frame" }
 sw-journal = { path = "../sw-journal" }
 sw-release = { path = "../sw-release" }
+sw-ui = { path = "../sw-ui" }
 rustls.workspace = true
 lexopt.workspace = true
 rustix.workspace = true

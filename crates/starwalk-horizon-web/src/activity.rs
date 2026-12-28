@@ -2,7 +2,7 @@
 //! changes of users here.
 
 use hyper::body::Bytes;
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_store::{PersonEvent, SignIn};
 
 use crate::http::{Reply, attachment};

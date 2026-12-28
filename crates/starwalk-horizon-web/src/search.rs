@@ -3,7 +3,7 @@
 //! answer of the server is said as after any other press.
 
 use hyper::StatusCode;
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_store::Role;
 
 use crate::http::Reply;

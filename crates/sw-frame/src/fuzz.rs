@@ -9,7 +9,7 @@ use std::io::Cursor;
 
 use crate::{
     AGENT_DOOR, ANSWER_ANY, ISSUER_DOOR, LOOKUP_ANSWER, LOOKUP_DOOR, ROOT_DOOR, ReadError, Table,
-    answers, from_horizon, from_node, issuer_answers, parse, read_frame, v2,
+    answers, from_horizon, from_node, issuer_answers, parse, read_frame, v2, window,
 };
 
 /// An invariant that broke. The fuzz target turns it into a crash.
@@ -101,23 +101,47 @@ pub fn lframe_parse(data: &[u8]) -> Result<(), Fault> {
     Ok(())
 }
 
+/// The fuzz target `window_frames`: what StarWalk's window and `sw` take from each other (C10 3.4).
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn window_frames(data: &[u8]) -> Result<(), Fault> {
+    check(data, &window::TO_SW)?;
+    check(data, &window::TO_WINDOW)?;
+    if let Ok(frame) = parse(data, &window::TO_SW)
+        && let Ok(said) = window::FromWindow::read(frame)
+        && said.to_bytes().as_deref() != Ok(data)
+    {
+        return Err(Fault::Repack);
+    }
+    if let Ok(frame) = parse(data, &window::TO_WINDOW)
+        && let Ok(page) = window::Page::read(frame)
+        && page.to_bytes().as_deref() != Ok(data)
+    {
+        return Err(Fault::Repack);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{frame_parse, lframe_parse};
+    use super::{frame_parse, lframe_parse, window_frames};
 
     #[test]
     fn a_few_inputs_hold_the_invariants() {
-        let inputs: [&[u8]; 6] = [
+        let inputs: [&[u8]; 7] = [
             b"",
             &[0x01, 1, 0, 0, 0, 2, b'a', b'b'],
             &[0x04, 0, 0x04, 0],
             &[0x80, 1, 0, 0, 0, 1, b'x', 0],
             &[0x12, 6, 0, 0, 0, 1],
+            &[0x02, 2, 0, 0, 0, 1, 0, 0, 0, 1, b'1', b'x'],
             &[0xff; 40],
         ];
         for input in inputs {
             assert_eq!(frame_parse(input), Ok(()), "{input:?}");
             assert_eq!(lframe_parse(input), Ok(()), "{input:?}");
+            assert_eq!(window_frames(input), Ok(()), "{input:?}");
         }
     }
 }

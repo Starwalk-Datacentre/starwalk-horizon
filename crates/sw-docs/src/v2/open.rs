@@ -50,6 +50,45 @@ impl Open {
     }
 }
 
+/// The format of what the window says first.
+pub const WINDOW_SCHEMA: Schema<'static> = Schema::new(
+    "starwalk-window",
+    1,
+    &[Field::required("release", Type::TEXT)],
+    &[],
+)
+.with_max_bytes(256);
+
+/// `starwalk-window` (contract C10 3.4): what StarWalk's window says to `sw` first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Window {
+    /// The version of the release that the window came with.
+    pub release: String,
+}
+
+impl Window {
+    /// Reads it.
+    ///
+    /// # Errors
+    /// `too_large`, `bad_version` and `bad_format`.
+    pub fn parse(bytes: &[u8]) -> Result<Window, Refusal> {
+        let doc = sw_text::parse(bytes, &WINDOW_SCHEMA)?;
+        Ok(Window {
+            release: text(&doc, "release")?,
+        })
+    }
+
+    /// Writes it.
+    ///
+    /// # Errors
+    /// `bad_format` if the release is not a text.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Refusal> {
+        let mut doc = Document::new();
+        doc.set("release", Value::Text(self.release.clone()));
+        sw_text::write(&doc, &WINDOW_SCHEMA)
+    }
+}
+
 /// The most characters of an address: a host name of 253, the code, and what stands around them.
 const MAX_ADDRESS: usize = 300;
 const SCHEME: &str = "starwalk:";

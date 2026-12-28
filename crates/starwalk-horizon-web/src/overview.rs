@@ -1,7 +1,7 @@
 //! `GET /`: the overview.
 
 use sw_docs::config::Mode;
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_store::{How, Role};
 
 use crate::history::Range;

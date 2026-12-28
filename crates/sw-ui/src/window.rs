@@ -1,0 +1,265 @@
+//! The pages in StarWalk's window on a person's computer (contracts C8 4.1 and C10 3.4). `sw` makes them, and the window
+//! only draws them. They have no script and load nothing but the files of [`crate::window_asset`], which the window has
+//! in itself.
+//!
+//! A page with a form has a number, and its form is sent to the address with that number. So a press on a page that is
+//! gone does nothing.
+
+use maud::{DOCTYPE, Html, html};
+
+use crate::icons::{Icon, icon};
+
+/// The rules for each page of the window (C10 3.4).
+pub const POLICY: &str = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'";
+
+/// The command that brings `sw` and the window to the same release (C9 4.1).
+pub const INSTALL: &str = "curl -fsSL https://gethorizon.starwalk.tech | sh -s -- sw";
+
+fn page(title: &str, body: Html) -> String {
+    let whole = html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                title { (title) }
+                link rel="stylesheet" href="/window.css";
+            }
+            body { (body) }
+        }
+    };
+    whole.into_string()
+}
+
+/// A form that is sent as what was on page `number`.
+fn form(number: u32, body: Html) -> Html {
+    html! { form method="post" action={ "/" (number) } autocomplete="off" { (body) } }
+}
+
+fn button(what: &str, word: &str, main: bool) -> Html {
+    html! { button type="submit" name="do" value=(what) class=(if main { "btn main" } else { "btn" }) { (word) } }
+}
+
+fn trouble(words: Option<&str>) -> Html {
+    html! { @if let Some(words) = words { p class="say" role="alert" { (words) } } }
+}
+
+/// While something takes its time. It shows only when that is longer than a moment.
+#[must_use]
+pub fn waits(words: &str) -> String {
+    page(
+        words,
+        html! { main class="soon" { h1 role="status" { (words) } } },
+    )
+}
+
+/// One field that is not shown as it is typed: the passphrase of the package, or what the security key asks for.
+#[must_use]
+pub fn secret(
+    number: u32,
+    title: &str,
+    says: &str,
+    label: &str,
+    word: &str,
+    wrong: Option<&str>,
+) -> String {
+    let body = html! {
+        main {
+            h1 { (title) }
+            p { (says) }
+            (trouble(wrong))
+            label class="field" { span { (label) } input type="password" name="secret" required autofocus maxlength="512" autocomplete="off"; }
+        }
+        footer { div {} (button("answer", word, true)) }
+    };
+    page(title, form(number, body))
+}
+
+/// A document in full, as it is signed.
+#[derive(Clone, Debug)]
+pub struct Document {
+    /// What it is.
+    pub title: String,
+    /// Its SHA-256 in hex.
+    pub digest: String,
+    /// Its text.
+    pub text: String,
+}
+
+/// What a person is asked to approve.
+#[derive(Clone, Debug)]
+pub struct Request {
+    /// Who asks.
+    pub title: String,
+    /// What it does, in a sentence.
+    pub says: String,
+    /// Facts beside it, each with its name.
+    pub facts: Vec<(&'static str, String)>,
+    /// Each approval, and the list when one signature is for all of them.
+    pub documents: Vec<Document>,
+    /// The name of the person who is about to sign.
+    pub signer: String,
+}
+
+/// What stands at the bottom edge of a request.
+#[derive(Clone, Copy, Debug)]
+pub enum Foot<'a> {
+    /// The button that begins the signature, on the page of this number, and why it did not work the last time.
+    Approve(u32, Option<&'a str>),
+    /// The key waits to be touched.
+    Touch,
+}
+
+/// The digest as Horizon's page shows it, so that a person can compare the two (C2 7).
+fn short(digest: &str) -> String {
+    let start = digest.get(..6).unwrap_or(digest);
+    let end = digest
+        .get(digest.len().saturating_sub(4)..)
+        .unwrap_or_default();
+    format!("{start}\u{2026}{end}")
+}
+
+/// A request, in full.
+#[must_use]
+pub fn request(request: &Request, foot: Foot<'_>) -> String {
+    let main = html! {
+        main {
+            h1 { (request.title) }
+            p { (request.says) }
+            @if let Foot::Approve(_, wrong) = foot { (trouble(wrong)) }
+            dl class="facts" {
+                @for (name, value) in &request.facts { div { dt { (name) } dd { (value) } } }
+            }
+            @for document in &request.documents {
+                h2 { (document.title) }
+                div class="doc" {
+                    small { "Request digest " (short(&document.digest)) }
+                    small { "sha256:" (document.digest) }
+                    pre { @for line in document.text.lines() { span { (line) "\n" } } }
+                }
+            }
+        }
+    };
+    let signs = format!("You sign as {}.", request.signer);
+    let body = match foot {
+        Foot::Approve(number, _) => form(
+            number,
+            html! { (main) footer { div { small { (signs) } } (button("close", "Not now", false)) (button("approve", "Approve", true)) } },
+        ),
+        Foot::Touch => html! {
+            (main)
+            footer role="status" { span class="tap" { (icon(Icon::Finger)) } div { b { "Touch your security key to approve" } small { (signs) } } }
+        },
+    };
+    page(&request.title, body)
+}
+
+/// It is done.
+#[must_use]
+pub fn done(number: u32, title: &str, says: &str) -> String {
+    let body = html! {
+        main { h1 { (title) } p { (says) } }
+        footer { span class="tap ok" { (icon(Icon::Check)) } div role="status" { b { (title) } } (button("close", "Close", true)) }
+    };
+    page(title, form(number, body))
+}
+
+/// It did not work, or it goes on elsewhere. `command` is one to run in a terminal.
+#[must_use]
+pub fn stopped(number: u32, title: &str, says: &str, command: Option<&str>) -> String {
+    let body = html! {
+        main {
+            h1 { (title) }
+            p role="alert" { (says) }
+            @if let Some(command) = command { code class="cmd" { (command) } }
+        }
+        footer { div {} (button("close", "Close", true)) }
+    };
+    page(title, form(number, body))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::{Document, Foot, POLICY, Request, done, request, secret, stopped, waits};
+    use crate::window_asset;
+
+    const HOSTILE: &str = "</pre><script>x</script><img src=\"https://example.com/a\"> & 'x'";
+
+    /// C10 3.4: what comes from elsewhere is text, and a page asks for nothing but the files that the window has.
+    #[test]
+    fn a_page_holds_no_foreign_html_and_asks_for_its_own_files_only() {
+        let asked = Request {
+            title: HOSTILE.to_owned(),
+            says: HOSTILE.to_owned(),
+            facts: vec![("Signed by", HOSTILE.to_owned())],
+            documents: vec![Document {
+                title: HOSTILE.to_owned(),
+                digest: "0123456789abcdef".repeat(4),
+                text: format!("one = 1\n\n{HOSTILE}\n"),
+            }],
+            signer: HOSTILE.to_owned(),
+        };
+        let pages = [
+            waits(HOSTILE),
+            secret(2, HOSTILE, HOSTILE, HOSTILE, HOSTILE, Some(HOSTILE)),
+            request(&asked, Foot::Approve(3, Some(HOSTILE))),
+            request(&asked, Foot::Touch),
+            done(4, HOSTILE, HOSTILE),
+            stopped(5, HOSTILE, HOSTILE, Some(HOSTILE)),
+        ];
+        for page in &pages {
+            assert!(
+                !page.contains("<script") && !page.contains("<img"),
+                "{page}"
+            );
+            assert!(page.contains("&lt;script&gt;"));
+            assert!(!page.contains(" style=") && !page.contains(" onclick"));
+            for asks in page.split("href=\"").skip(1) {
+                assert!(window_asset(asks.split('"').next().unwrap()).is_some());
+            }
+            assert!(!page.contains(" src=\""), "{page}");
+        }
+        let css = window_asset("/window.css").unwrap().bytes;
+        let css = std::str::from_utf8(css).unwrap();
+        assert_eq!(css.matches("url(").count(), 2);
+        for asks in css.split("url(\"").skip(1) {
+            let font = window_asset(asks.split('"').next().unwrap()).unwrap();
+            assert_eq!(&font.bytes[..4], b"wOF2");
+        }
+        assert!(window_asset("/").is_none() && window_asset("/window.js").is_none());
+        assert!(!POLICY.contains("script") && !POLICY.contains("http"));
+    }
+
+    /// Every line of the text stands there, and the digest in the short form of Horizon's page.
+    #[test]
+    fn a_document_is_shown_in_full() {
+        let text = "format = starwalk-intent\nversion = 2\n\n[container web]\nimage = docker.io/library/nginx\n";
+        let asked = Request {
+            title: "Approval request from admin-dev".to_owned(),
+            says: "Deploy photos to app-1.".to_owned(),
+            facts: Vec::new(),
+            documents: vec![Document {
+                title: "deploy photos to app-1".to_owned(),
+                digest: format!("{}{}", "ab12cd", "0".repeat(54) + "9f8e"),
+                text: text.to_owned(),
+            }],
+            signer: "admin-ops".to_owned(),
+        };
+        let page = request(&asked, Foot::Approve(7, None));
+        let shown = page
+            .split_once("<pre>")
+            .unwrap()
+            .1
+            .split_once("</pre>")
+            .unwrap()
+            .0;
+        assert_eq!(shown.replace("<span>", "").replace("</span>", ""), text);
+        assert!(page.contains("ab12cd\u{2026}9f8e"));
+        assert!(page.contains("action=\"/7\"") && page.contains("value=\"approve\""));
+        // While the key waits there is nothing to press.
+        let touch = request(&asked, Foot::Touch);
+        assert!(!touch.contains("<form") && !touch.contains("<button"));
+        assert!(touch.contains("Touch your security key to approve"));
+    }
+}

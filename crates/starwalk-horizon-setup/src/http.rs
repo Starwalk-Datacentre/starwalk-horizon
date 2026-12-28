@@ -11,7 +11,7 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use sw_docs::config::Mode;
 use sw_docs::{Config, Icall, Op, Person};
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_horizon::{Layout, issuer};
 use sw_text::{KeyKind, PublicKey, Type};
 use tokio::sync::watch;

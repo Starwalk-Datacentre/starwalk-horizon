@@ -161,18 +161,26 @@ pub fn sign(
         "Signing with {}. Touch your key if it blinks.",
         keygen.display()
     ));
-    let status = Command::new(keygen)
+    let mut command = Command::new(keygen);
+    command
         .args(["-Y", "sign", "-f", key, "-n", namespace.as_str()])
-        .arg(&file)
-        .status()
-        .map_err(|why| Fail::Failed(format!("Cannot run {}: {why}", keygen.display())))?;
-    if status.signal().is_some() {
+        .arg(&file);
+    let ran = tty.run(&mut command).map_err(|why| match why.kind() {
+        std::io::ErrorKind::Interrupted => Fail::Ended("Ended.".to_owned()),
+        std::io::ErrorKind::TimedOut => {
+            Fail::Failed("Nobody answered or touched the key for two minutes.".to_owned())
+        }
+        _ => Fail::Failed(format!("Cannot run {}: {why}", keygen.display())),
+    })?;
+    if ran.status.signal().is_some() {
         return Err(Fail::Ended("Ended.".to_owned()));
     }
-    if !status.success() {
-        return Err(Fail::Failed(
-            "ssh-keygen could not sign. What it said is above: a key that was not touched, a wrong PIN, a key that is not plugged in, or a wrong key file.".to_owned(),
-        ));
+    if !ran.status.success() {
+        const WHY: &str = "a key that was not touched, a wrong PIN, a key that is not plugged in, or a wrong key file.";
+        return Err(Fail::Failed(match ran.said {
+            Some(said) => format!("ssh-keygen could not sign. It can be {WHY}\nIt said: {said}"),
+            None => format!("ssh-keygen could not sign. What it said is above: {WHY}"),
+        }));
     }
     let signature = file.with_extension("sig");
     let bytes = fs::read(&signature)

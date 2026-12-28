@@ -141,7 +141,7 @@ pub fn click(cx: &mut Cx<'_>, order: &Order) -> Result<(), Fail> {
     .map_err(|_| Fail::Failed("sw could not write its question.".to_owned()))?;
     let live = ensure(cx, None)?;
     let path = format!("/api/v1/nodes/{node}/clicks");
-    let response = call(cx, &live, "POST", &path, Some((TEXT, &asked)))?;
+    let response = call(&cx.folder, &live, "POST", &path, Some((TEXT, &asked)))?;
     if response.status != 200 {
         return Err(Fail::Failed(match response.refusal() {
             Api::NotFound => format!("Horizon knows no server {node}."),

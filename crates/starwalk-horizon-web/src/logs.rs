@@ -9,7 +9,7 @@ use std::time::Duration;
 use hyper::body::Bytes;
 use sw_api::{Fail, MOST_LINES};
 use sw_docs::v2::wire::{self, Read, ReadKind};
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_store::Role;
 use sw_ui::page::Told;
 use tokio::sync::mpsc::Sender;

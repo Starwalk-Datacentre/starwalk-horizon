@@ -1,0 +1,15 @@
+[package]
+name = "sw-form"
+description = "What a browser's form sends, read strictly and wiped when it goes: for Horizon's pages, for the setup page, and for `sw` behind StarWalk's window."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+zeroize.workspace = true
+
+[lints]
+workspace = true

@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use sw_docs::v2::Action;
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_store::{Change, How, PersonEvent, Role, SignIn};
 use sw_ui::chart::{Amount, Counts, flow};
 use sw_ui::page::{choose, command, empty, face, face_of, facts, head, many};

@@ -1,7 +1,7 @@
 //! The page where the icon of an app or of a server is chosen: a search over every library, what fits this app, then
 //! the libraries (docs/ui-plan.md section 5). A press takes the icon at once.
 
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_ui::library::{self, Library, Picture};
 use sw_ui::page::{block, choose, empty, field, grouped, hidden, pick, view_all};
 use sw_ui::press::{self, Act, Look, go, press, submit};

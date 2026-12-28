@@ -13,9 +13,11 @@
 //! * [`bundle`]: `bundle submit`.
 //! * [`release`]: the release files that `node add` and `node update` send, checked.
 //! * [`ssh`]: the person's own `ssh`, which `node add` and `node update` work through.
+//! * [`window`]: `sw` behind StarWalk's window, and [`ask`]: how `ssh-keygen` asks there for a PIN.
 //! * [`tty`]: what a person types and reads.
 //! * [`update`]: `node update`.
 
+pub mod ask;
 pub mod bundle;
 pub mod click;
 pub mod commands;
@@ -27,9 +29,11 @@ pub mod keygen;
 pub mod net;
 pub mod node;
 pub mod release;
+mod request;
 pub mod ssh;
 pub mod tty;
 pub mod update;
+pub mod window;
 
 use std::fmt;
 

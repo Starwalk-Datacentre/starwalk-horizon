@@ -57,7 +57,7 @@ The system starts the window with a link (C9 4.1). The window starts `/usr/local
 | 0x02 | `FORM` | the window | 1: the number of the page. 2: what the form holds, as a browser sends it (`application/x-www-form-urlencoded`), 1 byte to 1 MiB |
 | 0x80 | `OK` | `sw` | 1: the number of the page, from 1, one higher each time. 2: the page, HTML in UTF-8, 1 byte to 1 MiB |
 
-**`starwalk-window`**, version 1, at most 256 bytes, has one key: `release`, the version of the release that the window came with.
+**`starwalk-window`**, version 1, at most 256 bytes, has one key: `release`, a `text`, the version of the release that the window came with. An example is `examples/internal/window`.
 
 - A number is written in ASCII digits without a leading zero, up to 4294967295. A form of another page than the one on screen is ignored: somebody pressed twice.
 - `sw` may send a page at any time, for example when the key was touched. The window shows the newest one.

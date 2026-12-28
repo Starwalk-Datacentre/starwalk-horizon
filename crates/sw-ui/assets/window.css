@@ -1,0 +1,77 @@
+/* StarWalk's window on a person's computer (contract C10 3.4). It is a program of its own and not a page of Horizon,
+   so it is grey where the pages are black. */
+@font-face { font-family: "Geist"; src: url("/geist.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+
+:root {
+  color-scheme: dark;
+  --bg: #1b1b1b; --foot: #212121; --in: #101010; --deep: #0d0d0d;
+  --line: #303030; --line2: #4a4a4a;
+  --fg: #ededed; --mut: #b4b4b4; --dim: #a2a2a2;
+  --green: #3ecf8e; --red-in: #ff9b98; --red-bg: #2b1212; --red-line: #5a2626;
+  --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; }
+body { margin: 0; display: flex; flex-direction: column; color: var(--fg); font: 400 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+p, h1, h2, dl, dd, pre { margin: 0; padding: 0; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+code, pre { font-family: var(--mono); font-variant-ligatures: none; font-feature-settings: "zero" 0, "liga" 0, "calt" 0; }
+h1 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 20px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+h2::first-letter { text-transform: uppercase; }
+small { font-size: 12.5px; color: var(--dim); }
+::selection { background: #fff; color: #000; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 6px; }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The text moves, and what one presses stays at the bottom edge. */
+main { flex: 1; min-height: 0; overflow: auto; padding: 24px 24px 20px; }
+main > p { margin-top: 6px; color: var(--mut); overflow-wrap: anywhere; }
+main > p b { font-weight: 500; color: var(--fg); }
+.say { margin-top: 16px; padding: 10px 14px; border: 1px solid var(--red-line); border-radius: 9px; background: var(--red-bg); color: var(--red-in); overflow-wrap: anywhere; white-space: pre-line; }
+.cmd { display: block; margin-top: 14px; padding: 12px 14px; border-radius: 8px; background: var(--deep); font-size: 13px; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+
+.facts { margin-top: 15px; font-size: 13.5px; }
+.facts div { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.facts dt { color: var(--mut); }
+.facts dd { overflow-wrap: anywhere; }
+.facts code { font-size: 12.5px; }
+.doc { margin-top: 10px; }
+.doc small { display: block; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.doc pre { margin-top: 8px; padding: 12px 14px; border-radius: 8px; background: var(--deep); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A line that goes on stands further in, so that no piece of it can be read as a line of its own (C2 7). */
+.doc pre span { display: block; min-height: 1.6em; padding-left: 2.4em; text-indent: -2.4em; }
+
+form { display: contents; }
+.field { display: grid; gap: 7px; margin-top: 18px; }
+.field span { font-weight: 500; }
+.field input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--in); font-family: var(--mono); }
+.field input:hover { border-color: #6a6a6a; }
+
+footer { display: flex; align-items: center; gap: 16px; min-height: 76px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--foot); }
+footer > div { flex: 1; min-width: 0; }
+footer b { display: block; font-weight: 600; }
+footer small { display: block; line-height: 1.4; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 16px; border: 1px solid var(--line2); border-radius: 8px; background: transparent; font-weight: 500; white-space: nowrap; }
+.btn:hover { border-color: #6a6a6a; background: #2a2a2a; }
+.btn.main { border-color: #fff; background: #fff; color: #000; }
+.btn.main:hover { border-color: #d9d9d9; background: #d9d9d9; }
+.btn:active { transform: scale(.975); }
+.tap { position: relative; display: grid; place-items: center; width: 50px; height: 50px; margin: 0 5px; flex: none; border-radius: 50%; background: #fff; color: #000; }
+.tap .ic { width: 26px; height: 26px; }
+.tap::after { content: ""; position: absolute; inset: -5px; border: 1.5px solid #888; border-radius: 50%; animation: wait 2s ease-in-out infinite; }
+.tap.ok { background: var(--green); }
+.tap.ok::after { display: none; }
+@keyframes wait { 50% { inset: -9px; opacity: 0; } }
+
+/* What is over in a moment is not shown at all. */
+.soon { animation: soon .2s .4s both; }
+@keyframes soon { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) { .tap::after { animation: none; } .btn:active { transform: none; } }
+@media (forced-colors: active) { .tap, .btn { border: 1px solid ButtonText; } }

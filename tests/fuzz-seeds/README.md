@@ -16,6 +16,7 @@ method, a target and header lines, and three responses) and `parts_parse/` (list
 of a page before them and 0xFF between two files.
 `registry_json/` holds, made by hand, what a registry sends to the lookup (C10 5.1): how to sign in, the word that lets
 one in, a list of tags, an image for many kinds of computer and for one, and what it says about itself.
+`window_frames/` holds one of each message between StarWalk's window and `sw` (C10 3.4).
 `backup_parse/` holds the two headers of C9 10.2 and a body of made up entries. Its keys are single letters.
 
 The certificates are public data: one of each kind that Horizon makes, for a made up organisation and address.

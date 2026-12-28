@@ -11,6 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use common::visitor::{
+    Answer, PASSWORD, Visitor, encode, hidden, person_of, pressed_open, with_password,
+};
 use common::{
     Browser, Person, TLS13, World, answer_click, answer_logs_2, answer_read, now, sha256,
 };
@@ -20,8 +23,6 @@ use starwalk_horizon_web::{Clock, Timing};
 use sw_docs::{Icall, Op};
 use sw_store::{Role, SessionRule, State};
 
-/// A password that every rule lets through.
-const PASSWORD: &str = "tulip-orbit-quartz-lamp";
 /// The security key of the worked example of C9 8.
 const CHIP_KEY: &str = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc+Ob9ip8DUNDhS+2NRoKjTYNTi9/1uW6JpmZuwNtXRdAvoSEAct91oAAAAEc3NoOg==";
 const SECURITY_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOej3FoLPZuDIiJow2rfSrLod2+CceMQMNqJVcODeO/QAAAABHNzaDo=";
@@ -34,140 +35,6 @@ fn movable() -> (Clock, Arc<AtomicU64>) {
         Clock::new(move || now() + by.load(Ordering::SeqCst)),
         offset,
     )
-}
-
-struct Answer {
-    status: u16,
-    head: String,
-    body: Vec<u8>,
-}
-
-impl Answer {
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.body).into_owned()
-    }
-
-    fn header(&self, name: &str) -> Option<String> {
-        self.head.lines().find_map(|line| {
-            let (key, value) = line.split_once(": ")?;
-            key.eq_ignore_ascii_case(name).then(|| value.to_owned())
-        })
-    }
-}
-
-fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' => char::from(b).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
-/// A browser with one person's certificate, and its cookie.
-struct Visitor {
-    address: SocketAddr,
-    config: Arc<ClientConfig>,
-    cookie: Option<String>,
-}
-
-impl Visitor {
-    fn new(world: &World, address: SocketAddr, person: &Person) -> Visitor {
-        Visitor {
-            address,
-            config: world.client(Some(person), TLS13),
-            cookie: None,
-        }
-    }
-
-    /// One request on a connection of its own. `None` when the server sent nothing and closed.
-    fn send(&mut self, method: &str, path: &str, body: Option<&str>) -> Option<Answer> {
-        self.send_with(method, path, "", body)
-    }
-
-    /// The same with header lines of its own.
-    fn send_with(
-        &mut self,
-        method: &str,
-        path: &str,
-        lines: &str,
-        body: Option<&str>,
-    ) -> Option<Answer> {
-        let mut browser = Browser::connect(self.address, self.config.clone())?;
-        let mut request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{lines}");
-        if let Some(cookie) = &self.cookie {
-            request.push_str(&format!("Cookie: {cookie}\r\n"));
-        }
-        if let Some(body) = body {
-            request.push_str(&format!(
-                "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            ));
-        } else {
-            request.push_str("\r\n");
-        }
-        let got = browser.ask_bytes(request.as_bytes())?;
-        let at = got.windows(4).position(|w| w == b"\r\n\r\n")?;
-        let head = String::from_utf8_lossy(&got[..at]).into_owned();
-        let status = head.split(' ').nth(1)?.parse().ok()?;
-        let answer = Answer {
-            status,
-            head,
-            body: got[at + 4..].to_vec(),
-        };
-        if let Some(cookie) = answer.header("set-cookie") {
-            let value = cookie.split(';').next().unwrap().to_owned();
-            self.cookie = (!cookie.contains("Max-Age=0")).then_some(value);
-        }
-        Some(answer)
-    }
-
-    fn get(&mut self, path: &str) -> Answer {
-        self.send("GET", path, None).expect("an answer")
-    }
-
-    /// The page looks again by itself.
-    fn look_again(&mut self, path: &str) -> Answer {
-        self.send_with("GET", path, "Cache-Control: max-age=0\r\n", None)
-            .expect("an answer")
-    }
-
-    fn post(&mut self, path: &str, fields: &[(&str, &str)]) -> Answer {
-        let body = fields
-            .iter()
-            .map(|(name, value)| format!("{name}={}", encode(value)))
-            .collect::<Vec<_>>()
-            .join("&");
-        self.send("POST", path, Some(&body)).expect("an answer")
-    }
-
-    /// The token of the sign in or activation form.
-    fn token(&mut self) -> String {
-        hidden(&self.get("/").text(), "t")
-    }
-
-    fn sign_in(&mut self, password: &str) -> Answer {
-        let token = self.token();
-        self.post("/sign-in", &[("t", &token), ("password", password)])
-    }
-
-    /// Signs in and gives the session's token for forms.
-    fn signed_in(&mut self) -> String {
-        let answer = self.sign_in(PASSWORD);
-        assert_eq!(answer.status, 303, "{}", answer.text());
-        hidden(&self.get("/").text(), "csrf")
-    }
-}
-
-/// The value of a hidden input.
-fn hidden(page: &str, name: &str) -> String {
-    let mark = format!("name=\"{name}\" value=\"");
-    let from = page
-        .find(&mark)
-        .unwrap_or_else(|| panic!("no {name} in {page}"))
-        + mark.len();
-    page[from..].split('"').next().unwrap().to_owned()
 }
 
 /// The values shown once on a page: the passphrase, then the activation code.
@@ -183,12 +50,6 @@ fn download_path(page: &str) -> String {
     page[from..].split('"').next().unwrap().to_owned()
 }
 
-/// Gives a person who is recorded a password, so that they are active.
-fn with_password(world: &World, name: &str) {
-    let hash = sw_password::hash(PASSWORD).unwrap();
-    assert!(world.people().set_password(name, &hash, now()).unwrap());
-}
-
 /// Downloads the package of a page and opens it with its passphrase.
 fn take_package(visitor: &mut Visitor, page: &str) -> Person {
     let path = download_path(page);
@@ -200,16 +61,7 @@ fn take_package(visitor: &mut Visitor, page: &str) -> Person {
     );
     // Once only.
     assert_eq!(visitor.get(&path).status, 404);
-    let opened = sw_pkcs12::read(&file.body, &secrets(page)[0]).unwrap();
-    let serial = sw_pki::read_client(&opened.leaf_cert)
-        .unwrap()
-        .serial
-        .to_hex();
-    Person {
-        certificate: opened.leaf_cert.clone(),
-        key: opened.key_pkcs8.to_vec(),
-        serial,
-    }
+    person_of(&file.body, &secrets(page)[0])
 }
 
 /// An admin adds a person: their certificate from the package, and their code.
@@ -1495,16 +1347,6 @@ impl Window {
         let target = format!("/api/v1/proposals/{id}/signature");
         self.word("POST", &target, Some((sw_api::PARTS, &body)))
     }
-}
-
-/// Presses the button of a request, and takes the code out of the page.
-fn pressed_open(visitor: &mut Visitor, csrf: &str, short: &str) -> String {
-    let page = visitor.post(&format!("/requests/{short}/open"), &[("csrf", csrf)]);
-    assert_eq!(page.status, 200);
-    let page = page.text();
-    let address = page.split("content=\"0;url=").nth(1).unwrap();
-    let address = address.split('"').next().unwrap();
-    sw_docs::v2::open::Address::parse(address).unwrap().code
 }
 
 /// C8 4.1: a code opens one session, for the person who pressed the button, within 5 minutes.

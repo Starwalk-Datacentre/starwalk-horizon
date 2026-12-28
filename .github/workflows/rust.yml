@@ -63,9 +63,36 @@ jobs:
       - name: install cargo-deny and cargo-audit (pinned)
         run: cargo install --locked "cargo-deny@$CARGO_DENY_VERSION" "cargo-audit@$CARGO_AUDIT_VERSION"
       - name: cargo deny (advisories, licenses, bans, sources)
-        run: cargo deny --locked check
+        run: |
+          cargo deny --locked check
+          cargo deny --locked --manifest-path window/Cargo.toml check
       - name: cargo audit
-        run: cargo audit --deny warnings
+        run: |
+          cargo audit --deny warnings
+          cargo audit --deny warnings --file window/Cargo.lock
+
+  window:
+    # StarWalk's window (contract C9 4.1) is a workspace of its own, because it needs the libraries of a desktop.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: WebKitGTK
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev
+      - name: rustfmt, clippy and the release build
+        working-directory: window
+        run: |
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
+          cargo build --locked --release
 
   static:
     # static musl binaries, built natively on each architecture, inside their size budgets

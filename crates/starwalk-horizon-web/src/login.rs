@@ -21,7 +21,7 @@ use crate::views::front::{
 };
 use crate::views::{self, errors};
 use crate::{handover, time};
-use sw_horizon::form::Form;
+use sw_form::Form;
 
 /// The most wrong tries of an activation code (C7 6).
 const CODE_TRIES: u32 = 5;

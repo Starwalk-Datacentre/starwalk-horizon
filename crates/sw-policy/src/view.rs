@@ -26,10 +26,11 @@ pub struct Help<'a> {
     pub signer: &'a str,
 }
 
-/// What an approval does, in one line.
-fn title(it: &Approval) -> String {
+/// What an approval does and where, such as `deploy shop to app-1`.
+#[must_use]
+pub fn deed(it: &Approval) -> String {
     let node = &it.node;
-    let of = match &it.ask {
+    match &it.ask {
         Ask::App(app, _) => {
             let name = &app.name;
             match it.action() {
@@ -50,7 +51,12 @@ fn title(it: &Approval) -> String {
             format!("{} the Docker container {short} on {node}", action.as_str())
         }
         Ask::Unlock(_) => format!("unlock {node}"),
-    };
+    }
+}
+
+/// The same with its reference, in one line.
+fn title(it: &Approval) -> String {
+    let of = deed(it);
     let short: String = it.id.chars().take(8).collect();
     match it.environment() {
         Some(environment) => format!("Proposal {short}: {of} ({environment})"),

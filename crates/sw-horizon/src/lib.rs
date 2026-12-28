@@ -6,7 +6,6 @@
 
 pub mod denylist;
 pub mod files;
-pub mod form;
 pub mod fuzz;
 pub mod identity;
 pub mod inbox;

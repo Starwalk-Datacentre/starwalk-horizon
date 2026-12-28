@@ -2,7 +2,7 @@
 //! follow when the server has sent them, and with Live more of them come at the end.
 
 use sw_docs::v2::LogPlace;
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_text::{Scalar, Value};
 use sw_ui::chart::{Amount, Counts, flow};
 use sw_ui::page::{Weight, choose, empty, grouped, many, note};

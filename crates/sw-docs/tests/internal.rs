@@ -29,12 +29,13 @@ enum Kind {
     Record,
     Issuer,
     Serials,
+    Window,
     /// A frame file, with the number of frames in it.
     Frames(usize),
 }
 
 fn files() -> Vec<(&'static str, Kind)> {
-    use Kind::{Frames, Hcall, Icall, Issuer, Key, Record, Serials, State};
+    use Kind::{Frames, Hcall, Icall, Issuer, Key, Record, Serials, State, Window};
     use icall::Direction::{Answer, Request};
     vec![
         ("hcall-decide", Hcall(Verb::Decide)),
@@ -53,6 +54,7 @@ fn files() -> Vec<(&'static str, Kind)> {
         ("noderecord", Record),
         ("issuerstate", Issuer),
         ("nodeserials", Serials),
+        ("window", Window),
         ("frame-accepted.bin", Frames(1)),
         ("frame-busy.bin", Frames(1)),
         ("frame-ok.bin", Frames(1)),
@@ -81,6 +83,7 @@ fn read_back(kind: &Kind, bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
         Kind::Record => NodeRecord::parse(bytes)?.to_bytes(),
         Kind::Issuer => IssuerState::parse(bytes)?.to_bytes(),
         Kind::Serials => NodeSerials::parse(bytes)?.to_bytes(),
+        Kind::Window => sw_docs::v2::open::Window::parse(bytes)?.to_bytes(),
         Kind::Frames(_) => Err(Refusal::Internal),
     }
 }

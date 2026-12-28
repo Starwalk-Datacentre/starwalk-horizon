@@ -1,5 +1,6 @@
-//! What a browser's form sends, `application/x-www-form-urlencoded`, for the web process and the setup program. It is hostile, so it is bounded and read
-//! strictly, and its values are wiped when it is dropped, since they hold passwords.
+//! What a browser's form sends, `application/x-www-form-urlencoded`, for the web process, the setup program and `sw`
+//! behind StarWalk's window. It is hostile, so it is bounded and read strictly, and its values are wiped when it is
+//! dropped, since they hold passwords.
 
 use zeroize::Zeroize;
 

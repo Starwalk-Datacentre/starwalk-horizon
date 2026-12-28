@@ -24,7 +24,7 @@ use crate::signing;
 use crate::state::{App, lock};
 use crate::views::scene::{Scene, Sheet};
 use crate::views::{self, errors, users};
-use sw_horizon::form::Form;
+use sw_form::Form;
 
 /// How long an activation code is good (C7 6).
 const CODE_LIFE: u64 = 24 * 60 * 60;

@@ -1,7 +1,7 @@
 //! The app pages: every app that a server reports, and one app with what the server did with it. Whoever sees servers
 //! sees apps (C7 8).
 
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_horizon::registry::{self, Lookup};
 use sw_text::Scalar;
 

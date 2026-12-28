@@ -13,6 +13,7 @@ sw-text = { path = "../sw-text" }
 sw-docs = { path = "../sw-docs" }
 sw-files = { path = "../sw-files" }
 sw-horizon = { path = "../sw-horizon" }
+sw-form = { path = "../sw-form" }
 sw-ui = { path = "../sw-ui" }
 sw-password = { path = "../sw-password" }
 aws-lc-rs.workspace = true

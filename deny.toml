@@ -24,6 +24,9 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.9
+# Only in StarWalk's window (window/Cargo.toml), below the web view, and in no program that runs on a server.
+exceptions = [{ allow = ["MPL-2.0"], crate = "option-ext" }]
+unused-license-exception = "allow"
 
 [licenses.private]
 # our own crates are not published to a registry, so cargo deny does not check their licence field (they are Apache-2.0)

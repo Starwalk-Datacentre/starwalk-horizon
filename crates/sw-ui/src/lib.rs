@@ -12,8 +12,9 @@ pub mod page;
 pub mod press;
 pub mod steps;
 mod strokes;
+pub mod window;
 
-pub use assets::{Asset, asset};
+pub use assets::{Asset, asset, window_asset};
 pub use headers::SECURITY_HEADERS;
 pub use icons::{Icon, icon};
 pub use maud::{Html, html};

@@ -15,9 +15,9 @@ use std::collections::VecDeque;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use common::desk::{make_key, package_for, ssh_keygen};
 use common::{Wanted, World, answer_click, answer_logs_2, answer_read, config, now, sha256};
 use starwalk_horizon_web::{Clock, Timing};
 use sw_cli::Fail;
@@ -37,13 +37,13 @@ use sw_docs::v2::policy::Policy;
 use sw_docs::v2::wire::Read;
 use sw_docs::v2::{self, Action as Press};
 use sw_docs::{
-    Enrol, Icall, NodeConf, Op, OwnerFile, Receipt, ReceiptKind, ReceiptSignature, Report,
-    ReportApp, SessionDoc, SwNode,
+    Enrol, NodeConf, OwnerFile, Receipt, ReceiptKind, ReceiptSignature, Report, ReportApp,
+    SessionDoc, SwNode,
 };
 use sw_horizon::{outbox, registry};
 use sw_release::Version;
 use sw_sig::{Namespace, Require, verify};
-use sw_store::{Role, State};
+use sw_store::Role;
 use sw_testkit::TestKey;
 use sw_text::{Image, PublicKey};
 use zeroize::Zeroizing;
@@ -93,72 +93,6 @@ impl Tty for Typist {
     fn width(&self) -> usize {
         100
     }
-}
-
-fn ssh_keygen() -> PathBuf {
-    [
-        "/usr/bin/ssh-keygen",
-        "/opt/homebrew/opt/openssh/bin/ssh-keygen",
-        "/usr/local/bin/ssh-keygen",
-    ]
-    .map(PathBuf::from)
-    .into_iter()
-    .find(|p| p.is_file())
-    .expect("an ssh-keygen")
-}
-
-/// A software key made by OpenSSH: its file, and its public key without the comment.
-fn make_key(dir: &Path) -> (String, PublicKey) {
-    let file = dir.join("id_ed25519");
-    let made = Command::new(ssh_keygen())
-        .args(["-q", "-t", "ed25519", "-N", "", "-C", "", "-f"])
-        .arg(&file)
-        .status()
-        .unwrap();
-    assert!(made.success());
-    let line = std::fs::read_to_string(file.with_extension("pub")).unwrap();
-    let mut words = line.split_ascii_whitespace();
-    let key = PublicKey::parse(&format!(
-        "{} {}",
-        words.next().unwrap(),
-        words.next().unwrap()
-    ))
-    .unwrap();
-    (file.to_str().unwrap().to_owned(), key)
-}
-
-/// A person's package and its passphrase, from the real issuer, and the person recorded with a role.
-fn package_for(world: &World, name: &str, role: Role) -> (Vec<u8>, String) {
-    let reply = world.root(
-        starwalk_horizon_issuer::Door::Root,
-        starwalk_horizon_issuer::Who::Root,
-        Op::IssuePerson,
-        &Icall {
-            name: Some(name.to_owned()),
-            ..Icall::default()
-        },
-    );
-    let passphrase = reply
-        .call
-        .passphrase
-        .as_ref()
-        .unwrap()
-        .expose_str()
-        .unwrap()
-        .to_owned();
-    let opened = sw_pkcs12::read(&reply.parts[0], &passphrase).unwrap();
-    let mut people = world.people();
-    people.add(name, role, State::Active, now()).unwrap();
-    people
-        .record(
-            reply.call.serial.as_ref().unwrap(),
-            &sha256(&opened.leaf_cert),
-            name,
-            None,
-            now(),
-        )
-        .unwrap();
-    (reply.parts[0].clone(), passphrase)
 }
 
 fn wanted(id: &str, lasts: u64) -> Wanted<'_> {

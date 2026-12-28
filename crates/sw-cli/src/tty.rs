@@ -1,6 +1,7 @@
 //! What a person types and what `sw` says back. A trait, so that a test types for them.
 
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
+use std::process::{Command, ExitStatus};
 
 use rustix::termios::{self, LocalModes, OptionalActions};
 use zeroize::Zeroizing;
@@ -8,7 +9,16 @@ use zeroize::Zeroizing;
 /// The widest line `sw` assumes when it does not know the terminal's.
 const DEFAULT_WIDTH: usize = 80;
 
-/// A person at a terminal.
+/// How a program ended that asks the person something itself.
+#[derive(Debug)]
+pub struct Ran {
+    /// Its status.
+    pub status: ExitStatus,
+    /// What it said, when the person did not see it yet.
+    pub said: Option<String>,
+}
+
+/// A person at a terminal, or at StarWalk's window.
 pub trait Tty {
     /// Asks for a passphrase. It is not shown as it is typed, and it is wiped when dropped.
     ///
@@ -37,6 +47,15 @@ pub trait Tty {
 
     /// How many columns a line may have.
     fn width(&self) -> usize;
+
+    /// Runs a program that may ask the person for a PIN, and waits for a touch of their key.
+    ///
+    /// # Errors
+    /// It does not start. `Interrupted` when the person ended it, `TimedOut` when they did nothing for too long.
+    fn run(&mut self, command: &mut Command) -> io::Result<Ran> {
+        let status = command.status()?;
+        Ok(Ran { status, said: None })
+    }
 }
 
 /// The real terminal: standard input, output and error.

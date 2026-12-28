@@ -203,7 +203,7 @@ pub(crate) struct Held {
 /// The newest report Horizon holds for a node.
 fn report_of(cx: &Cx<'_>, live: &Live, node: &str) -> Result<Option<Held>, Fail> {
     let response = call(
-        cx,
+        &cx.folder,
         live,
         "GET",
         &format!("/api/v1/nodes/{node}/report"),
@@ -707,7 +707,7 @@ pub fn add_on(
     } else {
         "/api/v1/nodes"
     };
-    let response = call(cx, &live, "POST", path, Some((PARTS, &body)))?;
+    let response = call(&cx.folder, &live, "POST", path, Some((PARTS, &body)))?;
     if response.status != 200 {
         let clock = (cx.now)().abs_diff(enrol.time) > SKEW - 60;
         return Err(Fail::Failed(match response.refusal() {
@@ -860,7 +860,7 @@ pub fn revoke(cx: &mut Cx<'_>, node: &str) -> Result<(), Fail> {
     }
     let live = ensure(cx, None)?;
     let response = call(
-        cx,
+        &cx.folder,
         &live,
         "POST",
         &format!("/api/v1/nodes/{node}/revoke"),

@@ -1,0 +1,40 @@
+# StarWalk's window on a person's computer (contracts C9 4.1 and C10 3.4): the frame around a web view of the system.
+# Everything that needs no screen is in crates/sw-window, where it is tested.
+# Its own workspace, so that the libraries for windows stay out of everything that runs on a server or holds a key.
+[package]
+name = "starwalk-window"
+version = "0.1.2"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/Starwalk-Datacentre/starwalk-horizon"
+publish = false
+
+[dependencies]
+sw-window = { path = "../crates/sw-window" }
+# The web view of the system. linux-body: a form's text reaches the window on Linux too.
+wry = { version = "0.58.2", features = ["linux-body"] }
+tao = "0.38.0"
+
+# Only on a Mac: without a menu that has them, Command-C and Command-V do nothing there, and a passphrase is pasted.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.20.0", default-features = false }
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

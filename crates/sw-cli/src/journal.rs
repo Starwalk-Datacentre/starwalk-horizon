@@ -108,7 +108,7 @@ fn patient(
     path: &str,
     body: Option<(&str, &[u8])>,
 ) -> Result<Response, Fail> {
-    let mut response = call(cx, live, method, path, body)?;
+    let mut response = call(&cx.folder, live, method, path, body)?;
     for _ in 0..WAITS {
         let Api::Rate(seconds) = response.refusal() else {
             break;
@@ -123,7 +123,7 @@ fn patient(
             ));
         }
         std::thread::sleep(Duration::from_secs(seconds));
-        response = call(cx, live, method, path, body)?;
+        response = call(&cx.folder, live, method, path, body)?;
     }
     Ok(response)
 }

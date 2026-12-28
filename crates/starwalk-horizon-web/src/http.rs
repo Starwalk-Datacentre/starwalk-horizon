@@ -21,7 +21,7 @@ use crate::{
     activity, apps, icons, login, logs, members, overview, policy, pressed, requests, search,
     servers, settings, signing,
 };
-use sw_horizon::form::Form;
+use sw_form::Form;
 
 pub(crate) type Reply = Response<Content>;
 

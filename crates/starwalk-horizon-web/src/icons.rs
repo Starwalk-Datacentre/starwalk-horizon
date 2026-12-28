@@ -2,7 +2,7 @@
 //! server hears of it, nothing about it is signed, and it proves nothing. Whoever may press the daily buttons may
 //! choose one.
 
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_text::Scalar;
 use sw_ui::library::{Library, chosen};
 use sw_ui::page::Told;

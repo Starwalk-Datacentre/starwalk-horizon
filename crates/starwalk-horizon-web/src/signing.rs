@@ -13,7 +13,7 @@ use crate::members::{Ctx, form_page, note};
 use crate::pressed::tell;
 use crate::session::sha256;
 use crate::views::users::{self, Key, MOST_KEYS};
-use sw_horizon::form::Form;
+use sw_form::Form;
 
 /// The longest name of a key.
 const LONGEST_NAME: usize = 40;

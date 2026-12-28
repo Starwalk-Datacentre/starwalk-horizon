@@ -226,7 +226,7 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 79] = [
+pub const GENERATED: [&str; 80] = [
     "allowed_signers_intent",
     "allowed_signers_list",
     "allowed_signers_owner",
@@ -278,6 +278,7 @@ pub const GENERATED: [&str; 79] = [
     "internal/noderecord",
     "internal/nodeserials",
     "internal/nodestate",
+    "internal/window",
     "list",
     "list.admin-lead.sig",
     "owner",
@@ -327,6 +328,7 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         "ask" => return Some("ask"),
         "answer" => return Some("answer"),
         "open" => return Some("open"),
+        "window" => return Some("window"),
         "sending" => return Some("sending"),
         "changes" => return Some("changes"),
         "proposals" => return Some("proposals"),
@@ -605,6 +607,11 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
             "api/open",
             "format = starwalk-open\nversion = 1\ncode = 4c7n0w3z6r9t2y5b8d1f4h7k0m\n",
             "open",
+        ),
+        (
+            "internal/window",
+            "format = starwalk-window\nversion = 1\nrelease = 0.2.0\n",
+            "window",
         ),
         (
             "api/session-link",

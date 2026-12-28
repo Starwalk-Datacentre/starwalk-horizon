@@ -211,6 +211,7 @@ fn is_covered(group: &str) -> bool {
             | "challenge"
             | "session"
             | "open"
+            | "window"
             | "keys"
             | "proposals"
             | "sending"
@@ -567,6 +568,7 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         "challenge" => Challenge::parse(input)?.to_bytes(),
         "session" => SessionDoc::parse(input)?.to_bytes(),
         "open" => v2::open::Open::parse(input)?.to_bytes(),
+        "window" => v2::open::Window::parse(input)?.to_bytes(),
         "keys" => Keys::parse(input)?.to_bytes(),
         "proposals" => Proposals::parse(input)?.to_bytes(),
         "sending" => Sending::parse(input)?.to_bytes(),

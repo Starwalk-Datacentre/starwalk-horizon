@@ -4,8 +4,12 @@
     dead_code,
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    clippy::panic
 )]
+
+pub(crate) mod desk;
+pub(crate) mod visitor;
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};

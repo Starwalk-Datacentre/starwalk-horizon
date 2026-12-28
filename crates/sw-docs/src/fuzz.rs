@@ -557,6 +557,13 @@ pub fn link(data: &[u8]) -> Result<(), Fault> {
         v2::open::SESSION_SCHEMA.max_bytes,
         v2::open::SessionDoc::parse,
         v2::open::SessionDoc::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-window\nversion = 1\n",
+        v2::open::WINDOW_SCHEMA.max_bytes,
+        v2::open::Window::parse,
+        v2::open::Window::to_bytes,
     )
 }
 

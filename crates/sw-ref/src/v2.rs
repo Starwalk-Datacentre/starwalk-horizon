@@ -373,6 +373,15 @@ pub static OPEN: Schema = schema(
     &[],
 );
 
+/// C10 3.4: what the window on a person's computer says first.
+pub static WINDOW: Schema = schema(
+    "starwalk-window",
+    &[1],
+    (256, text::MAX_LINES),
+    &[req("release", Ty::Text)],
+    &[],
+);
+
 /// C8 4.1: the table of `about`, row by row. The last part of an action is an app or a container in Docker, and the
 /// two have no text in common.
 fn session_rules(doc: &Doc) -> Result<(), &'static str> {
@@ -1311,13 +1320,14 @@ pub(crate) fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
 }
 
 /// The groups of cases, each with its schema. The cases of `hcall-2` and `hcall-2-answer` name a verb.
-pub static GROUPS: [(&str, &Schema); 26] = [
+pub static GROUPS: [(&str, &Schema); 27] = [
     ("policy-2", &POLICY),
     ("click", &CLICK),
     ("ask", &ASK),
     ("answer", &ANSWER),
     ("session", &SESSION),
     ("open", &OPEN),
+    ("window", &WINDOW),
     ("sending", &SENDING),
     ("proposals", &PROPOSALS),
     ("held", &HELD),

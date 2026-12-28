@@ -14,12 +14,14 @@
 //! socket.
 //!
 //! The tables are [`from_node`] and [`from_horizon`] for the agent protocol, [`AGENT_DOOR`],
-//! [`ROOT_DOOR`] and [`answers`] for the helper's sockets, [`v2`] for the same in version 2, and [`ISSUER_DOOR`] for the issuer's.
+//! [`ROOT_DOOR`] and [`answers`] for the helper's sockets, [`v2`] for the same in version 2, [`ISSUER_DOOR`] for the
+//! issuer's, and [`window`] for StarWalk's window.
 
 pub mod fuzz;
 mod local;
 mod stream;
 pub mod v2;
+pub mod window;
 mod wire;
 
 use std::fmt;

@@ -2,7 +2,7 @@
 //! it and cannot change it. Every role reads it (C7 8, "reports"). An Auditor sees no servers, so they have a list of
 //! the policies, which leads to the same page.
 
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_horizon::registry::{self, Lookup};
 use sw_sig::sha256;
 

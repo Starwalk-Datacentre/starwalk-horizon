@@ -202,6 +202,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "window_frames"
+path = "fuzz_targets/window_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "lframe_parse"
 path = "fuzz_targets/lframe_parse.rs"
 test = false

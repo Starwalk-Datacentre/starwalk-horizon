@@ -13,7 +13,7 @@ use sw_cli::journal::LogsArgs;
 use sw_cli::node::{self, AddArgs};
 use sw_cli::tty::{Terminal, Tty as _};
 use sw_cli::update::{self, UpdateArgs};
-use sw_cli::{bundle, journal};
+use sw_cli::{ask, bundle, journal, window};
 use sw_docs::v2::Action;
 
 const USAGE: &str = "usage: sw <command>
@@ -36,6 +36,7 @@ const USAGE: &str = "usage: sw <command>
   lock NODE [--ssh USER@HOST]                                   a server takes no click any more
   unlock NODE --ssh USER@HOST                                   and takes them again
   bundle submit POLICY SIGNATURE...                             send an owner's policy to its servers
+  open LINK                                                     open a link of Horizon in StarWalk's window
   version";
 
 fn usage() -> Fail {
@@ -78,11 +79,10 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
             ("login" | "approve", Long("key")) => {
                 login.key = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?)
             }
-            ("approve" | "node pin" | "node revoke" | "receipts" | "logs", Value(given))
-                if reference.is_none() =>
-            {
-                reference = Some(given.string().map_err(wrong)?)
-            }
+            (
+                "approve" | "node pin" | "node revoke" | "receipts" | "logs" | "open",
+                Value(given),
+            ) if reference.is_none() => reference = Some(given.string().map_err(wrong)?),
             ("start" | "stop" | "restart" | "lock" | "unlock", Value(given))
                 if reference.is_none() =>
             {
@@ -181,6 +181,8 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
         ("lock", Some(what)) => Command::Click(Order::new(Action::Lock, &what)?, over),
         ("unlock", Some(what)) => Command::Click(Order::new(Action::Unlock, &what)?, over),
         ("bundle submit", None) if files.len() >= 2 => Command::Bundle(files),
+        ("open", Some(link)) => Command::Open(link),
+        ("window", None) => Command::Window,
         ("version", None) => Command::Version,
         _ => return Err(usage()),
     })
@@ -208,6 +210,10 @@ enum Command {
     Click(Order, Option<String>),
     /// The policy, then its signatures.
     Bundle(Vec<PathBuf>),
+    /// A link, in StarWalk's window.
+    Open(String),
+    /// What the window starts, and nobody by hand.
+    Window,
     Version,
 }
 
@@ -221,6 +227,20 @@ fn run() -> Result<(), Fail> {
     if matches!(command, Command::Version) {
         let _ = writeln!(std::io::stdout(), "sw {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if let Command::Open(link) = &command {
+        return window::open(link);
+    }
+    if matches!(command, Command::Window) {
+        let closed = |why| Fail::Failed(format!("Cannot talk to the window: {why}"));
+        let (from, to) = window::pipe().map_err(closed)?;
+        let setup = window::Setup {
+            folder: Folder::open(folder::locate()?)?,
+            now: system_now,
+            keygen: None,
+            helper: std::env::current_exe().map_err(closed)?,
+        };
+        return window::run(&setup, from, to);
     }
     let mut terminal = Terminal;
     let mut cx = Cx {
@@ -254,11 +274,20 @@ fn run() -> Result<(), Fail> {
             let (policy, signatures) = files.split_first().ok_or_else(usage)?;
             bundle::submit(&mut cx, policy, signatures)
         }
-        Command::Version => Ok(()),
+        // Answered above: none of these needs a terminal.
+        Command::Open(_) | Command::Window | Command::Version => Ok(()),
     }
 }
 
 fn main() -> ExitCode {
+    // Started by `ssh-keygen`, to ask for a PIN in the window (C8 5.2).
+    if let Some(socket) = std::env::var_os(ask::SOCKET) {
+        let question = std::env::args_os().nth(1).unwrap_or_default();
+        return match ask::helper(&PathBuf::from(socket), &question.to_string_lossy()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {

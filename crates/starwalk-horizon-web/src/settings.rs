@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use sw_docs::config::Mode;
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_store::{Change, SessionRule, State};
 use sw_ui::page::Told;
 

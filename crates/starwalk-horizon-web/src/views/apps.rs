@@ -1,7 +1,7 @@
 //! The list of all apps (docs/ui-plan.md section 8.2).
 
 use sw_docs::v2::Action;
-use sw_horizon::form::Form;
+use sw_form::Form;
 use sw_text::Scalar;
 use sw_ui::chart::spark;
 use sw_ui::page::{Sign, choose, empty, head, many};

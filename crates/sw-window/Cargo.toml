@@ -1,0 +1,18 @@
+[package]
+name = "sw-window"
+description = "What StarWalk's window does without a screen: it starts sw, hands its pages to the web view and the forms back, and shows a page of its own when that ends badly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sw-docs = { path = "../sw-docs" }
+sw-frame = { path = "../sw-frame" }
+sw-ui = { path = "../sw-ui" }
+zeroize.workspace = true
+
+[lints]
+workspace = true

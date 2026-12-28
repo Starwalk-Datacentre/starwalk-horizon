@@ -322,7 +322,7 @@ A new version arrives this way: the contract is changed first, and it says how l
 | `starwalk-nodestate` | 2 | Read once, when the server is updated |
 | `starwalk-session`, `starwalk-proposals`, `starwalk-hcall` | 2 | Not read. Horizon is updated before `sw`, and the agent and the helper come from one release |
 
-New, each in version 1: `starwalk-list`, `starwalk-click`, `starwalk-facts`, `starwalk-appstate`, `starwalk-versions`, `starwalk-copy`, `starwalk-allowed`, `starwalk-open`, `starwalk-sending`, `starwalk-ask`, `starwalk-answer` and `starwalk-dockercount`. Revision 24 adds `starwalk-changes`, and changes version 2 of the formats above before any release has it.
+New, each in version 1: `starwalk-list`, `starwalk-click`, `starwalk-facts`, `starwalk-appstate`, `starwalk-versions`, `starwalk-copy`, `starwalk-allowed`, `starwalk-open`, `starwalk-sending`, `starwalk-ask`, `starwalk-answer` and `starwalk-dockercount`. Revision 24 adds `starwalk-changes`, and changes version 2 of the formats above before any release has it. Revision 36 adds `starwalk-window`.
 
 ## 9. Open points
 

@@ -488,6 +488,7 @@ fn bases(built: &Built) -> Vec<Base> {
     for (group, name, text) in changes_cases::BASES {
         out.push((group, None, name, fill(text)));
     }
+    out.push(("window", None, "window", file("internal/window")));
     out
 }
 
@@ -1118,6 +1119,13 @@ const CASES: &[Case] = &[
         "click click",
         "with-an-image",
         &[("by = admin-lead", "by = admin-lead\nimage = x")],
+        Bad,
+    ),
+    // C10 3.4: what the window says about itself
+    (
+        "window window",
+        "with-a-link",
+        &[("release = 0.2.0", "link = x\nrelease = 0.2.0")],
         Bad,
     ),
     // C8 5: what sw asks for, and what it hears

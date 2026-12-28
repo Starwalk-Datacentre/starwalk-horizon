@@ -82,6 +82,25 @@ pub fn asset(name: &str) -> Option<Asset> {
     })
 }
 
+/// The files that StarWalk's window has in itself (contract C10 3.4), by the path that its pages ask for.
+#[must_use]
+pub fn window_asset(path: &str) -> Option<Asset> {
+    let (content_type, bytes): (_, &[u8]) = match path {
+        "/window.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../assets/window.css"),
+        ),
+        "/geist.woff2" => ("font/woff2", SANS),
+        "/geist-mono.woff2" => ("font/woff2", MONO),
+        _ => return None,
+    };
+    Some(Asset {
+        content_type,
+        bytes,
+        forever: true,
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

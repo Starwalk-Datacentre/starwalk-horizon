@@ -42,6 +42,8 @@ pub enum Icon {
     Ban,
     Trash,
     Pencil,
+    /// A touch of a security key.
+    Finger,
 }
 
 fn paths(icon: Icon) -> &'static str {
@@ -108,6 +110,9 @@ fn paths(icon: Icon) -> &'static str {
         Icon::Out => r#"<path d="M14 5H6v14h8M10.5 12H20M16.5 8.5 20 12l-3.5 3.5"/>"#,
         Icon::Ban => r#"<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>"#,
         Icon::Pencil => r#"<path d="M4.5 19.5l1-4.2L16.6 4.2a2 2 0 0 1 2.9 2.9L8.6 18.4z"/>"#,
+        Icon::Finger => {
+            r#"<path d="M6.3 17.5c.8-1.8 1.2-3.5 1.2-5.5a4.5 4.5 0 0 1 9 0c0 2.7-.4 5-1.2 7.5M12 12c0 3.3-.7 6-2.2 8.5M4.2 13.5c.2-.5.3-1 .3-1.5a7.5 7.5 0 0 1 12.6-5.5M19.3 10c.2.7.2 1.3.2 2 0 1.3-.1 2.5-.3 3.7"/>"#
+        }
         Icon::Trash => {
             r#"<path d="M5 7h14M9.5 7V4.5h5V7M7 7l.8 12.5h8.4L17 7M10.5 10.5v5.5M13.5 10.5v5.5"/>"#
         }

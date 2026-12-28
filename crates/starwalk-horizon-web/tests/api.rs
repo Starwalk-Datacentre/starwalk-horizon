@@ -2562,13 +2562,14 @@ fn approval_in_force_is_kept() {
     horizon.later(31 * DAY);
     looked();
     assert_eq!(held(&horizon), [false, true, false, false]);
-    put_new_report(&horizon, 5, &named(&[]));
+    // The record goes first and comes back last: a look in between must not find a server that needs nothing.
     let record = horizon.world.layout.registry().join("app-1");
     std::fs::write(&record, "damaged").unwrap();
+    put_new_report(&horizon, 5, &named(&[]));
     looked();
     assert_eq!(held(&horizon), [false, true, false, false]);
-    enrolled(&horizon, "app-1", RecordState::Active);
     put_new_report(&horizon, 6, &named(&[("a copy", &digests[1])]));
+    enrolled(&horizon, "app-1", RecordState::Active);
     looked();
 
     // A server that is cut off keeps nothing alive.
