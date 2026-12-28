@@ -23,7 +23,7 @@ use sw_horizon::registry::{self, Lookup};
 use sw_release::{Refusal, Tools};
 use sw_sig::Signer;
 use sw_store::{
-    First, NewProposal, PEOPLE_VERSION, People, Role, Session, State, StoredSignature, View,
+    Beside, First, NewProposal, PEOPLE_VERSION, People, Role, Session, State, StoredSignature, View,
 };
 use swh::host::Host;
 use swh::paths::Paths;
@@ -108,11 +108,12 @@ fn finished(name: &str, ports: &[TcpListener; 2], mode: Mode) -> (Base, Machine)
         },
     )
     .unwrap();
-    held.add_proposal(&NewProposal {
+    let waiting = NewProposal {
         id: PROPOSAL,
         node: server,
-        app: "app-1",
-        environment: "production",
+        app: Some("app-1"),
+        docker: None,
+        environment: Some("production"),
         action: "deploy",
         proposer: "admin-ops",
         created: now(),
@@ -120,8 +121,10 @@ fn finished(name: &str, ports: &[TcpListener; 2], mode: Mode) -> (Base, Machine)
         intent: b"intent",
         digest: &[4; 32],
         generation: 1,
-    })
-    .unwrap();
+        files: None,
+    };
+    held.add_proposals(&[waiting], &Beside::default(), now())
+        .unwrap();
     held.add_signature(
         PROPOSAL,
         &StoredSignature {
@@ -129,6 +132,7 @@ fn finished(name: &str, ports: &[TcpListener; 2], mode: Mode) -> (Base, Machine)
             person: "admin-ops".to_owned(),
             signature: b"signature".to_vec(),
             added: now(),
+            over_list: false,
         },
     )
     .unwrap();

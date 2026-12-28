@@ -26,7 +26,7 @@ pub mod reports;
 pub mod v2;
 pub mod wire;
 
-pub use api::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposal, Proposals, SwConf, SwNode};
+pub use api::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, SwConf, SwNode};
 pub use bundle::Bundle;
 pub use common::Secret;
 pub use config::Config;
@@ -41,4 +41,5 @@ pub use person::Person;
 pub use policy::{AppPin, Environment, Policy, Signer, Star};
 pub use reports::{Logs, Receipt, ReceiptKind, ReceiptSignature, Report, ReportApp};
 pub use v2::open::SessionDoc;
+pub use v2::sending::{Proposal, Proposals, Sending};
 pub use wire::{Bye, Csr, Hello, Read, Stored, Welcome, Work, WorkAck, WorkKind, WorkStatus};

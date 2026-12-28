@@ -1,0 +1,9 @@
+format = starwalk-work
+version = 2
+kind = intent
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+digest = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d80
+files = 10
+list = sha256:1dab6b015999a55428d40eaf6a56260202ef49e78f8ad483bdc450462f909e96
+signatures = 0
+list_signatures = 0

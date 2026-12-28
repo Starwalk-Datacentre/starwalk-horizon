@@ -226,7 +226,7 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 76] = [
+pub const GENERATED: [&str; 78] = [
     "allowed_signers_intent",
     "allowed_signers_list",
     "allowed_signers_owner",
@@ -236,10 +236,12 @@ pub const GENERATED: [&str; 76] = [
     "api/challenge",
     "api/challenge.sig",
     "api/error",
+    "api/held",
     "api/keys",
     "api/nodeconf",
     "api/open",
     "api/proposals",
+    "api/sending",
     "api/session",
     "api/session-link",
     "api/sw.conf",
@@ -324,6 +326,9 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         "ask" => return Some("ask"),
         "answer" => return Some("answer"),
         "open" => return Some("open"),
+        "sending" => return Some("sending"),
+        "proposals" => return Some("proposals"),
+        "held" => return Some("held"),
         "session" | "session-link" => return Some("session"),
         "hello-2" => "hello",
         "workack-2" => return Some("workack-2"),
@@ -520,6 +525,39 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
          copy = 1799006412\nundo_until = 1799611242\n",
         digest_text(click.as_bytes())
     );
+    // C8 5: the two approvals of C2 8 in their list, signed once, and one more that nobody signed.
+    let list = digest_text(out.need("list")?);
+    let photos = digest_text(PHOTOS.as_bytes());
+    let waits = |id: &str, app: &str, created: u64, digest: &str| {
+        let short = id.get(..8).unwrap_or(id);
+        format!(
+            "\n[proposal {short}]\nid = {id}\nnode = app-1\napp = {app}\nenvironment = production\naction = deploy\n\
+             proposer = admin-lead\ncreated = {created}\nexpires = {}\ndigest = {digest}\nlist = {list}\nsignatures = 1\n",
+            created + 3600
+        )
+    };
+    let proposals = format!(
+        "format = starwalk-proposals\nversion = 2\ntime = 1798106520\n{}{}\
+         \n[proposal 7d4g7j0m]\nid = 7d4g7j0m3q6t9w2z5b8e1h4n8k\nnode = app-2\naction = unlock\nproposer = admin-dev\n\
+         created = 1798106490\nexpires = 1798110090\n\
+         digest = sha256:2ff37b534631f53c5ed01216b1527f2af8bb817e1d70ea919a2862b3504d097d\nsignatures = 0\n",
+        waits(
+            "3m8v1x7c5n2b9k4j6h0g8f3d2s",
+            "web",
+            1_798_106_400,
+            &digest_text(WEB.as_bytes())
+        ),
+        waits(
+            "5q2w8r4t6y1p9a3s7d0f5g2h4j",
+            "photos",
+            1_798_106_460,
+            &photos
+        ),
+    );
+    let held = format!(
+        "format = starwalk-work\nversion = 2\nkind = intent\nid = 5q2w8r4t6y1p9a3s7d0f5g2h4j\ndigest = {photos}\n\
+         files = 10\nlist = {list}\nsignatures = 0\nlist_signatures = 1\n"
+    );
     let workack = "format = starwalk-workack\nversion = 2\nid = 7a4c2e9g1j5m8p3r6t0v4x7z2b\nstatus = received\n";
     out.doc(
         "wire/hello-2",
@@ -564,6 +602,13 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
             "format = starwalk-session\nversion = 2\nperson = admin-ops\ntoken = 6t9y2b5d8f1h4k7n0q3s6v9x2z\nexpires = 1797604700\nabout = deploy app-1 photos\n",
             "session",
         ),
+        (
+            "api/sending",
+            "format = starwalk-sending\nversion = 1\napprovals = 2\nfiles = yes\nlist = yes\nsignature = yes\n",
+            "sending",
+        ),
+        ("api/proposals", proposals.as_str(), "proposals"),
+        ("api/held", held.as_str(), "held"),
         ("wire/receipt-click", receipt.as_str(), "receipt-2"),
         ("wire/workack-2", workack, "workack-2"),
     ] {
@@ -919,27 +964,6 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
         &schemas::CHALLENGE,
     )?;
     out.doc(
-        "api/proposals",
-        doc(&[
-            "format = starwalk-proposals".into(),
-            "version = 1".into(),
-            "time = 1797603450".into(),
-            String::new(),
-            "[proposal 7k2f9qxm]".into(),
-            "id = 7k2f9qxm4a8b6c3d5e1g0h2j4n".into(),
-            "node = app-1".into(),
-            "app = shop".into(),
-            "environment = production".into(),
-            "action = deploy".into(),
-            "proposer = admin-dev".into(),
-            "created = 1797603410".into(),
-            "expires = 1797607010".into(),
-            format!("digest = {}", digest_text(&intent)),
-            "signatures = 1".into(),
-        ]),
-        &schemas::PROPOSALS,
-    )?;
-    out.doc(
         "api/error",
         lines(&[
             "format = starwalk-error",
@@ -1290,8 +1314,8 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
     unpack_wire(out.need("wire/frame-work.bin")?, Sender::Horizon)
         .map_err(|_| BuildError::NotCanonical("wire/frame-work.bin"))?;
 
-    version_2(&mut out, &k)?;
     approvals(&mut out, &k)?;
+    version_2(&mut out, &k)?;
 
     let mut paths: Vec<&str> = out.files.iter().map(|(p, _)| *p).collect();
     paths.sort_unstable();

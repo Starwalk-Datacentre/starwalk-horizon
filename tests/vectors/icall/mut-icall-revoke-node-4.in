@@ -1,5 +1,5 @@
-format = starwalk-icall
+for at = starwalk-icall
 version = 1
 kind = node
-who =Rapp-2
+who = app-2
 reason = revoked

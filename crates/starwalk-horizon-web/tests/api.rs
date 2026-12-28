@@ -14,24 +14,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use common::{Browser, Person, TLS13, World, answer_click, config, now, sha256};
+use common::{Browser, Person, TLS13, Wanted, World, answer_click, config, now, sha256};
 use rustls::ClientConfig;
 use starwalk_horizon_web::{Clock, Timing};
 use sw_api::reply::{self, Response};
 use sw_api::{Fail, PARTS, TEXT};
 use sw_docs::v2;
 use sw_docs::v2::policy::Policy;
-use sw_docs::v2::wire::Lines;
+use sw_docs::v2::wire::{Lines, Work};
 use sw_docs::{
-    Action, Challenge, Deploy, Intent, Keys, Logs, NodeRecord, Proposals, Read, RecordState,
-    Report, ReportApp, SessionDoc, Star, WorkKind,
+    Challenge, Keys, Logs, NodeRecord, Proposals, Read, RecordState, Report, ReportApp, Sending,
+    SessionDoc, Star, WorkKind,
 };
 use sw_horizon::outbox::{self, Asks};
 use sw_horizon::registry;
 use sw_sig::Namespace;
-use sw_store::{NewProposal, Role, State};
+use sw_store::{Role, State};
 use sw_testkit::TestKey;
-use sw_text::{Health, Image};
+use sw_text::Image;
 
 const ID: &str = "7k2f9qxm4a8b6c3d5e1g0h2j4n";
 
@@ -103,55 +103,34 @@ impl Horizon {
         }
     }
 
-    /// An intent for a proposal that ends `lasts` seconds from now, stored with no signature.
+    /// An approval that ends `lasts` seconds from now, stored with no signature.
     fn proposal(&self, id: &str, lasts: u64) -> Vec<u8> {
         // Horizon's clock in these tests stands still until it is moved, so a proposal is stamped by it, not
         // by the machine's, or a slow run would leave it open after the clock has passed it.
         let created = self.now.load(Ordering::SeqCst);
-        let bytes = Intent {
-            id: id.to_owned(),
-            node: "app-1".to_owned(),
-            app: "shop".to_owned(),
-            environment: "production".to_owned(),
-            generation: 1,
+        Wanted {
+            id,
             created,
-            expires: created + lasts,
-            proposer: "admin-dev".to_owned(),
-            action: Action::Deploy(Deploy {
-                image: Image {
-                    registry: "registry.example.com".to_owned(),
-                    path: "shop".to_owned(),
-                    digest: [7; 32],
-                },
-                port: 8080,
-                health: Health::Tcp,
-                health_wait: None,
-                memory_mb: None,
-                cpu_millis: None,
-            }),
-            reason: "A test".to_owned(),
+            lasts,
+            ..SHOP
         }
-        .to_bytes()
-        .unwrap();
-        self.world
-            .people()
-            .add_proposal(&NewProposal {
-                id,
-                node: "app-1",
-                app: "shop",
-                environment: "production",
-                action: "deploy",
-                proposer: "admin-dev",
-                created,
-                expires: created + lasts,
-                intent: &bytes,
-                digest: &sha256(&bytes),
-                generation: 1,
-            })
-            .unwrap();
-        bytes
+        .hold(&self.world)
     }
 }
+
+const SHOP: Wanted<'static> = Wanted {
+    id: ID,
+    node: "app-1",
+    app: "shop",
+    environment: "production",
+    generation: 1,
+    created: 0,
+    lasts: 3000,
+    proposer: "admin-dev",
+    reason: "A test",
+    image: "registry.example.com/shop",
+    file: None,
+};
 
 /// What `sw` does, over one connection for each call.
 struct Api {
@@ -546,6 +525,16 @@ fn roles() {
             if writes { 200 } else { 403 },
             "{name} signs"
         );
+        let sent = send(
+            &api,
+            &Sent::of(&[Wanted {
+                id: TWO,
+                proposer: name,
+                created: horizon.now.load(Ordering::SeqCst),
+                ..SHOP
+            }]),
+        );
+        assert_eq!(sent.status, if writes { 404 } else { 403 }, "{name} sends");
         // Every role reads a report, of a node that is enrolled: none is here.
         let report = api.call("GET", "/api/v1/nodes/app-1/report", None).unwrap();
         assert_eq!(report.status, 404, "{name}");
@@ -684,13 +673,15 @@ fn signature_submit() {
         .unwrap();
     assert_eq!(frame.parts.len(), 4);
 
-    // The proposal as `sw` reads it: the intent, then both signatures.
+    // The proposal as `sw` reads it: the header, the approval, then both signatures.
     let one = api
         .call("GET", &format!("/api/v1/proposals/{ID}"), None)
         .unwrap();
     let parts = sw_api::parts::parse(&one.body).unwrap();
-    assert_eq!(parts.len(), 3);
-    assert_eq!(parts[0], intent.as_slice());
+    assert_eq!(parts.len(), 4);
+    let head = Work::parse_held(parts[0]).unwrap();
+    assert_eq!((head.id.as_str(), head.parts.signatures), (ID, 2));
+    assert_eq!(parts[1], intent.as_slice());
 
     // Eight signatures at most: the ninth is refused. They come from keys that this person holds.
     for seed in 60..66u8 {
@@ -718,6 +709,559 @@ fn signature_submit() {
     api.sign_in(&key);
     expect(&post_signature(&api, ended, &late), 404, Fail::NotFound);
     let _ = lead;
+}
+
+/// The parts of `POST /api/v1/proposals`, with a header that says what is there.
+#[derive(Clone, Default)]
+struct Sent {
+    texts: Vec<Vec<u8>>,
+    files: Option<Vec<u8>>,
+    list: Option<Vec<u8>>,
+    signature: Option<Vec<u8>>,
+    draft: Option<Vec<u8>>,
+}
+
+impl Sent {
+    fn of(wanted: &[Wanted<'_>]) -> Sent {
+        let texts: Vec<Vec<u8>> = wanted.iter().map(Wanted::text).collect();
+        let files: Vec<u8> = wanted
+            .iter()
+            .filter_map(|it| it.file)
+            .flatten()
+            .copied()
+            .collect();
+        let list = (texts.len() > 1).then(|| list_of(&texts));
+        Sent {
+            texts,
+            files: Some(files).filter(|files| !files.is_empty()),
+            list,
+            signature: None,
+            draft: None,
+        }
+    }
+
+    /// Signed with this key, the list when there is one.
+    fn by(self, key: &TestKey) -> Sent {
+        let signature = match &self.list {
+            Some(list) => key.sign_hardware(Namespace::List, list, 0x01, 1),
+            None => key.sign_hardware(Namespace::Intent, &self.texts[0], 0x01, 1),
+        };
+        Sent {
+            signature: Some(signature.unwrap()),
+            ..self
+        }
+    }
+
+    fn body(&self) -> Vec<u8> {
+        let header = Sending {
+            approvals: u32::try_from(self.texts.len()).unwrap(),
+            files: self.files.is_some(),
+            signature: self.signature.is_some(),
+            draft: self.draft.is_some(),
+            changes: None,
+        }
+        .to_bytes()
+        .unwrap();
+        let beside = [&self.files, &self.list, &self.signature, &self.draft];
+        let mut parts: Vec<&[u8]> = vec![&header];
+        parts.extend(self.texts.iter().map(Vec::as_slice));
+        parts.extend(beside.into_iter().flatten().map(Vec::as_slice));
+        sw_api::parts::write(&parts).unwrap()
+    }
+}
+
+fn list_of(texts: &[Vec<u8>]) -> Vec<u8> {
+    let approvals = texts.iter().map(|text| sha256(text)).collect();
+    v2::approval::List { approvals }.to_bytes().unwrap()
+}
+
+fn send(api: &Api, sent: &Sent) -> Response {
+    let body = sent.body();
+    api.call("POST", "/api/v1/proposals", Some((PARTS, &body)))
+        .unwrap()
+}
+
+fn undecided(api: &Api) -> Vec<sw_docs::Proposal> {
+    let listed = api.call("GET", "/api/v1/proposals", None).unwrap();
+    Proposals::parse(&listed.body).unwrap().items
+}
+
+/// A Horizon with a server, and an Operator with a key who is signed in.
+fn with_sender(name: &str) -> (Horizon, Api, TestKey) {
+    let horizon = Horizon::start(name, false);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    let person = horizon.person("admin-dev", Role::Operator);
+    let key = TestKey::new(51).unwrap();
+    horizon.register("admin-dev", &key);
+    let mut api = horizon.client(&person);
+    api.sign_in(&key);
+    (horizon, api, key)
+}
+
+const TWO: &str = "3m8v1x7c5n2b9k4j6h0g8f3d2s";
+const THREE: &str = "5q2w8r4t6y1p9a3s7d0f5g2h4j";
+
+/// C8 5: an approval as `sw` sends it, with a file and a signature, and then a list with one signature for all of it.
+#[test]
+fn sending() {
+    let (horizon, api, key) = with_sender("sending");
+    let created = horizon.now.load(Ordering::SeqCst);
+    let shop = Wanted {
+        created,
+        file: Some(b"greeting = hello"),
+        ..SHOP
+    };
+    let mut sent = Sent::of(&[shop]).by(&key);
+    sent.draft = Some(b"services: {}".to_vec());
+    let answer = send(&api, &sent);
+    assert_eq!(answer.status, 200, "{:?}", refusal(&answer));
+    let said = Proposals::parse(&answer.body).unwrap().items;
+    assert_eq!(said, undecided(&api));
+    assert_eq!((said.len(), said[0].signatures, said[0].list), (1, 1, None));
+    assert_eq!(said[0].digest, sha256(&sent.texts[0]));
+    let draft = horizon.world.people().draft("app-1", "shop").unwrap();
+    assert_eq!(draft.as_deref(), Some("services: {}"));
+    // It is on its way to the server, with the file.
+    let frame = |id: &str| {
+        let names = outbox::list(&horizon.world.layout, "app-1").unwrap();
+        let name = names.iter().find(|name| name.id == id).unwrap();
+        outbox::read(&horizon.world.layout, "app-1", name)
+            .unwrap()
+            .unwrap()
+            .parts
+    };
+    let parts = frame(ID);
+    assert_eq!(parts.len(), 4);
+    let head = Work::parse(&parts[0]).unwrap();
+    assert_eq!((head.parts.files, head.parts.signatures), (Some(16), 1));
+    assert_eq!(parts[1], sent.texts[0]);
+    assert_eq!(parts[2], b"greeting = hello");
+    assert_eq!(parts[3], sent.signature.unwrap());
+
+    // Two in a list, without a signature: they wait, and nothing goes to the server.
+    let blog = Wanted {
+        id: TWO,
+        app: "blog",
+        file: Some(b"one"),
+        ..shop
+    };
+    let notes = Wanted {
+        id: THREE,
+        app: "notes",
+        file: Some(b"other"),
+        ..shop
+    };
+    let sent = Sent::of(&[blog, notes]);
+    let answer = send(&api, &sent);
+    assert_eq!(answer.status, 200, "{:?}", refusal(&answer));
+    let list = sent.list.clone().unwrap();
+    assert_eq!(undecided(&api).len(), 3);
+    for one in Proposals::parse(&answer.body).unwrap().items {
+        assert_eq!((one.signatures, one.list), (0, Some(sha256(&list))));
+    }
+    let queued = || outbox::list(&horizon.world.layout, "app-1").unwrap().len();
+    assert_eq!(queued(), 1);
+    // Whoever reads one gets its own file and the list, which is what they sign.
+    let read = |id: &str| {
+        let one = api.call("GET", &format!("/api/v1/proposals/{id}"), None);
+        let body = one.unwrap().body;
+        let parts = sw_api::parts::parse(&body).unwrap();
+        parts.into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>()
+    };
+    let parts = read(THREE);
+    assert_eq!(
+        parts[1..],
+        [sent.texts[1].clone(), b"other".to_vec(), list.clone()]
+    );
+    // The list signed in the namespace of an approval, and an approval in the one of a list, are no signatures.
+    for (namespace, message) in [
+        (Namespace::Intent, &list),
+        (Namespace::List, &sent.texts[1]),
+        (Namespace::Request, &list),
+    ] {
+        let wrong = key.sign_hardware(namespace, message, 0x01, 1).unwrap();
+        expect(
+            &post_signature(&api, THREE, &wrong),
+            400,
+            Fail::BadSignature,
+        );
+    }
+    // One signature over the list counts for both, and both go to the server with it.
+    let over = key.sign_hardware(Namespace::List, &list, 0x01, 1).unwrap();
+    assert_eq!(post_signature(&api, THREE, &over).status, 200);
+    assert_eq!(queued(), 3);
+    for (id, text, file) in [(TWO, 0, &b"one"[..]), (THREE, 1, b"other")] {
+        let parts = frame(id);
+        let head = Work::parse(&parts[0]).unwrap();
+        assert_eq!(head.parts.signatures, 0);
+        assert_eq!(head.parts.list, Some((sha256(&list), 1)));
+        let all = [
+            sent.texts[text].clone(),
+            file.to_vec(),
+            list.clone(),
+            over.clone(),
+        ];
+        assert_eq!(parts[1..], all, "{id}");
+    }
+    expect(&post_signature(&api, TWO, &over), 409, Fail::Conflict);
+    // Another key signs one of them alone. The server gets the list for the signature over it, and only there.
+    let second = TestKey::new(52).unwrap();
+    horizon.register("admin-dev", &second);
+    let alone = second
+        .sign_hardware(Namespace::Intent, &sent.texts[0], 0x01, 1)
+        .unwrap();
+    assert_eq!(post_signature(&api, TWO, &alone).status, 200);
+    let parts = frame(TWO);
+    let head = Work::parse(&parts[0]).unwrap();
+    assert_eq!((head.parts.signatures, head.parts.list.unwrap().1), (1, 1));
+    assert_eq!(parts[4..], [alone, over.clone()]);
+    let signatures: Vec<u32> = undecided(&api).iter().map(|one| one.signatures).collect();
+    assert_eq!(signatures.iter().sum::<u32>(), 4);
+}
+
+/// What Horizon does not take: nothing of it is kept, and nothing goes to a server.
+#[test]
+fn sending_refused() {
+    let (horizon, api, key) = with_sender("sending-refused");
+    enrolled(&horizon, "web-1", RecordState::Revoked);
+    let created = horizon.now.load(Ordering::SeqCst);
+    let shop = Wanted { created, ..SHOP };
+    let filed = Wanted {
+        file: Some(b"greeting = hello"),
+        ..shop
+    };
+    let blog = Wanted {
+        id: TWO,
+        app: "blog",
+        ..shop
+    };
+    let changed = |change: &dyn Fn(&mut Sent), of: &[Wanted<'_>]| {
+        let mut sent = Sent::of(of).by(&key);
+        change(&mut sent);
+        sent
+    };
+    let theirs = TestKey::new(53).unwrap();
+    horizon.person("admin-ops", Role::Admin);
+    horizon.register("admin-ops", &theirs);
+    let refused = [
+        (
+            "in another's name",
+            403,
+            Fail::Forbidden,
+            Sent::of(&[Wanted {
+                proposer: "admin-ops",
+                ..shop
+            }])
+            .by(&key),
+        ),
+        (
+            "signed by another's key",
+            403,
+            Fail::Forbidden,
+            Sent::of(&[shop]).by(&theirs),
+        ),
+        (
+            "a server that is not there",
+            404,
+            Fail::NotFound,
+            Sent::of(&[Wanted {
+                node: "edge-1",
+                ..shop
+            }])
+            .by(&key),
+        ),
+        (
+            "a server that was removed",
+            404,
+            Fail::NotFound,
+            Sent::of(&[Wanted {
+                node: "web-1",
+                ..shop
+            }])
+            .by(&key),
+        ),
+        (
+            "one that has ended",
+            400,
+            Fail::BadFormat,
+            Sent::of(&[Wanted {
+                created: created - 3000,
+                ..shop
+            }])
+            .by(&key),
+        ),
+        (
+            "one from the future",
+            400,
+            Fail::BadFormat,
+            Sent::of(&[Wanted {
+                created: created + 61,
+                ..shop
+            }])
+            .by(&key),
+        ),
+        (
+            "another file",
+            400,
+            Fail::BadFormat,
+            changed(
+                &|it| it.files = Some(b"greeting = HELLO".to_vec()),
+                &[filed],
+            ),
+        ),
+        (
+            "a file that is too short",
+            400,
+            Fail::BadFormat,
+            changed(&|it| it.files = Some(b"greeting = hell".to_vec()), &[filed]),
+        ),
+        (
+            "more than the file",
+            400,
+            Fail::BadFormat,
+            changed(
+                &|it| it.files = Some(b"greeting = hello!".to_vec()),
+                &[filed],
+            ),
+        ),
+        (
+            "no file",
+            400,
+            Fail::BadFormat,
+            changed(&|it| it.files = None, &[filed]),
+        ),
+        (
+            "a file nobody named",
+            400,
+            Fail::BadFormat,
+            changed(&|it| it.files = Some(b"x".to_vec()), &[shop]),
+        ),
+        (
+            "a list of others",
+            400,
+            Fail::BadFormat,
+            changed(
+                &|it| it.list = Some(list_of(&[b"a".to_vec(), b"b".to_vec()])),
+                &[shop, blog],
+            ),
+        ),
+        (
+            "a list with one more",
+            400,
+            Fail::BadFormat,
+            changed(
+                &|it| {
+                    let mut all = it.texts.clone();
+                    all.push(b"c".to_vec());
+                    it.list = Some(list_of(&all));
+                },
+                &[shop, blog],
+            ),
+        ),
+        (
+            "a list signed as one approval",
+            400,
+            Fail::BadSignature,
+            changed(
+                &|it| {
+                    let list = it.list.clone().unwrap();
+                    it.signature = Some(
+                        key.sign_hardware(Namespace::Intent, &list, 0x01, 1)
+                            .unwrap(),
+                    );
+                },
+                &[shop, blog],
+            ),
+        ),
+        (
+            "a list with a signature over one of it",
+            400,
+            Fail::BadSignature,
+            changed(
+                &|it| {
+                    it.signature = Some(
+                        key.sign_hardware(Namespace::Intent, &it.texts[0], 0x01, 1)
+                            .unwrap(),
+                    );
+                },
+                &[shop, blog],
+            ),
+        ),
+        (
+            "the same id twice",
+            409,
+            Fail::Conflict,
+            Sent::of(&[shop, Wanted { id: ID, ..blog }]).by(&key),
+        ),
+        (
+            "the same start of an id twice",
+            409,
+            Fail::Conflict,
+            Sent::of(&[
+                shop,
+                Wanted {
+                    id: "7k2f9qxm00000000000000000a",
+                    ..blog
+                },
+            ])
+            .by(&key),
+        ),
+        (
+            "a draft that is no text",
+            400,
+            Fail::BadFormat,
+            changed(&|it| it.draft = Some(vec![0xff, 0xfe]), &[shop]),
+        ),
+        (
+            "a draft that is too long",
+            413,
+            Fail::TooLarge,
+            changed(&|it| it.draft = Some(vec![b'a'; 262_145]), &[shop]),
+        ),
+        (
+            "not the one form",
+            400,
+            Fail::BadFormat,
+            changed(
+                &|it| {
+                    let text = String::from_utf8(it.texts[0].clone()).unwrap();
+                    it.texts[0] = text
+                        .replace("updates = show", "updates =  show")
+                        .into_bytes();
+                },
+                &[shop],
+            ),
+        ),
+        (
+            "version 1",
+            400,
+            Fail::BadVersion,
+            changed(
+                &|it| {
+                    let text = String::from_utf8(it.texts[0].clone()).unwrap();
+                    it.texts[0] = text.replace("version = 2\n", "version = 1\n").into_bytes();
+                },
+                &[shop],
+            ),
+        ),
+    ];
+    for (what, status, why, sent) in &refused {
+        let answer = send(&api, sent);
+        assert_eq!((answer.status, answer.refusal()), (*status, *why), "{what}");
+    }
+    // A header that counts wrong.
+    let good = Sent::of(&[shop]).by(&key);
+    let body = good.body();
+    let parts = sw_api::parts::parse(&body).unwrap();
+    for parts in [&parts[..2], &[&parts[..], &[b"more"]].concat()] {
+        let body = sw_api::parts::write(parts).unwrap();
+        let answer = api.call("POST", "/api/v1/proposals", Some((PARTS, &body)));
+        expect(&answer.unwrap(), 400, Fail::BadFormat);
+    }
+    assert!(undecided(&api).is_empty());
+    assert!(
+        outbox::list(&horizon.world.layout, "app-1")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(horizon.world.people().bytes_of("admin-dev").unwrap(), 0);
+
+    // Taken once, and not again: not the same one, and not another with the same short reference.
+    assert_eq!(send(&api, &good).status, 200);
+    expect(&send(&api, &good), 409, Fail::Conflict);
+    let like = Wanted {
+        id: "7k2f9qxm00000000000000000a",
+        ..blog
+    };
+    expect(&send(&api, &Sent::of(&[like])), 409, Fail::Conflict);
+    assert_eq!(undecided(&api).len(), 1);
+
+    // A role that does not write, and nobody at all.
+    let viewer = horizon.person("viewer-one", Role::Viewer);
+    let key = TestKey::new(54).unwrap();
+    horizon.register("viewer-one", &key);
+    let mut sees = horizon.client(&viewer);
+    let own = Wanted {
+        proposer: "viewer-one",
+        ..blog
+    };
+    expect(&send(&sees, &Sent::of(&[own])), 401, Fail::Unauthorized);
+    sees.sign_in(&key);
+    expect(
+        &send(&sees, &Sent::of(&[own]).by(&key)),
+        403,
+        Fail::Forbidden,
+    );
+}
+
+/// Somebody who sends without end fills neither the list nor the disk, and the others can still send.
+#[test]
+fn sending_has_room_for_everybody() {
+    let (horizon, api, key) = with_sender("sending-room");
+    let created = horizon.now.load(Ordering::SeqCst);
+    let ids: Vec<String> = (0..60u32)
+        .map(|n| format!("{n:08}aaaaaaaaaaaaaaaaaa"))
+        .collect();
+    let shop = |id| Wanted {
+        id,
+        created,
+        ..SHOP
+    };
+    let many = |of: std::ops::Range<usize>| {
+        let all: Vec<Wanted<'_>> = ids[of].iter().map(|id| shop(id.as_str())).collect();
+        Sent::of(&all)
+    };
+    for of in [0..24, 24..48] {
+        assert_eq!(send(&api, &many(of)).status, 200);
+    }
+    // 48 wait. Three more would be 51, and two are 50.
+    expect(&send(&api, &many(48..51)), 503, Fail::Busy);
+    assert_eq!(undecided(&api).len(), 48);
+    assert_eq!(send(&api, &many(48..50)).status, 200);
+    expect(
+        &send(&api, &Sent::of(&[shop(&ids[50])]).by(&key)),
+        503,
+        Fail::Busy,
+    );
+    assert_eq!(
+        undecided(&api).len(),
+        50,
+        "the longest list of one person reads"
+    );
+    // Another person has as much room.
+    let person = horizon.person("deploy-one", Role::Operator);
+    let key = TestKey::new(55).unwrap();
+    horizon.register("deploy-one", &key);
+    let mut second = horizon.client(&person);
+    second.sign_in(&key);
+    let theirs = Wanted {
+        proposer: "deploy-one",
+        ..shop(&ids[51])
+    };
+    assert_eq!(send(&second, &Sent::of(&[theirs])).status, 200);
+}
+
+/// The one call that takes more than 1 MiB takes up to 4, and no other does.
+#[test]
+fn sending_takes_large_files() {
+    let (horizon, api, key) = with_sender("sending-large");
+    let created = horizon.now.load(Ordering::SeqCst);
+    let file = vec![b'x'; 524_288];
+    let ids = [ID, TWO, THREE];
+    let all = ids.map(|id| Wanted {
+        id,
+        created,
+        file: Some(&file),
+        ..SHOP
+    });
+    let sent = Sent::of(&all).by(&key);
+    assert!(sent.body().len() > 1024 * 1024);
+    let answer = send(&api, &sent);
+    assert_eq!(answer.status, 200, "{:?}", refusal(&answer));
+    assert_eq!(
+        outbox::list(&horizon.world.layout, "app-1").unwrap().len(),
+        3
+    );
 }
 
 /// A receipt of the node for an intent, put where the parse process puts it. The node names the intent only when
@@ -1382,7 +1926,7 @@ fn bundle_submit() {
     let frame = outbox::read(&horizon.world.layout, "app-1", &names[0])
         .unwrap()
         .unwrap();
-    let work = v2::wire::Work::parse(&frame.parts[0]).unwrap();
+    let work = Work::parse(&frame.parts[0]).unwrap();
     assert_eq!(
         (work.kind, work.parts.signatures, work.digest),
         (WorkKind::Bundle, 1, sha256(&policy))

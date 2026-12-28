@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
+use sw_docs::v2::Action;
+use sw_docs::v2::approval::{Approval, Ask, Change, List};
 use sw_docs::v2::open::{About, Address};
-use sw_docs::{Action, Intent};
 use sw_store::Proposal;
 use sw_ui::page::Told;
 
@@ -38,26 +39,84 @@ fn short(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
+/// The images that an approval asks for, each once.
+fn images(approval: &Approval) -> Vec<String> {
+    let Ask::App(_, Change::Deploy(deploy)) = &approval.ask else {
+        return Vec::new();
+    };
+    let mut images: Vec<String> = deploy
+        .containers
+        .iter()
+        .map(|container| container.image.to_string())
+        .collect();
+    images.sort_unstable();
+    images.dedup();
+    images
+}
+
+/// What a request is, in a few words: "Deploy of photos".
+fn what(proposal: &Proposal) -> String {
+    let word = match Action::from_word(&proposal.action) {
+        Some(Action::Deploy) => "Deploy",
+        Some(Action::Remove) => "Removal",
+        Some(Action::Update) => "Update",
+        Some(Action::Undo) => "Undo",
+        Some(Action::Backup) => "Backup",
+        Some(Action::Restore) => "Restore",
+        Some(Action::Start) => "Start",
+        Some(Action::Stop) => "Stop",
+        Some(Action::Restart) => "Restart",
+        Some(Action::MoveBack) => return format!("Move of {} back to Docker", of(proposal)),
+        Some(Action::Unlock) => "Unlock",
+        Some(Action::Lock | Action::SelfOff) | None => "Request",
+    };
+    format!("{word} of {}", of(proposal))
+}
+
+/// What a request is about, by name.
+fn of(proposal: &Proposal) -> &str {
+    match (&proposal.app, &proposal.docker) {
+        (Some(app), _) => app,
+        (None, Some(_)) => "a container in Docker",
+        (None, None) => &proposal.node,
+    }
+}
+
+/// What a request is about, and where.
+fn of_where(proposal: &Proposal) -> String {
+    if proposal.app.is_none() && proposal.docker.is_none() {
+        proposal.node.clone()
+    } else {
+        format!("{} on {}", of(proposal), proposal.node)
+    }
+}
+
+/// How many others came in the same list.
+fn others(app: &App, proposal: &Proposal) -> Result<usize, sw_store::Error> {
+    let Some(digest) = &proposal.list else {
+        return Ok(0);
+    };
+    let list = app.people().proposal_list(digest)?;
+    let list = list.and_then(|list| List::parse(&list).ok());
+    Ok(list.map_or(0, |list| list.approvals.len().saturating_sub(1)))
+}
+
 fn request(app: &App, proposal: Proposal) -> Result<Option<Request>, sw_store::Error> {
     let held = app.people().signatures(&proposal.id)?;
     let progress = relay::progress(app, &proposal, &held);
     let Some(standing) = standing(app.now(), &proposal, &progress) else {
         return Ok(None);
     };
-    let intent = Intent::parse(&proposal.intent).ok();
+    let approval = Approval::parse(&proposal.intent).ok();
     let mut signers: Vec<String> = held.into_iter().map(|one| one.person).collect();
     signers.sort_unstable();
     signers.dedup();
     Ok(Some(Request {
         short: short(&proposal.id),
-        removal: proposal.action == "remove",
-        image: intent.as_ref().and_then(|intent| match &intent.action {
-            Action::Deploy(deploy) => {
-                Some(format!("{}/{}", deploy.image.registry, deploy.image.path))
-            }
-            Action::Remove => None,
-        }),
-        reason: intent.map(|intent| intent.reason).unwrap_or_default(),
+        what: what(&proposal),
+        others: others(app, &proposal)?,
+        images: approval.as_ref().map(images).unwrap_or_default(),
+        reason: approval.and_then(|it| it.reason).unwrap_or_default(),
         digest: hex(&proposal.digest),
         app: proposal.app,
         node: proposal.node,
@@ -105,7 +164,7 @@ pub(crate) fn moved(ctx: &Ctx<'_>, reference: &str) -> Reply {
         Err(why) => return ctx.failed(&format!("the proposals: {why}")),
     };
     match Scene::of(ctx) {
-        Ok(scene) => redirect(&scene.place(&proposal.node, &proposal.app)),
+        Ok(scene) => redirect(&scene.place(&proposal.node, proposal.app.as_deref())),
         Err(reply) => reply,
     }
 }
@@ -135,7 +194,8 @@ pub(crate) fn open(ctx: &Ctx<'_>, reference: &str) -> Reply {
         Ok(scene) => view::opens(
             &scene,
             &short(&proposal.id),
-            (&proposal.node, &proposal.app),
+            &of_where(&proposal),
+            &scene.place(&proposal.node, proposal.app.as_deref()),
             &address,
         ),
         Err(reply) => reply,
@@ -165,10 +225,11 @@ pub(crate) async fn send_again(ctx: &Ctx<'_>, reference: &str) -> Reply {
     let words = if sent {
         format!(
             "The approval of {} was sent to {} again",
-            proposal.app, proposal.node
+            of(&proposal),
+            proposal.node
         )
     } else {
-        format!("The approval of {} cannot be sent now", proposal.app)
+        format!("The approval of {} cannot be sent now", of(&proposal))
     };
     tell(
         ctx,
@@ -179,7 +240,7 @@ pub(crate) async fn send_again(ctx: &Ctx<'_>, reference: &str) -> Reply {
         },
     );
     match Scene::of(ctx) {
-        Ok(scene) => redirect(&scene.place(&proposal.node, &proposal.app)),
+        Ok(scene) => redirect(&scene.place(&proposal.node, proposal.app.as_deref())),
         Err(reply) => reply,
     }
 }

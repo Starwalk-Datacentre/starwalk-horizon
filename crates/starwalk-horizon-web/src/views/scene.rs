@@ -491,11 +491,10 @@ impl<'a> Scene<'a> {
     }
 
     /// The page of an app, or of its server while the server does not report it.
-    pub(crate) fn place(&self, node: &str, app: &str) -> String {
-        if self.reports(node, app) {
-            format!("/apps/{node}/{app}")
-        } else {
-            format!("/servers/{node}")
+    pub(crate) fn place(&self, node: &str, app: Option<&str>) -> String {
+        match app.filter(|app| self.reports(node, app)) {
+            Some(app) => format!("/apps/{node}/{app}"),
+            None => format!("/servers/{node}"),
         }
     }
 
@@ -512,8 +511,11 @@ impl<'a> Scene<'a> {
         let of = self.requests.iter().filter(|request| {
             request.node == node
                 && match app {
-                    Some(app) => request.app == app,
-                    None => !self.reports(node, &request.app),
+                    Some(app) => request.app.as_deref() == Some(app),
+                    None => !request
+                        .app
+                        .as_deref()
+                        .is_some_and(|app| self.reports(node, app)),
                 }
         });
         html! { @for request in of { (request.note(self)) } }
@@ -723,7 +725,9 @@ impl<'a> Scene<'a> {
         if self.writer {
             for request in &self.requests {
                 if request.asks(&self.ctx.client.person) {
-                    list.push(request.need(self.place(&request.node, &request.app), self.now));
+                    list.push(
+                        request.need(self.place(&request.node, request.app.as_deref()), self.now),
+                    );
                 }
             }
         }

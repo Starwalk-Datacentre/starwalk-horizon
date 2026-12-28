@@ -13,7 +13,7 @@
 
 use sw_text::Refusal;
 
-use crate::api::{self, Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SwConf, SwNode};
+use crate::api::{self, Challenge, Enrol, ErrorDoc, Keys, NodeConf, SwConf, SwNode};
 use crate::config::{self, Config};
 use crate::denylist::{self, Denylist};
 use crate::hcall::{self, Direction, Hcall, Verb};
@@ -468,10 +468,24 @@ pub fn api_docs(data: &[u8]) -> Result<(), Fault> {
     )?;
     both(
         data,
-        "format = starwalk-proposals\nversion = 1\n",
-        api::PROPOSALS_SCHEMA.max_bytes,
-        Proposals::parse,
-        Proposals::to_bytes,
+        "format = starwalk-proposals\nversion = 2\n",
+        v2::sending::PROPOSALS_SCHEMA.max_bytes,
+        v2::sending::Proposals::parse,
+        v2::sending::Proposals::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-sending\nversion = 1\n",
+        v2::sending::SENDING_SCHEMA.max_bytes,
+        v2::sending::Sending::parse,
+        v2::sending::Sending::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-work\nversion = 2\nkind = intent\n",
+        v2::wire::WORK_SCHEMA.max_bytes,
+        v2::wire::Work::parse_held,
+        v2::wire::Work::to_held_bytes,
     )?;
     both(
         data,

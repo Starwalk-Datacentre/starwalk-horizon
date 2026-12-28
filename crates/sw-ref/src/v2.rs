@@ -394,6 +394,105 @@ fn session_rules(doc: &Doc) -> Result<(), &'static str> {
     must(good, "about in none of its forms")
 }
 
+/// C8 5: what follows when `sw` sends approvals.
+pub static SENDING: Schema = schema(
+    "starwalk-sending",
+    &[1],
+    (65_536, text::MAX_LINES),
+    &[
+        req("approvals", Ty::Range(1, 24)),
+        opt("files", Ty::Enum(&["yes"])),
+        opt("list", Ty::Enum(&["yes"])),
+        opt("signature", Ty::Enum(&["yes"])),
+        opt("draft", Ty::Enum(&["yes"])),
+        opt("changes", Ty::Digest),
+    ],
+    &[],
+);
+
+/// C8 5: the list goes with two approvals or more, the draft and the changes with one.
+fn sending_rules(doc: &Doc) -> Result<(), &'static str> {
+    let alone = doc.get("approvals") == Some("1");
+    must(
+        doc.has("list") != alone,
+        "a list with two or more, and with no less",
+    )?;
+    must(
+        alone || !(doc.has("draft") || doc.has("changes")),
+        "a draft or changes of more than one",
+    )
+}
+
+/// C8 5: what waits for people.
+pub static PROPOSALS: Schema = schema(
+    "starwalk-proposals",
+    &[2],
+    (65_536, text::MAX_LINES),
+    &[req("time", Ty::Time)],
+    &[Kind {
+        name: "proposal",
+        max: usize::MAX,
+        keys: &[
+            req("id", Ty::Id),
+            req("node", Ty::Name),
+            opt("app", Ty::Name),
+            opt("docker", Ty::Dockerid),
+            opt("environment", Ty::Name),
+            req("action", Ty::Named(&ACTIONS)),
+            req("proposer", Ty::Name),
+            req("created", Ty::Time),
+            req("expires", Ty::Time),
+            req("digest", Ty::Digest),
+            opt("list", Ty::Digest),
+            req("signatures", Ty::Uint),
+        ],
+    }],
+);
+
+/// C8 5 and C2 3.1: each row is what an entry names, and what can be asked of it.
+fn proposals_rules(doc: &Doc) -> Result<(), &'static str> {
+    for one in doc.sections_of("proposal") {
+        let named = ["app", "docker", "environment"].map(|key| one.get(key).is_some());
+        let action = one.get("action").unwrap_or("");
+        let good = match named {
+            [true, false, true] => action != "unlock",
+            [false, true, true] => FOR_DOCKER.contains(&action),
+            [false, false, false] => action == "unlock",
+            _ => false,
+        };
+        must(good, "an action of something else")?;
+    }
+    Ok(())
+}
+
+/// C8 5: the keys of [`WORK`], and nobody has to have signed the list yet.
+pub static HELD: Schema = schema(
+    "starwalk-work",
+    &[2],
+    (4096, text::MAX_LINES),
+    &[
+        req("kind", Ty::Enum(&["intent"])),
+        req("id", Ty::Id),
+        req("digest", Ty::Digest),
+        FILES,
+        opt("list", Ty::Digest),
+        req("signatures", Ty::Range(0, 8)),
+        opt("list_signatures", Ty::Range(0, 8)),
+    ],
+    &[],
+);
+
+/// C8 5: the header of a request as Horizon holds it.
+fn held_rules(doc: &Doc) -> Result<(), &'static str> {
+    must(
+        doc.has("list") == doc.has("list_signatures"),
+        "a list and its signatures",
+    )?;
+    let number = |key| doc.get(key).and_then(uint_value).unwrap_or(0);
+    let all = number("signatures") + number("list_signatures");
+    must(all <= 8, "at most 8 signatures in all")
+}
+
 /// C8 5: what the server said to the click. The codes are the table of C2 9.3, row by row.
 pub static ANSWER: Schema = schema(
     "starwalk-answer",
@@ -1210,13 +1309,16 @@ pub(crate) fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
 }
 
 /// The groups of cases, each with its schema. The cases of `hcall-2` and `hcall-2-answer` name a verb.
-pub static GROUPS: [(&str, &Schema); 21] = [
+pub static GROUPS: [(&str, &Schema); 24] = [
     ("policy-2", &POLICY),
     ("click", &CLICK),
     ("ask", &ASK),
     ("answer", &ANSWER),
     ("session", &SESSION),
     ("open", &OPEN),
+    ("sending", &SENDING),
+    ("proposals", &PROPOSALS),
+    ("held", &HELD),
     ("work-2", &WORK),
     ("workack-2", &WORKACK),
     ("read-2", &READ),
@@ -1266,6 +1368,9 @@ pub fn check(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Doc, Refuse>
         "policy-2" => policy_rules(&doc),
         "click" | "ask" => click_rules(&doc),
         "session" => session_rules(&doc),
+        "sending" => sending_rules(&doc),
+        "proposals" => proposals_rules(&doc),
+        "held" => held_rules(&doc),
         "work-2" => work_rules(&doc),
         "workack-2" | "answer" => must(
             (doc.get("status") == Some("refused")) == doc.has("code"),

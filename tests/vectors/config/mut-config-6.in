@@ -1,6 +1,6 @@
 format = starwalk-config
-version = 1
-org@= example-org
+ve	sion = 1
+org = example-org
 address = 10.0.0.5
 people_port = 8443
 agent_port = 9443

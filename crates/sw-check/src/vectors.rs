@@ -15,7 +15,7 @@ use sw_docs::icall::{self, Icall, Op};
 use sw_docs::{
     Bye, Challenge, Config, Csr, Denylist, Enrol, ErrorDoc, Hello, Intent, IssuerState, Keys, Logs,
     NodeConf, NodeKey, NodeRecord, NodeSerials, NodeState, OwnerFile, Person, Policy, Proposals,
-    Read, Receipt, Report as NodeReport, SessionDoc, Stored, Welcome, Work, WorkAck, v2,
+    Read, Receipt, Report as NodeReport, Sending, SessionDoc, Stored, Welcome, Work, WorkAck, v2,
 };
 use sw_policy::{bundle, intent};
 use sw_sig::{Namespace, Require, armor, check_blob, check_ecdsa, sha256, verify};
@@ -213,6 +213,8 @@ fn is_covered(group: &str) -> bool {
             | "open"
             | "keys"
             | "proposals"
+            | "sending"
+            | "held"
             | "frame"
             | "lframe"
             | "receipt-position"
@@ -565,6 +567,8 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         "open" => v2::open::Open::parse(input)?.to_bytes(),
         "keys" => Keys::parse(input)?.to_bytes(),
         "proposals" => Proposals::parse(input)?.to_bytes(),
+        "sending" => Sending::parse(input)?.to_bytes(),
+        "held" => v2::wire::Work::parse_held(input)?.to_held_bytes(),
         "hcall" | "hcall-answer" => {
             let direction = if group == "hcall" {
                 Direction::Request

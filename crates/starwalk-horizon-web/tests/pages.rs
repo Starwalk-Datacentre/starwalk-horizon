@@ -1147,49 +1147,20 @@ fn member(world: &World, address: SocketAddr, name: &str, role: Role) -> (Person
 
 /// A request to deploy an app, as `sw` leaves it with Horizon.
 fn asked(world: &World, id: &str, node: &str, app: &str, lasts: u64) {
-    use sw_docs::{Action, Deploy, Intent};
-    let made = now();
-    let bytes = Intent {
-        id: id.to_owned(),
-        node: node.to_owned(),
-        app: app.to_owned(),
-        environment: "production".to_owned(),
+    common::Wanted {
+        id,
+        node,
+        app,
+        environment: "production",
         generation: 43,
-        created: made,
-        expires: made + lasts,
-        proposer: "admin-dev".to_owned(),
-        action: Action::Deploy(Deploy {
-            image: sw_text::Image {
-                registry: "docker.io".to_owned(),
-                path: "traefik/whoami".to_owned(),
-                digest: [7; 32],
-            },
-            port: 8080,
-            health: sw_text::Health::Tcp,
-            health_wait: None,
-            memory_mb: None,
-            cpu_millis: None,
-        }),
-        reason: "Ship the <fix>".to_owned(),
+        created: now(),
+        lasts,
+        proposer: "admin-dev",
+        reason: "Ship the <fix>",
+        image: "docker.io/traefik/whoami",
+        file: None,
     }
-    .to_bytes()
-    .unwrap();
-    world
-        .people()
-        .add_proposal(&sw_store::NewProposal {
-            id,
-            node,
-            app,
-            environment: "production",
-            action: "deploy",
-            proposer: "admin-dev",
-            created: made,
-            expires: made + lasts,
-            intent: &bytes,
-            digest: &sha256(&bytes),
-            generation: 43,
-        })
-        .unwrap();
+    .hold(world);
 }
 
 /// A request that waits for people has no page of its own: it stands under Needs attention and with its app, or with
@@ -1311,6 +1282,7 @@ fn a_request_waits_where_it_belongs() {
                 person: "admin-ops".to_owned(),
                 signature: b"a signature".to_vec(),
                 added: now(),
+                over_list: false,
             },
         )
         .unwrap();
@@ -1354,6 +1326,114 @@ fn a_request_waits_where_it_belongs() {
             .status,
         404
     );
+}
+
+/// Requests that are not the deploy of one app: each says what it is, and stands with its app or its server.
+#[test]
+fn every_request_says_what_it_is() {
+    let (world, _web, mut admin, csrf, _) = horizon("kinds");
+    enrolled(&world, &["app-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|_| {});
+    let made = now();
+    let row = sw_store::NewProposal {
+        id: "",
+        node: "app-1",
+        app: None,
+        docker: None,
+        environment: None,
+        action: "unlock",
+        proposer: "admin-dev",
+        created: made,
+        expires: made + 3000,
+        intent: b"",
+        digest: &[1; 32],
+        generation: 0,
+        files: None,
+    };
+    let shop = |id, action| sw_store::NewProposal {
+        id,
+        action,
+        app: Some("shop"),
+        environment: Some("production"),
+        ..row
+    };
+    let list = sw_docs::v2::approval::List {
+        approvals: [[1; 32], [2; 32], [3; 32]].into_iter().collect(),
+    };
+    let list = list.to_bytes().unwrap();
+    let alone = [
+        sw_store::NewProposal {
+            id: "11111111aaaaaaaaaaaaaaaaaa",
+            ..row
+        },
+        sw_store::NewProposal {
+            id: "22222222aaaaaaaaaaaaaaaaaa",
+            docker: Some(&[7; 32]),
+            environment: Some("production"),
+            action: "stop",
+            ..row
+        },
+        shop("33333333aaaaaaaaaaaaaaaaaa", "move-back"),
+    ];
+    let digest = sha256(&list);
+    let of_three = sw_store::Beside {
+        list: Some((&digest, &list)),
+        ..sw_store::Beside::default()
+    };
+    let none = sw_store::Beside::default();
+    world.people().add_proposals(&alone, &none, made).unwrap();
+    let restore = [shop("44444444aaaaaaaaaaaaaaaaaa", "restore")];
+    world
+        .people()
+        .add_proposals(&restore, &of_three, made)
+        .unwrap();
+
+    // Without the list of what needs attention, which is the same on every page.
+    let mut main = |at: &str| {
+        admin
+            .get(at)
+            .text()
+            .split_once("<main ")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let server = main("/servers/app-1");
+    let app = main("/apps/app-1/shop");
+    for (page, words) in [
+        (&server, "Unlock of app-1 is waiting for approval"),
+        (
+            &server,
+            "Stop of a container in Docker is waiting for approval",
+        ),
+        (&app, "Move of shop back to Docker is waiting for approval"),
+        (&app, "Restore of shop is waiting for approval"),
+        (&app, "It came with 2 other requests."),
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    assert_eq!(app.matches("It came with").count(), 1);
+    assert!(!server.contains("Restore of shop"), "{server}");
+    assert!(!app.contains("Unlock of"), "{app}");
+    for (short, words, back) in [
+        ("11111111", "The request for app-1<", "/servers/app-1"),
+        (
+            "22222222",
+            "The request for a container in Docker on app-1<",
+            "/servers/app-1",
+        ),
+        (
+            "33333333",
+            "The request for shop on app-1<",
+            "/apps/app-1/shop",
+        ),
+    ] {
+        let page = admin.post(&format!("/requests/{short}/open"), &[("csrf", &csrf)]);
+        let page = page.text();
+        assert!(page.contains(words), "{words}: {page}");
+        assert!(page.contains(&format!("href=\"{back}\"")), "{back}: {page}");
+    }
 }
 
 /// What StarWalk's window does: calls of the API on one person's certificate.
@@ -1549,6 +1629,7 @@ fn session_of_a_link_cannot_click() {
         ("POST", "/api/v1/nodes/app-1/revoke", None),
         ("POST", "/api/v1/bundles", parts),
         ("GET", "/api/v1/proposals", None),
+        ("POST", "/api/v1/proposals", parts),
         ("GET", "/api/v1/nodes/app-1/receipts?epoch=1&after=0", None),
         ("GET", &*one(another), None),
     ] {
@@ -1582,6 +1663,89 @@ fn session_of_a_link_cannot_click() {
         window.word("GET", &one(id), None),
         (401, "unauthorized".to_owned())
     );
+}
+
+/// C8 4.1: a window that was opened to write an approval sends one, and no second one. It signs nothing that others asked
+/// for.
+#[test]
+fn session_of_a_link_sends_one_approval() {
+    use sw_api::PARTS;
+    use sw_docs::Sending;
+    use sw_sig::Namespace;
+    use sw_testkit::TestKey;
+    let (world, web, _, _, _) = horizon("link-sends");
+    enrolled(&world, &["app-1"]);
+    let waits = "11111111aaaaaaaaaaaaaaaaaa";
+    asked(&world, waits, "app-1", "shop", 3000);
+    let at = web.address();
+    let (person, _, _) = member(&world, at, "admin-dev", Role::Admin);
+    let key = TestKey::new(61).unwrap();
+    let line = key.hardware().unwrap().to_string();
+    world.people().add_key("admin-dev", &line, now()).unwrap();
+    let token = "4c7n0w3z6r9t2y5b8d1f4h7k0m";
+    world
+        .people()
+        .open_link_session(
+            &sha256(token.as_bytes()),
+            "admin-dev",
+            &sha256(&person.certificate),
+            "deploy app-1 photos",
+            now(),
+            now() + 900,
+        )
+        .unwrap();
+    let window = Window {
+        token: Some(token.to_owned()),
+        ..Window::of(&world, at, &person)
+    };
+    let send = |id: &str, signed: bool| {
+        let text = common::Wanted {
+            id,
+            node: "app-1",
+            app: "photos",
+            environment: "production",
+            generation: 1,
+            created: now(),
+            lasts: 3000,
+            proposer: "admin-dev",
+            reason: "Photos of the family",
+            image: "docker.io/traefik/whoami",
+            file: None,
+        }
+        .text();
+        let header = Sending {
+            approvals: 1,
+            files: false,
+            signature: true,
+            draft: false,
+            changes: None,
+        };
+        let header = header.to_bytes().unwrap();
+        let signature = if signed {
+            key.sign_hardware(Namespace::Intent, &text, 0x01, 1)
+                .unwrap()
+        } else {
+            b"no signature".to_vec()
+        };
+        let body = sw_api::parts::write(&[&header, &text, &signature]).unwrap();
+        window.word("POST", "/api/v1/proposals", Some((PARTS, &body)))
+    };
+    let (first, second) = ("33333333cccccccccccccccccc", "44444444dddddddddddddddddd");
+    // What is refused takes nothing away.
+    assert_eq!(send(first, false), (400, "bad_signature".to_owned()));
+    assert_eq!(send(first, true).0, 200);
+    assert_eq!(send(second, true), (403, "forbidden".to_owned()));
+    let held = world.people().proposal(second).unwrap();
+    assert!(held.is_none());
+    let intent = world.people().proposal(waits).unwrap().unwrap().intent;
+    let signature = key
+        .sign_hardware(Namespace::Intent, &intent, 0x01, 1)
+        .unwrap();
+    assert_eq!(
+        window.sign(waits, &signature),
+        (403, "forbidden".to_owned())
+    );
+    assert!(world.people().signatures(waits).unwrap().is_empty());
 }
 
 /// The server pages: the list and its empty state, a server and its report, how to add one, who may remove one,

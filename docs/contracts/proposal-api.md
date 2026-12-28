@@ -414,7 +414,7 @@ Limits: 120 calls a minute for one person, and 10 login attempts a minute for on
 
 ## 8. Worked example
 
-Files are in `examples/api/`. The list of proposals there is of version 1, as 0.1.0 writes it. The one of version 2 comes with the code. The login challenge for `admin-ops`, whose certificate is `examples/access/person.pem`:
+Files are in `examples/api/`. What `sw` sends for the two approvals of `examples/list`, one of them with a file, begins with `sending`. What Horizon then gives for one of them begins with `held`. The login challenge for `admin-ops`, whose certificate is `examples/access/person.pem`:
 
 ```
 format = starwalk-challenge
@@ -433,7 +433,7 @@ ssh-keygen -Y verify -f allowed_signers_request -I admin-ops -n starwalk-request
 
 It prints `Good "starwalk-request" signature for admin-ops`. With `-n starwalk-intent` it fails, so a login answer cannot be used as an approval.
 
-The session, the list of proposals with `examples/intent` and one signature so far, and an error:
+The session, the start of what `sw` sends, the list of proposals, and an error:
 
 ```
 format = starwalk-session
@@ -444,21 +444,66 @@ expires = 1797607400
 ```
 
 ```
-format = starwalk-proposals
+format = starwalk-sending
 version = 1
-time = 1797603450
+approvals = 2
+files = yes
+list = yes
+signature = yes
+```
 
-[proposal 7k2f9qxm]
-id = 7k2f9qxm4a8b6c3d5e1g0h2j4n
+```
+format = starwalk-proposals
+version = 2
+time = 1798106520
+
+[proposal 3m8v1x7c]
+id = 3m8v1x7c5n2b9k4j6h0g8f3d2s
 node = app-1
-app = shop
+app = web
 environment = production
 action = deploy
-proposer = admin-dev
-created = 1797603410
-expires = 1797607010
-digest = sha256:4ab5aa23a53abeef62e9ce7efdee6476f86e60db5ca7f2e86aee9c1c0bcafdfe
+proposer = admin-lead
+created = 1798106400
+expires = 1798110000
+digest = sha256:f85c8ca1264623a1014e62a9a53d0fc16d2d93bb13bbf9cd797875cfabc005aa
+list = sha256:1dab6b015999a55428d40eaf6a56260202ef49e78f8ad483bdc450462f909e96
 signatures = 1
+
+[proposal 5q2w8r4t]
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+node = app-1
+app = photos
+environment = production
+action = deploy
+proposer = admin-lead
+created = 1798106460
+expires = 1798110060
+digest = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d80
+list = sha256:1dab6b015999a55428d40eaf6a56260202ef49e78f8ad483bdc450462f909e96
+signatures = 1
+
+[proposal 7d4g7j0m]
+id = 7d4g7j0m3q6t9w2z5b8e1h4n8k
+node = app-2
+action = unlock
+proposer = admin-dev
+created = 1798106490
+expires = 1798110090
+digest = sha256:2ff37b534631f53c5ed01216b1527f2af8bb817e1d70ea919a2862b3504d097d
+signatures = 0
+```
+
+```
+format = starwalk-work
+version = 2
+kind = intent
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+digest = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d80
+files = 10
+list = sha256:1dab6b015999a55428d40eaf6a56260202ef49e78f8ad483bdc450462f909e96
+signatures = 0
+list_signatures = 1
 ```
 
 ```

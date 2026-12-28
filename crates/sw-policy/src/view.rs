@@ -1,7 +1,8 @@
-//! What a signer sees before signing (C2 7): the digest, the intent in full exactly as it will be
-//! signed, and a few lines of help. `sw` (step 1.5) prints it.
+//! What a signer sees before signing (C2 7): the digest, the approval in full exactly as it will be
+//! signed, and a few lines of help. `sw` prints it.
 
-use sw_docs::{Action, Intent};
+use sw_docs::v2::Action;
+use sw_docs::v2::approval::{Approval, Ask};
 use sw_sig::sha256;
 
 use crate::Code;
@@ -15,69 +16,111 @@ pub const MIN_WIDTH: usize = 40;
 pub struct Help<'a> {
     /// The version of the policy the node last reported, if it reported one.
     pub policy_version: Option<u32>,
-    /// How many signers that policy asks for in the intent's environment.
+    /// How many signers that policy asks for in the approval's environment.
     pub signers: Option<u32>,
     /// Who has signed so far.
     pub signed: &'a [&'a str],
-    /// Seconds until the intent expires.
+    /// Seconds until the approval expires.
     pub seconds_left: u64,
     /// The person about to sign.
     pub signer: &'a str,
 }
 
-/// The view of an intent for its signer, wrapped to `width` columns. A line that does not fit is
-/// cut into pieces that each end with a mark and continue on indented lines, so that no piece can
-/// be read as a line of its own. Nothing is ever left out.
+/// What an approval does, in one line.
+fn title(it: &Approval) -> String {
+    let node = &it.node;
+    let of = match &it.ask {
+        Ask::App(app, _) => {
+            let name = &app.name;
+            match it.action() {
+                Action::Deploy => format!("deploy {name} to {node}"),
+                Action::Remove => format!("remove {name} from {node}"),
+                Action::MoveBack => format!("move {name} back to Docker on {node}"),
+                other => format!("{} {name} on {node}", other.as_str()),
+            }
+        }
+        Ask::Docker {
+            container, action, ..
+        } => {
+            let short: String = container
+                .iter()
+                .take(6)
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            format!("{} the Docker container {short} on {node}", action.as_str())
+        }
+        Ask::Unlock(_) => format!("unlock {node}"),
+    };
+    let short: String = it.id.chars().take(8).collect();
+    match it.environment() {
+        Some(environment) => format!("Proposal {short}: {of} ({environment})"),
+        None => format!("Proposal {short}: {of}"),
+    }
+}
+
+/// The digest of what is shown, short as the page has it and in full, and then all of it, wrapped.
+fn in_full(bytes: &[u8], width: usize, out: &mut Vec<String>) -> Result<(), Code> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Code::BadFormat)?;
+    let digest: String = sha256(bytes)?.iter().map(|b| format!("{b:02x}")).collect();
+    out.push(format!(
+        "Request digest {}\u{2026}{}",
+        digest.get(..6).ok_or(Code::Internal)?,
+        digest
+            .get(digest.len().saturating_sub(4)..)
+            .ok_or(Code::Internal)?
+    ));
+    out.push(format!("sha256:{digest}"));
+    out.push(String::new());
+    for line in text.lines() {
+        wrap(line, width, out);
+    }
+    out.push(String::new());
+    Ok(())
+}
+
+/// The view for the signer of one approval, or of the `list` that names all of them, wrapped to `width` columns. A
+/// line that does not fit is cut into pieces that each end with a mark and continue on indented lines, so that no
+/// piece can be read as a line of its own. Nothing is ever left out.
 ///
 /// # Errors
-/// The intent's own refusal when its bytes are not the canonical form: nothing is shown.
-pub fn approval(intent: &[u8], help: &Help<'_>, width: usize) -> Result<String, Code> {
-    let parsed = Intent::parse(intent)?;
-    let text = std::str::from_utf8(intent).map_err(|_| Code::BadFormat)?;
-    let digest: String = sha256(intent)?
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+/// The refusal of an approval whose bytes are not the canonical form: nothing is shown.
+pub fn approval(
+    approvals: &[&[u8]],
+    list: Option<&[u8]>,
+    help: &Help<'_>,
+    width: usize,
+) -> Result<String, Code> {
     let width = width.max(MIN_WIDTH);
-    let toward = match parsed.action {
-        Action::Deploy(_) => "to",
-        Action::Remove => "from",
-    };
-
-    let mut lines = vec![
-        format!(
-            "Proposal {}: {} {} {toward} {} ({})",
-            parsed.short_ref(),
-            parsed.action.name(),
-            parsed.app,
-            parsed.node,
-            parsed.environment
-        ),
-        format!(
-            "Request digest {}\u{2026}{}",
-            digest.get(..6).ok_or(Code::Internal)?,
-            digest
-                .get(digest.len().saturating_sub(4)..)
-                .ok_or(Code::Internal)?
-        ),
-        format!("sha256:{digest}"),
-        String::new(),
-    ];
-    for line in text.lines() {
-        wrap(line, width, &mut lines);
+    let mut lines = Vec::new();
+    if list.is_some() {
+        lines.push(format!(
+            "One signature is for all {} of these.",
+            approvals.len()
+        ));
+        lines.push(String::new());
     }
-    lines.push(String::new());
-    lines.push(match (help.policy_version, help.signers) {
-        (Some(version), Some(signers)) => format!(
-            "Help: {} reported policy v{version}, which asks for {signers} {} in {}.",
-            parsed.node,
+    let mut read = Vec::new();
+    for bytes in approvals {
+        let one = Approval::parse(bytes)?;
+        lines.push(title(&one));
+        in_full(bytes, width, &mut lines)?;
+        read.push(one);
+    }
+    if let Some(list) = list {
+        lines.push("The list that you sign, with the digest of each:".to_owned());
+        in_full(list, width, &mut lines)?;
+    }
+    let mut nodes: Vec<&str> = read.iter().map(|one| one.node.as_str()).collect();
+    nodes.sort_unstable();
+    nodes.dedup();
+    let nodes = nodes.join(", ");
+    let environment = read.first().and_then(Approval::environment);
+    lines.push(match (help.policy_version, help.signers, environment) {
+        (Some(version), Some(signers), Some(environment)) => format!(
+            "Help: {nodes} reported policy v{version}, which asks for {signers} {} in {environment}.",
             if signers == 1 { "signer" } else { "signers" },
-            parsed.environment
         ),
-        _ => format!(
-            "Help: {} has not reported how many signers it asks for.",
-            parsed.node
-        ),
+        _ => format!("Help: {nodes} has not reported how many signers it asks for."),
     });
     let signed = if help.signed.is_empty() {
         "nobody".to_owned()
@@ -112,7 +155,7 @@ fn wrap(line: &str, width: usize, out: &mut Vec<String>) {
             out.push(format!("{indent}{rest}"));
             return;
         }
-        // The intent is ASCII, so any byte offset is a character boundary.
+        // An approval is ASCII, so any byte offset is a character boundary.
         let Some((piece, after)) = rest.split_at_checked(room.saturating_sub(MARK.len())) else {
             out.push(format!("{indent}{rest}"));
             return;

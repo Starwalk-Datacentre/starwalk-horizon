@@ -9,8 +9,9 @@
 
 use std::io;
 
+use sw_docs::v2::approval::Approval;
 use sw_docs::v2::wire::{Parts, Read, ReadKind, Work};
-use sw_docs::{Intent, WorkKind, wire};
+use sw_docs::{WorkKind, wire};
 use sw_frame::Frame;
 use sw_horizon::outbox::{self, Asks, Name};
 use sw_horizon::{Layout, registry};
@@ -156,9 +157,9 @@ fn over(layout: &Layout, view: &View, node: &str, name: &Name, now: u64) -> io::
                 return Ok(true);
             }
             match work.kind {
-                WorkKind::Intent => {
-                    Ok(Intent::parse(item).is_ok_and(|i| i.expires.saturating_add(GRACE) < now))
-                }
+                WorkKind::Intent => Ok(
+                    Approval::parse(item).is_ok_and(|it| it.expires.saturating_add(GRACE) < now)
+                ),
                 WorkKind::Bundle => duplicate(layout, view, node, &digest),
             }
         }

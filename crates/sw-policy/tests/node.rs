@@ -441,7 +441,7 @@ fn stored_answer() {
 
 #[test]
 fn approval_view() {
-    let intent = intent_text();
+    let intent = example("intent-2");
     let help = Help {
         policy_version: Some(7),
         signers: Some(2),
@@ -449,98 +449,148 @@ fn approval_view() {
         seconds_left: 3599,
         signer: "admin-lead",
     };
-    let shown = approval(intent.as_bytes(), &help, 80).unwrap();
+    let of = |text: &str, help: &Help<'_>, width| approval(&[text.as_bytes()], None, help, width);
+    let shown = of(&intent, &help, 76).unwrap();
     assert_eq!(shown, EXPECTED);
-    // The view holds the intent in full: every line of it, joined where it was wrapped.
-    let joined = shown.replace(" \\\n  ", "");
-    for line in intent.lines() {
-        assert!(joined.lines().any(|l| l == line), "{line}");
+    // The view holds the approval in full: every line of it, joined where it was wrapped.
+    let whole = |shown: &str, text: &str| {
+        let joined = shown.replace(" \\\n  ", "");
+        for line in text.lines() {
+            assert!(joined.lines().any(|l| l == line), "{line}");
+        }
+    };
+    let photos = example("intent-2-photos");
+    for width in [40, 76, 200] {
+        whole(&of(&photos, &help, width).unwrap(), &photos);
     }
     // A width below the smallest is raised to it, and every line stays inside.
-    let narrow = approval(intent.as_bytes(), &help, 1).unwrap();
-    assert!(narrow.lines().all(|l| l.chars().count() <= 80));
+    let narrow = of(&intent, &help, 1).unwrap();
     let intent_part = narrow
         .split_once("sha256:")
         .and_then(|(_, rest)| rest.split_once("\n\n"))
-        .and_then(|(_, rest)| rest.split_once("\n\n"))
+        .and_then(|(_, rest)| rest.split_once("Help: "))
         .map(|(part, _)| part)
         .unwrap();
     assert!(intent_part.lines().all(|l| l.len() <= 40), "{intent_part}");
 
-    // A wrapped piece can never pass for a line of the intent: it is indented.
+    // A wrapped piece can never pass for a line of the approval: it is indented.
     let sly = change(
         &intent,
-        "reason = Release 2026.12.3: checkout fix",
-        "reason = a long reason that goes on and on until the edge node = app-9",
+        "action = deploy",
+        "action = deploy\nreason = a long reason that goes on until the edge node = app-9",
     );
-    let shown = approval(sly.as_bytes(), &help, 40).unwrap();
+    let shown = of(&sly, &help, 40).unwrap();
     assert!(!shown.lines().any(|l| l == "node = app-9"), "{shown}");
     assert_eq!(
         shown.lines().filter(|l| l.starts_with("node = ")).count(),
         1
     );
 
-    // A removal, one signer, nobody yet, less than a minute, and no report.
-    let remove = example("intent")
-        .split("image = ")
-        .next()
-        .unwrap()
-        .replace("action = deploy", "action = remove");
-    let shown = approval(
-        remove.as_bytes(),
-        &Help {
-            policy_version: None,
-            signers: None,
-            signed: &[],
-            seconds_left: 59,
-            signer: "admin-dev",
-        },
-        80,
-    )
-    .unwrap();
-    assert!(shown.starts_with("Proposal 7k2f9qxm: remove shop from app-1 (production)\n"));
-    assert!(shown.contains("Help: app-1 has not reported how many signers it asks for.\n"));
-    assert!(shown.contains("Signed so far: nobody. Expires in less than a minute.\n"));
+    // One line for each thing that can be asked for, nobody yet, less than a minute, and no report.
+    let bare = Help {
+        policy_version: None,
+        signers: None,
+        signed: &[],
+        seconds_left: 59,
+        signer: "admin-dev",
+    };
+    let (head, _) = intent.split_once("action = deploy").unwrap();
+    let about = |action: &str| format!("{head}action = {action}\n");
+    let docker = "docker = 3fd14685773d8cf6e2358372771d5c189f39b91b3de5895a0a142a6339f08ef3";
+    let on_docker = change(
+        &change(&about("stop"), "app = web", docker),
+        "generation = 1\n",
+        "",
+    );
+    let unlock = [
+        "app = web\n",
+        "environment = production\n",
+        "generation = 1\n",
+    ]
+    .iter()
+    .fold(about("unlock\nlock = 1798106300"), |text, line| {
+        change(&text, line, "")
+    });
+    for (text, title) in [
+        (
+            about("remove\ndata = keep"),
+            "remove web from app-1 (production)",
+        ),
+        (
+            about("move-back"),
+            "move web back to Docker on app-1 (production)",
+        ),
+        (about("restart"), "restart web on app-1 (production)"),
+        (
+            on_docker,
+            "stop the Docker container 3fd14685773d on app-1 (production)",
+        ),
+        (unlock, "unlock app-1"),
+    ] {
+        let shown = of(&text, &bare, 80).unwrap();
+        assert_eq!(
+            shown.lines().next(),
+            Some(&*format!("Proposal 3m8v1x7c: {title}"))
+        );
+        assert!(shown.contains("Help: app-1 has not reported how many signers it asks for.\n"));
+        assert!(shown.contains("Signed so far: nobody. Expires in less than a minute.\n"));
+    }
     let one = Help {
         signers: Some(1),
         seconds_left: 61,
         ..help
     };
-    let shown = approval(intent.as_bytes(), &one, 80).unwrap();
+    let shown = of(&intent, &one, 80).unwrap();
     assert!(shown.contains("which asks for 1 signer in production.\n"));
     assert!(shown.contains("Expires in 1 minute.\n"));
 
-    // Bytes that are not the canonical form are not shown at all.
+    // Several in a list: all of them in full, and the list itself, which is what gets signed.
+    let list = example("list");
+    let both = [intent.as_bytes(), photos.as_bytes()];
+    let shown = approval(&both, Some(list.as_bytes()), &help, 80).unwrap();
+    assert!(shown.starts_with("One signature is for all 2 of these.\n\nProposal 3m8v1x7c: "));
+    for text in [&intent, &photos, &list] {
+        whole(&shown, text);
+    }
+    let digest = sw_sig::sha256(list.as_bytes()).unwrap();
+    let digest: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    assert!(shown.contains(&format!("\nsha256:{digest}\n")), "{shown}");
+
+    // Bytes that are not the canonical form are not shown at all, and neither is version 1.
     let crooked = change(&intent, "node = app-1", "node =  app-1");
-    assert_eq!(
-        approval(crooked.as_bytes(), &help, 80),
-        Err(Code::BadFormat)
-    );
+    assert_eq!(of(&crooked, &help, 80), Err(Code::BadFormat));
+    assert_eq!(of(&intent_text(), &help, 80), Err(Code::BadVersion));
 }
 
 const EXPECTED: &str = "\
-Proposal 7k2f9qxm: deploy shop to app-1 (production)
-Request digest 4ab5aa\u{2026}fdfe
-sha256:4ab5aa23a53abeef62e9ce7efdee6476f86e60db5ca7f2e86aee9c1c0bcafdfe
+Proposal 3m8v1x7c: deploy web to app-1 (production)
+Request digest f85c8c\u{2026}05aa
+sha256:f85c8ca1264623a1014e62a9a53d0fc16d2d93bb13bbf9cd797875cfabc005aa
 
 format = starwalk-intent
-version = 1
-id = 7k2f9qxm4a8b6c3d5e1g0h2j4n
+version = 2
+id = 3m8v1x7c5n2b9k4j6h0g8f3d2s
 node = app-1
-app = shop
+app = web
 environment = production
-generation = 42
-created = 1797603410
-expires = 1797607010
-proposer = admin-dev
+generation = 1
+created = 1798106400
+expires = 1798110000
+proposer = admin-lead
 action = deploy
-reason = Release 2026.12.3: checkout fix
-image = registry.example.com/shop@sha256:3f9a41c21e7b05d4aa6e90b2c7d8e1f45a6b7 \\
-  c8d9e0f1a2b3c4d5e6f708192a3
-port = 8080
-health = http:/healthz
-health_wait = 30
-memory_mb = 256
+wait_days = 3
+updates = show
+page = web 80
+
+[container web]
+image = docker.io/library/nginx
+line = 1.*.*
+version = 1.29.4
+digest = sha256:1874c261eea6610b39a99058422701c857c2abe1d7b8f197b927a72a0f \\
+  7b5409
+rights = usual
+port = 80
+health = tcp 80
 
 Help: app-1 reported policy v7, which asks for 2 signers in production.
 Signed so far: admin-dev. Expires in 59 minutes.

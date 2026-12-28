@@ -22,6 +22,8 @@ pub enum Call<'a> {
     PutKeys,
     /// `GET /api/v1/proposals`
     Proposals,
+    /// `POST /api/v1/proposals`: approvals that `sw` wrote.
+    Send,
     /// `GET /api/v1/proposals/<id>`
     Proposal(&'a str),
     /// `POST /api/v1/proposals/<id>/signature`
@@ -76,9 +78,20 @@ impl Call<'_> {
             | Call::Receipts { .. }
             | Call::Revoke(_) => Body::None,
             Call::Open | Call::PutKeys | Call::Logs(_) | Call::Click(_) => Body::Text,
-            Call::LoginAnswer | Call::Signature(_) | Call::Enrol { .. } | Call::Bundle => {
-                Body::Parts
-            }
+            Call::LoginAnswer
+            | Call::Send
+            | Call::Signature(_)
+            | Call::Enrol { .. }
+            | Call::Bundle => Body::Parts,
+        }
+    }
+
+    /// The most bytes of its body (C8 3).
+    #[must_use]
+    pub const fn most(&self) -> usize {
+        match self {
+            Call::Send => crate::MOST_SENDING,
+            _ => crate::MOST_REQUEST,
         }
     }
 
@@ -159,6 +172,7 @@ pub fn route<'a>(method: &str, target: &'a str) -> Result<Call<'a>, Fail> {
         ("POST", ["open"]) => Call::Open,
         ("PUT", ["keys"]) => Call::PutKeys,
         ("GET", ["proposals"]) => Call::Proposals,
+        ("POST", ["proposals"]) => Call::Send,
         ("GET", ["proposals", given]) => Call::Proposal(id(given)?),
         ("POST", ["proposals", given, "signature"]) => Call::Signature(id(given)?),
         ("GET", ["nodes", node, "report"]) => Call::Report(name(node)?),
@@ -213,6 +227,7 @@ mod tests {
         assert_eq!(post("/api/v1/open"), Ok(Call::Open));
         assert_eq!(route("PUT", "/api/v1/keys"), Ok(Call::PutKeys));
         assert_eq!(get("/api/v1/proposals"), Ok(Call::Proposals));
+        assert_eq!(post("/api/v1/proposals"), Ok(Call::Send));
         let one = format!("/api/v1/proposals/{ID}");
         assert_eq!(get(&one), Ok(Call::Proposal(ID)));
         let sign = format!("/api/v1/proposals/{ID}/signature");

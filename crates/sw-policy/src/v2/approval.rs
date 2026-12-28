@@ -304,7 +304,10 @@ fn read(item: &Item<'_>, digest: &[u8; 32]) -> Result<Approval, Code> {
 }
 
 /// Step 4: the files stand one after the other in the order of their sections, and nothing else came with them.
-fn files_match(approval: &Approval, bytes: &[u8]) -> Result<(), Code> {
+///
+/// # Errors
+/// `digest_mismatch` for a file that is another one, and `bad_format` for bytes too many or too few.
+pub fn files_match(approval: &Approval, bytes: &[u8]) -> Result<(), Code> {
     let mut left = bytes;
     if let Ask::App(_, Change::Deploy(deploy)) = &approval.ask {
         let sizes = deploy.files.values().map(|file| u64::from(file.bytes));

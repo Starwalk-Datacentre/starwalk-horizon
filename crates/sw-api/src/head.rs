@@ -2,7 +2,7 @@
 //! about, the one `Content-Type` its body has, and a token of the right shape. The HTTP parser is hyper's.
 //! These are the checks it does not make.
 
-use crate::{Body, Call, Fail, MOST_LINE, MOST_REQUEST, PARTS, TEXT, route};
+use crate::{Body, Call, Fail, MOST_LINE, PARTS, TEXT, route};
 
 /// A request that passed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,8 +19,8 @@ fn is_digits(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.iter().all(u8::is_ascii_digit)
 }
 
-/// A `Content-Length`: digits only, no leading zero, no sign, at most the request limit.
-fn length(value: &[u8]) -> Result<usize, Fail> {
+/// A `Content-Length`: digits only, no leading zero, no sign, at most what the call takes.
+fn length(value: &[u8], most: usize) -> Result<usize, Fail> {
     if !is_digits(value) || value.len() > 10 || (value.len() > 1 && value.first() == Some(&b'0')) {
         return Err(Fail::BadFormat);
     }
@@ -28,7 +28,7 @@ fn length(value: &[u8]) -> Result<usize, Fail> {
         .map_err(|_| Fail::BadFormat)?
         .parse()
         .map_err(|_| Fail::BadFormat)?;
-    if n > MOST_REQUEST {
+    if n > most {
         return Err(Fail::TooLarge);
     }
     Ok(n)
@@ -52,7 +52,7 @@ fn bearer(value: &[u8]) -> Result<&str, Fail> {
 /// # Errors
 /// [`Fail::NotFound`] or [`Fail::BadFormat`] from the route, [`Fail::BadFormat`] for a header that the API
 /// does not take (`Transfer-Encoding`, `Content-Encoding`), a length or a type that does not suit the call,
-/// [`Fail::TooLarge`] past 1 MiB, and [`Fail::Unauthorized`] for a call that needs a token and has none that
+/// [`Fail::TooLarge`] past 1 MiB, or 4 MiB for the call that sends approvals, and [`Fail::Unauthorized`] for a call that needs a token and has none that
 /// has the form of one.
 pub fn check<'a>(
     method: &str,
@@ -75,7 +75,7 @@ pub fn check<'a>(
         match name.to_ascii_lowercase().as_str() {
             "transfer-encoding" | "content-encoding" => return Err(Fail::BadFormat),
             "content-length" => {
-                if declared.replace(length(value)?).is_some() {
+                if declared.replace(length(value, call.most())?).is_some() {
                     return Err(Fail::BadFormat);
                 }
             }
@@ -247,6 +247,18 @@ mod tests {
             with((MOST_REQUEST + 1).to_string().as_bytes()),
             Err(Fail::TooLarge)
         );
+        // Only the call that sends approvals with their files takes more.
+        let sends = |length: usize| {
+            let length = length.to_string();
+            let headers = [
+                ("Content-Type", PARTS.as_bytes()),
+                ("Content-Length", length.as_bytes()),
+                ("Authorization", b.as_slice()),
+            ];
+            check("POST", "/api/v1/proposals", &headers).map(|_| ())
+        };
+        assert!(sends(4 * 1024 * 1024).is_ok());
+        assert_eq!(sends(4 * 1024 * 1024 + 1), Err(Fail::TooLarge));
         for bad in [
             &b""[..],
             b"+5",

@@ -13,7 +13,8 @@ use std::process::{Command, Stdio};
 
 use sw_docs::v2::click::{Answer, Ask};
 use sw_docs::v2::open::Open;
-use sw_docs::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SessionDoc, SwConf};
+use sw_docs::v2::wire::Work;
+use sw_docs::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, Sending, SessionDoc, SwConf};
 use sw_sig::{Namespace, Require, verify};
 use sw_text::PublicKey;
 
@@ -89,6 +90,14 @@ fn api_examples() {
     assert_eq!(Keys::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
     let bytes = file("proposals");
     assert_eq!(Proposals::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
+    // What is sent for the two of a list, and what Horizon holds of one of them.
+    let bytes = file("sending");
+    let sending = Sending::parse(&bytes).unwrap();
+    assert_eq!((sending.approvals, sending.parts()), (2, 5));
+    assert_eq!(sending.to_bytes().unwrap(), bytes);
+    let bytes = file("held");
+    let held = Work::parse_held(&bytes).unwrap();
+    assert_eq!(held.to_held_bytes().unwrap(), bytes);
     let bytes = file("error");
     assert_eq!(ErrorDoc::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
     let bytes = file("ask");

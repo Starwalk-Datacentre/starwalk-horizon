@@ -14,6 +14,7 @@ mod login;
 pub(crate) mod nodes;
 mod proposals;
 pub(crate) mod relay;
+mod sending;
 
 use std::sync::Arc;
 
@@ -65,7 +66,7 @@ async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> A
             limits.login(&client.digest, now).map_err(rate)?;
         }
     }
-    let bytes = read(app, body, request.length, request.call.takes()).await?;
+    let bytes = read(app, body, request.length, &request.call).await?;
     let link = if request.call.needs_token() {
         authorise(app, client, request.token)?
     } else {
@@ -77,7 +78,7 @@ async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> A
     let Some(link) = link else {
         return dispatch(app, client, request.call, &bytes).await;
     };
-    if !links::may(&link.about, &request.call) {
+    if !links::may(app, &link.about, &request.call)? {
         return Err(Fail::Forbidden);
     }
     if !links::sends(&request.call) {
@@ -104,6 +105,7 @@ async fn dispatch(app: &Arc<App>, client: &Client, call: Call<'_>, bytes: &[u8])
         Call::PutKeys => keys::put(app, client, bytes).await,
         Call::Proposals => proposals::list(app),
         Call::Proposal(id) => proposals::one(app, id),
+        Call::Send => sending::send(app, client, bytes).await,
         Call::Signature(id) => proposals::sign(app, client, id, bytes).await,
         Call::Report(node) => nodes::report(app, node),
         Call::Enrol { replace } => nodes::enrol(app, client, bytes, replace).await,
@@ -119,12 +121,17 @@ fn rate(wait: u64) -> Fail {
     Fail::Rate(u32::try_from(wait).unwrap_or(60))
 }
 
-/// The body, read to its declared length and no more, within the time a form gets.
-async fn read(app: &App, body: Incoming, length: usize, takes: Body) -> Result<Vec<u8>, Fail> {
-    if takes == Body::None || length == 0 {
+/// The body, read to its declared length and no more, within the time a form gets. The call that can bring four times as
+/// much has four times as long.
+async fn read(app: &App, body: Incoming, length: usize, call: &Call<'_>) -> Result<Vec<u8>, Fail> {
+    if call.takes() == Body::None || length == 0 {
         return Ok(Vec::new());
     }
-    let collected = tokio::time::timeout(app.body_wait, Limited::new(body, length).collect())
+    let wait = match call {
+        Call::Send => app.body_wait.saturating_mul(4),
+        _ => app.body_wait,
+    };
+    let collected = tokio::time::timeout(wait, Limited::new(body, length).collect())
         .await
         .map_err(|_| Fail::BadFormat)?
         .map_err(|_| Fail::BadFormat)?;
@@ -171,7 +178,7 @@ fn role_may(call: &Call<'_>, role: Role) -> bool {
         // Any person with a registered key signs in and registers their own keys.
         Call::Login | Call::LoginAnswer | Call::Open | Call::PutKeys => true,
         Call::Proposals | Call::Proposal(_) => writer || role == Role::Viewer,
-        Call::Signature(_) | Call::Logs(_) | Call::Click(_) => writer,
+        Call::Send | Call::Signature(_) | Call::Logs(_) | Call::Click(_) => writer,
         // A report and the receipts are the audit log's, which an Auditor reads (C7 8).
         Call::Report(_) | Call::Receipts { .. } => true,
         Call::Revoke(_) | Call::Enrol { .. } | Call::Bundle => role == Role::Admin,

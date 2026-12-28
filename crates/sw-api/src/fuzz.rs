@@ -1,7 +1,7 @@
 //! The entry points of the fuzz targets `http_parse` and `parts_parse`, and of the tests that share them. Not
 //! part of the readers.
 
-use crate::{Body, Fail, MOST_LINE, MOST_REQUEST, MOST_RESPONSE, check, parts, reply};
+use crate::{Body, Fail, MOST_LINE, MOST_RESPONSE, check, parts, reply};
 
 /// An invariant that broke. The fuzz target turns it into a crash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ pub fn http_parse(data: &[u8]) -> Result<(), Fault> {
         if let Ok(head) = check(&method, &target, &pairs) {
             let body_ok = match head.call.takes() {
                 Body::None => head.length == 0,
-                Body::Text | Body::Parts => (1..=MOST_REQUEST).contains(&head.length),
+                Body::Text | Body::Parts => (1..=head.call.most()).contains(&head.length),
             };
             let token_ok =
                 head.call.needs_token() == head.token.is_some() || !head.call.needs_token();

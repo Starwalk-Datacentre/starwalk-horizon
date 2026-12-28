@@ -1,0 +1,4 @@
+POST /api/v1/proposals
+Content-Type: application/vnd.starwalk.parts
+Content-Length: 4194304
+Authorization: Bearer 2m9x4k7c1v8b3n6q0r5s9t2w4y

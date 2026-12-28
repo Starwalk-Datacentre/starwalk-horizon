@@ -24,7 +24,7 @@ use sw_docs::{Config, Icall, Logs, Op, Read, v2};
 use sw_horizon::{Layout, outbox};
 use sw_journal::lines;
 use sw_sig::Namespace;
-use sw_store::{People, Role, State};
+use sw_store::{Beside, NewProposal, People, Role, State};
 use sw_testkit::TestKey;
 
 pub(crate) fn now() -> u64 {
@@ -51,6 +51,88 @@ pub(crate) fn config() -> Config {
 
 pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     sw_sig::sha256(bytes).unwrap()
+}
+
+/// The deploy of an app with one container, as `sw` writes it.
+#[derive(Clone, Copy)]
+pub(crate) struct Wanted<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) node: &'a str,
+    pub(crate) app: &'a str,
+    pub(crate) environment: &'a str,
+    pub(crate) generation: u32,
+    pub(crate) created: u64,
+    pub(crate) lasts: u64,
+    pub(crate) proposer: &'a str,
+    pub(crate) reason: &'a str,
+    pub(crate) image: &'a str,
+    /// What is in its one file.
+    pub(crate) file: Option<&'a [u8]>,
+}
+
+impl Wanted<'_> {
+    pub(crate) fn text(&self) -> Vec<u8> {
+        let hex =
+            |bytes: &[u8]| -> String { sha256(bytes).iter().map(|b| format!("{b:02x}")).collect() };
+        let (mount, file) = self.file.map_or_else(Default::default, |file| {
+            let digest = hex(file);
+            (
+                "mount = file conf read /etc/app.conf\n",
+                format!(
+                    "\n[file conf]\ndigest = sha256:{digest}\nbytes = {}\n",
+                    file.len()
+                ),
+            )
+        });
+        let text = format!(
+            "format = starwalk-intent\nversion = 2\nid = {}\nnode = {}\napp = {}\nenvironment = {}\ngeneration = {}\n\
+             created = {}\nexpires = {}\nproposer = {}\naction = deploy\nreason = {}\nwait_days = 3\nupdates = show\n\
+             page = web 8080\n\n[container web]\nimage = {}\nline = 1.*.*\nversion = 1.2.3\ndigest = sha256:{}\n\
+             rights = usual\nport = 8080\nhealth = tcp 8080\n{mount}{file}",
+            self.id,
+            self.node,
+            self.app,
+            self.environment,
+            self.generation,
+            self.created,
+            self.created + self.lasts,
+            self.proposer,
+            self.reason,
+            self.image,
+            hex(self.image.as_bytes()),
+        );
+        let read = v2::approval::Approval::parse(text.as_bytes()).unwrap();
+        assert_eq!(read.to_bytes().unwrap(), text.as_bytes());
+        text.into_bytes()
+    }
+
+    /// Puts it where Horizon keeps the requests, as it is after somebody sent it without a signature.
+    pub(crate) fn hold(&self, world: &World) -> Vec<u8> {
+        let text = self.text();
+        world
+            .people()
+            .add_proposals(
+                &[NewProposal {
+                    id: self.id,
+                    node: self.node,
+                    app: Some(self.app),
+                    docker: None,
+                    environment: Some(self.environment),
+                    action: "deploy",
+                    proposer: self.proposer,
+                    created: self.created,
+                    expires: self.created + self.lasts,
+                    intent: &text,
+                    digest: &sha256(&text),
+                    generation: self.generation,
+                    files: self.file,
+                }],
+                &Beside::default(),
+                self.created,
+            )
+            .unwrap();
+        text
+    }
 }
 
 pub(crate) struct World {

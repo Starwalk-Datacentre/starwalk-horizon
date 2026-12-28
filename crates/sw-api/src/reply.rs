@@ -67,7 +67,8 @@ pub fn request(
     }
     match body {
         Some((kind, bytes)) => {
-            if bytes.len() > crate::MOST_REQUEST {
+            let most = crate::route(method, target).map_or(crate::MOST_REQUEST, |call| call.most());
+            if bytes.len() > most {
                 return Err(Fail::TooLarge);
             }
             if kind != TEXT && kind != PARTS {

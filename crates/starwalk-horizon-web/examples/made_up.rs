@@ -34,16 +34,16 @@ use sw_docs::v2::receipt::{Kind, Receipt};
 use sw_docs::v2::report::{App, Container, Doing, Report};
 use sw_docs::v2::wire::{Read, ReadKind};
 use sw_docs::v2::{Running, State};
-use sw_docs::{Deploy, Icall, Intent, Op};
+use sw_docs::{Icall, Op};
 use sw_horizon::{Layout, outbox};
 use sw_journal::lines;
 use sw_sig::Namespace;
 use sw_store::{
-    Answered, Bundle, Change, Health, How, NewProposal, PersonEvent, Reading, ReceiptRow,
-    ReportRow, Role, State as Stands, Usage, View,
+    Answered, Bundle, Change, Health, How, PersonEvent, Reading, ReceiptRow, ReportRow, Role,
+    State as Stands, Usage, View,
 };
 use sw_testkit::TestKey;
-use sw_text::{Image, Source};
+use sw_text::Source;
 
 const PASSWORD: &str = "tulip-orbit-quartz-lamp";
 const CODE: &str = "MADE-UPAB";
@@ -795,47 +795,20 @@ fn requests(world: &World) {
             "A guestbook for the new site",
         ),
     ] {
-        let bytes = Intent {
-            id: id.to_owned(),
-            node: "app-1".to_owned(),
-            app: app.to_owned(),
-            environment: "production".to_owned(),
+        common::Wanted {
+            id,
+            node: "app-1",
+            app,
+            environment: "production",
             generation: 9,
             created: made,
-            expires: made + DAY,
-            proposer: "operator-kim".to_owned(),
-            action: sw_docs::Action::Deploy(Deploy {
-                image: Image {
-                    registry: "ghcr.io".to_owned(),
-                    path: path.to_owned(),
-                    digest: sha256(path.as_bytes()),
-                },
-                port: 8080,
-                health: sw_text::Health::Tcp,
-                health_wait: None,
-                memory_mb: None,
-                cpu_millis: None,
-            }),
-            reason: reason.to_owned(),
+            lasts: DAY,
+            proposer: "operator-kim",
+            reason,
+            image: &format!("ghcr.io/{path}"),
+            file: None,
         }
-        .to_bytes()
-        .unwrap();
-        world
-            .people()
-            .add_proposal(&NewProposal {
-                id,
-                node: "app-1",
-                app,
-                environment: "production",
-                action: "deploy",
-                proposer: "operator-kim",
-                created: made,
-                expires: made + DAY,
-                intent: &bytes,
-                digest: &sha256(&bytes),
-                generation: 9,
-            })
-            .unwrap();
+        .hold(world);
     }
 }
 

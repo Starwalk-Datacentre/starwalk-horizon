@@ -1,0 +1,7 @@
+format = starwalk-sending
+version = 
+
+approvals = 2
+files = yes
+list = yes
+signature = yes

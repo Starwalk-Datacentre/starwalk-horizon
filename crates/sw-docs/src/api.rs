@@ -1,13 +1,10 @@
 //! The documents of C8: `starwalk-enrol`, the proof that a node holds its new TLS key;
 //! `starwalk-nodeconf`, where a node's agent connects; `starwalk-error`, the one form of a refusal on
-//! the API and on the local sockets (C10 3.1); three of the people's side, `starwalk-challenge`
-//! (signing in with a key), `starwalk-keys` (registering signing keys) and
-//! `starwalk-proposals` (the list of what waits); and `starwalk-swconf` and `starwalk-swnode`, what
-//! `sw` keeps (C8 3.1).
+//! the API and on the local sockets (C10 3.1); two of the people's side, `starwalk-challenge`
+//! (signing in with a key) and `starwalk-keys` (registering signing keys); and `starwalk-swconf` and
+//! `starwalk-swnode`, what `sw` keeps (C8 3.1). The list of what waits is in [`crate::v2::sending`].
 
-use sw_text::{
-    Document, Field, Fields, KeyKind, PublicKey, Refusal, Schema, Section, SectionKind, Type, Value,
-};
+use sw_text::{Document, Field, Fields, KeyKind, PublicKey, Refusal, Schema, Type, Value};
 
 use crate::common::{digest, pubkey, put_opt, rule, text, time, uint};
 
@@ -303,136 +300,6 @@ impl Keys {
     }
 }
 
-/// One entry of `starwalk-proposals` (C8 5).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Proposal {
-    /// The name of its section. A writer names it for the first 8 characters of the id. A reader takes
-    /// what it finds: whether the two agree is for the reader that shows the list to check.
-    pub section: String,
-    /// The intent's id.
-    pub id: String,
-    /// The node.
-    pub node: String,
-    /// The app.
-    pub app: String,
-    /// The environment.
-    pub environment: String,
-    /// `deploy` or `remove`.
-    pub action: String,
-    /// Who proposed it.
-    pub proposer: String,
-    /// When Horizon made the intent.
-    pub created: u64,
-    /// When it ends.
-    pub expires: u64,
-    /// The SHA-256 of the intent bytes, the request digest `sw` shows.
-    pub digest: [u8; 32],
-    /// How many signatures Horizon holds.
-    pub signatures: u32,
-}
-
-/// `starwalk-proposals`: what waits, in order of `created` (C8 5).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Proposals {
-    /// When the list was made.
-    pub time: u64,
-    /// The proposals.
-    pub items: Vec<Proposal>,
-}
-
-const PROPOSALS_TOP: [Field<'static>; 1] = [Field::required("time", Type::TIME)];
-
-const PROPOSAL: [Field<'static>; 10] = [
-    Field::required("id", Type::ID),
-    Field::required("node", Type::NAME),
-    Field::required("app", Type::NAME),
-    Field::required("environment", Type::NAME),
-    Field::required("action", Type::NAME),
-    Field::required("proposer", Type::NAME),
-    Field::required("created", Type::TIME),
-    Field::required("expires", Type::TIME),
-    Field::required("digest", Type::DIGEST),
-    Field::required("signatures", Type::UINT),
-];
-
-const PROPOSALS_SECTIONS: [SectionKind<'static>; 1] =
-    [SectionKind::new("proposal", usize::MAX, &PROPOSAL)];
-
-/// The format of the list of proposals.
-pub const PROPOSALS_SCHEMA: Schema<'static> =
-    Schema::new("starwalk-proposals", 1, &PROPOSALS_TOP, &PROPOSALS_SECTIONS);
-
-impl Proposal {
-    /// The name that a writer gives a proposal's section: the first 8 characters of its id.
-    #[must_use]
-    pub fn short(id: &str) -> String {
-        id.chars().take(8).collect()
-    }
-}
-
-impl Proposals {
-    /// Reads the list. The section names, the order and the ids are the reader's to check: the format holds
-    /// the keys and their types, and a reader that shows a list does not trust it.
-    ///
-    /// # Errors
-    /// `too_large`, `bad_version` and `bad_format`.
-    pub fn parse(bytes: &[u8]) -> Result<Proposals, Refusal> {
-        let doc = sw_text::parse(bytes, &PROPOSALS_SCHEMA)?;
-        let mut items = Vec::new();
-        for section in doc.sections("proposal") {
-            items.push(Proposal {
-                section: section.name().to_owned(),
-                id: text(section, "id")?,
-                node: text(section, "node")?,
-                app: text(section, "app")?,
-                environment: text(section, "environment")?,
-                action: text(section, "action")?,
-                proposer: text(section, "proposer")?,
-                created: time(section, "created")?,
-                expires: time(section, "expires")?,
-                digest: digest(section, "digest")?,
-                signatures: uint(section, "signatures")?,
-            });
-        }
-        Ok(Proposals {
-            time: time(&doc, "time")?,
-            items,
-        })
-    }
-
-    /// Writes the list.
-    ///
-    /// # Errors
-    /// `bad_format` if two entries have the same section name, or a value is not canonical.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, Refusal> {
-        let mut doc = Document::new();
-        doc.set("time", Value::Time(self.time));
-        for (number, item) in self.items.iter().enumerate() {
-            // A name twice would replace the section before it and lose a proposal.
-            rule(
-                !self
-                    .items
-                    .iter()
-                    .take(number)
-                    .any(|other| other.section == item.section),
-            )?;
-            let mut section = Section::new("proposal", &item.section);
-            section.set("id", Value::Id(item.id.clone()));
-            section.set("node", Value::Name(item.node.clone()));
-            section.set("app", Value::Name(item.app.clone()));
-            section.set("environment", Value::Name(item.environment.clone()));
-            section.set("action", Value::Name(item.action.clone()));
-            section.set("proposer", Value::Name(item.proposer.clone()));
-            section.set("created", Value::Time(item.created));
-            section.set("expires", Value::Time(item.expires));
-            section.set("digest", Value::Digest(item.digest));
-            section.set("signatures", Value::Uint(item.signatures));
-            doc.add_section(section);
-        }
-        sw_text::write(&doc, &PROPOSALS_SCHEMA)
-    }
-}
-
 /// `starwalk-swconf`: `sw.conf`, what `sw` keeps about Horizon and about the person (C8 3.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SwConf {
@@ -579,7 +446,7 @@ impl SwNode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposal, Proposals, SwNode};
+    use super::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, SwNode};
     use sw_text::Refusal;
 
     fn example(name: &str) -> Vec<u8> {
@@ -611,11 +478,6 @@ mod tests {
         let keys = Keys::parse(&bytes).expect("keys");
         assert_eq!(keys.keys.len(), 1);
         assert_eq!(keys.to_bytes(), Ok(bytes));
-        let bytes = example("proposals");
-        let list = Proposals::parse(&bytes).expect("proposals");
-        assert_eq!(list.items.len(), 1);
-        assert_eq!(list.items[0].section, Proposal::short(&list.items[0].id));
-        assert_eq!(list.to_bytes(), Ok(bytes));
     }
 
     #[test]

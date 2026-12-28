@@ -27,6 +27,8 @@ pub const TEXT: &str = "application/vnd.starwalk.text";
 pub const PARTS: &str = "application/vnd.starwalk.parts";
 /// The most a request may hold (C8 3).
 pub const MOST_REQUEST: usize = 1024 * 1024;
+/// The longest body of the one call that sends approvals with their files.
+pub const MOST_SENDING: usize = 4 * 1024 * 1024;
 /// The most a response may hold (C8 3).
 pub const MOST_RESPONSE: usize = 4 * 1024 * 1024;
 /// The longest header line, and the longest request target (C8 3).

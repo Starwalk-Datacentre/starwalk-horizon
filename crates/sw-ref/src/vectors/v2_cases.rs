@@ -478,6 +478,9 @@ fn bases(built: &Built) -> Vec<Base> {
     out.push(("session", None, "session", file("api/session")));
     out.push(("session", None, "session-link", file("api/session-link")));
     out.push(("open", None, "open", file("api/open")));
+    out.push(("sending", None, "sending", file("api/sending")));
+    out.push(("proposals", None, "proposals", file("api/proposals")));
+    out.push(("held", None, "held", file("api/held")));
     out
 }
 
@@ -1265,6 +1268,362 @@ const CASES: &[Case] = &[
         Bad,
     ),
     ("open open", "short", &[("4c7n0w3z", "4c7n0w3")], Bad),
+    // C8 5: how approvals are sent, and what waits
+    (
+        "sending sending",
+        "one",
+        &[(
+            "approvals = 2\nfiles = yes\nlist = yes\n",
+            "approvals = 1\n",
+        )],
+        Good,
+    ),
+    (
+        "sending sending",
+        "one-with-a-list",
+        &[("approvals = 2\n", "approvals = 1\n")],
+        Bad,
+    ),
+    (
+        "sending sending",
+        "two-without-a-list",
+        &[("list = yes\n", "")],
+        Bad,
+    ),
+    (
+        "sending sending",
+        "none",
+        &[("approvals = 2\n", "approvals = 0\n")],
+        Bad,
+    ),
+    (
+        "sending sending",
+        "24",
+        &[("approvals = 2\n", "approvals = 24\n")],
+        Good,
+    ),
+    (
+        "sending sending",
+        "25",
+        &[("approvals = 2\n", "approvals = 25\n")],
+        Bad,
+    ),
+    (
+        "sending sending",
+        "only-two",
+        &[("files = yes\nlist = yes\nsignature = yes\n", "list = yes\n")],
+        Good,
+    ),
+    (
+        "sending sending",
+        "files-no",
+        &[("files = yes\n", "files = no\n")],
+        Bad,
+    ),
+    (
+        "sending sending",
+        "signature-no",
+        &[("signature = yes\n", "signature = no\n")],
+        Bad,
+    ),
+    (
+        "sending sending",
+        "a-draft-of-two",
+        &[("signature = yes\n", "signature = yes\ndraft = yes\n")],
+        Bad,
+    ),
+    (
+        "sending sending",
+        "changes-of-two",
+        &[("signature = yes\n", "signature = yes\nchanges = <a>\n")],
+        Bad,
+    ),
+    (
+        "sending sending",
+        "one-with-everything",
+        &[(
+            "approvals = 2\nfiles = yes\nlist = yes\nsignature = yes\n",
+            "approvals = 1\nfiles = yes\nsignature = yes\ndraft = yes\nchanges = <a>\n",
+        )],
+        Good,
+    ),
+    (
+        "sending sending",
+        "changes-before-the-draft",
+        &[(
+            "approvals = 2\nfiles = yes\nlist = yes\nsignature = yes\n",
+            "approvals = 1\nchanges = <a>\ndraft = yes\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "app-backup",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = backup\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-move-back",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = move-back\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-remove",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = remove\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-restart",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = restart\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-restore",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = restore\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-start",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = start\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-stop",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = stop\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-undo",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = undo\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-update",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = update\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "app-unlock",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = unlock\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "app-lock",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = lock\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "app-self-off",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = self-off\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "app-no-word",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\nenvironment = production\naction = build\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "docker-restart",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "docker = {a}\nenvironment = production\naction = restart\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "docker-start",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "docker = {a}\nenvironment = production\naction = start\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "docker-stop",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "docker = {a}\nenvironment = production\naction = stop\n",
+        )],
+        Good,
+    ),
+    (
+        "proposals proposals",
+        "docker-deploy",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "docker = {a}\nenvironment = production\naction = deploy\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "docker-remove",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "docker = {a}\nenvironment = production\naction = remove\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "docker-unlock",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "docker = {a}\nenvironment = production\naction = unlock\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "app-and-docker",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\ndocker = {a}\nenvironment = production\naction = start\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "app-without-environment",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "app = web\naction = deploy\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "docker-without-environment",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "docker = {a}\naction = start\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "environment-alone",
+        &[(
+            "app = web\nenvironment = production\naction = deploy\n",
+            "environment = production\naction = deploy\n",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "unlock-with-environment",
+        &[(
+            "node = app-2\naction = unlock",
+            "node = app-2\nenvironment = production\naction = unlock",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "server-deploy",
+        &[(
+            "node = app-2\naction = unlock",
+            "node = app-2\naction = deploy",
+        )],
+        Bad,
+    ),
+    (
+        "proposals proposals",
+        "version-1",
+        &[("version = 2\n", "version = 1\n")],
+        Bad,
+    ),
+    (
+        "held held",
+        "nobody-signed",
+        &[("list_signatures = 1", "list_signatures = 0")],
+        Good,
+    ),
+    (
+        "held held",
+        "eight",
+        &[(
+            "signatures = 0\nlist_signatures = 1",
+            "signatures = 3\nlist_signatures = 5",
+        )],
+        Good,
+    ),
+    (
+        "held held",
+        "nine",
+        &[(
+            "signatures = 0\nlist_signatures = 1",
+            "signatures = 4\nlist_signatures = 5",
+        )],
+        Bad,
+    ),
+    (
+        "held held",
+        "list-without-its-number",
+        &[("list_signatures = 1\n", "")],
+        Bad,
+    ),
+    (
+        "held held",
+        "bundle",
+        &[("kind = intent", "kind = bundle")],
+        Bad,
+    ),
+    ("held held", "files-0", &[("files = 10", "files = 0")], Bad),
     (
         "ask ask",
         "update",

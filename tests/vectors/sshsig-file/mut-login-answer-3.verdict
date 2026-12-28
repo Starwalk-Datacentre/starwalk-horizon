@@ -1,1 +1,1 @@
-accept sha256:1d9d088794caaac784db585ce018c689c630fbfdfe292ca7d95eb90673ad4bbc
+refuse bad_signature

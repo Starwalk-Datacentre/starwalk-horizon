@@ -1,6 +1,6 @@
 //! A request that waits for people, as its app, its server and the overview show it.
 
-use sw_ui::page::{Need, Weight, command, head, note, tile};
+use sw_ui::page::{Need, Weight, command, head, many, note, tile};
 use sw_ui::press::{Act, Look, go, submit};
 use sw_ui::{Html, Icon, html};
 
@@ -23,10 +23,15 @@ pub(crate) enum Standing {
 #[derive(Clone, Debug)]
 pub(crate) struct Request {
     pub short: String,
-    pub removal: bool,
-    pub app: String,
+    /// "Deploy of photos".
+    pub what: String,
+    /// How many others came in the same list. One signature is for all of them.
+    pub others: usize,
+    /// `None` for a container in Docker, and for the server itself.
+    pub app: Option<String>,
     pub node: String,
-    pub image: Option<String>,
+    /// The images that it asks for.
+    pub images: Vec<String>,
     pub reason: String,
     pub digest: String,
     pub by: String,
@@ -57,11 +62,6 @@ fn why(code: &str) -> &'static str {
 }
 
 impl Request {
-    fn what(&self) -> String {
-        let what = if self.removal { "Removal" } else { "Deploy" };
-        format!("{what} of {}", self.app)
-    }
-
     /// Whether this user can move it on: somebody has to approve it, and they have not.
     pub(crate) fn asks(&self, person: &str) -> bool {
         self.standing != Standing::Sent && !self.signers.iter().any(|one| one == person)
@@ -72,7 +72,7 @@ impl Request {
             bad: false,
             tag: "Approval",
             mark: tile(Icon::Key, false),
-            title: format!("{} is waiting for approval", self.what()),
+            title: format!("{} is waiting for approval", self.what),
             what: format!(
                 "Requested by {} for {}. Expires in {}.",
                 self.by,
@@ -89,9 +89,9 @@ impl Request {
     /// The whole of it, with the command that shows and signs it on the user's own computer.
     pub(super) fn note(&self, scene: &Scene<'_>) -> Html {
         let title = match self.standing {
-            Standing::Unsigned => format!("{} is waiting for approval", self.what()),
-            Standing::Sent => format!("{} was sent to {}", self.what(), self.node),
-            Standing::Refused(_) => format!("{} is not approved yet", self.what()),
+            Standing::Unsigned => format!("{} is waiting for approval", self.what),
+            Standing::Sent => format!("{} was sent to {}", self.what, self.node),
+            Standing::Refused(_) => format!("{} is not approved yet", self.what),
         };
         let signed = self.signers.join(", ");
         note(
@@ -100,8 +100,10 @@ impl Request {
             html! {
                 p {
                     "Requested by " (self.by) ". Expires in " (span(self.expires.saturating_sub(scene.now))) "."
-                    @if let Some(image) = &self.image { " Image: " code { (image) } "." }
+                    @if let [image] = self.images.as_slice() { " Image: " code { (image) } "." }
+                    @if self.images.len() > 1 { " Images: " @for (at, image) in self.images.iter().enumerate() { @if at > 0 { ", " } code { (image) } } "." }
                 }
+                @if self.others > 0 { p { "It came with " (many(self.others, "other request")) ". Your approval counts for all of them, and you see each one before you sign." } }
                 @if !self.reason.is_empty() { p { "Reason: " (self.reason) } }
                 @if !signed.is_empty() { p { "Approved by " (signed) "." @if self.standing == Standing::Sent { " The server has not answered yet." } } }
                 @if let Standing::Refused(code) = &self.standing { p { (why(code)) " " code { (code) } } }
@@ -130,8 +132,13 @@ impl Request {
 }
 
 /// The page after the button. It goes on to the window by itself, and stays for whoever has none.
-pub(crate) fn opens(scene: &Scene<'_>, short: &str, of: (&str, &str), address: &str) -> Reply {
-    let (node, app) = of;
+pub(crate) fn opens(
+    scene: &Scene<'_>,
+    short: &str,
+    what: &str,
+    back: &str,
+    address: &str,
+) -> Reply {
     let title = "Review in StarWalk";
     scene.page_to(
         &Sheet {
@@ -139,7 +146,7 @@ pub(crate) fn opens(scene: &Scene<'_>, short: &str, of: (&str, &str), address: &
             ..Sheet::live(title, "overview", &[("Overview", "/"), (title, "")])
         },
         html! {
-            (head(title, html! { "The request for " (app) " on " (node) }, html! {}))
+            (head(title, html! { "The request for " (what) }, html! {}))
             (note(
                 Weight::Plain,
                 "StarWalk opens on this computer",
@@ -150,7 +157,7 @@ pub(crate) fn opens(scene: &Scene<'_>, short: &str, of: (&str, &str), address: &
                 },
                 html! {
                     (go("Open StarWalk", Some(Icon::Open), address, Look::Outlined))
-                    (go("Back", None, &scene.place(node, app), Look::Plain))
+                    (go("Back", None, back, Look::Plain))
                 },
             ))
         },

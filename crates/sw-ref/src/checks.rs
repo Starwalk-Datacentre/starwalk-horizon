@@ -699,7 +699,6 @@ fn batch_c(r: &mut Report, built: &Built, fixed: &Fixed) {
         "install/denylist",
         "install/config",
         "api/challenge",
-        "api/proposals",
         "api/error",
         "api/nodeconf",
         "api/keys",
@@ -721,7 +720,7 @@ fn batch_c(r: &mut Report, built: &Built, fixed: &Fixed) {
         Some(enrol) => docs.add(mutate_documents(&schemas::ENROL, enrol, 1200, &mut rng)),
         None => r.expect("api/enrol is there to mutate", false),
     }
-    mutation_line(r, "batch C: 13200 mutations of 11 documents", docs);
+    mutation_line(r, "batch C: 12000 mutations of 10 documents", docs);
 }
 
 fn batch_d(r: &mut Report, built: &Built, fixed: &Fixed) {

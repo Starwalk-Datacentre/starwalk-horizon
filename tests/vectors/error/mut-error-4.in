@@ -1,4 +1,4 @@
 format = starwalk-error
-version =  
+version = 1
 code = rate
-retry = 60
+retr,y = 60

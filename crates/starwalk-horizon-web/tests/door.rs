@@ -8,16 +8,15 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{Browser, Person, TLS13, World, kept_out, let_in, now, sha256};
+use common::{Browser, Person, TLS13, Wanted, World, kept_out, let_in, now, sha256};
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Timing, nodes, queue};
-use sw_docs::{Action, Deploy, Icall, Intent, Op, Read, Receipt, ReceiptKind};
+use sw_docs::{Icall, Op, Read, Receipt, ReceiptKind};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks};
 use sw_horizon::{Layout, registry};
 use sw_store::{ReceiptRow, Role, State, View};
 use sw_testkit::TestKey;
-use sw_text::{Health, Image};
 
 #[test]
 fn serials() {
@@ -233,31 +232,20 @@ fn work_frame(id: &str, kind: &str, item: &[u8]) -> Vec<u8> {
 }
 
 fn intent(id: &str, expires: u64) -> Vec<u8> {
-    Intent {
-        id: id.to_owned(),
-        node: "web-1".to_owned(),
-        app: "shop".to_owned(),
-        environment: "staging".to_owned(),
+    Wanted {
+        id,
+        node: "web-1",
+        app: "shop",
+        environment: "staging",
         generation: 1,
         created: expires - 600,
-        expires,
-        proposer: "admin-ops".to_owned(),
-        action: Action::Deploy(Deploy {
-            image: Image {
-                registry: "registry.example.com".to_owned(),
-                path: "shop".to_owned(),
-                digest: [7; 32],
-            },
-            port: 8080,
-            health: Health::Tcp,
-            health_wait: None,
-            memory_mb: None,
-            cpu_millis: None,
-        }),
-        reason: "A test".to_owned(),
+        lasts: 600,
+        proposer: "admin-ops",
+        reason: "A test",
+        image: "registry.example.com/shop",
+        file: None,
     }
-    .to_bytes()
-    .unwrap()
+    .text()
 }
 
 /// C10 `outbox_flow`, the web process's side: the removal rules of 9.2.

@@ -94,17 +94,30 @@ pub(super) fn open(app: &App, client: &Client, body: &[u8]) -> Answer {
 }
 
 /// What the session of a link may ask for. Every call that is not named here is refused, a new one too.
-pub(super) fn may(about: &About, call: &Call<'_>) -> bool {
-    match call {
-        Call::Report(_) => true,
-        Call::Proposal(id) | Call::Signature(id) => {
-            matches!(about, About::Approve(one) if one == id)
-        }
+pub(super) fn may(app: &App, about: &About, call: &Call<'_>) -> Result<bool, Fail> {
+    Ok(match (call, about) {
+        (Call::Report(_), _) => true,
+        // It came to agree to one request, or to write one.
+        (Call::Signature(id), About::Approve(one)) => id == one,
+        (Call::Send, About::Ask { .. } | About::Change { .. }) => true,
+        // Whoever signs a list has to see all of it.
+        (Call::Proposal(id), About::Approve(one)) => id == one || in_one_list(app, id, one)?,
         _ => false,
-    }
+    })
+}
+
+/// Whether two requests came in the same list.
+fn in_one_list(app: &App, one: &str, other: &str) -> Result<bool, Fail> {
+    let list = |id: &str| {
+        let found = app.people().proposal(id);
+        let found = found.map_err(|why| internal(app, &why))?;
+        Ok(found.and_then(|proposal| proposal.list))
+    };
+    let first = list(one)?;
+    Ok(first.is_some() && first == list(other)?)
 }
 
 /// Whether the call sends what the session of a link sends once.
 pub(super) fn sends(call: &Call<'_>) -> bool {
-    matches!(call, Call::Signature(_))
+    matches!(call, Call::Send | Call::Signature(_))
 }

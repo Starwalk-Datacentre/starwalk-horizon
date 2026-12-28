@@ -1,0 +1,39 @@
+format = starwalk-proposals
+version = 2
+time = 1798106520
+
+[proposal 3m8v1x7c]
+id = 3m8v1x7c5n2b9k4j6h0g8f3d2s
+node = app-1
+app = web
+environment = production
+action = self-off
+proposer = admin-lead
+created = 1798106400
+expires = 1798110000
+digest = sha256:f85c8ca1264623a1014e62a9a53d0fc16d2d93bb13bbf9cd797875cfabc005aa
+list = sha256:1dab6b015999a55428d40eaf6a56260202ef49e78f8ad483bdc450462f909e96
+signatures = 1
+
+[proposal 5q2w8r4t]
+id = 5q2w8r4t6y1p9a3s7d0f5g2h4j
+node = app-1
+app = photos
+environment = production
+action = deploy
+proposer = admin-lead
+created = 1798106460
+expires = 1798110060
+digest = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d80
+list = sha256:1dab6b015999a55428d40eaf6a56260202ef49e78f8ad483bdc450462f909e96
+signatures = 1
+
+[proposal 7d4g7j0m]
+id = 7d4g7j0m3q6t9w2z5b8e1h4n8k
+node = app-2
+action = unlock
+proposer = admin-dev
+created = 1798106490
+expires = 1798110090
+digest = sha256:2ff37b534631f53c5ed01216b1527f2af8bb817e1d70ea919a2862b3504d097d
+signatures = 0

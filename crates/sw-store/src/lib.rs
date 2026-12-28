@@ -23,7 +23,7 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
 pub use people::{
-    ApiSession, Bundle, Certificate, Change, ChosenIcon, First, HeldKey, How, NewProposal,
+    ApiSession, Beside, Bundle, Certificate, Change, ChosenIcon, First, HeldKey, How, NewProposal,
     PEOPLE_VERSION, People, Person, PersonEvent, Proposal, Role, Session, SessionRule, SignIn,
     State, StoredSignature, revoked_people, settle_restored,
 };

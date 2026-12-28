@@ -1,7 +1,8 @@
 //! The formats of contracts revisions 23 and 24: version 2 of the policy, the receipt, the report, the logs
 //! header, the documents between Horizon and a server, the calls of the helper and its state, and the new
 //! `starwalk-click` and `starwalk-appstate`. And of revision 32: the question to the lookup and its answer.
-//! [`open`] has the code of a link and the session that it gives (C8 4.1).
+//! [`open`] has the code of a link and the session that it gives (C8 4.1), and [`sending`] how approvals come to
+//! Horizon and how it lists them (C8 5).
 //!
 //! Version 1 of each stays in its own module beside this one. A server with 0.1.0 writes version 1, and an old
 //! journal keeps it, so both are read. A type here is never made from bytes of version 1, except a policy
@@ -20,6 +21,7 @@ pub mod open;
 pub mod policy;
 pub mod receipt;
 pub mod report;
+pub mod sending;
 pub mod wire;
 
 use sw_text::{Document, Fields, InnerPort, Refusal, Section, Source, Value};

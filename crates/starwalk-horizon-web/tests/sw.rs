@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use common::{World, answer_click, answer_logs_2, answer_read, config, now, sha256};
+use common::{Wanted, World, answer_click, answer_logs_2, answer_read, config, now, sha256};
 use starwalk_horizon_web::{Clock, Timing};
 use sw_cli::Fail;
 use sw_cli::click::{self, Order};
@@ -37,15 +37,15 @@ use sw_docs::v2::policy::Policy;
 use sw_docs::v2::wire::Read;
 use sw_docs::v2::{self, Action as Press};
 use sw_docs::{
-    Action, Deploy, Enrol, Icall, Intent, NodeConf, Op, OwnerFile, Receipt, ReceiptKind,
-    ReceiptSignature, Report, ReportApp, SessionDoc, SwNode,
+    Enrol, Icall, NodeConf, Op, OwnerFile, Receipt, ReceiptKind, ReceiptSignature, Report,
+    ReportApp, SessionDoc, SwNode,
 };
 use sw_horizon::{outbox, registry};
 use sw_release::Version;
 use sw_sig::{Namespace, Require, verify};
-use sw_store::{NewProposal, Role, State};
+use sw_store::{Role, State};
 use sw_testkit::TestKey;
-use sw_text::{Health, Image, PublicKey};
+use sw_text::{Image, PublicKey};
 use zeroize::Zeroizing;
 
 const ID: &str = "7k2f9qxm4a8b6c3d5e1g0h2j4n";
@@ -161,33 +161,20 @@ fn package_for(world: &World, name: &str, role: Role) -> (Vec<u8>, String) {
     (reply.parts[0].clone(), passphrase)
 }
 
-fn intent(id: &str, lasts: u64) -> Vec<u8> {
-    let created = now();
-    Intent {
-        id: id.to_owned(),
-        node: "app-1".to_owned(),
-        app: "shop".to_owned(),
-        environment: "production".to_owned(),
+fn wanted(id: &str, lasts: u64) -> Wanted<'_> {
+    Wanted {
+        id,
+        node: "app-1",
+        app: "shop",
+        environment: "production",
         generation: 3,
-        created,
-        expires: created + lasts,
-        proposer: "admin-dev".to_owned(),
-        action: Action::Deploy(Deploy {
-            image: Image {
-                registry: "registry.example.com".to_owned(),
-                path: "shop".to_owned(),
-                digest: [7; 32],
-            },
-            port: 8080,
-            health: Health::Http("/healthz".to_owned()),
-            health_wait: None,
-            memory_mb: Some(256),
-            cpu_millis: None,
-        }),
-        reason: "Ship the fix".to_owned(),
+        created: now(),
+        lasts,
+        proposer: "admin-dev",
+        reason: "Ship the fix",
+        image: "registry.example.com/shop",
+        file: None,
     }
-    .to_bytes()
-    .unwrap()
 }
 
 fn mode(path: &Path) -> u32 {
@@ -277,23 +264,7 @@ fn sw_signs_in_lists_shows_and_signs() {
     );
     assert_eq!(typist.asked, 1);
     typist.shown.clear();
-    let bytes = intent(ID, 3000);
-    world
-        .people()
-        .add_proposal(&NewProposal {
-            id: ID,
-            node: "app-1",
-            app: "shop",
-            environment: "production",
-            action: "deploy",
-            proposer: "admin-dev",
-            created: now(),
-            expires: now() + 3000,
-            intent: &bytes,
-            digest: &sha256(&bytes),
-            generation: 3,
-        })
-        .unwrap();
+    let bytes = wanted(ID, 3000).hold(&world);
     commands::proposals(&mut make_with(&folder, &mut typist)).unwrap();
     assert!(
         typist.shown.contains("7k2f9qxm")
@@ -326,8 +297,8 @@ fn sw_signs_in_lists_shows_and_signs() {
                 .collect::<String>()
         ),
         "format = starwalk-intent",
-        "image = registry.example.com/shop@sha256:",
-        "health = http:/healthz",
+        "image = registry.example.com/shop\n",
+        "health = tcp 8080",
         "reason = Ship the fix",
         "has not reported how many signers it asks for",
         "Signed so far: nobody.",
@@ -435,6 +406,205 @@ fn sw_signs_in_lists_shows_and_signs() {
         matches!(&loose, Err(Fail::Refused(why)) if why.contains("chmod 600")),
         "{loose:?}"
     );
+    drop(web);
+    let _ = std::fs::remove_dir_all(work);
+}
+
+/// Several that came in one list: `sw` shows all of them and signs the list once. When one of them waits no more, the
+/// other is signed alone. What Horizon changed on the way is not signed.
+#[test]
+fn sw_approves_a_list_and_nothing_that_was_changed() {
+    let world = World::new("sw-list");
+    let (package, passphrase) = package_for(&world, "admin-ops", Role::Admin);
+    let work = std::env::temp_dir().join(format!("sw-list-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let (key_file, key) = make_key(&work);
+    let line = key.to_string();
+    world.people().add_key("admin-ops", &line, now()).unwrap();
+    let mut cfg = config();
+    cfg.software_keys = true;
+    let web = world.web_with(Timing::default(), Clock::default(), cfg);
+    let package_path = work.join("starwalk-access-admin-ops.p12");
+    std::fs::write(&package_path, &package).unwrap();
+    let folder = Folder::open(work.join("config").join("starwalk")).unwrap();
+    let mut typist = Typist {
+        passphrase,
+        asked: 0,
+        said: Vec::new(),
+        shown: String::new(),
+        answers: VecDeque::new(),
+    };
+    let args = LoginArgs {
+        horizon: Some(format!("127.0.0.1:{}", web.address().port())),
+        package: Some(package_path),
+        key: Some(key_file),
+    };
+    commands::login(&mut make_with(&folder, &mut typist), &args).unwrap();
+
+    // Two lists of two, as somebody sent them. The ids start with the digit of the list.
+    let send = |ids: [&str; 2], blog_made: u64| {
+        let shop = Wanted {
+            file: Some(b"greeting = hello"),
+            ..wanted(ids[0], 3000)
+        };
+        let blog = Wanted {
+            app: "blog",
+            created: blog_made,
+            ..wanted(ids[1], 2000)
+        };
+        let texts = [shop.text(), blog.text()];
+        let digests = [sha256(&texts[0]), sha256(&texts[1])];
+        let list = v2::approval::List {
+            approvals: digests.into_iter().collect(),
+        };
+        let list = list.to_bytes().unwrap();
+        let first = sw_store::NewProposal {
+            id: ids[0],
+            node: "app-1",
+            app: Some("shop"),
+            docker: None,
+            environment: Some("production"),
+            action: "deploy",
+            proposer: "admin-dev",
+            created: shop.created,
+            expires: shop.created + shop.lasts,
+            intent: &texts[0],
+            digest: &digests[0],
+            generation: 3,
+            files: shop.file,
+        };
+        let second = sw_store::NewProposal {
+            id: ids[1],
+            app: Some("blog"),
+            created: blog.created,
+            expires: blog.created + blog.lasts,
+            intent: &texts[1],
+            digest: &digests[1],
+            files: None,
+            ..first
+        };
+        let beside = sw_store::Beside {
+            list: Some((&sha256(&list), &list)),
+            ..sw_store::Beside::default()
+        };
+        let both = [first, second];
+        world.people().add_proposals(&both, &beside, now()).unwrap();
+        (texts, list)
+    };
+    let first = ["1aaaaaaaaaaaaaaaaaaaaaaaaa", "1bbbbbbbbbbbbbbbbbbbbbbbbb"];
+    let second = ["2aaaaaaaaaaaaaaaaaaaaaaaaa", "2bbbbbbbbbbbbbbbbbbbbbbbbb"];
+    let (texts, list) = send(first, now());
+
+    commands::approve(&mut make_with(&folder, &mut typist), "1aaaaaaa", None).unwrap();
+    for words in [
+        "One signature is for all 2 of these.",
+        "Proposal 1aaaaaaa: deploy shop to app-1 (production)",
+        "Proposal 1bbbbbbb: deploy blog to app-1 (production)",
+        "format = starwalk-list",
+        // The soonest to end.
+        "Expires in 33 minutes.",
+    ] {
+        assert!(typist.shown.contains(words), "{words}\n{}", typist.shown);
+    }
+    assert!(
+        typist
+            .said
+            .iter()
+            .any(|l| l == "It counts for 1bbbbbbb as well."),
+        "{:?}",
+        typist.said
+    );
+    for (id, text) in first.iter().zip(&texts) {
+        let held = world.people().signatures(id).unwrap();
+        assert_eq!(held.len(), 1, "{id}");
+        assert!(held[0].over_list);
+        let keys = [key.blob()];
+        let over = |message: &[u8], namespace| {
+            verify(&held[0].signature, message, namespace, &keys, Require::Any)
+        };
+        assert!(over(&list, Namespace::List).is_ok());
+        assert!(over(text, Namespace::Intent).is_err());
+    }
+
+    // One of the second list has ended. The other is still good by itself.
+    let (texts, _) = send(second, now() - 2000);
+    typist.shown.clear();
+    commands::approve(&mut make_with(&folder, &mut typist), "2aaaaaaa", None).unwrap();
+    assert!(!typist.shown.contains("One signature is for all"));
+    assert!(
+        typist
+            .said
+            .iter()
+            .any(|l| l.contains("You sign this one alone")),
+        "{:?}",
+        typist.said
+    );
+    let held = world.people().signatures(second[0]).unwrap();
+    assert!(!held[0].over_list);
+    let keys = [key.blob()];
+    // The server gets this one without the list, because no signature is over it.
+    let names = outbox::list(&world.layout, "app-1").unwrap();
+    let name = names.iter().find(|name| name.id == second[0]).unwrap();
+    let frame = outbox::read(&world.layout, "app-1", name).unwrap().unwrap();
+    let header = v2::wire::Work::parse(&frame.parts[0]).unwrap();
+    assert_eq!((header.parts.list, header.parts.signatures), (None, 1));
+    assert_eq!(
+        frame.parts.len(),
+        4,
+        "the header, the approval, its file, one signature"
+    );
+    let signature = &held[0].signature;
+    assert!(verify(signature, &texts[0], Namespace::Intent, &keys, Require::Any).is_ok());
+
+    // Horizon's list says one thing and the approval another. Nothing is shown and nothing is signed.
+    type Lie = fn(&mut sw_store::NewProposal<'_>);
+    let lies: [(&str, Lie); 9] = [
+        ("another id", |it| it.id = "3zaaaaaaaaaaaaaaaaaaaaaaaa"),
+        ("another app", |it| it.app = Some("blog")),
+        ("another server", |it| it.node = "web-1"),
+        ("another environment", |it| it.environment = Some("staging")),
+        ("another action", |it| it.action = "remove"),
+        ("another person", |it| it.proposer = "admin-ops"),
+        ("another end", |it| it.expires += 60),
+        ("another digest", |it| it.digest = &[5; 32]),
+        ("a file that it does not name", |it| it.files = Some(b"x")),
+    ];
+    for (n, (what, lie)) in lies.into_iter().enumerate() {
+        let id = format!("3{n}aaaaaaaaaaaaaaaaaaaaaaaa");
+        let honest = wanted(&id, 3000);
+        let text = honest.text();
+        let digest = sha256(&text);
+        let mut row = sw_store::NewProposal {
+            id: &id,
+            node: "app-1",
+            app: Some("shop"),
+            docker: None,
+            environment: Some("production"),
+            action: "deploy",
+            proposer: "admin-dev",
+            created: honest.created,
+            expires: honest.created + honest.lasts,
+            intent: &text,
+            digest: &digest,
+            generation: 3,
+            files: None,
+        };
+        lie(&mut row);
+        world
+            .people()
+            .add_proposals(&[row], &sw_store::Beside::default(), now())
+            .unwrap();
+        typist.shown.clear();
+        let short = &row.id[..8];
+        let refused = commands::approve(&mut make_with(&folder, &mut typist), short, None);
+        assert!(
+            matches!(&refused, Err(Fail::Refused(why)) if why.contains("Do not sign it")),
+            "{what}: {refused:?}"
+        );
+        assert_eq!(typist.shown, "", "{what}");
+        assert!(world.people().signatures(row.id).unwrap().is_empty());
+    }
     drop(web);
     let _ = std::fs::remove_dir_all(work);
 }

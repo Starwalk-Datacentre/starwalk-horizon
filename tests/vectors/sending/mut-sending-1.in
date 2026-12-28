@@ -1,0 +1,6 @@
+format = starwalk-sending
+version = 1
+pprovals = 2
+files = yes
+list = yes
+signature = yes

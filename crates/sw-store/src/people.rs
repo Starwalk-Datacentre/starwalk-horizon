@@ -10,7 +10,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use crate::{Error, harden, open_to_write, resolved, signed, unsigned};
 
 /// The version of `app.db` that this program writes. It takes one from version 2 on up to it.
-pub const PEOPLE_VERSION: i64 = 8;
+pub const PEOPLE_VERSION: i64 = 9;
 const VERSION: i64 = PEOPLE_VERSION;
 /// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
 macro_rules! version_4 {
@@ -105,6 +105,37 @@ ALTER TABLE api_session ADD COLUMN used INTEGER NOT NULL DEFAULT 0;
     };
 }
 const TO_VERSION_8: &str = version_8!();
+/// What version 9 adds to version 8: approvals of version 2, as `sw` sends them (C8 5). They can be about a container in
+/// Docker, bring files, and come in a list. An app or an environment that is not there is an empty text. What waited
+/// before is of version 1, which no server takes any more (C1 8), so it ends here.
+macro_rules! version_9 {
+    () => {
+        "
+ALTER TABLE proposal ADD COLUMN docker BLOB;
+ALTER TABLE proposal ADD COLUMN list BLOB;
+CREATE INDEX proposal_list_of ON proposal (list);
+ALTER TABLE proposal_signature ADD COLUMN over_list INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE proposal_files (
+    proposal TEXT PRIMARY KEY NOT NULL REFERENCES proposal (id),
+    files BLOB NOT NULL
+) STRICT;
+CREATE TABLE proposal_list (
+    digest BLOB PRIMARY KEY NOT NULL,
+    list BLOB NOT NULL
+) STRICT;
+CREATE TABLE draft (
+    node TEXT NOT NULL,
+    app TEXT NOT NULL,
+    draft TEXT NOT NULL,
+    person TEXT NOT NULL,
+    changed INTEGER NOT NULL,
+    PRIMARY KEY (node, app)
+) STRICT;
+UPDATE proposal SET expires = created WHERE expires > created;
+"
+    };
+}
+const TO_VERSION_9: &str = version_9!();
 const SCHEMA: &str = concat!(
     "
 CREATE TABLE person (
@@ -176,7 +207,8 @@ CREATE TABLE proposal_signature (
     version_5!(),
     version_6!(),
     version_7!(),
-    version_8!()
+    version_8!(),
+    version_9!()
 );
 
 /// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
@@ -373,23 +405,41 @@ pub struct ApiSession {
     pub about: Option<String>,
 }
 
-/// A proposal to store: the intent as Horizon made it, and what the lists show.
+/// A proposal to store: the approval as `sw` wrote it, and what the lists show.
 #[derive(Clone, Copy, Debug)]
 pub struct NewProposal<'a> {
-    /// The intent's id.
+    /// The approval's id.
     pub id: &'a str,
     pub node: &'a str,
-    pub app: &'a str,
-    pub environment: &'a str,
+    /// The app, or `None` for a container in Docker and for the server itself.
+    pub app: Option<&'a str>,
+    /// The container in Docker.
+    pub docker: Option<&'a [u8; 32]>,
+    /// `None` for the server itself.
+    pub environment: Option<&'a str>,
     pub action: &'a str,
     pub proposer: &'a str,
     pub created: u64,
     pub expires: u64,
-    /// The canonical bytes of the intent, which are what people sign.
+    /// The canonical bytes of the approval, which are what people sign.
     pub intent: &'a [u8],
     /// The SHA-256 of those bytes.
     pub digest: &'a [u8; 32],
+    /// The app's generation, 0 for what has none.
     pub generation: u32,
+    /// What is in its files, one after the other. `None` when it has none.
+    pub files: Option<&'a [u8]>,
+}
+
+/// What comes with new proposals.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Beside<'a> {
+    /// The list that names all of them: its SHA-256 and its bytes.
+    pub list: Option<(&'a [u8; 32], &'a [u8])>,
+    /// A signature over the list when there is one, else over the one proposal.
+    pub signature: Option<&'a StoredSignature>,
+    /// The draft of the app of the one proposal.
+    pub draft: Option<&'a str>,
 }
 
 /// A stored proposal.
@@ -397,8 +447,9 @@ pub struct NewProposal<'a> {
 pub struct Proposal {
     pub id: String,
     pub node: String,
-    pub app: String,
-    pub environment: String,
+    pub app: Option<String>,
+    pub docker: Option<[u8; 32]>,
+    pub environment: Option<String>,
     pub action: String,
     pub proposer: String,
     pub created: u64,
@@ -406,6 +457,8 @@ pub struct Proposal {
     pub intent: Vec<u8>,
     pub digest: [u8; 32],
     pub generation: u32,
+    /// The SHA-256 of the list that it came with.
+    pub list: Option<[u8; 32]>,
     /// How many signatures were in the work file queued last, 0 if none was.
     pub sent: u32,
 }
@@ -567,6 +620,8 @@ pub struct StoredSignature {
     /// The signature file, as it came.
     pub signature: Vec<u8>,
     pub added: u64,
+    /// Whether it is over the list that the proposal came with, and not over the proposal.
+    pub over_list: bool,
 }
 
 fn digest(bytes: Vec<u8>) -> Result<[u8; 32], Error> {
@@ -621,72 +676,76 @@ fn person_of(row: PersonRow) -> Result<Person, Error> {
     })
 }
 
-const PROPOSAL: &str = "SELECT id, node, app, environment, action, proposer, created, expires, intent, digest, generation, sent FROM proposal";
+const PROPOSAL: &str = "SELECT id, node, app, environment, action, proposer, created, expires, intent, digest, generation, sent, docker, list FROM proposal";
 
-type ProposalRow = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    String,
-    i64,
-    i64,
-    Vec<u8>,
-    Vec<u8>,
-    i64,
-    i64,
-);
+/// A proposal as a row has it, with the numbers and digests that are still to be looked at.
+struct ProposalRow {
+    held: Proposal,
+    created: i64,
+    expires: i64,
+    digest: Vec<u8>,
+    docker: Option<Vec<u8>>,
+    list: Option<Vec<u8>>,
+}
 
 fn proposal_row(r: &Row<'_>) -> rusqlite::Result<ProposalRow> {
-    Ok((
-        r.get(0)?,
-        r.get(1)?,
-        r.get(2)?,
-        r.get(3)?,
-        r.get(4)?,
-        r.get(5)?,
-        r.get(6)?,
-        r.get(7)?,
-        r.get(8)?,
-        r.get(9)?,
-        r.get(10)?,
-        r.get(11)?,
-    ))
+    let there = |text: String| Some(text).filter(|text| !text.is_empty());
+    Ok(ProposalRow {
+        held: Proposal {
+            id: r.get(0)?,
+            node: r.get(1)?,
+            app: there(r.get(2)?),
+            docker: None,
+            environment: there(r.get(3)?),
+            action: r.get(4)?,
+            proposer: r.get(5)?,
+            created: 0,
+            expires: 0,
+            intent: r.get(8)?,
+            digest: [0; 32],
+            generation: r.get(10)?,
+            list: None,
+            sent: r.get(11)?,
+        },
+        created: r.get(6)?,
+        expires: r.get(7)?,
+        digest: r.get(9)?,
+        docker: r.get(12)?,
+        list: r.get(13)?,
+    })
 }
 
 fn proposal_of(row: ProposalRow) -> Result<Proposal, Error> {
-    let (
-        id,
-        node,
-        app,
-        environment,
-        action,
-        proposer,
-        created,
-        expires,
-        intent,
-        d,
-        generation,
-        sent,
-    ) = row;
     Ok(Proposal {
-        id,
-        node,
-        app,
-        environment,
-        action,
-        proposer,
-        created: unsigned(created)?,
-        expires: unsigned(expires)?,
-        intent,
-        digest: digest(d)?,
-        generation: u32::try_from(generation).map_err(|_| Error::Value)?,
-        sent: u32::try_from(sent).map_err(|_| Error::Value)?,
+        created: unsigned(row.created)?,
+        expires: unsigned(row.expires)?,
+        digest: digest(row.digest)?,
+        docker: row.docker.map(digest).transpose()?,
+        list: row.list.map(digest).transpose()?,
+        ..row.held
     })
 }
 
 const PERSON: &str = "SELECT name, role, state, hash, code, code_until, code_tries, last_sign_in, first, changed FROM person";
+
+fn insert_signature(
+    connection: &Connection,
+    proposal: &str,
+    signature: &StoredSignature,
+) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO proposal_signature (proposal, key, person, signature, added, over_list) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            proposal,
+            signature.key,
+            signature.person,
+            signature.signature,
+            signed(signature.added)?,
+            signature.over_list
+        ],
+    )?;
+    Ok(())
+}
 
 /// `app.db`.
 #[derive(Debug)]
@@ -784,6 +843,7 @@ impl People {
                     (5, TO_VERSION_6),
                     (6, TO_VERSION_7),
                     (7, TO_VERSION_8),
+                    (8, TO_VERSION_9),
                 ],
             )?,
         })
@@ -1168,18 +1228,6 @@ impl People {
             .prepare("SELECT node FROM bundle_node WHERE bundle = ?1 ORDER BY node")?;
         let rows = statement.query_map([id], |r| r.get::<_, String>(0))?;
         rows.map(|row| Ok(row?)).collect()
-    }
-
-    /// The proposals of an app on a node, newest first.
-    ///
-    /// # Errors
-    /// [`Error`].
-    pub fn proposals_of(&self, node: &str, app: &str, most: u32) -> Result<Vec<Proposal>, Error> {
-        let mut statement = self.connection.prepare(&format!(
-            "{PROPOSAL} WHERE node = ?1 AND app = ?2 ORDER BY created DESC, rowid DESC LIMIT ?3"
-        ))?;
-        let rows = statement.query_map(params![node, app, most], proposal_row)?;
-        rows.map(|row| proposal_of(row?)).collect()
     }
 
     /// The times of the wrong passwords of a person since `since`, oldest first.
@@ -1679,8 +1727,15 @@ impl People {
             "DELETE FROM proposal_signature WHERE proposal IN (SELECT id FROM proposal WHERE expires < ?1)",
             [old],
         )?;
+        self.connection.execute(
+            "DELETE FROM proposal_files WHERE proposal IN (SELECT id FROM proposal WHERE expires < ?1)",
+            [old],
+        )?;
         self.connection
             .execute("DELETE FROM proposal WHERE expires < ?1", [old])?;
+        self.connection.execute_batch(
+            "DELETE FROM proposal_list WHERE digest NOT IN (SELECT list FROM proposal WHERE list IS NOT NULL);",
+        )?;
         Ok(())
     }
 
@@ -1732,29 +1787,132 @@ impl People {
         Ok(())
     }
 
-    /// Stores a new proposal.
+    /// Stores new proposals with what came with them, all or nothing.
     ///
     /// # Errors
-    /// [`Error`], which is a conflict for an id held already.
-    pub fn add_proposal(&mut self, new: &NewProposal<'_>) -> Result<(), Error> {
-        self.connection.execute(
-            "INSERT INTO proposal (id, node, app, environment, action, proposer, created, expires, intent, digest, generation)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![
-                new.id,
-                new.node,
-                new.app,
-                new.environment,
-                new.action,
-                new.proposer,
-                signed(new.created)?,
-                signed(new.expires)?,
-                new.intent,
-                new.digest.as_slice(),
-                new.generation
-            ],
-        )?;
+    /// [`Error`], which is a conflict for an id that is there already.
+    pub fn add_proposals(
+        &mut self,
+        new: &[NewProposal<'_>],
+        beside: &Beside<'_>,
+        now: u64,
+    ) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        if let Some((digest, list)) = beside.list {
+            transaction.execute(
+                "INSERT INTO proposal_list (digest, list) VALUES (?1, ?2)",
+                params![digest.as_slice(), list],
+            )?;
+        }
+        for one in new {
+            transaction.execute(
+                "INSERT INTO proposal (id, node, app, environment, action, proposer, created, expires, intent, digest, generation, docker, list)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    one.id,
+                    one.node,
+                    one.app.unwrap_or_default(),
+                    one.environment.unwrap_or_default(),
+                    one.action,
+                    one.proposer,
+                    signed(one.created)?,
+                    signed(one.expires)?,
+                    one.intent,
+                    one.digest.as_slice(),
+                    one.generation,
+                    one.docker.map(|id| id.as_slice()),
+                    beside.list.map(|(digest, _)| digest.as_slice())
+                ],
+            )?;
+            if let Some(files) = one.files {
+                transaction.execute(
+                    "INSERT INTO proposal_files (proposal, files) VALUES (?1, ?2)",
+                    params![one.id, files],
+                )?;
+            }
+            if let Some(signature) = beside.signature {
+                insert_signature(&transaction, one.id, signature)?;
+            }
+            if let (Some(app), Some(draft)) = (one.app, beside.draft) {
+                transaction.execute(
+                    "INSERT OR REPLACE INTO draft (node, app, draft, person, changed) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![one.node, app, draft, one.proposer, signed(now)?],
+                )?;
+            }
+        }
+        transaction.commit()?;
         Ok(())
+    }
+
+    /// The draft of an app, as it was sent last.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn draft(&self, node: &str, app: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT draft FROM draft WHERE node = ?1 AND app = ?2",
+                [node, app],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// What is in the files of a proposal, one after the other. `None` when it has none.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn proposal_files(&self, proposal: &str) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT files FROM proposal_files WHERE proposal = ?1",
+                [proposal],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The bytes of a list, by their SHA-256.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn proposal_list(&self, digest: &[u8; 32]) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT list FROM proposal_list WHERE digest = ?1",
+                [digest.as_slice()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The proposals that came in one list, oldest first.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn proposals_of_list(&self, digest: &[u8; 32]) -> Result<Vec<Proposal>, Error> {
+        let mut statement = self
+            .connection
+            .prepare(&format!("{PROPOSAL} WHERE list = ?1 ORDER BY created, id"))?;
+        let rows = statement.query_map([digest.as_slice()], proposal_row)?;
+        rows.map(|row| proposal_of(row?)).collect()
+    }
+
+    /// How many bytes the approvals and files take that this person sent and that are still kept.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn bytes_of(&self, person: &str) -> Result<u64, Error> {
+        let n: i64 = self.connection.query_row(
+            "SELECT coalesce(sum(length(intent) + coalesce((SELECT length(files) FROM proposal_files WHERE proposal = id), 0)), 0)
+             FROM proposal WHERE proposer = ?1",
+            [person],
+            |r| r.get(0),
+        )?;
+        unsigned(n)
     }
 
     /// A proposal by its id.
@@ -1798,34 +1956,13 @@ impl People {
         rows.map(|row| proposal_of(row?)).collect()
     }
 
-    /// The highest generation that a proposal of this app on this node carries, among those that end after
-    /// `since`, if there is one.
-    ///
-    /// # Errors
-    /// [`Error`].
-    pub fn highest_generation(
-        &self,
-        node: &str,
-        app: &str,
-        since: u64,
-    ) -> Result<Option<u32>, Error> {
-        let found: Option<i64> = self.connection.query_row(
-            "SELECT max(generation) FROM proposal WHERE node = ?1 AND app = ?2 AND expires > ?3",
-            params![node, app, signed(since)?],
-            |r| r.get(0),
-        )?;
-        found
-            .map(|n| u32::try_from(n).map_err(|_| Error::Value))
-            .transpose()
-    }
-
     /// The signatures held for a proposal, in the order they came.
     ///
     /// # Errors
     /// [`Error`].
     pub fn signatures(&self, proposal: &str) -> Result<Vec<StoredSignature>, Error> {
         let mut statement = self.connection.prepare(
-            "SELECT key, person, signature, added FROM proposal_signature WHERE proposal = ?1 ORDER BY added, rowid",
+            "SELECT key, person, signature, added, over_list FROM proposal_signature WHERE proposal = ?1 ORDER BY added, rowid",
         )?;
         let rows = statement.query_map([proposal], |r| {
             Ok((
@@ -1833,15 +1970,17 @@ impl People {
                 r.get::<_, String>(1)?,
                 r.get::<_, Vec<u8>>(2)?,
                 r.get::<_, i64>(3)?,
+                r.get::<_, bool>(4)?,
             ))
         })?;
         rows.map(|row| {
-            let (key, person, signature, added) = row?;
+            let (key, person, signature, added, over_list) = row?;
             Ok(StoredSignature {
                 key,
                 person,
                 signature,
                 added: unsigned(added)?,
+                over_list,
             })
         })
         .collect()
@@ -1857,16 +1996,7 @@ impl People {
         signature: &StoredSignature,
     ) -> Result<u32, Error> {
         let transaction = self.connection.transaction()?;
-        transaction.execute(
-            "INSERT INTO proposal_signature (proposal, key, person, signature, added) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                proposal,
-                signature.key,
-                signature.person,
-                signature.signature,
-                signed(signature.added)?
-            ],
-        )?;
+        insert_signature(&transaction, proposal, signature)?;
         let count: i64 = transaction.query_row(
             "SELECT count(*) FROM proposal_signature WHERE proposal = ?1",
             [proposal],
@@ -1928,8 +2058,8 @@ impl People {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::{
-        Bundle, Change, First, How, NewProposal, People, PersonEvent, Role, Session, SessionRule,
-        State, StoredSignature,
+        Beside, Bundle, Change, First, How, NewProposal, People, PersonEvent, Role, Session,
+        SessionRule, State, StoredSignature,
     };
 
     fn open(name: &str) -> (std::path::PathBuf, People) {
@@ -2045,8 +2175,9 @@ mod tests {
         let new = |id: &'static str, created: u64, expires: u64| NewProposal {
             id,
             node: "app-1",
-            app: "shop",
-            environment: "production",
+            app: Some("shop"),
+            docker: None,
+            environment: Some("production"),
             action: "deploy",
             proposer: "admin-dev",
             created,
@@ -2054,19 +2185,18 @@ mod tests {
             intent: b"intent bytes",
             digest: &[3; 32],
             generation: 4,
+            files: None,
         };
-        people
-            .add_proposal(&new("7k2f9qxm4a8b6c3d5e1g0h2j4n", 200, 3800))
-            .unwrap();
+        let add = |people: &mut People, one: &NewProposal<'_>| {
+            people.add_proposals(std::slice::from_ref(one), &Beside::default(), 100)
+        };
+        add(&mut people, &new("7k2f9qxm4a8b6c3d5e1g0h2j4n", 200, 3800)).unwrap();
         assert!(
-            people
-                .add_proposal(&new("7k2f9qxm4a8b6c3d5e1g0h2j4n", 201, 3801))
+            add(&mut people, &new("7k2f9qxm4a8b6c3d5e1g0h2j4n", 201, 3801))
                 .unwrap_err()
                 .is_conflict()
         );
-        people
-            .add_proposal(&new("0aaaaaaaaaaaaaaaaaaaaaaaaa", 100, 500))
-            .unwrap();
+        add(&mut people, &new("0aaaaaaaaaaaaaaaaaaaaaaaaa", 100, 500)).unwrap();
         // Oldest first, and only those that end after `since`.
         let ids: Vec<String> = people
             .proposals(0, 10)
@@ -2079,19 +2209,6 @@ mod tests {
             ["0aaaaaaaaaaaaaaaaaaaaaaaaa", "7k2f9qxm4a8b6c3d5e1g0h2j4n"]
         );
         assert_eq!(people.proposals(600, 10).unwrap().len(), 1);
-        assert_eq!(
-            people.highest_generation("app-1", "shop", 0).unwrap(),
-            Some(4)
-        );
-        assert_eq!(
-            people.highest_generation("app-1", "other", 0).unwrap(),
-            None
-        );
-        // One that ended before `since` is not looked at.
-        assert_eq!(
-            people.highest_generation("app-1", "shop", 3801).unwrap(),
-            None
-        );
         // The newest are kept when there are more than asked for, and they still come oldest first.
         let two: Vec<String> = people
             .proposals(0, 1)
@@ -2109,6 +2226,7 @@ mod tests {
             person: "admin-ops".to_owned(),
             signature: b"sig".to_vec(),
             added: at,
+            over_list: false,
         };
         assert_eq!(
             people
@@ -2450,6 +2568,125 @@ mod tests {
 
     /// An upgraded database has the tables of a new one.
     #[test]
+    fn what_comes_in_a_list_is_kept_whole_and_goes_whole() {
+        let (dir, mut people) = open("lists");
+        people
+            .add("admin-ops", Role::Admin, State::Active, 100)
+            .unwrap();
+        const WEB: &str = "3m8v1x7c5n2b9k4j6h0g8f3d2s";
+        const DB: &str = "5q2w8r4t6y1p9a3s7d0f5g2h4j";
+        const LOCK: &str = "7d4g7j0m3q6t9w2z5b8e1h4n8k";
+        let app = NewProposal {
+            id: WEB,
+            node: "app-1",
+            app: Some("web"),
+            docker: None,
+            environment: Some("production"),
+            action: "deploy",
+            proposer: "admin-ops",
+            created: 200,
+            expires: 3800,
+            intent: b"twelve bytes",
+            digest: &[3; 32],
+            generation: 1,
+            files: Some(b"in the files"),
+        };
+        let docker = NewProposal {
+            id: DB,
+            app: None,
+            docker: Some(&[7; 32]),
+            action: "stop",
+            digest: &[4; 32],
+            generation: 0,
+            files: None,
+            expires: 900,
+            ..app
+        };
+        let signature = StoredSignature {
+            key: "key-a".to_owned(),
+            person: "admin-ops".to_owned(),
+            signature: b"sig".to_vec(),
+            added: 200,
+            over_list: true,
+        };
+        let beside = Beside {
+            list: Some((&[9; 32], b"the list")),
+            signature: Some(&signature),
+            draft: None,
+        };
+        // One that cannot be stored takes the others with it.
+        let twice = people.add_proposals(&[app, docker, app], &beside, 200);
+        assert!(twice.unwrap_err().is_conflict());
+        assert_eq!(people.open_proposals(0).unwrap(), 0);
+        assert_eq!(people.proposal_list(&[9; 32]).unwrap(), None);
+        people.add_proposals(&[app, docker], &beside, 200).unwrap();
+        let held = people.proposals_of_list(&[9; 32]).unwrap();
+        assert_eq!(held.len(), 2);
+        assert_eq!((held[0].id.as_str(), held[0].docker), (WEB, None));
+        assert_eq!(
+            (held[1].app.as_ref(), held[1].docker),
+            (None, Some([7; 32]))
+        );
+        for one in &held {
+            assert_eq!(one.list, Some([9; 32]));
+            assert_eq!(
+                people.signatures(&one.id).unwrap(),
+                std::slice::from_ref(&signature)
+            );
+        }
+        let files = people.proposal_files(WEB).unwrap();
+        assert_eq!(files.as_deref(), Some(&b"in the files"[..]));
+        assert_eq!(people.proposal_files(DB).unwrap(), None);
+        // The draft goes with the one that it was sent with, and the next one takes its place.
+        let lock = NewProposal {
+            id: LOCK,
+            app: None,
+            environment: None,
+            action: "unlock",
+            files: None,
+            ..app
+        };
+        let alone = Beside {
+            draft: Some("services: {}"),
+            ..Beside::default()
+        };
+        people.add_proposals(&[lock], &alone, 200).unwrap();
+        assert_eq!(people.draft("app-1", "web").unwrap(), None);
+        let kept = people.proposal(LOCK).unwrap().unwrap();
+        assert_eq!((kept.app, kept.environment, kept.list), (None, None, None));
+        for text in ["services: {}", "services: {web: {}}"] {
+            let id = if text.len() > 12 {
+                "0aaaaaaaaaaaaaaaaaaaaaaaaa"
+            } else {
+                "0bbbbbbbbbbbbbbbbbbbbbbbbb"
+            };
+            let beside = Beside {
+                draft: Some(text),
+                ..Beside::default()
+            };
+            let next = NewProposal {
+                id,
+                files: None,
+                ..app
+            };
+            people.add_proposals(&[next], &beside, 200).unwrap();
+            assert_eq!(people.draft("app-1", "web").unwrap().as_deref(), Some(text));
+        }
+        assert_eq!(people.bytes_of("admin-ops").unwrap(), 5 * 12 + 12);
+        assert_eq!(people.bytes_of("admin-dev").unwrap(), 0);
+        // The list stays for as long as one of its proposals does.
+        let month = 30 * 86_400;
+        people.purge_api(900 + month + 1).unwrap();
+        assert_eq!(people.proposals_of_list(&[9; 32]).unwrap().len(), 1);
+        assert!(people.proposal_list(&[9; 32]).unwrap().is_some());
+        people.purge_api(3800 + month + 1).unwrap();
+        assert_eq!(people.proposal_list(&[9; 32]).unwrap(), None);
+        assert_eq!(people.proposal_files(WEB).unwrap(), None);
+        assert_eq!(people.bytes_of("admin-ops").unwrap(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_version_3_database_takes_the_step_to_the_same_tables() {
         let tables = |people: &People| -> Vec<String> {
             let mut statement = people
@@ -2466,12 +2703,19 @@ mod tests {
         let (dir, old) = open("from-3");
         old.connection
             .execute_batch(
-                "ALTER TABLE api_session DROP COLUMN used; ALTER TABLE api_session DROP COLUMN about; DROP TABLE icon; DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
+                "DROP TABLE draft; DROP TABLE proposal_list; DROP TABLE proposal_files; ALTER TABLE proposal_signature DROP COLUMN over_list; DROP INDEX proposal_list_of; ALTER TABLE proposal DROP COLUMN list; ALTER TABLE proposal DROP COLUMN docker;
+                 INSERT INTO proposal (id, node, app, environment, action, proposer, created, expires, intent, digest, generation)
+                 VALUES ('7k2f9qxm4a8b6c3d5e1g0h2j4n', 'app-1', 'shop', 'production', 'deploy', 'admin-dev', 200, 3800, x'00', zeroblob(32), 4);
+                 ALTER TABLE api_session DROP COLUMN used; ALTER TABLE api_session DROP COLUMN about; DROP TABLE icon; DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
             )
             .unwrap();
         drop(old);
         let upgraded = People::open(&dir.join("app.db")).unwrap();
         assert_eq!(tables(&upgraded), tables(&fresh));
+        // What waited is of version 1 and no server takes it. It is kept, and it waits no more.
+        assert_eq!(upgraded.open_proposals(200).unwrap(), 0);
+        let old = upgraded.proposal("7k2f9qxm4a8b6c3d5e1g0h2j4n").unwrap();
+        assert_eq!(old.unwrap().app.as_deref(), Some("shop"));
         drop((upgraded, fresh));
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(fresh_dir).unwrap();

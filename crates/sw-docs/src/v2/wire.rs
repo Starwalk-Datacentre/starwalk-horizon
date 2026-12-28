@@ -44,11 +44,17 @@ impl Parts {
     }
 
     pub(crate) fn check(&self, kind: WorkKind) -> Result<(), Refusal> {
+        rule(self.list.is_none_or(|(_, signatures)| signatures >= 1))?;
+        rule(self.signatures >= 1 || self.list.is_some())?;
+        self.check_held(kind)
+    }
+
+    /// The same, for what Horizon holds and gives to `sw` (C8 5): nobody has to have signed it yet.
+    fn check_held(&self, kind: WorkKind) -> Result<(), Refusal> {
         let over_list = self.list.map_or(0, |(_, signatures)| signatures);
-        rule(self.list.is_none() || over_list >= 1)?;
         in_range(self.signatures, 0, 8)?;
         in_range(over_list, 0, 8)?;
-        in_range(self.signatures + over_list, 1, 8)?;
+        in_range(self.signatures + over_list, 0, 8)?;
         // A part is never empty (C5 4), and all files of an app together have a limit.
         self.files
             .map_or(Ok(()), |files| in_range(files, 1, MAX_FILES))?;
@@ -92,18 +98,31 @@ const WORK: [Field<'static>; 7] = [
 pub const WORK_SCHEMA: Schema<'static> = schema("starwalk-work", &WORK);
 
 impl Work {
+    fn read(bytes: &[u8]) -> Result<Work, Refusal> {
+        let doc = sw_text::parse(bytes, &WORK_SCHEMA)?;
+        Ok(Work {
+            kind: WorkKind::from_word(&text(&doc, "kind")?).ok_or(Refusal::BadFormat)?,
+            id: text(&doc, "id")?,
+            digest: digest(&doc, "digest")?,
+            parts: Parts::from_keys(&doc)?,
+        })
+    }
+
+    fn write(&self) -> Result<Vec<u8>, Refusal> {
+        let mut doc = Document::new();
+        doc.set("kind", Value::Code(self.kind.as_str().to_owned()));
+        doc.set("id", Value::Id(self.id.clone()));
+        doc.set("digest", Value::Digest(self.digest));
+        self.parts.put(&mut doc);
+        sw_text::write(&doc, &WORK_SCHEMA)
+    }
+
     /// Reads a work header.
     ///
     /// # Errors
     /// `too_large`, `bad_version` and `bad_format`.
     pub fn parse(bytes: &[u8]) -> Result<Work, Refusal> {
-        let doc = sw_text::parse(bytes, &WORK_SCHEMA)?;
-        let work = Work {
-            kind: WorkKind::from_word(&text(&doc, "kind")?).ok_or(Refusal::BadFormat)?,
-            id: text(&doc, "id")?,
-            digest: digest(&doc, "digest")?,
-            parts: Parts::from_keys(&doc)?,
-        };
+        let work = Work::read(bytes)?;
         work.parts.check(work.kind)?;
         Ok(work)
     }
@@ -114,12 +133,32 @@ impl Work {
     /// `bad_format` if a value is out of range or the parts do not go together.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Refusal> {
         self.parts.check(self.kind)?;
-        let mut doc = Document::new();
-        doc.set("kind", Value::Code(self.kind.as_str().to_owned()));
-        doc.set("id", Value::Id(self.id.clone()));
-        doc.set("digest", Value::Digest(self.digest));
-        self.parts.put(&mut doc);
-        sw_text::write(&doc, &WORK_SCHEMA)
+        self.write()
+    }
+
+    /// Reads the header of a request that Horizon holds, as `GET /api/v1/proposals/<id>` gives it (C8 5): an approval,
+    /// with 0 to 8 signatures. A server never gets one like this.
+    ///
+    /// # Errors
+    /// `too_large`, `bad_version` and `bad_format`.
+    pub fn parse_held(bytes: &[u8]) -> Result<Work, Refusal> {
+        let work = Work::read(bytes)?;
+        work.check_held()?;
+        Ok(work)
+    }
+
+    /// Writes the header of a request that Horizon holds.
+    ///
+    /// # Errors
+    /// `bad_format` if a value is out of range or the parts do not go together.
+    pub fn to_held_bytes(&self) -> Result<Vec<u8>, Refusal> {
+        self.check_held()?;
+        self.write()
+    }
+
+    fn check_held(&self) -> Result<(), Refusal> {
+        rule(self.kind == WorkKind::Intent)?;
+        self.parts.check_held(self.kind)
     }
 }
 

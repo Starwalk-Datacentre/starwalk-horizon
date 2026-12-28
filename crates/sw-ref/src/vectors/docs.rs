@@ -76,7 +76,6 @@ pub(super) const EXAMPLES: &[Example] = &[
     ("logs", "wire/logs", None),
     ("denylist", "install/denylist", None),
     ("challenge", "api/challenge", None),
-    ("proposals", "api/proposals", None),
     ("error", "api/error", None),
     ("enrol", "api/enrol", None),
     ("nodeconf", "api/nodeconf", None),
@@ -930,7 +929,7 @@ fn type_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
 
 /// The group names as `'static` strings.
 pub(super) fn group_name(name: &str) -> Result<&'static str, String> {
-    const NAMES: [&str; 32] = [
+    const NAMES: [&str; 31] = [
         "intent",
         "policy",
         "owner",
@@ -947,7 +946,6 @@ pub(super) fn group_name(name: &str) -> Result<&'static str, String> {
         "logs",
         "denylist",
         "challenge",
-        "proposals",
         "error",
         "enrol",
         "nodeconf",
@@ -1954,7 +1952,7 @@ fn limit_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
     // the line limit of C1: 2048 lines and 2049, in proposals, which have no cap of their own
     let proposals = ex.text("api/proposals");
     let many = |n: usize| -> Vec<u8> {
-        let mut t = String::from("format = starwalk-proposals\nversion = 1\ntime = 1797603450\n");
+        let mut t = String::from("format = starwalk-proposals\nversion = 2\ntime = 1797603450\n");
         for i in 0..n {
             t.push_str(&format!("\n[proposal p{i:03}]\nid = 7k2f9qxm4a8b6c3d5e1g0h2j4n\nnode = app-1\napp = shop\nenvironment = production\naction = deploy\nproposer = admin-dev\ncreated = 1797603410\nexpires = 1797607010\ndigest = {}\nsignatures = 1\n", digest_of('a', 64)));
         }

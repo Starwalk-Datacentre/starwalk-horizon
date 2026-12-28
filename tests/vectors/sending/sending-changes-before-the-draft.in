@@ -1,0 +1,5 @@
+format = starwalk-sending
+version = 1
+approvals = 1
+changes = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+draft = yes

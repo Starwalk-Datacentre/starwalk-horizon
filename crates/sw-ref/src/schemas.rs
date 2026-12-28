@@ -410,31 +410,6 @@ pub static CHALLENGE: Schema = flat(
     ],
 );
 
-const PROPOSAL: &[Key] = &[
-    req("id", Ty::Id),
-    req("node", Ty::Name),
-    req("app", Ty::Name),
-    req("environment", Ty::Name),
-    req("action", Ty::Name),
-    req("proposer", Ty::Name),
-    req("created", Ty::Time),
-    req("expires", Ty::Time),
-    req("digest", Ty::Digest),
-    req("signatures", Ty::Uint),
-];
-
-/// C8 5: `starwalk-proposals`.
-pub static PROPOSALS: Schema = with_sections(
-    "starwalk-proposals",
-    MAX_DOC_BYTES,
-    &[req("time", Ty::Time)],
-    &[Kind {
-        name: "proposal",
-        keys: PROPOSAL,
-        max: usize::MAX,
-    }],
-);
-
 /// C8 7: `starwalk-error`.
 pub static ERROR: Schema = flat(
     "starwalk-error",
@@ -657,7 +632,7 @@ pub struct Named {
 }
 
 /// Every document format, in the order of the contracts.
-pub static ALL: [Named; 31] = [
+pub static ALL: [Named; 30] = [
     Named {
         name: "intent",
         contract: "C2",
@@ -737,11 +712,6 @@ pub static ALL: [Named; 31] = [
         name: "challenge",
         contract: "C8",
         schema: &CHALLENGE,
-    },
-    Named {
-        name: "proposals",
-        contract: "C8",
-        schema: &PROPOSALS,
     },
     Named {
         name: "error",

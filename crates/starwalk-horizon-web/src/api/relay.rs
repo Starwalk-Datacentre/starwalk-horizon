@@ -149,6 +149,53 @@ const fn only_signatures(signatures: u32) -> Parts {
     }
 }
 
+/// A proposal with everything that came with it, as C5 5 lays it out after the header: the approval, its files, the list,
+/// the signatures over the approval, those over the list. A server gets the list only when a signature is over it.
+/// `whole` is for a person, who has to see the list to sign it.
+///
+/// # Errors
+/// What went wrong, as text for the log.
+pub(super) fn carried(
+    app: &App,
+    proposal: &Proposal,
+    held: &[StoredSignature],
+    whole: bool,
+) -> Result<(Work, Vec<Vec<u8>>), String> {
+    let (over_list, over_it): (Vec<_>, Vec<_>) = held.iter().partition(|s| s.over_list);
+    let count = |n: usize| u32::try_from(n).map_err(|e| e.to_string());
+    let (files, list) = {
+        let people = app.people();
+        let files = people.proposal_files(&proposal.id);
+        let list = match &proposal.list {
+            Some(digest) if whole || !over_list.is_empty() => {
+                let bytes = people.proposal_list(digest).map_err(|e| e.to_string())?;
+                Some((*digest, bytes.ok_or("the list is gone")?))
+            }
+            _ => None,
+        };
+        (files.map_err(|e| e.to_string())?, list)
+    };
+    let work = Work {
+        kind: WorkKind::Intent,
+        id: proposal.id.clone(),
+        digest: sha256(&proposal.intent).map_err(|r| r.code().to_owned())?,
+        parts: Parts {
+            files: files.as_ref().map(|f| count(f.len())).transpose()?,
+            list: match &list {
+                Some((digest, _)) => Some((*digest, count(over_list.len())?)),
+                None => None,
+            },
+            signatures: count(over_it.len())?,
+        },
+    };
+    let mut parts = vec![proposal.intent.clone()];
+    parts.extend(files);
+    parts.extend(list.map(|(_, bytes)| bytes));
+    parts.extend(over_it.iter().map(|s| s.signature.clone()));
+    parts.extend(over_list.iter().map(|s| s.signature.clone()));
+    Ok((work, parts))
+}
+
 /// Queues the file of a proposal with every signature held, in place of any that waits. Says whether it
 /// queued one: not when there is no signature, or the node's outbox is full and the proposal waits.
 ///
@@ -163,16 +210,9 @@ pub(crate) fn queue(
         return Ok(false);
     }
     let count = u32::try_from(held.len()).map_err(|e| e.to_string())?;
-    let work = Work {
-        kind: WorkKind::Intent,
-        id: proposal.id.clone(),
-        digest: sha256(&proposal.intent).map_err(|r| r.code().to_owned())?,
-        parts: only_signatures(count),
-    }
-    .to_bytes()
-    .map_err(|r| r.code().to_owned())?;
-    let mut parts = vec![work, proposal.intent.clone()];
-    parts.extend(held.iter().map(|s| s.signature.clone()));
+    let (work, carried) = carried(app, proposal, held, false)?;
+    let mut parts = vec![work.to_bytes().map_err(|r| r.code().to_owned())?];
+    parts.extend(carried);
     let frame = Frame::new(Kind::Work.byte(), parts)
         .to_bytes()
         .map_err(|r| r.as_str().to_owned())?;
@@ -286,6 +326,7 @@ mod tests {
                 person: "admin-ops".to_owned(),
                 signature: b"sig".to_vec(),
                 added: 1,
+                over_list: false,
             })
             .collect()
     }
