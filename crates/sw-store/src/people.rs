@@ -3,6 +3,7 @@
 //! the SHA-256 of the whole of it are recorded for a person who is not revoked. Only the web process opens it,
 //! and root for recovery.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
@@ -10,7 +11,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use crate::{Error, harden, open_to_write, resolved, signed, unsigned};
 
 /// The version of `app.db` that this program writes. It takes one from version 2 on up to it.
-pub const PEOPLE_VERSION: i64 = 9;
+pub const PEOPLE_VERSION: i64 = 10;
 const VERSION: i64 = PEOPLE_VERSION;
 /// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
 macro_rules! version_4 {
@@ -136,6 +137,17 @@ UPDATE proposal SET expires = created WHERE expires > created;
     };
 }
 const TO_VERSION_9: &str = version_9!();
+/// What version 10 adds to version 9: when a server's report last named an approval, because one that is in force or
+/// beside a copy is kept (C8 5).
+macro_rules! version_10 {
+    () => {
+        "
+ALTER TABLE proposal ADD COLUMN named INTEGER;
+CREATE INDEX proposal_digest ON proposal (digest);
+"
+    };
+}
+const TO_VERSION_10: &str = version_10!();
 const SCHEMA: &str = concat!(
     "
 CREATE TABLE person (
@@ -208,7 +220,8 @@ CREATE TABLE proposal_signature (
     version_6!(),
     version_7!(),
     version_8!(),
-    version_9!()
+    version_9!(),
+    version_10!()
 );
 
 /// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
@@ -844,6 +857,7 @@ impl People {
                     (6, TO_VERSION_7),
                     (7, TO_VERSION_8),
                     (8, TO_VERSION_9),
+                    (9, TO_VERSION_10),
                 ],
             )?,
         })
@@ -1715,28 +1729,86 @@ impl People {
         .transpose()
     }
 
-    /// Removes the tokens that have ended, and proposals that ended 30 days ago or more.
+    /// Removes the tokens that have ended.
     ///
     /// # Errors
     /// [`Error`].
     pub fn purge_api(&mut self, now: u64) -> Result<(), Error> {
         self.connection
             .execute("DELETE FROM api_session WHERE expires < ?1", [signed(now)?])?;
-        let old = signed(now.saturating_sub(30 * 86_400))?;
-        self.connection.execute(
-            "DELETE FROM proposal_signature WHERE proposal IN (SELECT id FROM proposal WHERE expires < ?1)",
-            [old],
+        Ok(())
+    }
+
+    /// The servers that a proposal here is for.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn proposal_nodes(&self) -> Result<Vec<String>, Error> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT DISTINCT node FROM proposal ORDER BY node")?;
+        let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
+        rows.map(|row| row.map_err(Error::from)).collect()
+    }
+
+    /// Notes which approvals a server needs, and removes the proposals for it that nobody needs any more (C8 5): they
+    /// ended 30 days ago or more, and so long no report has named them. `known` is when the server said it. What ended
+    /// less than a day before that stays, because the server may have taken it since.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn keep_approvals(
+        &mut self,
+        node: &str,
+        needed: &BTreeSet<[u8; 32]>,
+        known: u64,
+        now: u64,
+    ) -> Result<(), Error> {
+        const DAY: u64 = 86_400;
+        let month_ago = now.saturating_sub(30 * DAY);
+        let ended = signed(month_ago.min(known.saturating_sub(DAY)))?;
+        let named = signed(month_ago)?;
+        let transaction = self.connection.transaction()?;
+        {
+            let mut note = transaction
+                .prepare("UPDATE proposal SET named = ?3 WHERE node = ?1 AND digest = ?2")?;
+            for digest in needed {
+                note.execute(params![node, digest.as_slice(), signed(now)?])?;
+            }
+        }
+        let gone = "node = ?1 AND expires < ?2 AND (named IS NULL OR named < ?3)";
+        for table in ["proposal_signature", "proposal_files"] {
+            transaction.execute(
+                &format!(
+                    "DELETE FROM {table} WHERE proposal IN (SELECT id FROM proposal WHERE {gone})"
+                ),
+                params![node, ended, named],
+            )?;
+        }
+        transaction.execute(
+            &format!("DELETE FROM proposal WHERE {gone}"),
+            params![node, ended, named],
         )?;
-        self.connection.execute(
-            "DELETE FROM proposal_files WHERE proposal IN (SELECT id FROM proposal WHERE expires < ?1)",
-            [old],
-        )?;
-        self.connection
-            .execute("DELETE FROM proposal WHERE expires < ?1", [old])?;
-        self.connection.execute_batch(
+        transaction.execute_batch(
             "DELETE FROM proposal_list WHERE digest NOT IN (SELECT list FROM proposal WHERE list IS NOT NULL);",
         )?;
+        transaction.commit()?;
         Ok(())
+    }
+
+    /// The bytes of an approval, by their SHA-256.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn approval(&self, digest: &[u8; 32]) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT intent FROM proposal WHERE digest = ?1 LIMIT 1",
+                [digest.as_slice()],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// The keys of one person, in the order they were added, as OpenSSH writes them.
@@ -2057,6 +2129,8 @@ impl People {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
         Beside, Bundle, Change, First, How, NewProposal, People, PersonEvent, Role, Session,
         SessionRule, State, StoredSignature,
@@ -2068,6 +2142,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let people = People::open(&dir.join("app.db")).unwrap();
         (dir, people)
+    }
+
+    /// Horizon looks at `app-1`, which needs nothing.
+    fn forget(people: &mut People, now: u64) {
+        people
+            .keep_approvals("app-1", &BTreeSet::new(), now, now)
+            .unwrap();
     }
 
     #[test]
@@ -2289,7 +2370,7 @@ mod tests {
         people.purge_api(3701).unwrap();
         assert_eq!(people.api_session(&[1; 32]).unwrap(), None);
         // A proposal that ended 30 days ago goes, with its signatures.
-        people.purge_api(3800 + 30 * 86_400 + 1).unwrap();
+        forget(&mut people, 3800 + 30 * 86_400 + 1);
         assert!(
             people
                 .proposal("7k2f9qxm4a8b6c3d5e1g0h2j4n")
@@ -2676,10 +2757,10 @@ mod tests {
         assert_eq!(people.bytes_of("admin-dev").unwrap(), 0);
         // The list stays for as long as one of its proposals does.
         let month = 30 * 86_400;
-        people.purge_api(900 + month + 1).unwrap();
+        forget(&mut people, 900 + month + 1);
         assert_eq!(people.proposals_of_list(&[9; 32]).unwrap().len(), 1);
         assert!(people.proposal_list(&[9; 32]).unwrap().is_some());
-        people.purge_api(3800 + month + 1).unwrap();
+        forget(&mut people, 3800 + month + 1);
         assert_eq!(people.proposal_list(&[9; 32]).unwrap(), None);
         assert_eq!(people.proposal_files(WEB).unwrap(), None);
         assert_eq!(people.bytes_of("admin-ops").unwrap(), 0);
@@ -2703,7 +2784,7 @@ mod tests {
         let (dir, old) = open("from-3");
         old.connection
             .execute_batch(
-                "DROP TABLE draft; DROP TABLE proposal_list; DROP TABLE proposal_files; ALTER TABLE proposal_signature DROP COLUMN over_list; DROP INDEX proposal_list_of; ALTER TABLE proposal DROP COLUMN list; ALTER TABLE proposal DROP COLUMN docker;
+                "DROP INDEX proposal_digest; ALTER TABLE proposal DROP COLUMN named; DROP TABLE draft; DROP TABLE proposal_list; DROP TABLE proposal_files; ALTER TABLE proposal_signature DROP COLUMN over_list; DROP INDEX proposal_list_of; ALTER TABLE proposal DROP COLUMN list; ALTER TABLE proposal DROP COLUMN docker;
                  INSERT INTO proposal (id, node, app, environment, action, proposer, created, expires, intent, digest, generation)
                  VALUES ('7k2f9qxm4a8b6c3d5e1g0h2j4n', 'app-1', 'shop', 'production', 'deploy', 'admin-dev', 200, 3800, x'00', zeroblob(32), 4);
                  ALTER TABLE api_session DROP COLUMN used; ALTER TABLE api_session DROP COLUMN about; DROP TABLE icon; DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
@@ -2719,5 +2800,91 @@ mod tests {
         drop((upgraded, fresh));
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(fresh_dir).unwrap();
+    }
+
+    #[test]
+    fn an_approval_stays_while_its_server_names_it() {
+        const DAY: u64 = 86_400;
+        const IN_FORCE: &str = "7k2f9qxm4a8b6c3d5e1g0h2j4n";
+        const OTHER: &str = "3m8v1x7c5n2b9k4j6h0g8f3d2s";
+        let (dir, mut people) = open("kept");
+        let one = |id, node, digest| NewProposal {
+            id,
+            node,
+            app: Some("web"),
+            docker: None,
+            environment: Some("production"),
+            action: "deploy",
+            proposer: "admin-ops",
+            created: 0,
+            expires: 900,
+            intent: b"approval",
+            digest,
+            generation: 1,
+            files: Some(b"files"),
+        };
+        let (first, second, third) = ([1; 32], [2; 32], [3; 32]);
+        let new = [
+            one(IN_FORCE, "app-1", &first),
+            one(OTHER, "app-1", &second),
+            one("5q2w8r4t6y1p9a3s7d0f5g2h4j", "app-2", &third),
+        ];
+        people.add_proposals(&new, &Beside::default(), 0).unwrap();
+        assert_eq!(people.proposal_nodes().unwrap(), ["app-1", "app-2"]);
+        let held = |people: &People| {
+            [first, second, third].map(|digest| people.approval(&digest).unwrap().is_some())
+        };
+        // What a server names stays, with its files. It says nothing about what is for another server.
+        let both = BTreeSet::from([first, third]);
+        let now = 100 * DAY;
+        people.keep_approvals("app-1", &both, now, now).unwrap();
+        assert_eq!(held(&people), [true, false, true]);
+        assert!(people.proposal_files(IN_FORCE).unwrap().is_some());
+        assert_eq!(people.proposal_files(OTHER).unwrap(), None);
+        people
+            .keep_approvals("app-2", &BTreeSet::new(), now, now)
+            .unwrap();
+        assert_eq!(held(&people), [true, false, false]);
+        // Nobody names it any more: 30 days longer, and not a second less.
+        forget(&mut people, now + 30 * DAY);
+        assert_eq!(held(&people), [true, false, false]);
+        forget(&mut people, now + 30 * DAY + 1);
+        assert_eq!(held(&people), [false; 3]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_old_report_takes_no_approval_away() {
+        const DAY: u64 = 86_400;
+        const ID: &str = "7k2f9qxm4a8b6c3d5e1g0h2j4n";
+        let (dir, mut people) = open("old-report");
+        let new = NewProposal {
+            id: ID,
+            node: "app-1",
+            app: Some("web"),
+            docker: None,
+            environment: Some("production"),
+            action: "deploy",
+            proposer: "admin-ops",
+            created: 9 * DAY,
+            expires: 10 * DAY,
+            intent: b"approval",
+            digest: &[1; 32],
+            generation: 1,
+            files: None,
+        };
+        people.add_proposals(&[new], &Beside::default(), 0).unwrap();
+        // The server spoke last before it could have taken this, or so shortly after that it may still have been at it.
+        for known in [0, 9 * DAY, 10 * DAY, 11 * DAY] {
+            people
+                .keep_approvals("app-1", &BTreeSet::new(), known, 400 * DAY)
+                .unwrap();
+            assert!(people.proposal(ID).unwrap().is_some(), "{known}");
+        }
+        people
+            .keep_approvals("app-1", &BTreeSet::new(), 11 * DAY + 1, 400 * DAY)
+            .unwrap();
+        assert_eq!(people.proposal(ID).unwrap(), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

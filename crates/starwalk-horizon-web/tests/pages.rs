@@ -1618,6 +1618,11 @@ fn session_of_a_link_cannot_click() {
         window.call("GET", "/api/v1/nodes/app-1/report", None).0,
         200
     );
+    // The approval that a report names, to compare with.
+    let digest = sha256(&world.people().proposal(id).unwrap().unwrap().intent);
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let approval = format!("/api/v1/approvals/sha256:{hex}");
+    assert_eq!(window.call("GET", &approval, None).0, 200);
     // It may have a server find something out. Horizon does not know this one, and says so.
     let image = b"format = starwalk-read\nversion = 2\nid = 3q8d5n1w7r2t4y6b9c0e2f4g6h\nkind = image\nsource = docker.io/library/postgres\ntag = 16-alpine\n";
     let facts = "/api/v1/nodes/web-9/facts";

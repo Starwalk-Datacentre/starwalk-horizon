@@ -4,6 +4,8 @@
 //!
 //! What only version 2 has is empty for a server with 0.1.0, and its apps take no click.
 
+use std::collections::BTreeSet;
+
 use sw_docs::v2::click::Target;
 use sw_docs::v2::logs::Slot;
 use sw_docs::v2::{LogPlace, wire};
@@ -313,6 +315,20 @@ pub(crate) fn report(document: &[u8]) -> Option<Report> {
             .collect();
         Some(common!(report, false, more, apps))
     }
+}
+
+/// The approvals that a report names: those in force, and those beside a copy. `None` for one that does not read. A
+/// server with 0.1.0 names none.
+pub(crate) fn approvals(document: &[u8]) -> Option<BTreeSet<[u8; 32]>> {
+    if is_version_1(document) {
+        return Some(BTreeSet::new());
+    }
+    let report = v2::report::Report::parse(document).ok()?;
+    let of = |app: v2::report::App| {
+        let copies = app.copies.into_iter().map(|copy| copy.approval);
+        app.approval.into_iter().chain(copies)
+    };
+    Some(report.apps.into_iter().flat_map(of).collect())
 }
 
 /// A line of a log, as the pages show it.

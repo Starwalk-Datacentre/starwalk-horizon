@@ -24,7 +24,7 @@ use tokio_rustls::TlsAcceptor;
 use crate::door::{Client, Door};
 use crate::limits::{Downloads, Limits};
 use crate::state::{App, lock};
-use crate::{Clock, api, handover, http, queue, trouble};
+use crate::{Clock, api, handover, http, kept, queue, trouble};
 
 /// The most connections at once.
 const MOST_CONNECTIONS: usize = 256;
@@ -47,6 +47,8 @@ pub struct Timing {
     pub identity: Duration,
     /// How often the outbox is cleaned (C10 9.2).
     pub clean: Duration,
+    /// How often Horizon looks which approvals the servers still need (C8 5).
+    pub approvals: Duration,
     /// How often setup's hand over is looked for, until setup has finished.
     pub handover: Duration,
     /// How long a node has to answer a read of logs (C8 5).
@@ -71,6 +73,7 @@ impl Default for Timing {
             reload: seconds(4),
             identity: seconds(60),
             clean: seconds(5),
+            approvals: seconds(3600),
             handover: seconds(1),
             logs: seconds(15),
             facts: seconds(35),
@@ -244,6 +247,7 @@ async fn serve(
     tasks.spawn(trouble::watch(app.clone(), timing.trouble));
     let mut tidy = tokio::time::interval(timing.clean);
     let mut setup = tokio::time::interval(timing.handover);
+    let mut approvals = tokio::time::interval(timing.approvals);
     let mut sweep = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {
@@ -274,6 +278,7 @@ async fn serve(
             }
             _ = setup.tick() => handover::import(&app),
             _ = sweep.tick() => forget_old(&app),
+            _ = approvals.tick() => kept::pass(&app),
             Some(_) = tasks.join_next() => {}
         }
     }

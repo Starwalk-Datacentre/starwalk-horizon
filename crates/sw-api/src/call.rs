@@ -24,6 +24,8 @@ pub enum Call<'a> {
     Proposals,
     /// `POST /api/v1/proposals`: approvals that `sw` wrote.
     Send,
+    /// `GET /api/v1/approvals/<digest>`: the text of an approval, by its SHA-256.
+    Approval([u8; 32]),
     /// `GET /api/v1/proposals/<id>`
     Proposal(&'a str),
     /// `POST /api/v1/proposals/<id>/signature`
@@ -76,6 +78,7 @@ impl Call<'_> {
             Call::Login
             | Call::Proposals
             | Call::Proposal(_)
+            | Call::Approval(_)
             | Call::Report(_)
             | Call::Receipts { .. }
             | Call::Revoke(_) => Body::None,
@@ -103,7 +106,11 @@ impl Call<'_> {
     #[must_use]
     pub const fn method(&self) -> &'static str {
         match self {
-            Call::Proposals | Call::Proposal(_) | Call::Report(_) | Call::Receipts { .. } => "GET",
+            Call::Proposals
+            | Call::Proposal(_)
+            | Call::Approval(_)
+            | Call::Report(_)
+            | Call::Receipts { .. } => "GET",
             Call::PutKeys => "PUT",
             _ => "POST",
         }
@@ -153,6 +160,11 @@ fn id(text: &str) -> Result<&str, Fail> {
     Ok(text)
 }
 
+fn digest(text: &str) -> Result<[u8; 32], Fail> {
+    let value = Scalar::Digest.parse(text).map_err(|_| Fail::NotFound)?;
+    value.as_digest().copied().ok_or(Fail::Internal)
+}
+
 fn name(text: &str) -> Result<&str, Fail> {
     Scalar::Name.parse(text).map_err(|_| Fail::NotFound)?;
     Ok(text)
@@ -179,6 +191,7 @@ pub fn route<'a>(method: &str, target: &'a str) -> Result<Call<'a>, Fail> {
         ("POST", ["proposals"]) => Call::Send,
         ("GET", ["proposals", given]) => Call::Proposal(id(given)?),
         ("POST", ["proposals", given, "signature"]) => Call::Signature(id(given)?),
+        ("GET", ["approvals", given]) => Call::Approval(digest(given)?),
         ("GET", ["nodes", node, "report"]) => Call::Report(name(node)?),
         ("GET", ["nodes", node, "receipts"]) => {
             let pairs = query(search, &["epoch", "after"])?;
@@ -237,6 +250,8 @@ mod tests {
         assert_eq!(get(&one), Ok(Call::Proposal(ID)));
         let sign = format!("/api/v1/proposals/{ID}/signature");
         assert_eq!(post(&sign), Ok(Call::Signature(ID)));
+        let approval = format!("/api/v1/approvals/sha256:{}", "0a".repeat(32));
+        assert_eq!(get(&approval), Ok(Call::Approval([10; 32])));
         assert_eq!(get("/api/v1/nodes/app-1/report"), Ok(Call::Report("app-1")));
         assert_eq!(
             get("/api/v1/nodes/app-1/receipts?epoch=2&after=15"),
@@ -273,6 +288,19 @@ mod tests {
         assert_eq!(route("GET", "/proposals"), Err(Fail::NotFound));
         assert_eq!(route("GET", "/api/v1/proposals/"), Err(Fail::NotFound));
         assert_eq!(route("GET", "/api/v1/proposals/ABC"), Err(Fail::NotFound));
+        // A digest has one form.
+        let hex = "0a".repeat(32);
+        for given in [
+            hex.clone(),
+            format!("sha256:{}", hex.to_uppercase()),
+            format!("sha256:{hex}0"),
+            format!("sha256%3A{hex}"),
+            "sha256:".to_owned(),
+            String::new(),
+        ] {
+            let path = format!("/api/v1/approvals/{given}");
+            assert_eq!(route("GET", &path), Err(Fail::NotFound), "{given}");
+        }
         assert_eq!(
             route("GET", "/api/v1/nodes/App-1/report"),
             Err(Fail::NotFound)

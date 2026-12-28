@@ -52,6 +52,7 @@ impl Horizon {
         };
         let timing = Timing {
             clean: Duration::from_millis(100),
+            approvals: Duration::from_millis(100),
             logs: Duration::from_secs(3),
             facts: Duration::from_secs(3),
             ..Timing::default()
@@ -509,6 +510,12 @@ fn roles() {
             one.status,
             if sees_apps { 200 } else { 403 },
             "{name} reads one"
+        );
+        let read = read_approval(&api, &sha256(&intent));
+        assert_eq!(
+            read.status,
+            if sees_apps { 200 } else { 403 },
+            "{name} reads an approval"
         );
         let signature = key
             .sign_hardware(Namespace::Intent, &intent, 0x01, 1)
@@ -1706,16 +1713,24 @@ fn ask_image(api: &Api) -> Response {
 
 /// A report of version 2 from `app-1`, received now.
 fn new_report(horizon: &Horizon) {
+    put_new_report(horizon, 1, &report_2());
+}
+
+fn report_2() -> Vec<u8> {
     let new = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/vectors/report-2/valid-report.in");
+    std::fs::read(new).unwrap()
+}
+
+fn put_new_report(horizon: &Horizon, seq: u32, document: &[u8]) {
     sw_store::View::open(&horizon.world.layout.view_db())
         .unwrap()
         .put_report(&sw_store::ReportRow {
             node: "app-1",
             epoch: 2,
-            seq: 1,
+            seq,
             received: horizon.now.load(Ordering::SeqCst),
-            document: &std::fs::read(new).unwrap(),
+            document,
             signature: b"signature",
             readings: &[],
         })
@@ -2260,4 +2275,118 @@ fn a_server_is_asked_about_thirty_images_a_minute() {
         let refused = answers.iter().filter(|a| is_rate(a)).count();
         assert_eq!((late, refused), (30, 1));
     });
+}
+
+fn read_approval(api: &Api, digest: &[u8; 32]) -> Response {
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let path = format!("/api/v1/approvals/sha256:{hex}");
+    api.call("GET", &path, None).unwrap()
+}
+
+/// C8 5: an approval can be read for as long as a report names it, as the one in force or beside a copy, and 30 days
+/// longer, with who signed it. Everything else goes 30 days after it has ended.
+#[test]
+fn approval_in_force_is_kept() {
+    const DAY: u64 = 86_400;
+    const FOUR: &str = "2c5v8b1n4m7k0j3h6g9f1d4s7a";
+    let (horizon, mut api, key) = with_sender("in-force");
+    let ids = [ID, TWO, THREE, FOUR];
+    let texts = ids.map(|id| horizon.proposal(id, 3000));
+    let digests = [0, 1, 2, 3].map(|n: usize| sha256(&texts[n]));
+    let signature = key
+        .sign_hardware(Namespace::Intent, &texts[0], 0x01, 1)
+        .unwrap();
+    assert_eq!(post_signature(&api, ID, &signature).status, 200);
+    let held = |of: &Horizon| {
+        let people = of.world.people();
+        ids.map(|id| people.proposal(id).unwrap().is_some())
+    };
+    let gone = |of: &Horizon, wanted: [bool; 4]| {
+        wait_for("Horizon to look at the approvals", || held(of) == wanted);
+    };
+    // Long enough for Horizon to look many times.
+    let looked = || std::thread::sleep(Duration::from_millis(700));
+
+    // Horizon was off for months, and no server has said anything since: nobody knows what is in force.
+    horizon.later(100 * DAY);
+    looked();
+    assert_eq!(held(&horizon), [true; 4]);
+
+    // The first is in force and the second stands beside a copy. The third is neither. The last is for another server,
+    // which was never enrolled here.
+    let named = |approvals: &[(&str, &[u8; 32])]| {
+        let mut report = v2::report::Report::parse(&report_2()).unwrap();
+        for app in &mut report.apps {
+            app.approval = app.approval.map(|_| [0xee; 32]);
+            app.copies.clear();
+        }
+        let app = report
+            .apps
+            .iter_mut()
+            .find(|app| app.approval.is_some())
+            .unwrap();
+        for (place, digest) in approvals {
+            match *place {
+                "in force" => app.approval = Some(**digest),
+                _ => app.copies.push(v2::DataCopy {
+                    time: 1_799_006_412,
+                    why: v2::CopyReason::Update,
+                    mb: 1,
+                    approval: **digest,
+                }),
+            }
+        }
+        report.to_bytes().unwrap()
+    };
+    let both = named(&[("in force", &digests[0]), ("a copy", &digests[1])]);
+    put_new_report(&horizon, 1, &both);
+    gone(&horizon, [true, true, false, false]);
+    api.sign_in(&key);
+    let read = read_approval(&api, &digests[0]);
+    assert_eq!((read.status, &read.body), (200, &texts[0]));
+    assert_eq!(read_approval(&api, &digests[1]).status, 200);
+    expect(&read_approval(&api, &digests[2]), 404, Fail::NotFound);
+    // Who allowed it is there too.
+    let one = api.call("GET", &format!("/api/v1/proposals/{ID}"), None);
+    let one = one.unwrap();
+    let parts = sw_api::parts::parse(&one.body).unwrap();
+    assert!(parts.contains(&signature.as_slice()));
+    // It waits for nobody.
+    assert!(undecided(&api).is_empty());
+
+    // The server is off for a year. What it said last still stands.
+    horizon.later(365 * DAY);
+    looked();
+    assert_eq!(held(&horizon), [true, true, false, false]);
+
+    // Another approval took the place of the first. It stays for 30 days more.
+    put_new_report(&horizon, 2, &named(&[("a copy", &digests[1])]));
+    looked();
+    horizon.later(29 * DAY);
+    put_new_report(&horizon, 3, &named(&[("a copy", &digests[1])]));
+    looked();
+    assert_eq!(held(&horizon), [true, true, false, false]);
+    horizon.later(2 * DAY);
+    gone(&horizon, [false, true, false, false]);
+
+    // What does not read is no answer: neither a report, nor the record of a server.
+    put_new_report(&horizon, 4, b"format = starwalk-report\nversion = 2\n");
+    horizon.later(31 * DAY);
+    looked();
+    assert_eq!(held(&horizon), [false, true, false, false]);
+    put_new_report(&horizon, 5, &named(&[]));
+    let record = horizon.world.layout.registry().join("app-1");
+    std::fs::write(&record, "damaged").unwrap();
+    looked();
+    assert_eq!(held(&horizon), [false, true, false, false]);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    put_new_report(&horizon, 6, &named(&[("a copy", &digests[1])]));
+    looked();
+
+    // A server that is cut off keeps nothing alive.
+    enrolled(&horizon, "app-1", RecordState::Revoked);
+    looked();
+    assert_eq!(held(&horizon), [false, true, false, false]);
+    horizon.later(31 * DAY);
+    gone(&horizon, [false; 4]);
 }

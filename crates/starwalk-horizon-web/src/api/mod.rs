@@ -106,6 +106,7 @@ async fn dispatch(app: &Arc<App>, client: &Client, call: Call<'_>, bytes: &[u8])
         Call::PutKeys => keys::put(app, client, bytes).await,
         Call::Proposals => proposals::list(app),
         Call::Proposal(id) => proposals::one(app, id),
+        Call::Approval(digest) => proposals::approval(app, &digest),
         Call::Send => sending::send(app, client, bytes).await,
         Call::Signature(id) => proposals::sign(app, client, id, bytes).await,
         Call::Report(node) => nodes::report(app, node),
@@ -179,7 +180,7 @@ fn role_may(call: &Call<'_>, role: Role) -> bool {
     match call {
         // Any person with a registered key signs in and registers their own keys.
         Call::Login | Call::LoginAnswer | Call::Open | Call::PutKeys => true,
-        Call::Proposals | Call::Proposal(_) => writer || role == Role::Viewer,
+        Call::Proposals | Call::Proposal(_) | Call::Approval(_) => writer || role == Role::Viewer,
         Call::Send | Call::Signature(_) | Call::Logs(_) | Call::Facts(_) | Call::Click(_) => writer,
         // A report and the receipts are the audit log's, which an Auditor reads (C7 8).
         Call::Report(_) | Call::Receipts { .. } => true,

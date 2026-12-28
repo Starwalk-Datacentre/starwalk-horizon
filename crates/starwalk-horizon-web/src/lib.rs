@@ -17,6 +17,7 @@ mod handover;
 mod history;
 mod http;
 mod icons;
+mod kept;
 mod limits;
 mod login;
 mod logs;

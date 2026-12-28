@@ -107,6 +107,13 @@ pub(super) fn one(app: &App, id: &str) -> Answer {
     parts(&list)
 }
 
+/// `GET /api/v1/approvals/<digest>`: the text that people signed, also long after it was sent.
+pub(super) fn approval(app: &App, digest: &[u8; 32]) -> Answer {
+    let found = app.people().approval(digest);
+    let found = found.map_err(|why| internal(app, &why))?;
+    Ok(text(found.ok_or(Fail::NotFound)?))
+}
+
 /// The key of the caller that made this signature, and over which of the messages it is: each counts in its own
 /// namespace only (C8 5.1). Horizon takes no more than that. The server checks everything again.
 pub(super) fn key_of(

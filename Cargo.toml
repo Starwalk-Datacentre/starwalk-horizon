@@ -86,7 +86,7 @@ cast_sign_loss = "warn"
 # never for the processor.
 [profile.release-agent]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 
 # The password hash is slow by design (64 MiB, 3 passes). Unoptimised it takes seconds in every test that signs
 # in, so these two crates are optimised in test builds too.

@@ -96,7 +96,7 @@ pub(super) fn open(app: &App, client: &Client, body: &[u8]) -> Answer {
 /// What the session of a link may ask for. Every call that is not named here is refused, a new one too.
 pub(super) fn may(app: &App, about: &About, call: &Call<'_>) -> Result<bool, Fail> {
     Ok(match (call, about) {
-        (Call::Report(_) | Call::Facts(_), _) => true,
+        (Call::Report(_) | Call::Approval(_) | Call::Facts(_), _) => true,
         // It came to agree to one request, or to write one.
         (Call::Signature(id), About::Approve(one)) => id == one,
         (Call::Send, About::Ask { .. } | About::Change { .. }) => true,
