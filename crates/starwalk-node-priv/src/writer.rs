@@ -15,6 +15,7 @@ use sw_docs::nodestate::app_user;
 use sw_docs::v2::approval::{Approval, Ask, Change as Asked, Deploy};
 use sw_docs::v2::appstate::{AppState, Open};
 use sw_docs::v2::click::{Target, VERBS};
+use sw_docs::v2::facts::Facts;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::logs::Logs;
 use sw_docs::v2::nodestate::NodeState;
@@ -161,6 +162,21 @@ pub enum Command {
         /// The header.
         header: Box<Logs>,
         /// The answer: the header as it is signed, and its signature.
+        reply: Reply,
+    },
+    /// Where an image is asked for, for facts: at the mirror when the rules name one, and nowhere when the rules do not
+    /// allow its registry.
+    Where {
+        /// The image.
+        source: Source,
+        /// The answer.
+        reply: Sender<Result<Option<Source>, &'static str>>,
+    },
+    /// What a reader found out, to be given the server's name and signed.
+    Facts {
+        /// The facts.
+        facts: Box<Facts>,
+        /// The answer: the facts as they are signed, and their signature.
         reply: Reply,
     },
     /// A worker is about to begin a step.
@@ -1097,6 +1113,11 @@ impl Writer {
                 reply,
             } => (reply, self.report(cert_expires)),
             Command::Logs { header, reply } => (reply, self.logs(*header)),
+            Command::Facts { facts, reply } => (reply, self.facts(*facts)),
+            Command::Where { source, reply } => {
+                let _ = reply.send(self.place(&source));
+                return;
+            }
             Command::Reload { reply } => (reply, self.reload()),
             Command::Rules { rule, reply } => (reply, self.rules(&rule)),
             Command::EnrolBegin {
@@ -2163,6 +2184,28 @@ impl Writer {
         let bytes = header
             .to_bytes()
             .map_err(internal(self.parts.log, "a logs answer cannot be written"))?;
+        let signature = self.sign(&bytes)?;
+        Ok(vec![empty_call(), bytes, signature])
+    }
+
+    /// Where an image comes from by the rules of today.
+    fn place(&mut self, source: &Source) -> Result<Option<Source>, &'static str> {
+        self.check_policy();
+        self.enrolled()?;
+        let policy = self.policy.as_ref().map(|policy| &policy.policy);
+        let policy = policy.filter(|policy| policy.registries.contains(&source.registry));
+        Ok(policy.map(|policy| versions::at_the_mirror(source, policy)))
+    }
+
+    fn facts(&self, facts: Facts) -> Answer {
+        let facts = Facts {
+            node: self.enrolled()?,
+            time: self.now(),
+            ..facts
+        };
+        let bytes = facts
+            .to_bytes()
+            .map_err(internal(self.parts.log, "facts cannot be written"))?;
         let signature = self.sign(&bytes)?;
         Ok(vec![empty_call(), bytes, signature])
     }

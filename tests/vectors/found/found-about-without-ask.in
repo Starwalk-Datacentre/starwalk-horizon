@@ -6,4 +6,9 @@ port = 53/udp
 port = 8080
 folder = /config
 folder = /data
+made = 1798900000
+size_mb = 109
+user = postgres:70
+health = no
+link = https://github.com/docker-library/postgres
 

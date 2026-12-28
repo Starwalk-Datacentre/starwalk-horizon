@@ -5,14 +5,16 @@ use std::io;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use sw_docs::hcall::Direction;
 use sw_docs::v2::click::Target;
+use sw_docs::v2::facts::Facts;
 use sw_docs::v2::hcall::{Hcall, Verb};
+use sw_docs::v2::wire::Read;
 use sw_docs::wire::WorkKind;
 use sw_frame::Frame;
 use sw_policy::Code;
@@ -20,6 +22,7 @@ use sw_policy::Code;
 use crate::chain::JournalView;
 use crate::doors::{self, Rates, Socket};
 pub use crate::doors::{Handle, Timing};
+use crate::facts::{self, Asker};
 use crate::layout::Layout;
 use crate::lists;
 use crate::night::HOURS;
@@ -27,7 +30,7 @@ use crate::plan;
 use crate::runs::Runs;
 use crate::store::{self, Loaded};
 use crate::system::System;
-use crate::versions::{Looker, Registry};
+use crate::versions::{Looker, Patient, Registry};
 use crate::writer::{
     ACTION_LIMIT, Answer, Command, Parts, QUEUE, Reply, Sent, Table, Writer, empty_call,
 };
@@ -42,6 +45,8 @@ mod limits {
     pub(super) const CLICK: Duration = Duration::from_secs(2);
     /// A log is read for at most 5 seconds, and its answer is there within 6 (C10 5).
     pub(super) const SIGN_LOGS: Duration = Duration::from_secs(1);
+    /// All that comes after the registry's last answer.
+    pub(super) const SIGN_FACTS: Duration = Duration::from_secs(1);
     /// A look that takes longer goes on, and a later report says what it found.
     pub(super) const LOOK: Duration = Duration::from_secs(9);
     pub(super) const OTHER: Duration = Duration::from_secs(10);
@@ -49,6 +54,8 @@ mod limits {
     pub(super) const REPORT_A_MINUTE: usize = 40;
     pub(super) const LOOK_A_MINUTE: usize = 60;
     pub(super) const ROOT_A_MINUTE: usize = 30;
+    /// The questions about an image (C5 10).
+    pub(super) const IMAGES_A_MINUTE: usize = 30;
 }
 
 /// How long between two looks of the monitor (C10 5).
@@ -93,6 +100,8 @@ struct Shared {
     layout: Layout,
     units: PathBuf,
     runs: Arc<dyn Runs>,
+    registry: Arc<dyn Registry>,
+    system: Arc<dyn System>,
     /// The reading of a log that runs now, or when the last one began.
     reading: Mutex<Reading>,
     between_logs: Duration,
@@ -224,8 +233,13 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
         .name("starwalk-writer".to_owned())
         .spawn(move || writer.run(&receiver))?;
     let (looks, asked) = mpsc::sync_channel(limits::AGENT_CONNECTIONS);
-    let looker = Looker {
+    let registry: Arc<dyn Registry> = Arc::new(Patient {
         registry: options.registry,
+        system: options.system.clone(),
+        limits: Mutex::default(),
+    });
+    let looker = Looker {
+        registry: registry.clone(),
         system: options.system.clone(),
         commands: commands.clone(),
         stop: stop.clone(),
@@ -240,6 +254,8 @@ pub fn serve(options: Options, agent: UnixListener, root: UnixListener) -> io::R
         layout: options.layout.clone(),
         units,
         runs: options.runs.clone(),
+        registry,
+        system: options.system.clone(),
         reading: Mutex::default(),
         between_logs: options.timing.logs,
         looks,
@@ -339,12 +355,12 @@ fn counted(shared: &Shared, verb: Verb) -> Result<(), &'static str> {
 }
 
 /// Hands a command to the writer without waiting for room in its queue, and waits for its answer.
-fn ask(
+fn ask<T>(
     shared: &Shared,
     within: Duration,
-    command: impl FnOnce(mpsc::Sender<Answer>) -> Command,
-) -> Answer {
-    let (reply, answer): (_, Receiver<Answer>) = mpsc::channel();
+    command: impl FnOnce(mpsc::Sender<Result<T, &'static str>>) -> Command,
+) -> Result<T, &'static str> {
+    let (reply, answer) = mpsc::channel();
     shared
         .commands
         .try_send(command(reply))
@@ -463,10 +479,7 @@ fn request(frame: Frame, shared: &Shared) -> Answer {
         }
         Verb::Logs => logs(&call, &first, shared),
         Verb::Look => look_for_versions(shared),
-        Verb::Facts => {
-            (shared.log)(&format!("{} is not built yet", verb.name()));
-            Err("internal")
-        }
+        Verb::Facts => facts(&rest.pop().ok_or("bad_format")?, shared),
     }
 }
 
@@ -529,6 +542,55 @@ fn logs(call: &Hcall, question: &[u8], shared: &Shared) -> Answer {
     })?;
     answer.push(body);
     Ok(answer)
+}
+
+/// C6 7.2: what an image is today. Horizon names the image and the tag, and nothing else. Whether its registry is asked,
+/// and where, the rules of this server say.
+fn facts(question: &[u8], shared: &Shared) -> Answer {
+    let began = Instant::now();
+    let read = Read::parse(question).map_err(|refusal| Code::from(refusal).as_str())?;
+    let Some((source, asked)) = read.image else {
+        (shared.log)(&format!("{} is not built yet", read.kind.as_str()));
+        return Err("internal");
+    };
+    let mut rates = shared.rates.lock().map_err(|_| "internal")?;
+    let counts = rates.take("image", limits::IMAGES_A_MINUTE, began);
+    drop(rates);
+    counts.then_some(()).ok_or("busy")?;
+    let place = ask(shared, limits::SIGN_FACTS, |reply| Command::Where {
+        source: source.clone(),
+        reply,
+    })?;
+    let found = match place {
+        None => Err(Code::PolicyDenied.as_str().to_owned()),
+        Some(from) => {
+            let asker = Asker {
+                registry: shared.registry.as_ref(),
+                from: &from,
+                until: began + facts::WITHIN,
+            };
+            let now = shared.system.now();
+            let found = asker.image(&asked, now).map(|mut image| {
+                image.first_seen =
+                    facts::first_seen(&shared.layout, &source, &image, now, shared.log);
+                Box::new(image)
+            });
+            found.map_err(|outcome| outcome.as_str().to_owned())
+        }
+    };
+    let facts = Facts {
+        // The writer puts the name and the time in.
+        node: String::new(),
+        id: read.id,
+        time: 0,
+        source,
+        asked,
+        found,
+    };
+    ask(shared, limits::SIGN_FACTS, |reply| Command::Facts {
+        facts: Box::new(facts),
+        reply,
+    })
 }
 
 /// C10 5.1: has the looker ask the registries now. The next report says what it found.

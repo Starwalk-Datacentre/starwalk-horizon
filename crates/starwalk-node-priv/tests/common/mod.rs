@@ -38,7 +38,7 @@ use sw_docs::v2::approval::{Approval, Ask, Change, OfApp};
 use sw_docs::v2::appstate::AppState;
 use sw_docs::v2::click::{Click, Target};
 use sw_docs::v2::hcall::{Hcall, Verb};
-use sw_docs::v2::lookup::{Ask as Question, Lookup, Miss, Outcome as Ending, Said};
+use sw_docs::v2::lookup::{About, Ask as Question, Lookup, Miss, Outcome as Ending, Said};
 use sw_docs::v2::nodestate::NodeState;
 use sw_docs::v2::policy::{Click as Allowed, Policy};
 use sw_docs::v2::receipt::{Kind, Receipt};
@@ -530,8 +530,14 @@ pub struct Shelf {
     pub tags: Mutex<BTreeMap<(String, String), u8>>,
     /// The ports that a content wants. One that is not here wants none.
     pub ports: Mutex<BTreeMap<u8, Vec<u16>>>,
+    /// What a content says about itself, beside those ports.
+    pub about: Mutex<BTreeMap<u8, About>>,
     /// What a registry says instead of an answer.
     pub trouble: Mutex<BTreeMap<String, Miss>>,
+    /// The lists are too long.
+    pub no_list: AtomicBool,
+    /// Nobody can say which content this one has.
+    pub no_digest: Mutex<Option<(String, String)>>,
     /// Every question, in order.
     pub asked: Mutex<Vec<String>>,
     /// While this is held, no question gets its answer.
@@ -562,7 +568,7 @@ impl Shelf {
 }
 
 impl Registry for Shelf {
-    fn ask(&self, question: &Lookup) -> Result<Said, Miss> {
+    fn ask(&self, question: &Lookup, _: Duration) -> Result<Said, Miss> {
         let source = question.source.to_string();
         let what = match &question.ask {
             Question::About(digest) => format!("about {source} {}", digest[0]),
@@ -579,16 +585,26 @@ impl Registry for Shelf {
             outcome: Ending::NotFound,
             retry: None,
         };
+        let miss = |outcome| Miss {
+            outcome,
+            retry: None,
+        };
         let tags = self.tags.lock().unwrap();
         match &question.ask {
+            Question::Tags(_) if self.no_list.load(Ordering::SeqCst) => Err(miss(Ending::TooLarge)),
+            Question::Digest(tag)
+                if *self.no_digest.lock().unwrap() == Some((source.clone(), tag.clone())) =>
+            {
+                Err(miss(Ending::Unreachable))
+            }
             Question::About(digest) => {
                 let ports = self.ports.lock().unwrap();
                 let ports = ports.get(&digest[0]).cloned().unwrap_or_default();
                 let port = |port| InnerPort { port, udp: false };
-                Ok(Said::About {
-                    ports: ports.into_iter().map(port).collect(),
-                    folders: Vec::new(),
-                })
+                let mut about = self.about.lock().unwrap().get(&digest[0]).cloned();
+                let about = about.get_or_insert_default();
+                about.ports.extend(ports.into_iter().map(port));
+                Ok(Said::About(Box::new(about.clone())))
             }
             Question::Digest(tag) => {
                 let content = tags.get(&(source, tag.clone()));

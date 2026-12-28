@@ -1,0 +1,5 @@
+format = starwalk-found
+version = 1
+ask = about
+result = ok
+health = yes

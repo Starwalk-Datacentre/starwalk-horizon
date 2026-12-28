@@ -330,3 +330,17 @@ fn one_question_over_the_socket() {
         sw_docs::ErrorDoc::new("too_large").to_bytes().unwrap()
     );
 }
+
+/// The helper has given up. Its question still stands in the queue, and no registry hears of it.
+#[test]
+fn a_question_that_nobody_waits_for_is_not_asked() {
+    use std::io::Write;
+    let question = latest(false).to_bytes().unwrap();
+    let (mut helper, stream) = std::os::unix::net::UnixStream::pair().unwrap();
+    let frame = Frame::new(0x01, vec![question]).to_bytes().unwrap();
+    helper.write_all(&frame).unwrap();
+    // macOS refuses to set a time limit on a socket whose other end is all gone, so only this half is closed.
+    helper.shutdown(std::net::Shutdown::Write).unwrap();
+    let served = serve::one(stream, |_| panic!("a registry was asked"));
+    assert_eq!(served, Err("nobody waits for the answer any more"));
+}

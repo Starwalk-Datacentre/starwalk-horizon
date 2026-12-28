@@ -159,6 +159,107 @@ pub fn has_next(line: &VersionLine) -> bool {
     !line.is_one_tag() || line.as_str().contains(|c: char| c.is_ascii_digit())
 }
 
+/// A tag, cut at its version: `v`, `2.7.0` and `-alpine`. `None` for a tag without a number.
+fn version_of(tag: &str) -> Option<(&str, Vec<&str>, &str)> {
+    let start = tag.find(|c: char| c.is_ascii_digit())?;
+    let (head, mut rest) = tag.split_at_checked(start)?;
+    let mut numbers = Vec::new();
+    loop {
+        let end = rest.find(|c: char| !c.is_ascii_digit());
+        let (number, after) = rest.split_at_checked(end.unwrap_or(rest.len()))?;
+        numbers.push(number);
+        match after.strip_prefix('.') {
+            Some(more) if more.starts_with(|c: char| c.is_ascii_digit()) => rest = more,
+            _ => return Some((head, numbers, after)),
+        }
+    }
+}
+
+/// Whether the numbers begin like a version that the person typed: with nothing before it, or with a `v`.
+fn is_plain(head: &str) -> bool {
+    matches!(head, "" | "v")
+}
+
+/// The versions that may stand behind a name that somebody typed, the likeliest first: for `16-alpine` that is
+/// `16.9-alpine`, for `latest` it is `1.29.4`, and for `alpine` it is `1.29.4-alpine`. Only the content says which one
+/// it is (C1 3.4.2). A name that is a whole version has none.
+#[must_use]
+pub fn behind<'a>(typed: &str, tags: &'a [String]) -> Vec<&'a str> {
+    let own = version_of(typed);
+    let rank = |tag: &'a str| {
+        let (head, numbers, tail) = version_of(tag)?;
+        let longer = own
+            .as_ref()
+            .is_some_and(|(own_head, own_numbers, own_tail)| {
+                head == *own_head
+                    && tail == *own_tail
+                    && numbers.len() > own_numbers.len()
+                    && numbers.starts_with(own_numbers)
+            });
+        // `alpine` and `stable-alpine` name a kind, and the versions of that kind end with it. A name with a number in
+        // it, such as that of one build, is never a version of another kind.
+        let of_kind = match tail.strip_prefix('-') {
+            Some(kind) => kind == typed || typed.ends_with(tail),
+            None => tail.is_empty() && own.is_none(),
+        };
+        let named = !own.as_ref().is_some_and(|(head, _, _)| is_plain(head))
+            && is_plain(head)
+            && numbers.len() > 1
+            && of_kind;
+        let numbers: Option<Vec<u64>> = numbers.iter().map(|n| n.parse().ok()).collect();
+        (longer || named).then_some((longer, tail.len(), numbers?))
+    };
+    let mut all: Vec<_> = tags
+        .iter()
+        .filter_map(|tag| Some((rank(tag)?, tag.as_str())))
+        .collect();
+    all.sort_by(|a, b| b.cmp(a));
+    all.into_iter().take(ASKED).map(|(_, tag)| tag).collect()
+}
+
+/// The line for an app that begins with a version, when somebody typed a name for it (C1 3.4.2). The numbers that they
+/// typed stay. Of a whole version the first one stays, except when it is a year.
+#[must_use]
+pub fn line_for(typed: &str, tag: &str) -> Option<VersionLine> {
+    let itself = VersionLine::parse(tag);
+    let Some((head, numbers, tail)) = version_of(tag) else {
+        return itself;
+    };
+    let year = numbers
+        .first()
+        .is_some_and(|first| first.len() == 4 && first.starts_with("20"));
+    if numbers.len() == 1 {
+        // `RELEASE.2026-12-03T21-11-05Z`: a day is no version of a year.
+        let day = |piece: Option<&str>| piece.is_some_and(|p| p.len() == 2 && is_number(p));
+        let mut after = pieces(tail);
+        let date = after.next() == Some("-") && day(after.next());
+        if !(year && date && after.next() == Some("-") && day(after.next())) {
+            return itself;
+        }
+        let stars = pieces(tail).map(|piece| if is_number(piece) { "*" } else { piece });
+        return VersionLine::parse(&format!("{head}*{}", stars.collect::<String>())).or(itself);
+    }
+    let own = version_of(typed).filter(|(own, _, _)| typed != tag && *own == head);
+    let stay = own.map_or(usize::from(!year), |(_, own, _)| own.len());
+    let numbers = numbers.iter().enumerate();
+    let numbers: Vec<&str> = numbers
+        .map(|(at, number)| if at < stay { *number } else { "*" })
+        .collect();
+    VersionLine::parse(&format!("{head}{}{tail}", numbers.join("."))).or(itself)
+}
+
+/// The versions of a line below one of them, the highest first.
+#[must_use]
+pub fn below<'a>(line: &VersionLine, version: &str, tags: &'a [String]) -> Vec<&'a str> {
+    let mut lower: Vec<&str> = tags
+        .iter()
+        .map(String::as_str)
+        .filter(|tag| line.compare(tag, version) == Some(Ordering::Less))
+        .collect();
+    lower.sort_by(|a, b| line.compare(b, a).unwrap_or(Ordering::Equal));
+    lower
+}
+
 /// The line of the same form that a tag belongs to, with its own numbers in the places where the line has numbers, and
 /// those numbers.
 fn beside(line: &[&str], tag: &str) -> Option<(Vec<u64>, VersionLine)> {

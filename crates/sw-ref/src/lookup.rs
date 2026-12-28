@@ -49,6 +49,11 @@ pub static FOUND: Schema = schema(
         many("tag", Ty::Tag, Sorted, 20_000),
         many("port", Ty::InnerPort, Given, 64),
         many("folder", Ty::Inside, Sorted, 64),
+        opt("made", Ty::Time),
+        opt("size_mb", Ty::Uint),
+        opt("user", Ty::Who),
+        opt("health", Ty::Bool),
+        opt("link", Ty::Link),
     ],
     &[],
 );
@@ -100,7 +105,11 @@ pub(crate) fn answer_rules(doc: &Doc) -> Result<(), &'static str> {
     let row: Row = match (doc.get("result"), doc.get("ask")) {
         (Some("ok"), Some("digest")) => (&["digest"], &[]),
         (Some("ok"), Some("tags")) => (&[], &["left_out", "tag"]),
-        (Some("ok"), Some("about")) => (&[], &["port", "folder"]),
+        // Whether it has a check is always said (revision 34).
+        (Some("ok"), Some("about")) => (
+            &["health"],
+            &["port", "folder", "made", "size_mb", "user", "link"],
+        ),
         (Some("registry_limit"), _) => (&[], &["retry"]),
         _ => (&[], &[]),
     };

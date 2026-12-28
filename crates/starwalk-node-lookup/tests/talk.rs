@@ -532,12 +532,12 @@ fn what_an_image_says_about_itself() {
         ],
     );
     let said = found.result.clone().unwrap();
-    let Said::About { ports, folders } = &said else {
+    let Said::About(about) = &said else {
         panic!("{said:?}");
     };
-    let ports: Vec<String> = ports.iter().map(ToString::to_string).collect();
+    let ports: Vec<String> = about.ports.iter().map(ToString::to_string).collect();
     assert_eq!(
-        (ports.join(" "), folders.join(" ")),
+        (ports.join(" "), about.folders.join(" ")),
         ("53/udp 80".to_owned(), "/data".to_owned())
     );
     assert_eq!(

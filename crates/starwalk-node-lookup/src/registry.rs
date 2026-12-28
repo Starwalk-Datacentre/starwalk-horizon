@@ -1,11 +1,11 @@
 //! The talk with a registry (C10 5.1): which content a tag has, which tags there are, and what an image says about
 //! itself. The registry is hostile. What it says is taken word by word, and nothing of it goes on that is not a digest,
-//! a tag, a port or a folder.
+//! a tag, a port, a folder, a date, a size, a user, a yes or a no, or the address of its source code.
 
 use std::collections::BTreeSet;
 
 use sw_docs::v2::lookup::{
-    Ask, Found, Kind, Lookup, MAX_RETRY, MAX_TAGS, MAX_WISHES, Miss, Outcome, Said,
+    About, Ask, Found, Kind, Lookup, MAX_RETRY, MAX_TAGS, MAX_WISHES, Miss, Outcome, Said,
 };
 use sw_text::{InnerPort, Refusal, Scalar, Value};
 
@@ -20,6 +20,9 @@ const PAGE: usize = 1000;
 
 /// How often a reply may lead somewhere else before the answer comes.
 const MAX_STEPS: usize = 5;
+
+/// A megabyte, as everywhere on a server.
+const MB: u64 = 1024 * 1024;
 
 /// The longest word that lets us in.
 const MAX_TOKEN: usize = 16_384;
@@ -330,17 +333,15 @@ impl<W: Web> Talk<'_, W> {
             let one = one.ok_or(miss(Outcome::NotFound))?;
             manifest = manifest_in(&self.exactly("manifests", &one, MANIFESTS)?, computer)?;
         }
-        let Manifest::One(config) = manifest else {
+        let Manifest::One(config, bytes) = manifest else {
             return Err(BAD);
         };
-        let (ports, folders) = wishes_in(&self.exactly("blobs", &config, "*/*")?)?;
-        if ports.len() > MAX_WISHES || folders.len() > MAX_WISHES {
+        let mut about = about_in(&self.exactly("blobs", &config, "*/*")?)?;
+        if about.ports.len() > MAX_WISHES || about.folders.len() > MAX_WISHES {
             return Err(miss(Outcome::TooLarge));
         }
-        Ok(Said::About {
-            ports: ports.into_iter().collect(),
-            folders: folders.into_iter().collect(),
-        })
+        about.size_mb = bytes.and_then(|bytes| u32::try_from(bytes.div_ceil(MB)).ok());
+        Ok(Said::About(Box::new(about)))
     }
 }
 
@@ -465,8 +466,8 @@ fn names_in(body: &[u8]) -> Result<Vec<String>, Wrong> {
 /// What an image is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Manifest {
-    /// It is one image, and this is what it says about itself.
-    One([u8; 32]),
+    /// It is one image. This is what it says about itself, and how many bytes there are to fetch.
+    One([u8; 32], Option<u64>),
     /// It is one for each kind of computer, and this is ours.
     Many(Option<[u8; 32]>),
 }
@@ -490,17 +491,34 @@ fn entry(json: &mut Json<'_>, computer: &str) -> Result<Option<[u8; 32]>, Wrong>
     }
 }
 
+/// A part of an image: its content and its size.
+fn part(json: &mut Json<'_>) -> Result<(Option<String>, Option<u64>), Wrong> {
+    let (mut digest, mut size) = (None, None);
+    json.object(|key, json| match key {
+        "digest" => once(&mut digest, json.string()?),
+        "size" => once(&mut size, json.whole_if()?),
+        _ => json.skip(),
+    })?;
+    Ok((digest, size.flatten()))
+}
+
 fn manifest_in(body: &[u8], computer: &str) -> Result<Manifest, Wrong> {
-    let (mut one, mut many) = (None, None);
+    let (mut one, mut many, mut layers) = (None, None, None);
     json::read(body, |json| {
         json.object(|key, json| match key {
             "config" => {
-                let mut digest = None;
-                json.object(|key, json| match key {
-                    "digest" => once(&mut digest, json.string()?),
-                    _ => json.skip(),
+                let (digest, size) = part(json)?;
+                once(&mut one, (digest.ok_or(Wrong)?, size))
+            }
+            "layers" => {
+                // One layer without a size, and nobody knows the sum.
+                let mut sum = Some(0u64);
+                json.array(|json| {
+                    let (_, size) = part(json)?;
+                    sum = sum.zip(size).and_then(|(sum, size)| sum.checked_add(size));
+                    Ok(())
                 })?;
-                once(&mut one, digest.ok_or(Wrong)?)
+                once(&mut layers, sum)
             }
             "manifests" => {
                 let mut ours = None;
@@ -516,7 +534,11 @@ fn manifest_in(body: &[u8], computer: &str) -> Result<Manifest, Wrong> {
         })
     })?;
     match (one, many) {
-        (Some(config), None) => digest_in(&config).map(Manifest::One).ok_or(Wrong),
+        (Some((config, size)), None) => {
+            let all = size.zip(layers.flatten());
+            let all = all.and_then(|(size, layers)| layers.checked_add(size));
+            Ok(Manifest::One(digest_in(&config).ok_or(Wrong)?, all))
+        }
         (None, Some(ours)) => Ok(Manifest::Many(ours)),
         _ => Err(Wrong),
     }
@@ -534,41 +556,162 @@ fn keys(json: &mut Json<'_>) -> Result<Vec<String>, Wrong> {
     Ok(all)
 }
 
-type Wishes = (BTreeSet<InnerPort>, BTreeSet<String>);
+/// The label that names the source code. No other one is read.
+const SOURCE_CODE: &str = "org.opencontainers.image.source";
 
-/// The ports and the folders that an image declares.
-fn wishes_in(body: &[u8]) -> Result<Wishes, Wrong> {
-    let (mut ports, mut folders, mut config) = (None, None, None);
-    json::read(body, |json| {
-        json.object(|key, json| {
-            if key != "config" {
-                return json.skip();
-            }
-            once(&mut config, ())?;
-            if json.null() {
-                return Ok(());
-            }
-            json.object(|key, json| match key {
-                "ExposedPorts" => once(&mut ports, keys(json)?),
-                "Volumes" => once(&mut folders, keys(json)?),
+/// No image is older than Docker. An earlier date is one that a build tool put there so as to say none.
+const FIRST_IMAGES: u64 = 1_356_998_400;
+
+/// What an image declares, as it stands there. What has another form than it should counts as not said.
+#[derive(Default)]
+struct Declared {
+    ports: Option<Vec<String>>,
+    folders: Option<Vec<String>>,
+    user: Option<Option<String>>,
+    health: Option<bool>,
+    link: Option<Option<String>>,
+}
+
+impl Declared {
+    fn take(&mut self, key: &str, json: &mut Json<'_>) -> Result<(), Wrong> {
+        match key {
+            "ExposedPorts" => once(&mut self.ports, keys(json)?),
+            "Volumes" => once(&mut self.folders, keys(json)?),
+            "User" => once(&mut self.user, json.string_if()?),
+            "Healthcheck" => once(&mut self.health, check_in(json)?),
+            "Labels" if json.is_object() => json.object(|key, json| match key {
+                SOURCE_CODE => once(&mut self.link, json.string_if()?),
                 _ => json.skip(),
-            })
+            }),
+            _ => json.skip(),
+        }
+    }
+}
+
+/// Whether there is a check: `{"Test":["CMD", …]}`. `NONE` says that there is none, whatever the image below it has.
+fn check_in(json: &mut Json<'_>) -> Result<bool, Wrong> {
+    if !json.is_object() {
+        return json.skip().map(|()| false);
+    }
+    let mut test = None;
+    json.object(|key, json| {
+        if key != "Test" || !json.is_array() {
+            return json.skip();
+        }
+        let mut first = None;
+        json.array(|json| {
+            let word = json.string_if()?;
+            first.get_or_insert(word);
+            Ok(())
+        })?;
+        once(&mut test, first.flatten())
+    })?;
+    Ok(test.flatten().is_some_and(|word| word != "NONE"))
+}
+
+/// What an image says about itself. How large it is stands elsewhere.
+fn about_in(body: &[u8]) -> Result<About, Wrong> {
+    let (mut declared, mut config, mut created) = (Declared::default(), None, None);
+    json::read(body, |json| {
+        json.object(|key, json| match key {
+            "created" => once(&mut created, json.string_if()?),
+            "config" => {
+                once(&mut config, ())?;
+                if json.null() {
+                    return Ok(());
+                }
+                json.object(|key, json| declared.take(key, json))
+            }
+            _ => json.skip(),
         })
     })?;
     let mut wanted = BTreeSet::new();
-    for text in ports.unwrap_or_default() {
+    for text in declared.ports.unwrap_or_default() {
         // One more than an answer holds is enough to know that they are too many.
         wanted.extend(ports_in(&text).ok_or(Wrong)?.take(MAX_WISHES + 1));
         if wanted.len() > MAX_WISHES {
             break;
         }
     }
-    let folders = folders.unwrap_or_default().into_iter();
+    let folders = declared.folders.unwrap_or_default().into_iter();
     // `/data/` and `/data` are the same folder.
-    let folders = folders
+    let folders: BTreeSet<String> = folders
         .map(|f| f.strip_suffix('/').map(str::to_owned).unwrap_or(f))
         .collect();
-    Ok((wanted, folders))
+    let fits = |kind: Scalar, text: &String| kind.parse(text).is_ok();
+    Ok(About {
+        ports: wanted.into_iter().collect(),
+        folders: folders.into_iter().collect(),
+        made: created.flatten().and_then(|text| moment(&text)),
+        size_mb: None,
+        user: declared.user.flatten().filter(|u| fits(Scalar::Who, u)),
+        health: declared.health.unwrap_or(false),
+        link: declared.link.flatten().filter(|l| fits(Scalar::Link, l)),
+    })
+}
+
+/// A date with its time, as `2026-12-03T21:11:05.123Z` or with an offset such as `+02:00` (RFC 3339), in seconds since
+/// 1970.
+fn moment(text: &str) -> Option<u64> {
+    let number = |from: usize, to: usize| -> Option<i64> {
+        let digits = text.get(from..to)?;
+        let good = digits.bytes().all(|b| b.is_ascii_digit());
+        good.then(|| digits.parse().ok())?
+    };
+    let sign = |at: usize, signs: &str| {
+        let sign = text.get(at..at + 1);
+        sign.is_some_and(|sign| signs.contains(sign))
+    };
+    let signs = sign(4, "-") && sign(7, "-") && sign(10, "Tt") && sign(13, ":") && sign(16, ":");
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    let in_range = (1..=12).contains(&month)
+        && (1..=days_of(year, month)).contains(&day)
+        && hour < 24
+        && minute < 60
+        && second <= 60;
+    let mut rest = text.get(19..)?;
+    if let Some(part) = rest.strip_prefix('.') {
+        rest = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        (rest.len() < part.len()).then_some(())?;
+    }
+    let ahead = if matches!(rest, "Z" | "z") {
+        0
+    } else {
+        let at = text.len().checked_sub(6).filter(|_| rest.len() == 6)?;
+        let (hours, minutes) = (number(at + 1, at + 3)?, number(at + 4, at + 6)?);
+        let good = sign(at, "+-") && sign(at + 3, ":") && hours < 24 && minutes < 60;
+        let ahead = good.then_some(hours * 3600 + minutes * 60)?;
+        if sign(at, "-") { -ahead } else { ahead }
+    };
+    (signs && in_range).then_some(())?;
+    // The days since 1 March of the year 0, with the leap day at the end of each year.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days = year * 365 + year.div_euclid(4) - year.div_euclid(100)
+        + year.div_euclid(400)
+        + (month * 153 + 2) / 5
+        + day
+        - 1;
+    let seconds = (days - 719_468) * 86_400 + hour * 3600 + minute * 60 + second - ahead;
+    // The year 9999 is further off than a time can be written.
+    let writable = |at: &u64| Scalar::Time.parse(&at.to_string()).is_ok();
+    u64::try_from(seconds)
+        .ok()
+        .filter(|at| *at >= FIRST_IMAGES && writable(at))
+}
+
+fn days_of(year: i64, month: i64) -> i64 {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// `80`, `80/tcp`, `53/udp`, or many in a row as `7000-7010/tcp`.
@@ -593,16 +736,30 @@ pub fn fuzz(data: &[u8]) {
     let _ = token_in(data);
     let _ = names_in(data);
     let _ = manifest_in(data, "amd64");
-    let _ = wishes_in(data);
+    if let Ok(about) = about_in(data) {
+        // What has a narrow form is in it. Ports and folders can still be too many, or no folders at all.
+        let said = About {
+            ports: Vec::new(),
+            folders: Vec::new(),
+            ..about
+        };
+        let found = Found {
+            ask: Kind::About,
+            result: Ok(Said::About(Box::new(said))),
+        };
+        assert!(found.to_bytes().is_ok());
+    }
     if let Ok(text) = std::str::from_utf8(data) {
         let _ = bearer(text);
+        let _ = moment(text);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Manifest, bearer, fuzz, manifest_in, names_in, percent, ports_in, token_in, wishes_in,
+        About, Manifest, about_in, bearer, fuzz, manifest_in, moment, names_in, percent, ports_in,
+        token_in,
     };
 
     const SEEDS: [&[u8]; 6] = [
@@ -626,9 +783,17 @@ mod tests {
             Ok(Manifest::Many(Some([2; 32])))
         );
         assert_eq!(manifest_in(index, "riscv64"), Ok(Manifest::Many(None)));
-        assert_eq!(manifest_in(manifest, "arm64"), Ok(Manifest::One([3; 32])));
-        let (ports, folders) = wishes_in(config).unwrap();
-        assert_eq!((ports.len(), folders.len()), (6, 2));
+        let one = Manifest::One([3; 32], Some(25_007_000));
+        assert_eq!(manifest_in(manifest, "arm64"), Ok(one));
+        let about = about_in(config).unwrap();
+        assert_eq!((about.ports.len(), about.folders.len()), (6, 2));
+        assert_eq!(about.made, Some(1_796_332_265));
+        assert_eq!(about.user.as_deref(), Some("postgres:70"));
+        assert_eq!(
+            about.link.as_deref(),
+            Some("https://github.com/docker-library/postgres")
+        );
+        assert!(about.health);
         for seed in SEEDS {
             for at in 0..seed.len() {
                 let mut copy = seed.to_vec();
@@ -710,16 +875,138 @@ mod tests {
         for text in ["0", "080", "80/sctp", "80/TCP", "9-8", "1-65536", "-", ""] {
             assert_eq!(ports(text), None, "{text}");
         }
-        let (ports, folders) = wishes_in(
+        let about = about_in(
             b"{\"config\":{\"ExposedPorts\":{\"80/tcp\":{},\"53/udp\":{},\"80\":{}},\"Volumes\":{\"/data/\":{},\"/data\":{}}}}",
         )
         .unwrap();
-        assert_eq!((ports.len(), folders.len()), (2, 1));
+        assert_eq!((about.ports.len(), about.folders.len()), (2, 1));
+        for nothing in ["{}", "{\"config\":null}", "{\"config\":{\"Volumes\":null}}"] {
+            assert_eq!(about_in(nothing.as_bytes()), Ok(About::default()));
+        }
+        assert!(about_in(b"{\"config\":{},\"config\":{}}").is_err());
+    }
+
+    /// What an image says in another form than it should is not said. It is no reason to say nothing about the rest.
+    #[test]
+    fn what_an_image_says_in_its_own_words_is_left_out() {
+        let config = |inner: &str| about_in(format!("{{\"config\":{{{inner}}}}}").as_bytes());
+        let health = |inner: &str| config(&format!("\"Healthcheck\":{inner}")).unwrap().health;
+        assert!(health("{\"Test\":[\"CMD\",\"true\"],\"Interval\":5}"));
+        assert!(health("{\"Test\":[\"CMD-SHELL\",\"NONE\"]}"));
+        for none in [
+            "null",
+            "{}",
+            "[]",
+            "\"yes\"",
+            "{\"Test\":null}",
+            "{\"Test\":[]}",
+            "{\"Test\":[\"NONE\"]}",
+            "{\"Test\":[7,\"CMD\"]}",
+        ] {
+            assert!(!health(none), "{none}");
+        }
+        let user = |text: &str| config(&format!("\"User\":{text}")).unwrap().user;
+        assert_eq!(user("\"1000:1000\"").as_deref(), Some("1000:1000"));
+        for none in [
+            "\"\"",
+            "null",
+            "7",
+            "\"a b\"",
+            "\"a\\nb\"",
+            "\"call 10.0.0.1 now!\"",
+        ] {
+            assert_eq!(user(none), None, "{none}");
+        }
+        let label = |key: &str, text: &str| {
+            let labels = format!("\"Labels\":{{\"title\":\"x\",\"{key}\":{text}}}");
+            config(&labels).unwrap().link
+        };
+        let source = "org.opencontainers.image.source";
+        let there = "\"https://github.com/a/b\"";
         assert_eq!(
-            wishes_in(b"{\"config\":{\"Volumes\":null}}").unwrap(),
-            Default::default()
+            label(source, there).as_deref(),
+            Some("https://github.com/a/b")
         );
-        assert_eq!(wishes_in(b"{}").unwrap(), Default::default());
-        assert!(wishes_in(b"{\"config\":{},\"config\":{}}").is_err());
+        assert_eq!(label("org.opencontainers.image.url", there), None);
+        for none in [
+            "null",
+            "[]",
+            "\"\"",
+            "\"http://github.com/a/b\"",
+            "\"javascript:alert(1)\"",
+            "\"https://a@github.com/b\"",
+            "\"https://github.com/a b\"",
+            "\"https://github.com/a?b\"",
+        ] {
+            assert_eq!(label(source, none), None, "{none}");
+        }
+        assert!(config("\"Labels\":null").is_ok() && config("\"Labels\":[1]").is_ok());
+        // Twice is no answer, as everywhere.
+        assert!(config("\"User\":\"a\",\"User\":\"b\"").is_err());
+        assert!(config("\"Healthcheck\":{},\"Healthcheck\":{}").is_err());
+        let twice = format!("\"Labels\":{{\"{source}\":{there},\"{source}\":{there}}}");
+        assert!(config(&twice).is_err());
+    }
+
+    #[test]
+    fn when_an_image_was_made() {
+        for (text, at) in [
+            ("2026-12-03T21:11:05Z", 1_796_332_265),
+            ("2026-12-03T21:11:05.123456789Z", 1_796_332_265),
+            ("2026-12-03t23:11:05+02:00", 1_796_332_265),
+            ("2026-12-03T15:41:05.5-05:30", 1_796_332_265),
+            ("2024-02-29T00:00:00Z", 1_709_164_800),
+            ("2013-01-01T00:00:00Z", 1_356_998_400),
+        ] {
+            assert_eq!(moment(text), Some(at), "{text}");
+        }
+        for text in [
+            "",
+            "2026-12-03",
+            "2026-12-03T21:11:05",
+            "2026-12-03 21:11:05Z",
+            "2026-12-03T21:11:05.Z",
+            "2026-12-03T21:11:05+0200",
+            "2026-12-03T21:11:05Zx",
+            "2026-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-12-00T00:00:00Z",
+            "2026-12-03T24:00:00Z",
+            "+026-12-03T21:11:05Z",
+            "0001-01-01T00:00:00Z",
+            "1970-01-01T00:00:01Z",
+            "2012-12-31T23:59:59Z",
+            "9999-12-03T21:11:05Z",
+            "2026-12-03T21:11:0\u{e9}Z",
+        ] {
+            assert_eq!(moment(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn how_much_there_is_to_fetch() {
+        let size = |config: &str, layers: &str| {
+            let digest = format!("sha256:{}", "03".repeat(32));
+            let text =
+                format!("{{\"config\":{{\"digest\":\"{digest}\"{config}}},\"layers\":{layers}}}");
+            match manifest_in(text.as_bytes(), "amd64").unwrap() {
+                Manifest::One(_, size) => size,
+                Manifest::Many(_) => panic!("{text}"),
+            }
+        };
+        let own = ",\"size\":1000";
+        assert_eq!(size(own, "[{\"size\":20},{\"size\":3}]"), Some(1023));
+        assert_eq!(size(own, "[]"), Some(1000));
+        for layers in [
+            "[{\"size\":20},{}]",
+            "[{\"size\":2.5e7}]",
+            "[{\"size\":-1}]",
+            "[{\"size\":\"20\"}]",
+            "[{\"size\":18446744073709551615}]",
+            "[{\"size\":99999999999999999999}]",
+        ] {
+            assert_eq!(size(own, layers), None, "{layers}");
+        }
+        assert_eq!(size("", "[]"), None);
     }
 }

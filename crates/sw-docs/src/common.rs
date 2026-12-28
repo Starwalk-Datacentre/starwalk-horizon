@@ -50,6 +50,17 @@ pub(crate) fn hex_decode_32(s: &str) -> Option<[u8; 32]> {
 // The readers below take a key that the schema requires, or that is optional. The schema has
 // already checked the type, so a miss of a required key is a fault of ours and not of the input.
 
+/// The text of a value. One of another type than the table says is our fault, and never left out.
+pub(crate) fn words_of(value: &Value) -> Result<String, Refusal> {
+    let text = value.as_str().or_else(|| value.as_any_text());
+    text.map(str::to_owned).ok_or(Refusal::Internal)
+}
+
+/// The text of a key that may be there, whatever its type is.
+pub(crate) fn one_text(doc: &Document, key: &str) -> Result<Option<String>, Refusal> {
+    doc.get(key).map(words_of).transpose()
+}
+
 pub(crate) fn text<F: Fields>(f: &F, key: &str) -> Result<String, Refusal> {
     f.string(key).map(str::to_owned).ok_or(Refusal::Internal)
 }

@@ -14,7 +14,7 @@ use sw_text::{
 use super::lookup::MAX_WISHES;
 use super::wire::ReadKind;
 use super::{Add, Row, part_text, rows, word};
-use crate::common::{boolean, digest, opt_digest, put_opt, rule, text, time};
+use crate::common::{boolean, digest, one_text, opt_digest, put_opt, rule, text, time, words_of};
 
 /// The code of an answer that found what was asked for.
 const OK: &str = "ok";
@@ -51,7 +51,7 @@ impl Row for Before {
 /// What a server found out about an image.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
-    /// The versions that go on from this one. `None` for a tag that is in no line, such as `latest`.
+    /// The versions that go on from this one (C1 3.4.2). `None` when the server could not find out which.
     pub line: Option<VersionLine>,
     /// The tag that the content has. With a `line` it is in it. The key is `tag`, because `version` is the second line
     /// of every document.
@@ -204,16 +204,6 @@ impl Facts {
         }
         sw_text::write(&doc, &SCHEMA)
     }
-}
-
-/// The text of a value. One of another type than the table says is our fault, and never left out.
-fn words_of(value: &Value) -> Result<String, Refusal> {
-    let text = value.as_str().or_else(|| value.as_any_text());
-    text.map(str::to_owned).ok_or(Refusal::Internal)
-}
-
-fn one_text(doc: &Document, key: &str) -> Result<Option<String>, Refusal> {
-    doc.get(key).map(words_of).transpose()
 }
 
 impl Image {

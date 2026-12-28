@@ -510,7 +510,10 @@ fn an_answer_to_another_question_is_thrown_away() {
         })
     };
     // Nobody is there.
-    assert_eq!(door.ask(&question), miss(Outcome::Unreachable));
+    assert_eq!(
+        door.ask(&question, Duration::from_secs(5)),
+        miss(Outcome::Unreachable)
+    );
     let listener = UnixListener::bind(&path).unwrap();
     let found = |said: Said| Found {
         ask: said.kind(),
@@ -545,7 +548,7 @@ fn an_answer_to_another_question_is_thrown_away() {
                 let answer = Frame::new(sw_frame::OK_TYPE, vec![says]);
                 stream.write_all(&answer.to_bytes().unwrap()).unwrap();
             });
-            assert_eq!(door.ask(&question), expected);
+            assert_eq!(door.ask(&question, Duration::from_secs(5)), expected);
         });
     }
 }

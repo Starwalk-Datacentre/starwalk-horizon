@@ -195,6 +195,45 @@ impl Json<'_> {
         count
     }
 
+    /// A string, or `None` when the next value is something else, which is stepped over.
+    ///
+    /// # Errors
+    /// [`Wrong`] when it is no value.
+    pub fn string_if(&mut self) -> Result<Option<String>, Wrong> {
+        if self.rest.first() == Some(&b'"') {
+            self.string().map(Some)
+        } else {
+            self.skip().map(|()| None)
+        }
+    }
+
+    /// A number written with digits only, or `None` when the next value is something else, which is stepped over.
+    ///
+    /// # Errors
+    /// [`Wrong`] when it is no value.
+    pub fn whole_if(&mut self) -> Result<Option<u64>, Wrong> {
+        let before = self.rest;
+        self.skip()?;
+        let taken = before.len().saturating_sub(self.rest.len());
+        let text = before
+            .get(..taken)
+            .and_then(|t| std::str::from_utf8(t).ok());
+        // `parse` takes a plus sign, which is no JSON, so it cannot stand here.
+        Ok(text.and_then(|text| text.parse().ok()))
+    }
+
+    /// Whether an object comes next.
+    #[must_use]
+    pub fn is_object(&self) -> bool {
+        self.rest.first() == Some(&b'{')
+    }
+
+    /// Whether an array comes next.
+    #[must_use]
+    pub fn is_array(&self) -> bool {
+        self.rest.first() == Some(&b'[')
+    }
+
     /// `-0.5e+3`: no zero before another digit, and digits after a point and after an `e`.
     fn number(&mut self) -> Result<(), Wrong> {
         self.word(b"-");

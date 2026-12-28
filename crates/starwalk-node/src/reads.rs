@@ -20,8 +20,9 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(300);
 const IMAGES_A_MINUTE: usize = 30;
 const DOCKER_A_MINUTE: usize = 12;
 
-/// How many run at a time. The helper has a thread for each caller, and not many of them.
-const AT_ONCE: usize = 8;
+/// How many run at a time. The helper takes 8 calls at once (C10 4.5), and there is always room for a click and for a
+/// report beside these.
+const AT_ONCE: usize = 6;
 
 /// How many wait. Somebody who adds an app asks about all its images at once.
 const WAITING: usize = 32;

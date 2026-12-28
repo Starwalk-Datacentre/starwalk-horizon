@@ -6,7 +6,7 @@ use sw_text::{
 };
 
 use super::{Add, Row, all_differ, only_yes, part_text, rows, word, words};
-use crate::common::{in_range, opt_digest, put_opt, rule, time};
+use crate::common::{boolean, in_range, one_text, opt_digest, put_opt, rule, time, words_of};
 
 /// The most names of versions in one answer.
 pub const MAX_TAGS: usize = 20_000;
@@ -139,16 +139,30 @@ impl Lookup {
     }
 }
 
+/// What an image says about itself. All of it is what its publisher claims.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct About {
+    /// The ports that it declares, by number, the one of TCP first.
+    pub ports: Vec<InnerPort>,
+    /// The folders that it declares, by their bytes.
+    pub folders: Vec<String>,
+    /// When it was made.
+    pub made: Option<u64>,
+    /// What there is to fetch, all layers together.
+    pub size_mb: Option<u32>,
+    /// The user that it runs as, when it names one.
+    pub user: Option<String>,
+    /// Whether it has a check of its own.
+    pub health: bool,
+    /// Where its source code is.
+    pub link: Option<String>,
+}
+
 /// What a registry said, when it answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Said {
-    /// The ports and folders that the image declares.
-    About {
-        /// By number, the one of TCP first.
-        ports: Vec<InnerPort>,
-        /// By their bytes.
-        folders: Vec<String>,
-    },
+    /// What the image says about itself.
+    About(Box<About>),
     /// The content of the tag.
     Digest([u8; 32]),
     /// The tags, by their bytes.
@@ -165,7 +179,7 @@ impl Said {
     #[must_use]
     pub const fn kind(&self) -> Kind {
         match self {
-            Said::About { .. } => Kind::About,
+            Said::About(_) => Kind::About,
             Said::Digest(_) => Kind::Digest,
             Said::Tags { .. } => Kind::Tags,
         }
@@ -190,7 +204,7 @@ pub struct Found {
     pub result: Result<Said, Miss>,
 }
 
-const FOUND_FIELDS: [Field<'static>; 8] = [
+const FOUND_FIELDS: [Field<'static>; 13] = [
     Field::required("ask", Type::NAME),
     Field::required("result", Type::CODE),
     Field::optional("retry", Type::UINT),
@@ -199,11 +213,47 @@ const FOUND_FIELDS: [Field<'static>; 8] = [
     Field::optional("tag", Type::TAG).repeated(Order::Sorted, MAX_TAGS),
     Field::optional("port", Type::INNER_PORT).repeated(Order::Given, MAX_WISHES),
     Field::optional("folder", Type::INSIDE).repeated(Order::Sorted, MAX_WISHES),
+    Field::optional("made", Type::TIME),
+    Field::optional("size_mb", Type::UINT),
+    Field::optional("user", Type::WHO),
+    Field::optional("health", Type::BOOL),
+    Field::optional("link", Type::LINK),
 ];
+
+/// The keys of [`About`], beside `health`, which always stands there.
+const ABOUT: [&str; 6] = ["port", "folder", "made", "size_mb", "user", "link"];
 
 /// The format of an answer.
 pub const FOUND_SCHEMA: Schema<'static> =
     Schema::new("starwalk-found", 1, &FOUND_FIELDS, &[]).with_max_lines(20_480);
+
+impl About {
+    fn from_keys(doc: &Document) -> Result<About, Refusal> {
+        Ok(About {
+            ports: each(doc, "port", Value::as_inner_port)?,
+            folders: doc.all("folder").map(words_of).collect::<Result<_, _>>()?,
+            made: doc.time("made"),
+            size_mb: doc.uint("size_mb"),
+            user: one_text(doc, "user")?,
+            health: boolean(doc, "health")?,
+            link: one_text(doc, "link")?,
+        })
+    }
+
+    fn put(&self, doc: &mut Document) {
+        for port in &self.ports {
+            doc.line("port", Value::InnerPort(*port));
+        }
+        for folder in &self.folders {
+            doc.line("folder", Value::Inside(folder.clone()));
+        }
+        put_opt(doc, "made", self.made.map(Value::Time));
+        put_opt(doc, "size_mb", self.size_mb.map(Value::Uint));
+        put_opt(doc, "user", self.user.clone().map(Value::Who));
+        doc.set("health", Value::Bool(self.health));
+        put_opt(doc, "link", self.link.clone().map(Value::Link));
+    }
+}
 
 impl Found {
     /// Reads an answer.
@@ -218,15 +268,14 @@ impl Found {
         let digest = opt_digest(&doc, "digest");
         let left_out = doc.uint("left_out");
         let tags = each(&doc, "tag", |v| v.as_str().map(str::to_owned))?;
-        let ports = each(&doc, "port", Value::as_inner_port)?;
-        let folders = each(&doc, "folder", |v| v.as_any_text().map(str::to_owned))?;
         // What stands there beside `ask`, `result` and `retry` belongs to one question, and to an answer.
-        let about = !ports.is_empty() || !folders.is_empty();
+        let about = ABOUT.iter().any(|key| doc.all(key).next().is_some());
         let of_tags = left_out.is_some() || !tags.is_empty();
         let good = outcome == Outcome::Ok;
         rule(digest.is_some() == (good && ask == Kind::Digest))?;
         rule(!of_tags || (good && ask == Kind::Tags))?;
         rule(!about || (good && ask == Kind::About))?;
+        rule(doc.get("health").is_some() == (good && ask == Kind::About))?;
         // Nothing left out is a key that is not there.
         rule(left_out != Some(0))?;
         let result = match (good, ask, digest) {
@@ -237,7 +286,7 @@ impl Found {
                 left_out: left_out.unwrap_or(0),
                 tags,
             }),
-            (true, Kind::About, None) => Ok(Said::About { ports, folders }),
+            (true, Kind::About, None) => Ok(Said::About(Box::new(About::from_keys(&doc)?))),
             _ => return Err(Refusal::BadFormat),
         };
         let found = Found { ask, result };
@@ -256,7 +305,7 @@ impl Found {
                 rule(said.kind() == self.ask)?;
                 match said {
                     // By number, the one of TCP first, and each once.
-                    Said::About { ports, .. } => rule(ports.is_sorted_by(|a, b| a < b)),
+                    Said::About(about) => rule(about.ports.is_sorted_by(|a, b| a < b)),
                     _ => Ok(()),
                 }
             }
@@ -290,14 +339,7 @@ impl Found {
                     doc.line("tag", Value::Tag(tag.clone()));
                 }
             }
-            Ok(Said::About { ports, folders }) => {
-                for port in ports {
-                    doc.line("port", Value::InnerPort(*port));
-                }
-                for folder in folders {
-                    doc.line("folder", Value::Inside(folder.clone()));
-                }
-            }
+            Ok(Said::About(about)) => about.put(&mut doc),
         }
         sw_text::write(&doc, &FOUND_SCHEMA)
     }
@@ -418,8 +460,8 @@ fn source(doc: &Document) -> Result<Source, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::super::Word;
-    use super::{FOUND_SCHEMA, Found, Kind, MAX_TAGS, Miss, Outcome, Said};
-    use sw_text::Refusal;
+    use super::{About, FOUND_SCHEMA, Found, Kind, MAX_TAGS, Miss, Outcome, Said};
+    use sw_text::{InnerPort, Refusal};
 
     fn tags(count: usize, long: usize) -> Found {
         Found {
@@ -446,6 +488,33 @@ mod tests {
         // Long names reach the limit in bytes first.
         const { assert!(FOUND_SCHEMA.max_bytes < MAX_TAGS * 100) };
         assert_eq!(tags(MAX_TAGS, 100).to_bytes(), Err(Refusal::TooLarge));
+    }
+
+    #[test]
+    fn what_an_image_says_is_read_again() {
+        let mut about = About {
+            ports: vec![InnerPort {
+                port: 53,
+                udp: true,
+            }],
+            folders: vec!["/data".to_owned()],
+            made: Some(1_798_900_000),
+            size_mb: Some(109),
+            user: Some("postgres:70".to_owned()),
+            health: true,
+            link: Some("https://github.com/docker-library/postgres".to_owned()),
+        };
+        let found = |about: &About| Found {
+            ask: Kind::About,
+            result: Ok(Said::About(Box::new(about.clone()))),
+        };
+        for about in [&about, &About::default()] {
+            let bytes = found(about).to_bytes().unwrap();
+            assert_eq!(Found::parse(&bytes), Ok(found(about)));
+        }
+        // A sentence has no place in it.
+        about.user = Some("call us now".to_owned());
+        assert!(found(&about).to_bytes().is_err());
     }
 
     #[test]

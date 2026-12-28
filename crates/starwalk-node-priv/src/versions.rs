@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -57,11 +57,11 @@ const ROUNDS: usize = 8;
 
 /// Who answers the questions about registries.
 pub trait Registry: Send + Sync + 'static {
-    /// Asks one question.
+    /// Asks one question, and waits this long for the answer.
     ///
     /// # Errors
     /// Why there is no answer.
-    fn ask(&self, question: &Lookup) -> Result<Said, Miss>;
+    fn ask(&self, question: &Lookup, within: Duration) -> Result<Said, Miss>;
 }
 
 /// The door to `starwalk-node-lookup` (C10 5.1). Every question starts the program anew.
@@ -81,12 +81,12 @@ const fn miss(outcome: Outcome) -> Miss {
 }
 
 impl Registry for Door {
-    fn ask(&self, question: &Lookup) -> Result<Said, Miss> {
+    fn ask(&self, question: &Lookup, within: Duration) -> Result<Said, Miss> {
         let bytes = question.to_bytes().map_err(|refusal| {
             (self.log)(&format!("{} cannot be asked: {refusal}", question.source));
             miss(Outcome::BadAnswer)
         })?;
-        let frame = sw_frame::ask_lookup(&self.path, bytes, ANSWER).map_err(|error| {
+        let frame = sw_frame::ask_lookup(&self.path, bytes, within).map_err(|error| {
             (self.log)(&format!("the lookup does not answer: {error}"));
             miss(Outcome::Unreachable)
         })?;
@@ -100,6 +100,39 @@ impl Registry for Door {
                 Err(miss(Outcome::BadAnswer))
             }
         }
+    }
+}
+
+/// Leaves a registry alone when it said that there were too many questions, whoever asked them: the looker, or a person
+/// who adds an app.
+pub(crate) struct Patient {
+    pub(crate) registry: Arc<dyn Registry>,
+    pub(crate) system: Arc<dyn System>,
+    /// Until when, by the name of the registry.
+    pub(crate) limits: Mutex<BTreeMap<String, u64>>,
+}
+
+impl Registry for Patient {
+    fn ask(&self, question: &Lookup, within: Duration) -> Result<Said, Miss> {
+        let name = &question.source.registry;
+        let now = self.system.now();
+        let until = self.limits.lock().ok().and_then(|l| l.get(name).copied());
+        // A longer rest comes from a clock that was set back.
+        let left = until.map_or(0, |until| until.saturating_sub(now));
+        if (1..=LONGEST_REST).contains(&left) {
+            return Err(Miss {
+                outcome: Outcome::RegistryLimit,
+                retry: u32::try_from(left).ok(),
+            });
+        }
+        let answer = self.registry.ask(question, within);
+        if let (Err(miss), Ok(mut limits)) = (&answer, self.limits.lock())
+            && miss.outcome == Outcome::RegistryLimit
+        {
+            let wait = miss.retry.map_or(REST, u64::from);
+            limits.insert(name.clone(), now.saturating_add(wait));
+        }
+        answer
     }
 }
 
@@ -321,7 +354,7 @@ fn nothing_seen(source: &Source) -> Versions {
 }
 
 /// Where images of a source come from (C3 3.1).
-fn at_the_mirror(source: &Source, policy: &Policy) -> Source {
+pub(crate) fn at_the_mirror(source: &Source, policy: &Policy) -> Source {
     let mut mirrors = policy.mirrors.iter();
     let Some(mirror) = mirrors.find(|mirror| mirror.registry == source.registry) else {
         return source.clone();
@@ -527,7 +560,7 @@ impl Turn {
             // Nothing in the rules says yet that a registry has a private address, and nobody guesses it.
             private: false,
         };
-        let miss = match self.looker.registry.ask(&question) {
+        let miss = match self.looker.registry.ask(&question, ANSWER) {
             Ok(said) if said.kind() == kind => return Ok(Ok(said)),
             Ok(_) => miss(Outcome::BadAnswer),
             Err(miss) => miss,
@@ -629,7 +662,8 @@ impl Turn {
                     continue;
                 }
                 match self.ask(&wish.from, Ask::About(digest))? {
-                    Ok(Said::About { ports, folders }) => {
+                    Ok(Said::About(about)) => {
+                        let (ports, folders) = (about.ports, about.folders);
                         said.push((digest, Some(Wishes { ports, folders })));
                     }
                     // It will not say it the next time either.

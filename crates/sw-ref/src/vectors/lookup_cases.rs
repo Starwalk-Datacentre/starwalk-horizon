@@ -34,7 +34,7 @@ pub(super) const BASES: &[(&str, &str, &str)] = &[
     (
         "found",
         "found-about",
-        "format = starwalk-found\nversion = 1\nask = about\nresult = ok\nport = 53\nport = 53/udp\nport = 8080\nfolder = /config\nfolder = /data\n",
+        "format = starwalk-found\nversion = 1\nask = about\nresult = ok\nport = 53\nport = 53/udp\nport = 8080\nfolder = /config\nfolder = /data\nmade = 1798900000\nsize_mb = 109\nuser = postgres:70\nhealth = no\nlink = https://github.com/docker-library/postgres\n",
     ),
     (
         "found",
@@ -318,6 +318,91 @@ pub(super) const CASES: &[Case] = &[
         "found-about",
         "for-digest",
         &[("ask = about", "ask = digest")],
+        Bad,
+    ),
+    (
+        "found-about",
+        "only-that-it-has-a-check",
+        &[
+            (
+                "port = 53\nport = 53/udp\nport = 8080\nfolder = /config\nfolder = /data\nmade = 1798900000\nsize_mb = 109\nuser = postgres:70\n",
+                "",
+            ),
+            (
+                "= no\nlink = https://github.com/docker-library/postgres\n",
+                "= yes\n",
+            ),
+        ],
+        Good,
+    ),
+    ("found-about", "no-health", &[("health = no\n", "")], Bad),
+    (
+        "found-about",
+        "health-in-words",
+        &[("= no\n", "= none\n")],
+        Bad,
+    ),
+    (
+        "found-about",
+        "user-twice",
+        &[("user = postgres:70\n", "user = postgres:70\nuser = root\n")],
+        Bad,
+    ),
+    (
+        "found-about",
+        "user-with-a-space",
+        &[("postgres:70", "postgres 70")],
+        Bad,
+    ),
+    (
+        "found-about",
+        "date-in-words",
+        &[("1798900000", "2026-12-30")],
+        Bad,
+    ),
+    (
+        "found-about",
+        "size-with-a-unit",
+        &[("= 109", "= 109MB")],
+        Bad,
+    ),
+    (
+        "found-about",
+        "link-without-tls",
+        &[("https://", "http://")],
+        Bad,
+    ),
+    (
+        "found-about",
+        "link-with-a-question",
+        &[("/postgres\n", "/postgres?a=b\n")],
+        Bad,
+    ),
+    (
+        "found-about",
+        "a-label-of-another-name",
+        &[("link =", "title =")],
+        Bad,
+    ),
+    (
+        "found-digest",
+        "and-health",
+        &[("digest = <a>\n", "digest = <a>\nhealth = no\n")],
+        Bad,
+    ),
+    (
+        "found-tags",
+        "and-a-link",
+        &[(
+            "tag = latest\n",
+            "tag = latest\nlink = https://example.com/\n",
+        )],
+        Bad,
+    ),
+    (
+        "found-nothing",
+        "with-a-size",
+        &[("not_found\n", "not_found\nsize_mb = 5\n")],
         Bad,
     ),
     ("found-limit", "no-time", &[("retry = 3600\n", "")], Good),

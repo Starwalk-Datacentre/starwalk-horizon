@@ -12,8 +12,8 @@ use sw_docs::v2::report::Found;
 use sw_docs::v2::{Running, Version};
 use sw_policy::Reading;
 use sw_policy::v2::versions::{
-    ASKED, ASKED_OLD, Market, Offer, Stand, Wanted, Wishes, candidates, lowest, next_line, note,
-    offer, tidy, wanted,
+    ASKED, ASKED_OLD, Market, Offer, Stand, Wanted, Wishes, behind, below, candidates, line_for,
+    lowest, next_line, note, offer, tidy, wanted,
 };
 use sw_text::{InnerPort, Source, VersionLine};
 
@@ -489,4 +489,100 @@ fn the_oldest_that_nobody_needs_goes_first() {
     assert!(!has("1.1") && !has("1.44"));
     let bytes = versions.to_bytes().unwrap();
     assert_eq!(Versions::parse(&bytes).unwrap(), versions);
+}
+
+/// The table of C1 3.4.2, and what registries give beside it.
+#[test]
+fn a_typed_name_becomes_a_line() {
+    for (typed, tag, line) in [
+        ("16-alpine", "16.9-alpine", "16.*-alpine"),
+        ("latest", "1.29.4", "1.*.*"),
+        ("2026.11.1", "2026.11.1", "*.*.*"),
+        ("nightly", "nightly", "nightly"),
+        // The numbers that somebody typed stay.
+        ("1.29", "1.29.4", "1.29.*"),
+        ("2026.11", "2026.11.1", "2026.11.*"),
+        ("1.29.4", "1.29.4", "1.*.*"),
+        ("v2", "v2.7.0", "v2.*.*"),
+        ("release", "v2.7.0", "v2.*.*"),
+        ("alpine3.22", "1.29.4-alpine3.22", "1.*.*-alpine3.22"),
+        ("16.9-alpine3.22", "16.9-alpine3.22", "16.*-alpine3.22"),
+        // One number is a name that moves, or a version that does not.
+        ("16", "16", "16"),
+        ("2022-latest", "2022-latest", "2022-latest"),
+        (
+            "2022-CU14-ubuntu-22.04",
+            "2022-CU14-ubuntu-22.04",
+            "2022-CU14-ubuntu-22.04",
+        ),
+        ("sha-3f2a91c", "sha-3f2a91c", "sha-3f2a91c"),
+        // A day in a name.
+        (
+            "RELEASE.2026-12-03T21-11-05Z",
+            "RELEASE.2026-12-03T21-11-05Z",
+            "RELEASE.*-*-*T*-*-*Z",
+        ),
+        // More than a line can hold is a name.
+        (
+            "1.2.3.4.5.6.7.8.9.10",
+            "1.2.3.4.5.6.7.8.9.10",
+            "1.2.3.4.5.6.7.8.9.10",
+        ),
+    ] {
+        let made = line_for(typed, tag).unwrap();
+        assert_eq!(made.as_str(), line, "{typed}");
+        assert!(made.holds(tag), "{typed}");
+    }
+}
+
+#[test]
+fn what_may_stand_behind_a_name() {
+    let tags: Vec<String> = [
+        "1",
+        "1.28.1",
+        "1.29",
+        "1.29.3",
+        "1.29.4",
+        "1.29.4-alpine",
+        "1.29.3-alpine",
+        "1.29-alpine",
+        "1.29.4-alpine-slim",
+        "1.29.4-perl",
+        "10.0.1",
+        "16",
+        "16.10-alpine",
+        "16.9-alpine",
+        "16.9-alpine3.22",
+        "16.9beta1",
+        "17.1-alpine",
+        "20261203",
+        "alpine",
+        "latest",
+        "99999999999999999999.1",
+        "1.29.5-rc.1",
+    ]
+    .iter()
+    .map(|tag| (*tag).to_owned())
+    .collect();
+    let of = |typed: &str| behind(typed, &tags).join(" ");
+    assert_eq!(of("16-alpine"), "16.10-alpine 16.9-alpine");
+    assert_eq!(of("1"), "1.29.4 1.29.3 1.29");
+    assert_eq!(of("1.29"), "1.29.4 1.29.3");
+    assert_eq!(of("latest"), "10.0.1 1.29.4 1.29.3");
+    assert_eq!(of("alpine"), "17.1-alpine 16.10-alpine 16.9-alpine");
+    assert_eq!(
+        of("mainline-alpine-slim"),
+        "1.29.4-alpine-slim 10.0.1 1.29.4"
+    );
+    // A whole version is what it is.
+    for whole in ["1.29.4", "1.29.4-perl", "16.9-alpine", "sha-3f2a91c"] {
+        assert_eq!(of(whole), "", "{whole}");
+    }
+    let lower = |line: &str, tag: &str| {
+        let line = VersionLine::parse(line).unwrap();
+        below(&line, tag, &tags).join(" ")
+    };
+    assert_eq!(lower("1.*.*", "1.29.4"), "1.29.3 1.28.1");
+    assert_eq!(lower("16.*-alpine", "16.10-alpine"), "16.9-alpine");
+    assert_eq!(lower("latest", "latest"), "");
 }

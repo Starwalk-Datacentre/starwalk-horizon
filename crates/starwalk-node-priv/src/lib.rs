@@ -44,6 +44,7 @@ pub mod deploy;
 pub mod disk;
 mod doors;
 mod enrol;
+mod facts;
 pub mod filter;
 pub mod fresh;
 pub mod health;
