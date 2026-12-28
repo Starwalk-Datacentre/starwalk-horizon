@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use starwalk_node_priv::container::{Cannot, Place, secrets, unit, unit_name};
+use starwalk_node_priv::unit::opens;
 use sw_docs::v2::Published;
 use sw_docs::v2::approval::{
     Approval, Ask, Change, Container, Data, Deploy, File, Health, Lent, Limited, Mount, Need,
@@ -653,14 +654,70 @@ fn nothing_is_left_out_in_silence() {
         let unit = server().unit(&app(change), "web");
         assert_eq!(unit, Err(Cannot::NotBuilt(what)));
     }
-    let mut deploy = example();
-    deploy.open_home = true;
-    assert_eq!(server().unit(&deploy, "web"), Err(Cannot::NotBuilt("open")));
     // A port that the server did not give is not left closed without a word.
     let mut server = server();
     server.ports.clear();
     let missing = Err(Cannot::Missing("a port on the server"));
     assert_eq!(server.unit(&example(), "web"), missing);
+}
+
+/// The unit holds no address, only what finds it at each start. Nothing else about the unit is different (C9 9.4).
+#[test]
+fn a_page_at_home_is_found_at_each_start() {
+    let plain = server().unit(&example(), "web").unwrap();
+    assert_eq!(opens(&plain), None);
+    let mut deploy = example();
+    deploy.open_home = true;
+    let unit = server().unit(&deploy, "web").unwrap();
+    let before = [
+        "/usr/lib/starwalk-node/starwalk-node-priv",
+        "open",
+        "20001",
+        "80",
+        "-",
+    ];
+    let words = started(&unit);
+    assert_eq!(words[..5], before);
+    assert_eq!(words[5..], started(&plain));
+    assert_eq!(opens(&unit), Some((20_001, USER)));
+    // The card that the rules of the server name.
+    let mut other = server();
+    other.policy.home_card = Some("eth1".to_owned());
+    assert_eq!(started(&other.unit(&deploy, "web").unwrap())[4], "eth1");
+    // A first check has other ports, and nobody at home sees it.
+    let mut trial = server();
+    trial.trial = true;
+    assert_eq!(opens(&trial.unit(&deploy, "web").unwrap()), None);
+
+    // A container beside it opens nothing. When the page is in the network of another one, that one opens it.
+    with(&mut deploy, "side", |_| {});
+    assert_eq!(opens(&server().unit(&deploy, "side").unwrap()), None);
+    deploy.containers[0].network_of = Some("side".to_owned());
+    deploy.containers[0].hostname = None;
+    deploy.containers[0].called.clear();
+    deploy.containers[0].dns.clear();
+    deploy.containers[0].sysctls.clear();
+    assert_eq!(opens(&server().unit(&deploy, "web").unwrap()), None);
+    let side = server().unit(&deploy, "side").unwrap();
+    assert_eq!(opens(&side), Some((20_001, USER)));
+
+    // The same number for udp is another port.
+    let mut both = server();
+    let udp = InnerPort {
+        port: 80,
+        udp: true,
+    };
+    both.ports.insert(0, given("web", udp, 20_009));
+    let side = both.unit(&deploy, "side").unwrap();
+    assert_eq!(opens(&side), Some((20_001, USER)));
+    let mut server = server();
+    server.ports[0].inner.udp = true;
+    let missing = Err(Cannot::Missing("a port on the server"));
+    assert_eq!(server.unit(&deploy, "side"), missing);
+    // No text of an approval looks like it.
+    let words = "x\nExecStart=/usr/lib/starwalk-node/starwalk-node-priv open 1 1 - ";
+    let deploy = app(|web| web.command = vec![words.to_owned()]);
+    assert_eq!(opens(&self::server().unit(&deploy, "web").unwrap()), None);
 }
 
 #[test]

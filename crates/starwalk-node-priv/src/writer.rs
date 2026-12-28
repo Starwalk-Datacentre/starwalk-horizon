@@ -39,7 +39,7 @@ use crate::chain::{Chain, JournalView, Pair};
 use crate::deploy::{Around, Before, Ended};
 use crate::disk;
 use crate::enrol::{self, Key, read_key, read_node};
-use crate::filter;
+use crate::filter::{self, Order};
 use crate::layout::Layout;
 use crate::load::{self, Reading};
 use crate::night::Night;
@@ -51,6 +51,7 @@ use crate::seen::{self, Seen, Spot};
 use crate::store::{self, Old};
 use crate::system::{NodeFacts, System};
 use crate::versions::{self, Here, Known};
+use crate::walls::Walls;
 
 /// The longest an action runs before the writer gives up on it (C10 5 rule 4). An app of today says its own time.
 pub const ACTION_LIMIT: Duration = Duration::from_secs(1800);
@@ -245,10 +246,10 @@ pub struct Table {
     pub apps: BTreeMap<String, Seen>,
     /// The apps that the server has, for the monitor.
     pub known: Vec<Spot>,
-    /// The users whom the filter lets through to the server (C9 9.4).
-    pub let_through: Vec<String>,
-    /// The filter is in place.
-    pub filter: bool,
+    /// What the filter has to hold (C9 9.4).
+    pub order: Order,
+    /// How the filter and the pages at home are.
+    pub walls: Walls,
     /// One more for each action that ended. A look that began before one says nothing about the apps after it.
     pub ended: u64,
 }
@@ -593,6 +594,7 @@ impl Writer {
         }
         let before = self.policy_digest();
         self.policy = loaded.in_force;
+        self.tell_monitor();
         // A file that cannot be used leaves the rules as they were, and that is no change (C10 5 rule 5).
         (self.policy_digest() != before)
             .then(|| self.policy_changed())
@@ -863,10 +865,10 @@ impl Writer {
         let table = self.parts.table.clone();
         let limit = held.limit() + MORE;
         self.spawn(name, Some(pending), limit, move |runs, _, step| {
-            let let_through = || let_through(&table);
+            let order = || order_of(&table);
             let around = Around {
                 step,
-                let_through: &let_through,
+                order: &order,
             };
             let back = runs.way_back(&held, switched, &around);
             interrupted(back && there).into()
@@ -947,7 +949,13 @@ impl Writer {
         if let Ok(mut table) = self.parts.table.lock() {
             let there = self.apps.values().filter(|app| app.removed.is_none());
             let damaged = self.damaged.iter();
-            table.let_through = filter::let_through(self.apps.values(), &self.approved);
+            table.order = Order {
+                let_through: filter::let_through(self.apps.values(), &self.approved),
+                home_card: self
+                    .policy
+                    .as_ref()
+                    .and_then(|p| p.policy.home_card.clone()),
+            };
             table.known = there
                 .map(Spot::of)
                 .chain(damaged.map(|name| Spot::of_010(name, &user_of(name))))
@@ -1362,10 +1370,10 @@ impl Writer {
         let table = self.parts.table.clone();
         let limit = change.limit() + MORE;
         self.spawn(name, Some(pending), limit, move |runs, _, step| {
-            let let_through = || let_through(&table);
+            let order = || order_of(&table);
             let around = Around {
                 step,
-                let_through: &let_through,
+                order: &order,
             };
             runs.deploy(&change, &around)
         });
@@ -1627,7 +1635,7 @@ impl Writer {
         let table = self.parts.table.lock().ok();
         // Nobody can say how the server is: then nothing of the new form starts.
         let (seen, filter) = table.map_or((None, false), |table| {
-            (table.apps.get(app).cloned(), table.filter)
+            (table.apps.get(app).cloned(), table.walls.filter)
         });
         let up = seen.map(|seen| {
             let mut all = seen.values();
@@ -1727,10 +1735,10 @@ impl Writer {
             let table = self.parts.table.clone();
             let limit = held.daily_limit() + MORE;
             self.spawn(name, Some(pending), limit, move |runs, _, step| {
-                let let_through = || let_through(&table);
+                let order = || order_of(&table);
                 let around = Around {
                     step,
-                    let_through: &let_through,
+                    order: &order,
                 };
                 runs.daily(&held, verb, &around)
             });
@@ -2213,7 +2221,7 @@ impl Writer {
             .filter(|app| app.removed.is_none())
             .filter_map(|app| {
                 let seen = table.apps.get(&app.app)?;
-                report_app(app, seen, loads, now, self.today(app, clock))
+                report_app(app, seen, loads, now, self.today(app, clock), &table.walls)
             })
             .collect();
         let cut = apps.len() > MAX_APPS;
@@ -2244,14 +2252,14 @@ impl Writer {
             cores: facts.cores.max(1),
             memory_mb: facts.memory_mb,
             disk_free_mb: facts.disk_free_mb,
-            // An address at home and lending come with the apps of today.
-            can: if table.filter {
+            // An address of an app's own at home, and lending, are not built yet.
+            can: if table.walls.filter {
                 vec![Ability::Lock]
             } else {
                 Vec::new()
             },
             locked: state.locked,
-            home_address: None,
+            home_address: table.walls.home,
             clicks_refused: self.clicks_refused,
             looked: self.known.looked,
             trouble: self.known.trouble.clone(),
@@ -2387,11 +2395,11 @@ enum Within<'a> {
 /// The load in thousandths of one core and the memory in MB, by the app and the container.
 type Loads = BTreeMap<(String, String), (u32, u32)>;
 
-/// Whom the filter lets through at this moment.
-fn let_through(table: &Mutex<Table>) -> Vec<String> {
+/// What the filter has to hold at this moment.
+fn order_of(table: &Mutex<Table>) -> Order {
     table
         .lock()
-        .map(|table| table.let_through.clone())
+        .map(|table| table.order.clone())
         .unwrap_or_default()
 }
 
@@ -2402,6 +2410,7 @@ fn report_app(
     loads: &Loads,
     at: u64,
     today: Option<Today<'_>>,
+    walls: &Walls,
 ) -> Option<App> {
     let deploy = today.as_ref().map(|today| today.deploy);
     let (state, since) = seen::app_of(app, deploy, seen, at)?;
@@ -2428,6 +2437,8 @@ fn report_app(
         |deploy| plan::named(deploy, &app.ports),
     );
     let of_today = today.as_ref();
+    let page = deploy.and_then(|deploy| plan::page_at_home(deploy, &app.ports));
+    let open = walls.open.get(&app.user).copied();
     let fits = app.form == 1 || of_today.is_some_and(|today| today.in_force.fits);
     let updates = of_today.map(|today| today.deploy.updates);
     let wait_days = of_today.map(|today| today.deploy.wait_days);
@@ -2452,7 +2463,7 @@ fn report_app(
         docker_until: app.docker_until,
         containers,
         ports,
-        open: None,
+        open: open.filter(|at| page == Some(at.port())),
         ready: offer.ready,
         waiting: offer.waiting,
         wants_more: offer.wants_more,

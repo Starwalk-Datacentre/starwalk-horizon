@@ -15,6 +15,9 @@ use sw_docs::v2::approval::{Container, Deploy, Health, Mount, Rights, Ulimit, Un
 use sw_docs::v2::policy::Policy;
 use sw_text::{InnerPort, Refusal};
 
+use crate::home::OPEN;
+use crate::plan;
+
 /// The template of a container's unit, installed as `templates/container.service`.
 pub const TEMPLATE: &str = include_str!("../../../packaging/node/templates/container.service");
 
@@ -126,7 +129,7 @@ pub fn unit(
     container: &Container,
     digest: &[u8; 32],
 ) -> Result<String, Cannot> {
-    not_built(deploy, container)?;
+    not_built(container)?;
     let texts = container.command.iter().chain(&container.entrypoint);
     let mut texts = texts
         .chain(&container.workdir)
@@ -186,6 +189,7 @@ pub fn unit(
             ("life", &life),
             ("sharers", if owns { " --depend" } else { "" }),
             ("stop", &stop.saturating_add(STOP_MORE).to_string()),
+            ("open", &open(place, deploy, container)?),
             ("flags", &flags),
             ("install", install),
         ],
@@ -201,7 +205,7 @@ fn can_be_told(text: &str) -> bool {
 }
 
 /// What comes with a later part of this version. It is refused by name.
-pub(crate) fn not_built(deploy: &Deploy, container: &Container) -> Result<(), Cannot> {
+pub(crate) fn not_built(container: &Container) -> Result<(), Cannot> {
     let kept = container.kept_start
         || !container.kept.is_empty()
         || !container.kept_labels.is_empty()
@@ -210,7 +214,6 @@ pub(crate) fn not_built(deploy: &Deploy, container: &Container) -> Result<(), Ca
         (!container.access.is_empty(), "access"),
         (container.docker_of.is_some(), "docker_of"),
         (kept, "kept"),
-        (deploy.open_home, "open"),
     ];
     match later.iter().find(|(asked, _)| *asked) {
         Some((_, what)) => Err(Cannot::NotBuilt(what)),
@@ -284,6 +287,23 @@ fn sharers<'a>(
 /// The name of a container in Podman.
 pub(crate) fn name_of(container: &Container, trial: bool) -> String {
     format!("{}{}", container.name, if trial { ".check" } else { "" })
+}
+
+/// What stands before Podman in the unit that opens the page in the home network (C9 9.4): the program that finds the
+/// address at each start. A first check opens nothing there.
+fn open(place: &Place<'_>, deploy: &Deploy, container: &Container) -> Result<String, Cannot> {
+    let Some((page, port)) = deploy.page.as_ref().filter(|_| deploy.open_home) else {
+        return Ok(String::new());
+    };
+    let owner = deploy.container(page).and_then(|c| owner_of(deploy, c));
+    if place.trial || owner.is_none_or(|owner| owner.name != container.name) {
+        return Ok(String::new());
+    }
+    let host = plan::page_at_home(deploy, place.ports);
+    let host = host.ok_or(Cannot::Missing("a port on the server"))?;
+    // The name of a card is a tag, which has nothing that systemd reads.
+    let card = place.policy.home_card.as_deref().unwrap_or("-");
+    Ok(format!("{OPEN} {host} {port} {card} "))
 }
 
 /// The words after `podman run`, one on each line.

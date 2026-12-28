@@ -230,6 +230,14 @@ pub fn named(deploy: &Deploy, ports: &[Published]) -> Vec<Published> {
     ports.iter().filter(names).cloned().collect()
 }
 
+/// The port on the server under which the page of an app opens in the home network, when people allowed that.
+#[must_use]
+pub fn page_at_home(deploy: &Deploy, ports: &[Published]) -> Option<u16> {
+    let (container, port) = deploy.page.as_ref().filter(|_| deploy.open_home)?;
+    let is_it = |p: &&Published| p.container == *container && !p.inner.udp && p.inner.port == *port;
+    Some(ports.iter().find(is_it)?.host)
+}
+
 /// What each container runs from now on. With a `line` and no digest the version that runs now stays (C2 3.3), when it
 /// comes from the same source.
 fn runs(deploy: &Deploy, app: Option<&AppState>, around: &Around<'_>) -> Option<Vec<Running>> {

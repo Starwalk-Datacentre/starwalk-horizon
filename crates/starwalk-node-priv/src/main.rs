@@ -9,7 +9,7 @@ use std::time::Duration;
 use starwalk_node_priv::client::{self, ROOT_SOCKET};
 use starwalk_node_priv::logs;
 use starwalk_node_priv::swn::{self, Server};
-use starwalk_node_priv::{fresh, health};
+use starwalk_node_priv::{fresh, health, home};
 use sw_docs::hcall::Direction;
 use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::Policy;
@@ -22,7 +22,7 @@ const POLICY: &str = "/etc/starwalk-node/policy";
 const USAGE: &str = "usage: starwalk-node-priv serve | check | install <folder> | \
 enrol-begin <node> [--replace] | enrol-finish | key | install-bundle <policy> <signature>... | \
 reload | version | health <port> <uid> <check> <seconds> | ask <address> <port> [<path>] | \
-fresh <folder> | filter | \
+fresh <folder> | filter | open <port> <port inside> <card or -> <program> <word>... | \
 read-log <form> <home> <container>... | keep-log <home> <container> <check|own> <from>";
 
 fn say(line: &str) {
@@ -167,6 +167,23 @@ fn keep_log(home: &str, container: &str, which: &str, from: &str) -> Result<(), 
     logs::keep(Path::new(home), container, check, from, logs::READING)
 }
 
+/// Starts Podman for an app whose page opens in the home network, with the address that the server has there now
+/// (C9 9.4). Without one the app starts all the same, and opens on the server only.
+fn open(port: &str, inner: &str, card: &str, podman: &[&str]) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let usage = |_| USAGE.to_owned();
+    let port: u16 = port.parse().map_err(usage)?;
+    let inner: u16 = inner.parse().map_err(usage)?;
+    let (program, words) = podman.split_first().ok_or(USAGE)?;
+    let card = (card != "-").then_some(card);
+    let publish = home::publish(&home::Here { card }, port, inner)
+        .inspect_err(|why| say(&format!("the page opens on this server only: {why}")));
+    let words = home::words(words, publish.ok());
+    // It comes back only when there is no such program.
+    let error = std::process::Command::new(program).args(words).exec();
+    Err(format!("{program}: {error}"))
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -188,6 +205,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        ["open", port, inner, card, podman @ ..] => open(port, inner, card, podman),
         // By systemd, when the server starts.
         ["filter"] => filter(),
         ["install", folder] => install::install(Path::new(folder)),
@@ -330,10 +348,11 @@ mod linux {
     /// It ends when the rule is loaded, and tries again until then: the apps wait for it.
     pub(super) fn filter() -> Result<(), String> {
         let mut told = String::new();
+        let units = Folders::system().units;
         loop {
             let passwd = std::fs::read_to_string("/etc/passwd").map_err(|e| e.to_string());
             let loaded = agent().and_then(|agent| {
-                filter::at_start(&Layout::system(agent), &passwd?, &Programs, say)
+                filter::at_start(&Layout::system(agent), &units, &passwd?, &Programs, say)
             });
             let Err(why) = loaded else {
                 return Ok(());

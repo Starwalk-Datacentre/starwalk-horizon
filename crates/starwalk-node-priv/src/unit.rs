@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 use sw_docs::v2::policy::Mirror;
 use sw_text::Image;
 
+use crate::home::OPEN;
+
 /// The template of an app's unit, installed as `templates/app.service`.
 pub const APP_TEMPLATE: &str = include_str!("../../../packaging/node/templates/app.service");
 
@@ -130,6 +132,17 @@ pub fn ports_of(unit: &str) -> Vec<u16> {
         .skip(1)
         .filter_map(|rest| rest.split_once(':')?.0.parse().ok())
         .collect()
+}
+
+/// The port that a unit opens in the home network, and the user whose unit it is (C9 9.4). No text of an approval
+/// begins a line of a unit.
+#[must_use]
+pub fn opens(unit: &str) -> Option<(u16, &str)> {
+    let start = |line| str::strip_prefix(line, "ExecStart=")?.strip_prefix(OPEN);
+    let port = unit.lines().find_map(start)?;
+    let port = port.split_ascii_whitespace().next()?.parse().ok()?;
+    let user = |line| str::strip_prefix(line, "ConditionUser=");
+    Some((port, unit.lines().find_map(user)?))
 }
 
 /// Whether a unit on disk is one of this user's: it pins itself to the user.

@@ -42,7 +42,7 @@ const SUBID_COUNT: u32 = 65_536;
 /// The most bytes of a file with settings of the container tools.
 const SETTINGS_MAX: u64 = 256 * 1024;
 /// The most bytes of a unit file. An approval has up to 128 KiB, and a letter of it can become four.
-const UNIT_MAX: u64 = 1024 * 1024;
+pub(crate) const UNIT_MAX: u64 = 1024 * 1024;
 
 /// Where the files of the apps are (C9 9).
 #[derive(Clone, Debug)]
@@ -61,6 +61,8 @@ pub struct Folders {
     pub system: PathBuf,
     /// The programs of Horizon, when it runs on this machine too: `/opt/starwalk/current`.
     pub horizon: PathBuf,
+    /// The kernel's tables of the server's network: `/proc/1/net`.
+    pub tables: PathBuf,
 }
 
 impl Folders {
@@ -75,6 +77,7 @@ impl Folders {
             groups: PathBuf::from("/sys/fs/cgroup"),
             system: PathBuf::from("/etc/systemd/system"),
             horizon: PathBuf::from("/opt/starwalk/current"),
+            tables: PathBuf::from(crate::home::TABLES),
         }
     }
 }

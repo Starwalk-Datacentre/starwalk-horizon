@@ -12,9 +12,11 @@ use crate::actions::{Actions, Outcome};
 use crate::apps::{Apps, SHORT, START, Stop, brief, internal, is_app_user};
 use crate::commands::{Commands, Failed};
 use crate::deploy::{Around, Change, Ended, Held, Version};
+use crate::filter::Order;
 use crate::load::Reading;
 use crate::seen::{Readings, Seen, Spot};
 use crate::unit;
+use crate::walls::Walls;
 
 /// The longest that one of these actions takes. It is well under the limit of the writer, so the writer never gives up
 /// on an action whose programs still run.
@@ -78,9 +80,9 @@ pub trait Runs: Send + Sync + 'static {
     /// stops nothing.
     fn settle(&self, app: &str, user: &str);
     /// Keeps what stands around all apps in place: the slice with their memory, for a server that has this much, and
-    /// the filter that keeps their users from the server, but for the users that are let through. Says whether the
-    /// filter is there (C9 9.3 and 9.4).
-    fn walls(&self, memory_mb: u32, let_through: &[String]) -> bool;
+    /// the filter that keeps their users from the server, but for the users that are let through, and the pages in the
+    /// home network (C9 9.3 and 9.4). Says how it is.
+    fn walls(&self, memory_mb: u32, order: &Order) -> Walls;
 }
 
 /// What an app's unit says at one moment.
@@ -345,8 +347,12 @@ impl<C: Commands> Runs for Apps<C> {
         Actions::settle(self, app, user);
     }
 
-    fn walls(&self, memory_mb: u32, let_through: &[String]) -> bool {
+    fn walls(&self, memory_mb: u32, order: &Order) -> Walls {
         self.keep_slice(memory_mb);
-        self.keep_filter(let_through)
+        let filter = self.keep_filter(order);
+        Walls {
+            filter,
+            ..self.pages(order)
+        }
     }
 }

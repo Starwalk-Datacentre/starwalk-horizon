@@ -10,9 +10,11 @@ use sw_docs::v2::appstate::AppState;
 
 use sw_text::Value;
 
+use crate::plan;
 use crate::seen::{self, Seen};
 use crate::store::Loaded;
 use crate::unit::Limits;
+use crate::walls::Walls;
 
 /// The most columns of a name in the list. A longer one moves its line, and nothing is cut.
 const WIDEST: usize = 24;
@@ -33,7 +35,12 @@ fn state(app: &AppState, deploy: Option<&Deploy>, seen: &Seen) -> &'static str {
 }
 
 /// `swn apps`: one line for each app that is here.
-pub(crate) fn apps(all: &Loaded, seen: &BTreeMap<String, Seen>, docker: bool) -> String {
+pub(crate) fn apps(
+    all: &Loaded,
+    seen: &BTreeMap<String, Seen>,
+    walls: &Walls,
+    docker: bool,
+) -> String {
     let damaged = &all.damaged;
     let nothing = Seen::new();
     let apps = all.apps.values();
@@ -67,8 +74,47 @@ pub(crate) fn apps(all: &Loaded, seen: &BTreeMap<String, Seen>, docker: bool) ->
             line(name, "unknown", "", "its file is damaged");
         }
     }
+    text.push_str(&at_home(all, walls));
     if docker {
         text.push_str("\nDocker is on this server too. This version does not list what runs in it: sudo docker ps\n");
+    }
+    text
+}
+
+/// The pages that open in the home network, and what to do about one that does not (C9 9.4).
+fn at_home(all: &Loaded, walls: &Walls) -> String {
+    let mut text = String::new();
+    let mut ports = Vec::new();
+    for app in all.apps.values().filter(|app| app.removed.is_none()) {
+        let approved = all.approved.get(&app.app);
+        let port = approved.and_then(|one| plan::page_at_home(&one.deploy, &app.ports));
+        let Some(port) = port else { continue };
+        let name = &app.app;
+        let _ = match (walls.open.get(&app.user), walls.home) {
+            (Some(at), _) if at.port() == port => {
+                ports.push(port);
+                writeln!(text, "  {name}: http://{at}")
+            }
+            _ if app.stopped => writeln!(text, "  {name}: not now, it is stopped"),
+            (_, None) => writeln!(text, "  {name}: not now, this server has no address there"),
+            _ => writeln!(
+                text,
+                "  {name}: not now. To open it: sudo swn restart {name}"
+            ),
+        };
+    }
+    if text.is_empty() {
+        return text;
+    }
+    text.insert_str(0, "\nOpen to everyone in the home network:\n");
+    if let (Some(firewall), Some(home)) = (walls.firewall, walls.home) {
+        for port in ports {
+            let command = firewall.command(home, port);
+            let _ = writeln!(
+                text,
+                "This server has a firewall of its own. If a page stays closed to others:\n  {command}"
+            );
+        }
     }
     text
 }

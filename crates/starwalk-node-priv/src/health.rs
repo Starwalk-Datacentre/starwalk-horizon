@@ -34,8 +34,14 @@ const LINE_MAX: usize = 256;
 /// The users that listen on `127.0.0.1:<port>`, read from the text of `/proc/net/tcp`.
 #[must_use]
 pub fn listeners(table: &str, port: u16) -> Vec<u32> {
-    // The address as the kernel writes it on a little endian machine, and the state `LISTEN`.
-    let local = format!("0100007F:{port:04X}");
+    listeners_at(table, Ipv4Addr::LOCALHOST, port)
+}
+
+/// The same at any address of the server.
+#[must_use]
+pub fn listeners_at(table: &str, address: Ipv4Addr, port: u16) -> Vec<u32> {
+    // The address as the kernel writes it, and the state `LISTEN`.
+    let local = format!("{:08X}:{port:04X}", u32::from_ne_bytes(address.octets()));
     table
         .lines()
         .skip(1)

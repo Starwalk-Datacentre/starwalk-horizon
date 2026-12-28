@@ -28,6 +28,7 @@ use crate::apps::{Apps, SHORT, START, Stop, brief, internal, is_app_user};
 use crate::bounds::{self, Bound};
 use crate::commands::{Commands, Failed};
 use crate::container::{self, Cannot, HEALTH_WAIT, NETWORK, Place};
+use crate::filter::Order;
 use crate::logfiles::{CHECK, FAILED};
 use crate::prepare::{DOWNLOADS, Wanted, hex, is_among};
 use crate::runs::Now;
@@ -109,8 +110,8 @@ pub struct Change {
 pub struct Around<'a> {
     /// Has the name of a step written down, before the step.
     pub step: &'a dyn Fn(Step),
-    /// The users whom the filter lets through, as it is now.
-    pub let_through: &'a dyn Fn() -> Vec<String>,
+    /// What the filter has to hold, as it is now.
+    pub order: &'a dyn Fn() -> Order,
 }
 
 impl From<Outcome> for Ended {
@@ -149,7 +150,7 @@ pub fn not_built(deploy: &Deploy) -> Option<&'static str> {
         if one.image_id.is_some() || one.from_docker.is_some() {
             return Some("a move from Docker");
         }
-        match container::not_built(deploy, one) {
+        match container::not_built(one) {
             Err(Cannot::NotBuilt(what)) => Some(what),
             _ => None,
         }
@@ -364,6 +365,7 @@ impl<C: Commands> Apps<C> {
             once: true,
         };
         self.put_in_place(until, run)?;
+        self.guard(run, around)?;
         if change.rests {
             return Ok(self.rest(until, run)?);
         }
@@ -403,7 +405,7 @@ impl<C: Commands> Apps<C> {
         let own = bounds::of(policy, &new.deploy, false);
         let old = self.bound_of(held)?;
         let bound = old.map_or(own, |old| beside(old, own));
-        let uid = self.make_user(until, user, bound, &(around.let_through)())?;
+        let uid = self.make_user(until, user, bound, &(around.order)())?;
         if matches!(held.before, Before::Of010) {
             // The bound of its manager holds for both versions now. That of 0.1.0 has room for one.
             self.open_slice(until, uid)?;
@@ -597,6 +599,18 @@ impl<C: Commands> Apps<C> {
         self.all_at_boot(until, &staying, true)
     }
 
+    /// The port of a page that opens in the home network is in the filter before anybody listens there (C9 9.4). The
+    /// filter reads it from the unit, so this comes after [`Apps::put_in_place`] and before the start.
+    fn guard(&self, run: Run<'_>, around: &Around<'_>) -> Result<(), Stop> {
+        if !run.deploy().open_home || self.keep_filter(&(around.order)()) {
+            return Ok(());
+        }
+        Err(Stop {
+            outcome: Outcome::NO_FILTER,
+            why: "the port of the page cannot be guarded".to_owned(),
+        })
+    }
+
     /// Ends the old version, so that its ports are free.
     fn end_old(&self, until: Instant, change: &Change, around: &Around<'_>) -> Result<(), Stop> {
         let Held {
@@ -607,7 +621,7 @@ impl<C: Commands> Apps<C> {
             let name = self.own_unit(app, user)?;
             self.take_down(until, user, &name)?;
             // From now on it is an app of today: behind the filter, and in the slice of all apps.
-            if !self.keep_filter(&(around.let_through)()) {
+            if !self.keep_filter(&(around.order)()) {
                 return Err(Stop {
                     outcome: Outcome::NO_FILTER,
                     why: "the filter between the apps and this server is not there".to_owned(),
@@ -905,6 +919,7 @@ impl<C: Commands> Apps<C> {
         }
         // Written anew from what people approved, with the templates of this build.
         self.put_in_place(until, run)?;
+        self.guard(run, around)?;
         let well = self.start_all(until, run, &|| (around.step)(Step::Check))?;
         self.once_more(until, run, &well)
     }
@@ -1082,7 +1097,7 @@ impl<C: Commands> Apps<C> {
             let service = format!("user@{uid}.service");
             let args = ["is-active", "--quiet", service.as_str()];
             let runs = self.run_program(until, SHORT, "/usr/bin/systemctl", &args);
-            if runs.is_err() && !self.keep_filter(&(around.let_through)()) {
+            if runs.is_err() && !self.keep_filter(&(around.order)()) {
                 return Ok(true);
             }
         }
@@ -1101,7 +1116,9 @@ impl<C: Commands> Apps<C> {
                 self.drop_units(until, user, &self.units_of(app, user)?)?;
                 true
             }
-            Before::Version(version) if switched => self.old_version(until, held, version)?,
+            Before::Version(version) if switched => {
+                self.old_version(until, held, version, around)?
+            }
             Before::Version(_) => true,
             Before::Of010 => self.old_app(until, held, uid, switched, around)?,
         };
@@ -1126,7 +1143,13 @@ impl<C: Commands> Apps<C> {
     }
 
     /// The version of today that ran before, from its approval. Nothing of the app runs.
-    fn old_version(&self, until: Instant, held: &Held, version: &Version) -> Result<bool, Stop> {
+    fn old_version(
+        &self,
+        until: Instant,
+        held: &Held,
+        version: &Version,
+        around: &Around<'_>,
+    ) -> Result<bool, Stop> {
         let user = held.user.as_str();
         let run = Run {
             held,
@@ -1136,6 +1159,8 @@ impl<C: Commands> Apps<C> {
             once: false,
         };
         self.put_in_place(until, run)?;
+        // It ran before, and that nobody can guard its port is said. It is better than no app.
+        let _ = self.guard(run, around);
         if held.stopped {
             self.rest(until, run)?;
             return Ok(true);
@@ -1196,10 +1221,10 @@ impl<C: Commands> Apps<C> {
             .map_err(|failed| internal(brief("set-property", &failed)))?;
         crate::actions::Actions::settle(self, app, user);
         // It was let through before, and an app of 0.1.0 may need that to start.
-        let mut open = (around.let_through)();
-        open.push(user.clone());
+        let mut order = (around.order)();
+        order.let_through.push(user.clone());
         // It ran without a filter before. When there is none, that is said, and it comes back all the same.
-        let _ = self.keep_filter(&open);
+        let _ = self.keep_filter(&order);
         // After a restart of the server its manager stands in the slice of all apps, also when nothing was switched.
         let moved = self.folders.groups.join(format!(
             "starwalk.slice/{}/user@{uid}.service",

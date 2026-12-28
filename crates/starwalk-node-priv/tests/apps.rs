@@ -356,6 +356,7 @@ impl Node {
             groups: base.join("groups"),
             system: base.join("system"),
             horizon: base.join("horizon"),
+            tables: base.join("tables"),
         };
         for folder in [
             &folders.units,

@@ -18,6 +18,7 @@ use sw_policy::v2::state::{Before, Ended, Unit, take_over};
 use sw_sig::sha256;
 use sw_text::{Refusal, Source, Type};
 
+use crate::apps::UNIT_MAX;
 use crate::chain::JournalView;
 use crate::disk;
 use crate::filter;
@@ -432,9 +433,41 @@ pub(crate) fn ports_of_units(units: &Path, app: &str) -> BTreeSet<u16> {
     let entries = fs::read_dir(units).into_iter().flatten().flatten();
     entries
         .filter(|entry| entry.file_name().to_str().is_some_and(is_its))
-        .filter_map(|entry| disk::read(&entry.path(), MAX_UNIT).ok().flatten())
+        .filter_map(|entry| disk::read(&entry.path(), UNIT_MAX).ok().flatten())
         .flat_map(|unit| unit::ports_of(&String::from_utf8_lossy(&unit)))
         .collect()
+}
+
+/// The ports that the units of the apps open in the home network, each with the user whose unit it is (C9 9.4).
+///
+/// # Errors
+/// The folder or a unit could not be read: nobody can say then which port has to be guarded.
+pub(crate) fn opened(units: &Path) -> io::Result<BTreeMap<u16, String>> {
+    let mut opened = BTreeMap::new();
+    let entries = match fs::read_dir(units) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(opened),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let is_ours = |name: &str| name.starts_with("starwalk-") && name.ends_with(".service");
+        if !name.to_str().is_some_and(is_ours) {
+            continue;
+        }
+        let bytes = match disk::read(&entry.path(), UNIT_MAX) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            // The helper writes files, and no app has a unit that is something else.
+            Err(error) if is_no_unit(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        if let Some((port, user)) = unit::opens(&String::from_utf8_lossy(&bytes)) {
+            opened.insert(port, user.to_owned());
+        }
+    }
+    Ok(opened)
 }
 
 /// The limits that the unit of an app of 0.1.0 has.

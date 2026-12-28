@@ -1424,12 +1424,13 @@ fn a_question_has_the_version_of_the_server() {
         let mut header = None;
         std::thread::scope(|scope| {
             let call = scope.spawn(|| ask_logs(&admin, lines));
+            // An answer without a question is a refusal, and is shown below.
             wait_for("a question", || {
                 header = files(&horizon)
                     .first()
                     .and_then(|name| outbox::read(layout, "app-1", name).ok()?)
                     .map(|frame| frame.parts[0].clone());
-                header.is_some()
+                header.is_some() || call.is_finished()
             });
             expect(&call.join().unwrap(), 504, Fail::Timeout);
         });

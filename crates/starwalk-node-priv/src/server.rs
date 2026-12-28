@@ -180,16 +180,16 @@ fn look(
 
 /// Looks after what stands around the apps (C9 9.3 and 9.4).
 fn walls(runs: &dyn Runs, table: &Mutex<Table>) {
-    let (memory, let_through) = table
+    let (memory, order) = table
         .lock()
         .map(|t| {
             let memory = t.facts.as_ref().map_or(0, |facts| facts.memory_mb);
-            (memory, t.let_through.clone())
+            (memory, t.order.clone())
         })
         .unwrap_or_default();
-    let there = runs.walls(memory, &let_through);
+    let walls = runs.walls(memory, &order);
     if let Ok(mut table) = table.lock() {
-        table.filter = there;
+        table.walls = walls;
     }
 }
 
@@ -442,7 +442,7 @@ fn request(frame: Frame, shared: &Shared) -> Answer {
             let here = here(shared)?;
             let table = shared.table.lock().map_err(|_| "internal")?;
             let docker = table.facts.as_ref().is_some_and(|facts| facts.docker);
-            let list = lists::apps(&here, &table.apps, docker);
+            let list = lists::apps(&here, &table.apps, &table.walls, docker);
             Ok(vec![empty_call(), list.into_bytes()])
         }
         Verb::Export => {

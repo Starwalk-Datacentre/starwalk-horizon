@@ -1,14 +1,33 @@
 //! What stands around all apps, kept in place by the monitor: the slice with their memory (C9 9.3) and the filter
-//! between them and the server (C9 9.4).
+//! between them and the server, with the pages that open in the home network (C9 9.4).
 
+use std::collections::BTreeMap;
+use std::net::SocketAddrV4;
 use std::time::{Duration, Instant};
 
 use crate::apps::{Apps, SHORT, brief};
 use crate::commands::{Commands, Failed};
-use crate::{bounds, filter};
+use crate::filter::{Holds, Order};
+use crate::home::{self, Firewall};
+use crate::{bounds, filter, store};
+
+use sw_text::Subnet;
 
 /// The most bytes of the slice's file.
 const SLICE_MAX: u64 = 16 * 1024;
+
+/// How it stands around the apps, for reports and for `swn apps`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Walls {
+    /// The filter is in place.
+    pub filter: bool,
+    /// The server's address in the home network.
+    pub home: Option<Subnet>,
+    /// Where the page of an app opens there right now, by the app's user.
+    pub open: BTreeMap<String, SocketAddrV4>,
+    /// Another firewall that is on here.
+    pub firewall: Option<Firewall>,
+}
 
 /// What the helper knows of the filter.
 #[derive(Debug, Default)]
@@ -18,6 +37,8 @@ pub(crate) struct Filter {
     held: Option<(String, Vec<u8>)>,
     /// That it cannot be loaded was said already.
     told: bool,
+    /// The address at home when it was loaded.
+    home: Option<Subnet>,
 }
 
 impl<C: Commands> Apps<C> {
@@ -45,11 +66,11 @@ impl<C: Commands> Apps<C> {
     }
 
     /// Sees to it that the filter is there and as it has to be. Says whether it is.
-    pub(crate) fn keep_filter(&self, let_through: &[String]) -> bool {
+    pub(crate) fn keep_filter(&self, order: &Order) -> bool {
         let Ok(mut filter) = self.filter.lock() else {
             return false;
         };
-        let done = self.filter_in_place(&mut filter, let_through);
+        let done = self.filter_in_place(&mut filter, order);
         if let Err(why) = &done {
             filter.held = None;
             if !filter.told {
@@ -62,10 +83,27 @@ impl<C: Commands> Apps<C> {
         done.is_ok()
     }
 
-    fn filter_in_place(&self, filter: &mut Filter, let_through: &[String]) -> Result<(), String> {
+    fn filter_in_place(&self, filter: &mut Filter, order: &Order) -> Result<(), String> {
         let passwd = self.passwd().ok_or("the list of users cannot be read")?;
-        let users = filter::kept_out(&passwd, let_through);
-        let rules = filter::rules(&users);
+        let opened = store::opened(&self.folders.units).map_err(|e| format!("the units: {e}"))?;
+        let holds = Holds {
+            apps: filter::kept_out(&passwd, &order.let_through),
+            opened: opened.into_keys().collect(),
+            near: home::find(&self.folders.tables, order.home_card.as_deref()),
+        };
+        if filter.home != holds.near && !holds.opened.is_empty() {
+            (self.log)(&match holds.near {
+                Some(home) => format!(
+                    "this server is {} at home now: a page that opened at another address opens again with the next \
+                     start of its app",
+                    home.address
+                ),
+                None => "this server has no address at home: the pages open on the server only"
+                    .to_owned(),
+            });
+        }
+        filter.home = holds.near;
+        let rules = filter::rules(&holds);
         if let Some((loaded, shown)) = &filter.held
             && *loaded == rules
         {
@@ -81,11 +119,29 @@ impl<C: Commands> Apps<C> {
         let shown = self
             .nft(&filter::SHOW, b"")
             .map_err(|failed| brief("nft", &failed))?;
-        if !filter::is_whole(&shown, &users) {
+        if !filter::is_whole(&shown, &holds) {
             return Err("somebody changed it while it was loaded".to_owned());
         }
         filter.held = Some((rules, shown));
         Ok(())
+    }
+
+    /// Where the pages open right now, and what else decides about it.
+    pub(crate) fn pages(&self, order: &Order) -> Walls {
+        let home = home::find(&self.folders.tables, order.home_card.as_deref());
+        let opened = store::opened(&self.folders.units).unwrap_or_default();
+        let users: BTreeMap<u16, u32> = opened
+            .iter()
+            .filter_map(|(port, user)| Some((*port, self.account(user)?.0)))
+            .collect();
+        let open = home.map(|home| home::open_now(&self.folders.tables, home, &users));
+        let user_of = |(port, at)| Some((opened.get(&port)?.clone(), at));
+        Walls {
+            filter: false,
+            home,
+            open: open.into_iter().flatten().filter_map(user_of).collect(),
+            firewall: Firewall::find(&self.folders.etc, &self.folders.groups),
+        }
     }
 
     /// Sees to it that the slice of all apps has the memory that this server can give.

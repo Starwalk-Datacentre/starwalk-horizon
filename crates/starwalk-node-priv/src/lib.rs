@@ -20,6 +20,7 @@
 //! * [`remove`]: the end of an app.
 //! * [`seen`]: how the containers of an app are, and how that makes the app.
 //! * [`bounds`] and [`filter`]: the memory of all apps, and what keeps them from the server itself.
+//! * [`home`]: the address in the home network, and the pages that open there.
 //! * [`load`]: the load and the memory of a container.
 //! * [`logs`]: the lines of an app's log, read by a part without rights.
 //! * `logfiles`: the files that hold them, and which of them go.
@@ -46,6 +47,7 @@ mod enrol;
 pub mod filter;
 pub mod fresh;
 pub mod health;
+pub mod home;
 pub mod install;
 pub mod layout;
 mod lists;
@@ -65,5 +67,5 @@ pub mod swn;
 pub mod system;
 pub mod unit;
 pub mod versions;
-mod walls;
+pub mod walls;
 pub mod writer;

@@ -19,9 +19,11 @@ use starwalk_node_priv::apps::{Apps, Folders};
 use starwalk_node_priv::bounds;
 use starwalk_node_priv::commands::{Commands, Failed};
 use starwalk_node_priv::deploy::{Around, Before, Change, Ended, Held, Version, not_built};
+use starwalk_node_priv::filter::Order;
 use starwalk_node_priv::logs;
 use starwalk_node_priv::runs::{Job, Runs as _};
 use starwalk_node_priv::seen::Spot;
+use starwalk_node_priv::unit;
 use sw_docs::hcall::Direction;
 use sw_docs::v2::approval::{self, Approval, Ask, Container, Deploy, Health, Need, Until};
 use sw_docs::v2::click::Target;
@@ -99,6 +101,8 @@ struct Ground {
     /// The user's manager does not stop its units.
     deaf: bool,
     no_nft: bool,
+    /// The filter cannot take the port of a page.
+    guards_no_page: bool,
     no_pull: bool,
     /// The containers write a line when they start. A disk that is slow for a moment makes such a start slow, and other
     /// tests measure that.
@@ -225,6 +229,16 @@ impl Fake {
                 trial || ground.manager == Some("starwalk-apps.slice"),
                 "{name} would start outside the slice"
             );
+        }
+        if let Some((port, _)) = unit::opens(&unit) {
+            assert!(!trial);
+            let opened = ground.filter.split("set opened").nth(1).unwrap();
+            let guarded = opened
+                .split('}')
+                .next()
+                .unwrap()
+                .contains(&port.to_string());
+            assert!(guarded, "{name} would open before its port is guarded");
         }
         let digest = after(&unit, "@sha256:")[0].to_owned();
         if !ground.images.iter().any(|image| image.ends_with(&digest)) {
@@ -623,6 +637,9 @@ impl Fake {
                     return failed(1, "no such file");
                 }
                 ground.filter = String::from_utf8(input.to_vec()).unwrap();
+                if ground.guards_no_page && ground.filter.contains("{ 20000 }") {
+                    return failed(1, "no such file");
+                }
                 done()
             }
             ["/usr/sbin/nft", ..] => Ok(ground.filter.clone().into_bytes()),
@@ -831,6 +848,7 @@ impl Server {
             groups: base.join("groups"),
             system: base.join("system"),
             horizon: base.join("horizon"),
+            tables: base.join("tables"),
         };
         let fake = Fake {
             folders,
@@ -933,7 +951,7 @@ impl Server {
         let step = |step: Step| self.steps.lock().unwrap().push(step);
         what(&Around {
             step: &step,
-            let_through: &Vec::new,
+            order: &Order::default,
         })
     }
 
@@ -1544,6 +1562,52 @@ fn nothing_starts_without_the_filter() {
     assert!(ground.runs.is_empty() && ground.manager.is_none());
 }
 
+/// A page that opens in the home network: its port is in the filter before the app starts, which the stand-in checks at
+/// each start, and it goes with the page (C9 9.4).
+#[test]
+fn the_port_of_a_page_is_guarded_before_it_opens() {
+    let open = |mut deploy: Deploy| {
+        deploy.open_home = true;
+        deploy
+    };
+    let port = "  set opened {\n    type inet_service\n    elements = { 20000 }\n";
+    let guarded = |server: &Server| server.ground().filter.contains(port);
+    let mut all = befores();
+    all.push(("open", today(open(three()))));
+    for (name, before) in all {
+        let server = Server::with(&before);
+        // Without the port in the filter nothing new starts, and what was there comes back.
+        let was = server.there().runs;
+        server.ground().guards_no_page = true;
+        let nothing = matches!(before, Before::Nothing);
+        let result = if nothing { "failed" } else { "rolled_back" };
+        let change_to = change(before.clone(), open(three()));
+        let refused = ended(result, "no_filter", None);
+        if name == "open" {
+            // It was guarded when it started, and nothing takes that away.
+            server.ground().guards_no_page = false;
+        } else {
+            assert_eq!(server.deploy(&change_to), refused, "{name}");
+            assert_eq!(server.there().runs, was, "{name}");
+            server.ground().guards_no_page = false;
+        }
+        assert_eq!(server.deploy(&change_to), applied(), "{name}");
+        assert!(guarded(&server), "{name}");
+        server.tidy(&change_to);
+
+        // A stop and a start later it is so still, and after the next version without it no more.
+        let mut now = held(Before::Version(Box::new(change_to.new.clone())));
+        assert_eq!(server.daily(&now, Action::Stop), applied(), "{name}");
+        now.stopped = true;
+        assert_eq!(server.daily(&now, Action::Start), applied(), "{name}");
+        assert!(guarded(&server), "{name}");
+        let closed = change(now.before, three());
+        assert_eq!(server.deploy(&closed), applied(), "{name}");
+        server.apps.walls(0, &Order::default());
+        assert!(!guarded(&server), "{name}");
+    }
+}
+
 fn silence() {
     static HOOK: Once = Once::new();
     HOOK.call_once(|| {
@@ -1967,7 +2031,7 @@ fn what_is_not_built_is_said() {
     assert_eq!(not_built(&with), Some("a move from Docker"));
     let mut with = one();
     with.open_home = true;
-    assert_eq!(not_built(&with), Some("open"));
+    assert_eq!(not_built(&with), None);
     for (what, built) in [
         (approval::What::Memory(8), true),
         (approval::What::Data("d".to_owned()), false),

@@ -16,7 +16,7 @@ NotifyAccess=all
 Delegate=yes
 KillMode=mixed
 TimeoutStopSec={stop}
-ExecStart=/usr/bin/podman run {flags}
+ExecStart={open}/usr/bin/podman run {flags}
 ExecStop=/usr/bin/podman rm -v -f -i{sharers} --cidfile=%t/%N.cid
 ExecStopPost=-/usr/bin/podman rm -v -f -i{sharers} --cidfile=%t/%N.cid
 {install}

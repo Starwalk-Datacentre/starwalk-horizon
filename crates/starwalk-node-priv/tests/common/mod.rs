@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use starwalk_node_priv::actions::{Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
 use starwalk_node_priv::deploy::{self, Ended, Held, Version};
+use starwalk_node_priv::filter::Order;
 use starwalk_node_priv::layout::{Layout, Owner};
 use starwalk_node_priv::load::Reading;
 use starwalk_node_priv::logs::{self, Places};
@@ -30,6 +31,7 @@ use starwalk_node_priv::server::{self, Handle, Options, Timing};
 use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
 use starwalk_node_priv::versions::Registry;
+use starwalk_node_priv::walls::Walls;
 use sw_docs::hcall::Direction;
 use sw_docs::policy::{Environment as OldEnvironment, Policy as OldPolicy, Signer, Star};
 use sw_docs::v2::approval::{Approval, Ask, Change, OfApp};
@@ -129,6 +131,10 @@ pub struct Ground {
     pub no_filter: AtomicBool,
     /// What was asked last for what stands around the apps: the memory, and the users that are let through.
     pub walls: Mutex<(u32, Vec<String>)>,
+    /// The card of the home network that was asked for last.
+    pub home_card: Mutex<Option<String>>,
+    /// The address at home, the pages that open there, and another firewall.
+    pub stands: Mutex<Walls>,
     /// Apps whose next version fails in the first check, beside what runs.
     pub broken_beside: Mutex<BTreeSet<String>>,
     /// Apps that do not come back.
@@ -260,7 +266,7 @@ impl Ground {
         self.note(format!("deploy {app} {}", new.generation));
         self.changes.lock().unwrap().push(change.clone());
         let ask = || {
-            let open = (around.let_through)();
+            let open = (around.order)().let_through;
             self.let_through.lock().unwrap().push(open);
         };
         ask();
@@ -330,7 +336,7 @@ impl Runs for Ground {
         self.let_through
             .lock()
             .unwrap()
-            .push((around.let_through)());
+            .push((around.order)().let_through);
         self.pass(Step::Back);
         if self.lives.load(Ordering::SeqCst) != life
             || self.lost.lock().unwrap().contains(&held.app)
@@ -507,9 +513,13 @@ impl Runs for Ground {
         self.note(format!("settle {app}"));
     }
 
-    fn walls(&self, memory_mb: u32, let_through: &[String]) -> bool {
-        *self.walls.lock().unwrap() = (memory_mb, let_through.to_vec());
-        !self.no_filter.load(Ordering::SeqCst)
+    fn walls(&self, memory_mb: u32, order: &Order) -> Walls {
+        *self.walls.lock().unwrap() = (memory_mb, order.let_through.clone());
+        self.home_card.lock().unwrap().clone_from(&order.home_card);
+        Walls {
+            filter: !self.no_filter.load(Ordering::SeqCst),
+            ..self.stands.lock().unwrap().clone()
+        }
     }
 }
 

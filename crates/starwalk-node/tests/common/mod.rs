@@ -22,6 +22,7 @@ use starwalk_node::run::Agent;
 use starwalk_node_priv::actions::{Outcome, Running};
 use starwalk_node_priv::client::{self, AGENT_SOCKET, ROOT_SOCKET};
 use starwalk_node_priv::deploy::{self, Around, Ended, Held, Version};
+use starwalk_node_priv::filter::Order;
 use starwalk_node_priv::layout::{Layout, Owner};
 use starwalk_node_priv::runs::{Job, Runs};
 use starwalk_node_priv::seen::{Readings, Seen, Spot};
@@ -29,6 +30,7 @@ use starwalk_node_priv::server::{self, Handle, Options};
 use starwalk_node_priv::system::{NodeFacts, System};
 use starwalk_node_priv::unit::{APP_TEMPLATE, Network, Values, render};
 use starwalk_node_priv::versions::Door;
+use starwalk_node_priv::walls::Walls;
 use sw_docs::hcall::Direction;
 use sw_docs::nodestate::app_user;
 use sw_docs::policy::{Environment, Policy as OldPolicy, Signer, Star};
@@ -197,8 +199,11 @@ impl Runs for Ground {
 
     fn settle(&self, _app: &str, _user: &str) {}
 
-    fn walls(&self, _memory_mb: u32, _let_through: &[String]) -> bool {
-        true
+    fn walls(&self, _memory_mb: u32, _order: &Order) -> Walls {
+        Walls {
+            filter: true,
+            ..Walls::default()
+        }
     }
 }
 

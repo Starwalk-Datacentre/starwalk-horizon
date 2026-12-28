@@ -16,6 +16,7 @@ use starwalk_node_priv::apps::{Apps, Folders, Stop};
 use starwalk_node_priv::bounds::{self, Bound};
 use starwalk_node_priv::commands::{Commands, Failed};
 use starwalk_node_priv::container::{self, Place};
+use starwalk_node_priv::filter::Order;
 use starwalk_node_priv::prepare::Wanted;
 use sw_docs::v2::approval::{Approval, Ask, Change, Deploy};
 use sw_docs::v2::policy::{Mirror, Policy};
@@ -256,6 +257,7 @@ impl Server {
             groups: base.join("groups"),
             system: base.join("system"),
             horizon: base.join("horizon"),
+            tables: base.join("tables"),
         };
         for folder in [&folders.lib, &folders.homes, &folders.etc, &folders.system] {
             std::fs::create_dir_all(folder).unwrap();
@@ -285,7 +287,7 @@ impl Server {
     }
 
     fn user(&self, user: &str, bound: Bound) -> Result<u32, Stop> {
-        self.apps.make_user(soon(), user, bound, &[])
+        self.apps.make_user(soon(), user, bound, &Order::default())
     }
 
     /// What ran since the last look, one line for each.

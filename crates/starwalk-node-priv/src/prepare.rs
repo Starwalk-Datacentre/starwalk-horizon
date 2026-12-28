@@ -20,6 +20,7 @@ use crate::apps::{Apps, SHORT, Stop, brief, internal};
 use crate::bounds::{self, Bound};
 use crate::commands::{Commands, Failed};
 use crate::container::{self, NETWORK, TRIAL_NETWORK};
+use crate::filter::Order;
 
 /// The time that an action has for its downloads (C10 4.5).
 pub(crate) const DOWNLOADS: Duration = Duration::from_secs(3600);
@@ -77,7 +78,7 @@ fn is_ours(name: &str) -> bool {
 
 impl<C: Commands> Apps<C> {
     /// The app's user, with its home and its manager, below root's limits and behind the filter (C9 9.2 to 9.4). It
-    /// gives the user's number. `let_through` are the users that the filter lets through.
+    /// gives the user's number. `order` is what the filter has to hold.
     ///
     /// # Errors
     /// A step failed. Nothing of the app was started.
@@ -86,12 +87,12 @@ impl<C: Commands> Apps<C> {
         until: Instant,
         user: &str,
         bound: Bound,
-        let_through: &[String],
+        order: &Order,
     ) -> Result<u32, Stop> {
         let uid = self.own_account(until, user)?;
         // Before its manager starts for the first time: it would start without them.
         self.limit(until, uid, bound)?;
-        if !self.keep_filter(let_through) {
+        if !self.keep_filter(order) {
             return Err(Stop {
                 outcome: Outcome::NO_FILTER,
                 why: "the filter between the apps and this server is not there".to_owned(),
