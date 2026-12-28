@@ -13,7 +13,7 @@ use sw_docs::v2::approval::{Approval, Ask, Change as Act, Deploy, Health, Power,
 use sw_docs::v2::changes::{Asked, Change, Changes};
 use sw_docs::v2::facts::{Before, Image};
 use sw_docs::v2::policy::{Access, Click, Environment, Policy, Rights as Rule, Set};
-use sw_docs::v2::report::{Report, Updates};
+use sw_docs::v2::report::{RemovedApp, Report, Updates};
 use sw_policy::v2::approval::fits;
 use sw_text::{InnerPort, Scalar};
 
@@ -609,6 +609,40 @@ fn an_app_that_never_started_can_be_added_again() {
     let list = list(None, vec![typed("nginx")]);
     let taken = place(&there).new_app(&list, &nginx(), &Chosen::default(), ID.to_owned());
     assert!(why(taken).contains("has an app called web already"));
+}
+
+/// C6 6: a removed app is known for a day, with its environment and its number. One of another name is not touched by it.
+#[test]
+fn a_removed_app_can_be_added_again() {
+    let (mut there, _) = running();
+    there.apps.clear();
+    there
+        .environments
+        .push(Environment::new("testing", Set::Normal));
+    let gone = |app: &str, generation| RemovedApp {
+        app: app.to_owned(),
+        environment: "testing".to_owned(),
+        generation,
+        time: NOW - 60,
+    };
+    there.removed = vec![gone("blog", 40), gone("web", 7)];
+    let chosen = Chosen {
+        environment: Some(there.environments[0].name.clone()),
+        ..Chosen::default()
+    };
+    let written = add(&there, vec![typed("nginx")], &nginx(), &chosen);
+    let of = written.approval.app().unwrap();
+    assert_eq!((of.generation, of.base), (8, None));
+    assert_eq!(of.environment, "testing");
+    let environment = |one: &sw_cli::write::Choice| one.label == "Environment";
+    assert!(!written.choices.iter().any(environment));
+
+    there.removed.pop();
+    let written = add(&there, vec![typed("nginx")], &nginx(), &chosen);
+    let of = written.approval.app().unwrap();
+    assert_eq!((of.generation, of.base), (1, None));
+    assert_eq!(Some(&of.environment), chosen.environment.as_ref());
+    assert!(written.choices.iter().any(environment));
 }
 
 /// C2 3.1: what ends an app, and the choice about its data only where it has some.

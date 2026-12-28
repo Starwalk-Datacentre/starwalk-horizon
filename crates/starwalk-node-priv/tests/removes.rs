@@ -187,6 +187,41 @@ fn an_old_approval_does_not_bring_it_back() {
     assert!(world.ground.is_up("web.web"));
 }
 
+/// C6 6: for a day the report names the app with its environment and its generation, and a new one goes on from there.
+#[test]
+fn a_removed_app_is_reported_for_a_day() {
+    let mut world = server();
+    assert!(world.report().removed.is_empty());
+    change(&mut world, "web", DELETE);
+    let was = world.app("web");
+    let report = world.report();
+    assert!(report.apps.iter().all(|app| app.name != "web"));
+    let [gone] = &report.removed[..] else {
+        panic!("{:?}", report.removed);
+    };
+    assert_eq!(
+        (gone.app.as_str(), &gone.environment),
+        ("web", &was.environment)
+    );
+    assert_eq!(
+        (gone.generation, Some(gone.time)),
+        (was.generation, was.removed)
+    );
+
+    let removed = was.removed.unwrap();
+    let at = |now: u64| {
+        world.system.now.store(now, Ordering::SeqCst);
+        world.report().removed.len()
+    };
+    assert_eq!((at(removed + 86_459), at(removed + 86_460)), (1, 0));
+    at(removed + 60);
+
+    change(&mut world, "web", app());
+    let report = world.report();
+    assert!(report.removed.is_empty());
+    assert!(report.apps.iter().any(|app| app.name == "web"));
+}
+
 /// With `keep` the state says that data is there, until a `delete` takes that too.
 #[test]
 fn data_stays_until_it_is_deleted() {

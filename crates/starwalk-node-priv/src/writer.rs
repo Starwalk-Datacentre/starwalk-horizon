@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sw_docs::hcall::Direction;
+use sw_docs::nodestate::REMOVED_KEPT_SECONDS;
 use sw_docs::nodestate::app_user;
 use sw_docs::v2::approval::{Approval, Ask, Change as Asked, Deploy};
 use sw_docs::v2::appstate::{AppState, Open};
@@ -21,7 +22,7 @@ use sw_docs::v2::logs::Logs;
 use sw_docs::v2::nodestate::NodeState;
 use sw_docs::v2::policy::Policy;
 use sw_docs::v2::receipt::{self, Kind, Receipt};
-use sw_docs::v2::report::{Ability, App, Container, Docker, Doing, MAX_APPS, Report};
+use sw_docs::v2::report::{Ability, App, Container, Docker, Doing, MAX_APPS, RemovedApp, Report};
 use sw_docs::v2::wire::Parts as WorkParts;
 use sw_docs::v2::{Action, Published, Running, State, Step, Version};
 use sw_docs::wire::WorkKind;
@@ -2312,6 +2313,7 @@ impl Writer {
             registries: policy.map(|p| p.registries.clone()).unwrap_or_default(),
             devices: policy.map(|p| p.devices.clone()),
             more_devices: policy.map(|p| p.more_devices.clone()).unwrap_or_default(),
+            removed: self.apps.values().filter_map(|a| gone(a, now)).collect(),
             // Nothing reads Docker's list yet, so it is not `shown`, whatever the policy says.
             docker: if facts.docker {
                 Docker::Found
@@ -2479,6 +2481,18 @@ fn never_ran(app: &AppState, now: u64) -> Option<App> {
         gone: Vec::new(),
         data: Vec::new(),
         copies: Vec::new(),
+    })
+}
+
+/// An app that was removed in the last day, for the report (C6 6). Its generation is still kept, and whoever adds one of
+/// that name has to go on from it (C2 6).
+fn gone(app: &AppState, now: u64) -> Option<RemovedApp> {
+    let time = app.removed?;
+    (now.saturating_sub(time) < REMOVED_KEPT_SECONDS).then(|| RemovedApp {
+        app: app.app.clone(),
+        environment: app.environment.clone(),
+        generation: app.generation,
+        time,
     })
 }
 

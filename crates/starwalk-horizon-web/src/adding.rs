@@ -3,27 +3,22 @@
 //! image, writes the approval, and the person's key signs it there.
 
 use hyper::StatusCode;
-use sw_docs::v2::Action;
 use sw_docs::v2::changes::{Change, Changes};
 use sw_docs::v2::open::About;
 use sw_form::Form;
 use sw_store::NewChanges;
 use sw_text::{InnerPort, Scalar};
 
-use crate::apps::{MOST_SHOWN, known};
+use crate::apps::known;
 use crate::http::Reply;
 use crate::members::Ctx;
 use crate::requests::to_window;
 use crate::session::sha256;
-use crate::time::span;
 use crate::views::adding::{self as view, Typed, Wrong};
-use crate::views::events::Decided;
 use crate::views::scene::{Scene, Sheet};
 
 /// The longest name of an image that anybody types.
 const MOST_IMAGE: usize = 300;
-/// How long a server keeps the name of an app that was removed, in seconds (C2 6).
-const REMOVED: u64 = 86_460;
 /// No app runs with less than this, in megabytes.
 pub(crate) const LEAST_MEMORY: u32 = 16;
 
@@ -63,21 +58,6 @@ pub(crate) fn form(ctx: &Ctx<'_>, query: &Form) -> Reply {
 
 /// What may be left out: the port, and the most memory in megabytes.
 type More = (Option<InnerPort>, Option<u32>);
-
-/// Until when a server refuses a new app with this name, because one was removed there (C2 6). An old approval of it
-/// could otherwise bring it back.
-fn removed_until(scene: &Scene<'_>, node: &str, app: &str) -> Option<u64> {
-    let view = scene.view.as_ref()?;
-    let held = view.app_receipts(node, app, MOST_SHOWN);
-    let held = held
-        .map_err(|why| scene.log(&format!("the view: {why}")))
-        .ok()?;
-    let mut all = held.iter().filter_map(Decided::of);
-    // What was refused since then changed nothing.
-    let last = all.find(Decided::done)?;
-    let end = last.at().saturating_add(REMOVED);
-    (last.action == Some(Action::Remove) && end > scene.now).then_some(end)
-}
 
 /// What is wrong with what was typed, and the rest of it as numbers. What the image is called is for the window to read: it asks the
 /// server, and says there what it found.
@@ -123,15 +103,6 @@ fn check(scene: &Scene<'_>, typed: &Typed) -> Result<More, Wrong> {
             let there = node.report.iter().flat_map(|report| &report.apps);
             if wrong.name.is_empty() && there.into_iter().any(|app| app.name == typed.name) {
                 wrong.name = format!("{} has an app called {} already.", node.name, typed.name);
-            } else if wrong.name.is_empty()
-                && let Some(end) = removed_until(scene, &node.name, &typed.name)
-            {
-                wrong.name = format!(
-                    "{} was removed from {} and its name is free again in {}. Until then, use another name.",
-                    typed.name,
-                    node.name,
-                    span(end.saturating_sub(scene.now))
-                );
             }
         }
     }

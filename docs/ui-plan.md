@@ -255,7 +255,7 @@ The second step stands there whenever the file has any value. What cannot be rea
 
 **To remove an app** you press the red button at the foot of its settings. Nothing happens yet. The window says what goes offline, and asks about the data only when there is some. The data stays unless you choose otherwise. When you choose to delete it, the foot of the window gets a hatched edge, which means that nobody can bring this back. The last button names what it does: **Remove app**, or **Delete app and data**.
 
-**An app that did not start** keeps its page, with the reason and the button **Add it again**. The name can be used again at once. The name of an app that was removed stays taken for a day, so that an old approval cannot bring the app back. The page says until when.
+**An app that did not start** keeps its page, with the reason and the button **Add it again**. The page of an app that was removed has the same button. The name can be used again at once, and an old approval still cannot bring the app back.
 
 **On a phone** everything can be looked at, and every daily action works. Nothing can be approved there, because the signature is made on your computer (C8). The phone says so, and what you chose waits for you.
 

@@ -107,7 +107,7 @@ A server with 0.1.0 writes version 1, and a journal keeps what it wrote. Horizon
 
 ## 6. The report
 
-Format name `starwalk-report`, version 2. At most 1048576 bytes and 32768 lines. Signed. One every 30 seconds, or when asked (C5 8). It holds up to 500 apps and 1,000 containers of apps, and up to 1,000 of Docker, counted by themselves. With all the apps and their containers, and every name as long as it may be, it is 892,128 bytes and 11,826 lines (measured). When something does not fit, the server leaves out the sizes of folders first, then copies, the oldest first, then Docker's containers, and says `cut = yes`.
+Format name `starwalk-report`, version 2. At most 1048576 bytes and 32768 lines. Signed. One every 30 seconds, or when asked (C5 8). It holds up to 500 apps and 1,000 containers of apps, and up to 1,000 of Docker, counted by themselves. With all the apps and their containers, 200 removed apps, and every name as long as it may be, it is 915,128 bytes and 12,026 lines (measured). When something does not fit, the server leaves out the sizes of folders first, then copies, the oldest first, then Docker's containers, and says `cut = yes`. Of more than 200 removed apps it names the 200 that went last, and says so in the same way.
 
 The keys at the top, in this order:
 
@@ -143,6 +143,7 @@ The keys at the top, in this order:
 | `looked` | `time` | no | When it last looked for versions |
 | `registry` | `<registry> <code>`, repeated, sorted | no | One that gives trouble: `registry_limit`, `source_gone`, `timeout` |
 | `registries`, `devices`, `device` | as in the policy | no | What the policy in force says (C3 3.1) |
+| `removed` | `<app> <environment> <generation> <time>`, repeated, sorted, up to 200 | no | An app that was removed less than 86460 seconds ago: its environment, the highest generation accepted for it, and when it was removed. A new app with that name goes on from there (C2 6). An app that has a section `[app <name>]` is not in it. Added in revision 37 |
 | `docker` | `none`, `found` or `shown` | yes | `found`: it is there, and the policy does not show it |
 | `docker_environment` | `name` | no | The environment that the policy's `docker` names |
 | `docker_left_out` | `uint` | no | How many of Docker's containers did not fit |
@@ -157,7 +158,7 @@ Then one `[app <name>]` for each app:
 | `environment` | `name` | yes | |
 | `generation` | `uint` | yes | The highest generation accepted for the app |
 | `form` | 1 or 2 | yes | 1: 0.1.0 started it |
-| `approval` | `digest` | no | The one in force. Absent with `form = 1` |
+| `approval` | `digest` | no | The one in force. Absent with `form = 1`, and for an app whose first `deploy` failed. That one has no `container`, its `state` is `failed`, and its `generation` is what a new approval has to go beyond |
 | `fits` | `bool` | yes | Whether it fits today's rules. `yes` with `form = 1` |
 | `state` | `done`, `failed`, `running`, `starting`, `stopped` or `unhealthy` | yes | |
 | `since` | `time` | yes | Since when it has been in this state |
@@ -194,7 +195,7 @@ Then one `[docker <n>]` for each container that Docker has, only with `docker = 
 
 The report has no line `image` for an app, because `container` says it.
 
-**What stands once.** One line for each container in `container`, `ready`, `waiting` and `next`, and one for each folder in `data` and each moment in `copy`. A container may have several lines in `port`, `wants_more`, `not_again` and `gone`. These are sorted by the whole line. A port of a container stands once, and so does a port of the server within one app.
+**What stands once.** One line for each app in `removed`. One line for each container in `container`, `ready`, `waiting` and `next`, and one for each folder in `data` and each moment in `copy`. A container may have several lines in `port`, `wants_more`, `not_again` and `gone`. These are sorted by the whole line. A port of a container stands once, and so does a port of the server within one app.
 
 **The step.** While it fetches, the server adds up the files in the folder that Podman fetches into, and it takes the sizes from the image's own list. What it has from before is in neither number. While it copies, it counts what it has written. It never guesses: when it does not know, the step has no numbers.
 
@@ -494,6 +495,8 @@ With revision 24, in the same way:
 
 `largest_report_fits` and `cut_report_says_so` hold the new lines and the new order.
 
+With revision 37, in the same way: `a_removed_app_is_reported_for_a_day`, `a_removed_app_can_be_added_again`. `largest_report_fits` holds 200 removed apps too.
+
 ## 13. What an attacker gets
 
 | If this happens | They get |
@@ -513,6 +516,8 @@ With revision 24, in the same way:
 | An app that broke out of its container | It is the app's user, so it can change its own log, and what is read from it. It reaches no other app's, and the helper reads none of these files itself |
 | A taken Horizon that watches the load of an app | When somebody uses it, to within about two seconds |
 | A taken server that sends a wrong step, load or size | A page that is not true, for its own apps only |
+| A taken Horizon that reads which apps were removed | Names that it has from the receipts already. The number is still kept, so an old approval is refused as before |
+| A taken server that names a wrong number for a removed app | A new approval for its own app with that number, or one that it refuses |
 | An app with millions of files | A size that comes late, or none. Counting for one app never takes more than a hundredth of the time |
 | A flood of work to make the journal grow | A slow growth: at most 60 signed items a minute are decided, and a refusal is small. A refused click leaves no receipt |
 | A taken Horizon that names somebody else in a click | A receipt with that name in `by`, which says that it is Horizon's word. `kind = click` says that nobody signed it |

@@ -378,7 +378,7 @@ The state is written before the helper acts, together with a record that the act
 The helper keeps this state in the documents of C10 6.1, root owned files that only it writes:
 
 - Each accepted approval's `id`, until its `expires` has passed by 60 seconds.
-- For each app, the highest `generation` accepted, and the environment of its first accepted approval. After `remove`, both are kept for 86460 seconds more, the longest an approval lives plus the skew, so that one that was held back cannot bring a removed app back.
+- For each app, the highest `generation` accepted, and the environment of its first accepted approval. After `remove`, both are kept for 86460 seconds more, the longest an approval lives plus the skew, so that one that was held back cannot bring a removed app back. The report names both for that long (C6 6), and `sw` goes on from there when somebody adds an app of that name.
 - For each app, the digest of the approval in force.
 
 An approval is refused as `replayed` if its `id` is in the state, and as `old_generation` if its generation is not higher than the app's. A generation more than 1000 above the app's is `generation_gap`: it would use up the numbers. It is refused as `base_changed` if its `base` is not the approval in force, or is absent and there is one. So when two people change the same app, the second one is told, and looks again.

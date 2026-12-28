@@ -882,6 +882,12 @@ pub static REPORT: Schema = schema(
         opt("registries", Ty::List(Item::Registry, false)),
         opt("devices", DEVICES),
         many("device", DEVICE, By(0), 32768),
+        many(
+            "removed",
+            Ty::Row(&[Is(Ty::Name), Is(Ty::Name), Is(Ty::Uint), Is(Ty::Time)]),
+            By(0),
+            200,
+        ),
         req("docker", Ty::Enum(&["none", "found", "shown"])),
         opt("docker_environment", Ty::Name),
         opt("docker_left_out", Ty::Uint),
@@ -1046,6 +1052,15 @@ fn report_rules(doc: &Doc) -> Result<(), &'static str> {
             "a page open at a port of nobody",
         )?;
     }
+    let here: BTreeSet<&str> = doc
+        .sections_of("app")
+        .map(|app| app.name.as_str())
+        .collect();
+    let mut gone = doc.all("removed").filter_map(|line| line.split(' ').next());
+    must(
+        !gone.any(|app| here.contains(app)),
+        "an app that is there and removed",
+    )?;
     let docker: Vec<&Section> = doc.sections_of("docker").collect();
     must(
         docker.is_empty() || doc.get("docker") == Some("shown"),

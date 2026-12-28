@@ -1304,6 +1304,48 @@ pub(super) const CASES: &[Case] = &[
         Bad,
     ),
     (
+        "report",
+        "removed",
+        &[(
+            "docker = shown\n",
+            "removed = blog lab 7 1799000000\nremoved = wiki lab 1 1798999000\ndocker = shown\n",
+        )],
+        Good,
+    ),
+    (
+        "report",
+        "removed-and-there",
+        &[(
+            "docker = shown\n",
+            "removed = photos lab 5 1799000000\ndocker = shown\n",
+        )],
+        Bad,
+    ),
+    (
+        "report",
+        "removed-not-sorted",
+        &[(
+            "docker = shown\n",
+            "removed = wiki lab 1 1798999000\nremoved = blog lab 7 1799000000\ndocker = shown\n",
+        )],
+        Bad,
+    ),
+    (
+        "report",
+        "removed-twice",
+        &[(
+            "docker = shown\n",
+            "removed = blog lab 6 1798999000\nremoved = blog lab 7 1799000000\ndocker = shown\n",
+        )],
+        Bad,
+    ),
+    (
+        "report",
+        "removed-without-a-time",
+        &[("docker = shown\n", "removed = blog lab 7\ndocker = shown\n")],
+        Bad,
+    ),
+    (
         "policy",
         "accesses-open",
         &[("server-docker,vpn", "open,server-docker,vpn")],

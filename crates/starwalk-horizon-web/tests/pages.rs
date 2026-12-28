@@ -1296,7 +1296,7 @@ fn an_app_has_its_page_from_the_start() {
     let form = admin.get("/add-app?server=app-1&name=notes").text();
     assert!(form.contains("value=\"notes\""), "{form}");
 
-    // Its name can be used again after a failure, and only a day after it was removed (C2 6).
+    // Its name can be used again at once, after a failure and after a removal (C6 6).
     let taken = |admin: &mut Visitor| {
         let fields = [
             ("csrf", csrf.as_str()),
@@ -1305,25 +1305,24 @@ fn an_app_has_its_page_from_the_start() {
             ("server", "app-1"),
         ];
         let page = admin.post("/add-app", &fields);
-        (page.status, page.text())
+        page.status
     };
-    assert_eq!(taken(&mut admin).0, 200);
+    assert_eq!(taken(&mut admin), 200);
     put(4, now() - 3600, &|receipt| {
         receipt.action = Some(Action::Remove);
     });
     let page = admin.get("/apps/app-1/notes").text();
     follows_the_rules("an app that was removed", &page, &mut looks);
-    for words in ["Removed", "notes was removed", " removed "] {
+    for words in ["Removed", "notes was removed", " removed ", "Add it again"] {
         assert!(page.contains(words), "{words}: {page}");
     }
-    // Something that was refused since then changes nothing about that.
+    assert_eq!(taken(&mut admin), 200);
     put(5, now(), &|receipt| {
         (receipt.result, receipt.code) = ("refused".to_owned(), "old_generation".to_owned());
     });
-    let (status, page) = taken(&mut admin);
-    assert_eq!(status, 422);
+    let page = admin.get("/apps/app-1/notes").text();
     assert!(
-        page.contains("notes was removed from app-1 and its name is free again in 23 h"),
+        page.contains("the server has already seen a newer approval of it"),
         "{page}"
     );
 }

@@ -28,6 +28,8 @@ pub const MAX_LINES: usize = 32_768;
 
 /// The most apps in a report.
 pub const MAX_APPS: usize = 500;
+/// The most removed apps in a report.
+pub const MAX_REMOVED: usize = 200;
 
 /// The most containers of all apps together, and the most of Docker.
 pub const MAX_CONTAINERS: usize = 1000;
@@ -111,6 +113,39 @@ impl Row for RegistryTrouble {
         vec![
             Value::Registry(self.registry.clone()),
             Value::Code(self.trouble.as_str().to_owned()),
+        ]
+    }
+}
+
+/// `removed`: an app that was removed in the last day. Whoever adds one of that name goes on from its generation (C2 6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemovedApp {
+    /// Its name.
+    pub app: String,
+    /// Its environment, which a new one keeps.
+    pub environment: String,
+    /// The highest generation that was accepted for it.
+    pub generation: u32,
+    /// When it was removed.
+    pub time: u64,
+}
+
+impl Row for RemovedApp {
+    fn read(parts: &[Value]) -> Option<RemovedApp> {
+        Some(RemovedApp {
+            app: part_text(parts.first())?,
+            environment: part_text(parts.get(1))?,
+            generation: parts.get(2)?.as_uint()?,
+            time: parts.get(3)?.as_time()?,
+        })
+    }
+
+    fn parts(&self) -> Vec<Value> {
+        vec![
+            Value::Name(self.app.clone()),
+            Value::Name(self.environment.clone()),
+            Value::Uint(self.generation),
+            Value::Time(self.time),
         ]
     }
 }
@@ -460,6 +495,8 @@ pub struct Report {
     pub devices: Option<Vec<DeviceKind>>,
     /// `device` of the policy in force.
     pub more_devices: Vec<Device>,
+    /// The apps that were removed in the last day.
+    pub removed: Vec<RemovedApp>,
     /// Whether Docker is there.
     pub docker: Docker,
     /// The environment that the policy's `docker` names.
@@ -477,6 +514,12 @@ pub struct Report {
 }
 
 const TROUBLE: Type = Type::Row(&[Cell::Is(Scalar::Registry), Cell::Is(Scalar::Code)]);
+const REMOVED: Type = Type::Row(&[
+    Cell::Is(Scalar::Name),
+    Cell::Is(Scalar::Name),
+    Cell::Is(Scalar::Uint),
+    Cell::Is(Scalar::Time),
+]);
 const CONTAINER: Type = Type::Row(&[
     Cell::Is(Scalar::Name),
     Cell::Is(Scalar::Code),
@@ -518,7 +561,7 @@ const fn sorted(name: &'static str, ty: Type) -> Field<'static> {
     Field::optional(name, ty).repeated(Order::Sorted, MAX_LINES)
 }
 
-const TOP: [Field<'static>; 38] = [
+const TOP: [Field<'static>; 39] = [
     Field::required("node", Type::NAME),
     Field::required("epoch", Type::UINT),
     Field::required("seq", Type::UINT),
@@ -553,6 +596,7 @@ const TOP: [Field<'static>; 38] = [
     Field::optional("registries", Type::List(Scalar::Registry)),
     Field::optional("devices", Type::Set(Scalar::Name)),
     each_once("device", policy::DEVICE),
+    Field::optional("removed", REMOVED).repeated(Order::SortedBy(0), MAX_REMOVED),
     Field::required("docker", Type::CODE),
     Field::optional("docker_environment", Type::NAME),
     Field::optional("docker_left_out", Type::UINT),
@@ -836,6 +880,7 @@ impl Report {
                 .collect(),
             devices: doc.get("devices").map(set_words).transpose()?,
             more_devices: rows(&doc, "device")?,
+            removed: rows(&doc, "removed")?,
             docker: word(&doc, "docker")?,
             docker_environment: doc.string("docker_environment").map(str::to_owned),
             docker_left_out: doc.uint("docker_left_out"),
@@ -875,6 +920,9 @@ impl Report {
         rule(self.environments.iter().all(|e| e.broken_range().is_none()))?;
         rule(all_differ(self.apps.iter().map(|a| &a.name)))?;
         self.apps.iter().try_for_each(App::check)?;
+        // An app that is there is not removed.
+        let here = |gone: &RemovedApp| self.apps.iter().any(|app| app.name == gone.app);
+        rule(!self.removed.iter().any(here))?;
         // A page opens at the server's own private address, on a port that is the app's.
         rule(
             self.home_address
@@ -956,6 +1004,7 @@ impl Report {
             self.devices.as_deref().map(words_value),
         );
         doc.put_rows("device", &self.more_devices);
+        doc.put_rows("removed", &self.removed);
         doc.set("docker", code(self.docker.as_str()));
         let environment = self.docker_environment.clone().map(Value::Name);
         put_opt(&mut doc, "docker_environment", environment);
@@ -987,6 +1036,7 @@ impl Report {
         if docker > 0 {
             self.leave_out_docker(docker);
         }
+        self.keep_newest_removed();
         match self.to_bytes() {
             Err(Refusal::TooLarge) => {}
             other => return other,
@@ -1043,6 +1093,17 @@ impl Report {
             report.leave_out_docker(docker);
         }
         report
+    }
+
+    /// Of the removed apps the ones that went last stay, as many as a report may hold.
+    fn keep_newest_removed(&mut self) {
+        if self.removed.len() > MAX_REMOVED {
+            self.removed
+                .sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.app.cmp(&b.app)));
+            self.removed.truncate(MAX_REMOVED);
+            self.removed.sort_by(|a, b| a.app.cmp(&b.app));
+            self.cut = true;
+        }
     }
 
     fn leave_out_docker(&mut self, count: usize) {

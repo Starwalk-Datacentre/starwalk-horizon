@@ -368,15 +368,18 @@ pub(crate) fn not_there(
     let which = scene
         .chosen(node, name)
         .unwrap_or_else(|| sw_ui::library::of_app(name, None));
+    let again = html! {
+        @if scene.writer { (go("Add it again", None, &format!("/add-app?server={node}&name={name}"), Look::Outlined)) }
+    };
     html! {
         (thing(picture(&which, true, true), name, sw_ui::page::state_pill(sign, state), line, html! {}))
         @if coming.is_some() { (scene.requested(node, Some(name))) }
         @else if begun { (note(Weight::Plain, &format!("{node} has started it"), html! { p { "This page shows it with the next report, in a few seconds." } }, html! {})) }
         @else if let Some(why) = failed {
             (note(Weight::Bad, &format!("{name} is not running"), html! { p { "It is not on " (node) @if !why.is_empty() { ": " (why) } "." } },
-                html! { @if scene.writer { (go("Add it again", None, &format!("/add-app?server={node}&name={name}"), Look::Outlined)) } }))
+                again))
         }
-        @else if removed { (note(Weight::Plain, &format!("{name} was removed"), html! { p { "It is no longer on " (node) ". What happened to it stays here." } }, html! {})) }
+        @else if removed { (note(Weight::Plain, &format!("{name} was removed"), html! { p { "It is no longer on " (node) ". What happened to it stays here." } }, again)) }
         @else { (note(Weight::Plain, "This app is not there now", html! { p { (node) " does not report it. It was removed, or never ran." } }, html! {})) }
         @if decided.is_empty() { (empty("No activity yet", html! {})) }
         @else { (block("Activity", html! {}, events::list(decided, scene.now))) }

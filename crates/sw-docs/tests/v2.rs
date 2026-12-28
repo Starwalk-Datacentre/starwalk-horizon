@@ -10,7 +10,8 @@ use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{self, Access, Environment, Policy, Rights, Set};
 use sw_docs::v2::receipt::Receipt;
 use sw_docs::v2::report::{
-    DataFolder, DockerContainer, MAX_APPS, MAX_BYTES, MAX_CONTAINERS, MAX_LINES, Report,
+    DataFolder, DockerContainer, MAX_APPS, MAX_BYTES, MAX_CONTAINERS, MAX_LINES, MAX_REMOVED,
+    RemovedApp, Report,
 };
 use sw_docs::v2::{Action, CopyReason, DataCopy, State, Step};
 use sw_text::Refusal;
@@ -235,6 +236,9 @@ fn largest(apps: usize, containers: usize, ports: usize, steps: usize) -> String
     for i in 0..64 {
         text += &format!("device = {} /dev/{}\n", name(i), "e".repeat(250));
     }
+    for i in 0..MAX_REMOVED {
+        text += &format!("removed = z{} {} {most} {time}\n", &name(i)[..39], name(1));
+    }
     text += &format!(
         "docker = shown\ndocker_environment = {}\ndocker_left_out = {most}\ncut = yes\n",
         name(1)
@@ -295,7 +299,7 @@ fn largest_report_fits() {
     );
     assert_eq!(report.to_bytes().as_deref(), Ok(text.as_bytes()));
     assert!(text.len() <= MAX_BYTES && text.lines().count() <= MAX_LINES);
-    assert_eq!((text.len(), text.lines().count()), (892_128, 11_826));
+    assert_eq!((text.len(), text.lines().count()), (915_128, 12_026));
 
     let mut more = report.clone();
     let mut container = more.apps[0].containers[0].clone();
@@ -399,6 +403,21 @@ fn cut_report_says_so() {
     many.apps.truncate(1);
     let (_, read) = cut(many);
     assert_eq!((count(&read).2, read.docker_left_out), (1000, Some(3)));
+
+    // Of too many removed apps those that went last stay.
+    let mut many = whole(0, 0, 0);
+    many.removed = (0..203)
+        .map(|n| RemovedApp {
+            app: format!("gone-{n:03}"),
+            environment: "lab".to_owned(),
+            generation: 1,
+            time: 20_000_000_000 - n,
+        })
+        .collect();
+    assert_eq!(many.to_bytes(), Err(Refusal::TooLarge));
+    let (_, read) = cut(many);
+    assert!(read.cut && read.removed.len() == MAX_REMOVED);
+    assert_eq!(read.removed[199].app, "gone-199");
 
     // The apps are never left out here, and a wrong value is not cut away.
     let mut wrong = whole(6, 0, 0);

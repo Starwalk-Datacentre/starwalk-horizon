@@ -264,19 +264,23 @@ impl<'a> Place<'a> {
                 self.node()
             ))
         })?;
-        // One that never started is still known there, with its environment and its number (C2 6).
+        // One that never started or was removed is still known there, with its environment and its number (C2 6).
         let tried = self.app(&list.app);
         if tried.is_some_and(|app| !never_ran(app)) {
             return Err(self.has_it(&list.app));
         }
-        let environment = match (tried, &chosen.environment) {
-            (Some(app), _) => self.environment(&app.environment)?,
+        let gone = self.report.removed.iter().find(|one| one.app == list.app);
+        let known = tried
+            .map(|app| (&app.environment, app.generation))
+            .or_else(|| gone.map(|app| (&app.environment, app.generation)));
+        let environment = match (known, &chosen.environment) {
+            (Some((name, _)), _) => self.environment(name)?,
             (None, Some(name)) => self.environment(name)?,
             (None, None) => first,
         };
         let mut notes = Vec::new();
         let mut choices = Vec::new();
-        if tried.is_none() && environments.len() > 1 {
+        if known.is_none() && environments.len() > 1 {
             choices.push(Choice {
                 label: "Environment",
                 ways: environments
@@ -323,7 +327,7 @@ impl<'a> Place<'a> {
         let of = OfApp {
             name: list.app.clone(),
             environment: environment.name.clone(),
-            generation: tried.map_or(1, |app| app.generation.saturating_add(1)),
+            generation: known.map_or(1, |(_, generation)| generation.saturating_add(1)),
             base: None,
         };
         let open = chosen.open_home.unwrap_or(true);

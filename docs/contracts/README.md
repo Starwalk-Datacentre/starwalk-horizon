@@ -48,6 +48,8 @@ Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 1
 
 **Revision 36** (28 Dec 2026) says how StarWalk's window gets onto a person's computer, and how it works together with `sw`. The window only draws. `sw` does the work.
 
+**Revision 37** (29 Dec 2026) lets the name of an app that was removed, or that never started, be used again at once.
+
 ## How a contract is laid out
 
 Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets that must exist (names only), and last, **what an attacker gets** as a table.
