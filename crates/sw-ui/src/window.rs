@@ -75,6 +75,30 @@ pub fn secret(
     page(title, form(number, body))
 }
 
+/// Asks for what a server prints about its key, so that `sw` can compare it with the one that Horizon has (C6 9).
+///
+/// Return in a field presses the first button of its form. So the button that leaves has a form of its own.
+#[must_use]
+pub fn compare(number: u32, node: &str, command: &str, wrong: Option<&str>) -> String {
+    let title = format!("Check the key of {node}");
+    let body = html! {
+        main {
+            h1 { (title) }
+            p { "This is needed once for each server. From then on this computer knows by itself whether something really comes from " (node) ", and does not have to believe Horizon." }
+            (trouble(wrong))
+            div class="field" { span { "1. Run this on " (node) } code class="cmd" { (command) } }
+            label class="field" { span { "2. Paste here what it prints" } input type="text" name="key" required autofocus maxlength="2048" autocomplete="off" spellcheck="false" placeholder="256 SHA256:\u{2026}"; }
+        }
+        footer {
+            div {}
+            button type="submit" name="do" value="close" class="btn" form="leave" { "Not now" }
+            (button("compare", "Compare", true))
+        }
+    };
+    let leave = html! { form id="leave" method="post" action={ "/" (number) } {} };
+    page(&title, html! { (form(number, body)) (leave) })
+}
+
 /// A sentence about what an approval does or allows.
 #[derive(Clone, Debug)]
 pub struct Sentence {
@@ -328,8 +352,8 @@ pub fn stopped(number: u32, title: &str, says: &str, command: Option<&str>) -> S
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::{
-        Choice, Document, Foot, POLICY, Request, Row, Sentence, done, marked, request, secret,
-        stopped, waits,
+        Choice, Document, Foot, POLICY, Request, Row, Sentence, compare, done, marked, request,
+        secret, stopped, waits,
     };
     use crate::window_asset;
 
@@ -376,6 +400,7 @@ mod tests {
             request(&asked, Foot::Approve(3, Some(HOSTILE))),
             request(&asked, Foot::Touch),
             done(4, HOSTILE, HOSTILE),
+            compare(6, HOSTILE, HOSTILE, Some(HOSTILE)),
             stopped(5, HOSTILE, HOSTILE, Some(HOSTILE)),
         ];
         for page in &pages {
@@ -399,6 +424,29 @@ mod tests {
         }
         assert!(window_asset("/").is_none() && window_asset("/window.js").is_none());
         assert!(!POLICY.contains("script") && !POLICY.contains("http"));
+    }
+
+    /// Return in the field compares. It does not leave.
+    #[test]
+    fn the_first_button_of_a_field_is_its_own() {
+        let page = compare(6, "app-1", "key", None);
+        let form = page.split("<form").nth(1).unwrap();
+        let first = form
+            .split("<button")
+            .skip(1)
+            .find(|button| !button.contains(" form=\"leave\""))
+            .unwrap();
+        assert!(first.contains("value=\"compare\""), "{page}");
+        assert!(page.contains("<form id=\"leave\" method=\"post\" action=\"/6\""));
+        for only in ["type=\"password\"", "value=\"answer\""] {
+            assert_eq!(secret(2, "a", "b", "c", "d", None).matches(only).count(), 1);
+        }
+        assert_eq!(
+            secret(2, "a", "b", "c", "d", None)
+                .matches("<button")
+                .count(),
+            1
+        );
     }
 
     /// Every line of the text stands there, and the digest in the short form of Horizon's page.

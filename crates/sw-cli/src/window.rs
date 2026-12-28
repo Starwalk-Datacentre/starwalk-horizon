@@ -28,7 +28,7 @@ use zeroize::Zeroizing;
 
 use crate::Fail;
 use crate::ask::{self, MOST_ANSWER};
-use crate::commands::{CONF, IDENTITY, Live, PACKAGE, from_file, key_file};
+use crate::commands::{CONF, IDENTITY, Live, PACKAGE, from_file, key_file, printed};
 use crate::conf;
 use crate::facts;
 use crate::folder::Folder;
@@ -643,7 +643,13 @@ fn change<W: Write>(
         live,
         now: (setup.now)(),
     };
-    let pin = pinned(&setup.folder, node)?;
+    let pin = match node::pinned_in(&setup.folder, node)? {
+        Some(pin) => pin,
+        None => match compared(setup, glass, line, node)? {
+            Some(pin) => pin,
+            None => return Ok(()),
+        },
+    };
     glass.show(|_| pages::waits(&format!("Asking {node}")))?;
     let (list, digest) = line.changes(node, app)?;
     let report = facts::report(line, &pin)?;
@@ -758,13 +764,35 @@ fn change<W: Write>(
     glass.last(|number| pages::done(number, "Approved", &says))
 }
 
-/// The server's key that this computer pinned (C6 9). Without it nothing that Horizon shows of the server can be checked.
-fn pinned(folder: &Folder, node: &str) -> Result<SwNode, Fail> {
-    node::pinned_in(folder, node)?.ok_or_else(|| {
-        Fail::Refused(format!(
-            "This computer does not know the key of {node} yet, so it cannot check what Horizon says about it. Compare it once, in a terminal, and press the button in Horizon again:\nsw node pin {node}"
-        ))
-    })
+/// Has the person compare a server's key with the server itself, and pins it (C6 9). Without it nothing that Horizon
+/// shows of the server can be checked. The person pastes what the server prints, and `sw` compares: a button that only
+/// says "they match" can be pressed without looking. `None` when the person does not want to now.
+fn compared<W: Write>(
+    setup: &Setup,
+    glass: &mut Glass<W>,
+    line: Line<'_>,
+    node: &str,
+) -> Result<Option<SwNode>, Fail> {
+    glass.show(|_| pages::waits(&format!("Reading the key of {node}")))?;
+    let key = facts::unproven(line, node)?;
+    let right = printed(key.blob());
+    let mut wrong: Option<String> = None;
+    loop {
+        glass.show(|number| pages::compare(number, node, node::KEY_ON_SERVER, wrong.as_deref()))?;
+        let form = glass.form(None)?;
+        if form.get("do") != "compare" {
+            return Ok(None);
+        }
+        wrong = Some(match node::fingerprint_in(form.get("key")) {
+            Some(typed) if typed == right => {
+                return node::pin_in(&setup.folder, node, &key, (setup.now)()).map(Some);
+            }
+            Some(_) => format!(
+                "This is not the key that Horizon has for {node}. Run the command once more, and make sure that you run it on {node}. If it stays like this, somebody may be between you and {node}: approve nothing there, and tell whoever runs Horizon."
+            ),
+            None => "There is no key in this text. Copy the whole line that the server prints. It has SHA256: in it.".to_owned(),
+        });
+    }
 }
 
 /// The page of an approval that this person is about to make.

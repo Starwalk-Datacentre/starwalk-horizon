@@ -251,6 +251,8 @@ The second step stands there whenever the file has any value. What cannot be rea
 
 **StarWalk's window** stands on your computer and not in the browser. It says in sentences what you approve. For a change it shows only what is new, the old value beside the new one. The whole text is one press further. Then you touch your security key.
 
+**A server's key is checked once, in the window.** The first time a computer has to do with a server, the window shows a command. You run it on the server and paste what it prints. The window compares that with the key that Horizon has. It goes on only when the two are the same, and it does not show the other one. There is no button that says "they match", because one can press that without looking.
+
 **On a phone** everything can be looked at, and every daily action works. Nothing can be approved there, because the signature is made on your computer (C8). The phone says so, and what you chose waits for you.
 
 ## 8. What is different from what was approved in December

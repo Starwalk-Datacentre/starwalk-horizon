@@ -1370,6 +1370,98 @@ fn settings_of_an_app_are_a_draft() {
     assert_eq!(viewer.post(SETTINGS, &[("csrf", &csrf)]).status, 403);
 }
 
+/// What `ssh-keygen -l` prints of a key, as a form of the window sends it.
+fn pasted(key: &PublicKey) -> String {
+    let print = sw_text::base64::encode(&sha256(key.blob()));
+    let print = print.trim_end_matches('=').replace('+', "%2B");
+    let print = print.replace('/', "%2F");
+    format!("do=compare&key=256+SHA256%3A{print}+app-1+%28ED25519%29")
+}
+
+/// C6 9: a server that this computer does not know is compared once, with what the server itself prints. Only the right
+/// key is kept, and then the window goes on with what the person wanted.
+#[test]
+fn a_server_is_compared_once_in_the_window() {
+    let mut desk = Desk::new("window-compares");
+    let mut server = Server::new(&desk);
+    let right = server.key.software().unwrap();
+    let nodes = desk.folder.sub("nodes").unwrap();
+    nodes.remove("app-1").unwrap();
+    let kept = || nodes.read("app-1", 512).unwrap();
+
+    let link = desk.adds("nginx", "web", "");
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.press(&desk.unlock());
+    window.says("Check the key of app-1");
+    window.says("starwalk-node-priv key | ssh-keygen -lf -");
+    let print = sw_text::base64::encode(&sha256(right.blob()));
+    let print = print.trim_end_matches('=');
+    // Nothing that a person could copy from here instead of from the server.
+    assert!(!window.page.contains(print), "{}", window.page);
+    let other = pasted(&TestKey::new(8).unwrap().software().unwrap());
+    for (body, words) in [
+        ("do=compare&key=", "There is no key in this text"),
+        ("do=compare&key=yes", "There is no key in this text"),
+        (other.as_str(), "not the key that Horizon has for app-1"),
+    ] {
+        window.press(body);
+        window.says(words);
+        window.says("Check the key of app-1");
+        assert!(!window.page.contains(print) && kept().is_none(), "{words}");
+    }
+    // Not now: the window ends, and nothing is kept.
+    let number = window.number;
+    window.send(
+        number,
+        &format!("{}&do=close", pasted(&right).replace("do=compare&", "")),
+    );
+    window.close();
+    assert!(kept().is_none());
+
+    // The right one goes on to what the person wanted, and is asked for only once.
+    let link = desk.adds("nginx", "web", "");
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("Check the key of app-1");
+    std::thread::scope(|all| {
+        all.spawn(|| server.answers(&desk, Ok(nginx()), &|_| {}));
+        window.press(&pasted(&right));
+    });
+    window.says("Add web to app-1");
+    window.says("value=\"approve\"");
+    window.close();
+    let pin = SwNode::parse(&kept().unwrap()).unwrap();
+    assert_eq!((pin.report_key, pin.epoch), (right, None));
+    let link = desk.adds("nginx", "web", "");
+    let window = std::thread::scope(|all| {
+        all.spawn(|| server.answers(&desk, Ok(nginx()), &|_| {}));
+        Pretend::open(&desk.folder, RELEASE, &link)
+    });
+    window.says("Add web to app-1");
+    window.close();
+
+    // A report that its signature does not fit, or of another server, gives no key to compare.
+    nodes.remove("app-1").unwrap();
+    server.seq += 1;
+    let mut report = Server::report(server.seq);
+    let document = report.to_bytes().unwrap();
+    server.put(&desk, &document, &server.sign(b"something else"));
+    let link = desk.adds("nginx", "web", "");
+    let window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("is not signed as a report of app-1");
+    window.close();
+    server.seq += 1;
+    report.node = "app-2".to_owned();
+    report.seq = server.seq;
+    let document = report.to_bytes().unwrap();
+    server.put(&desk, &document, &server.sign(&document));
+    let link = desk.adds("nginx", "web", "");
+    let window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("is not signed as a report of app-1");
+    window.close();
+    assert!(kept().is_none());
+    desk.sent_nothing();
+}
+
 /// What the server found, what is changed before it signs that, and what the window says to it.
 type Case = (Result<Image, &'static str>, fn(&mut Facts), &'static str);
 
@@ -1378,18 +1470,11 @@ type Case = (Result<Image, &'static str>, fn(&mut Facts), &'static str);
 fn a_new_app_that_cannot_be_checked() {
     let mut desk = Desk::new("window-lies");
     let mut server = Server::new(&desk);
-    // The identity is unlocked once.
-    let link = desk.adds("nginx", "web", "");
-    let nodes = desk.folder.sub("nodes").unwrap();
-    nodes.remove("app-1").unwrap();
-    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
-    window.press(&desk.unlock());
-    window.says("sw node pin app-1");
-    window.close();
-    // Another key than the pinned one signed the report.
+    // Another key than the pinned one signed the report. The identity is unlocked once.
     server.pinned(&desk, TestKey::new(8).unwrap().software().unwrap());
     let link = desk.adds("nginx", "web", "");
-    let window = Pretend::open(&desk.folder, RELEASE, &link);
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.press(&desk.unlock());
     window.says("that app-1 did not sign");
     window.close();
     server.pinned(&desk, server.key.software().unwrap());

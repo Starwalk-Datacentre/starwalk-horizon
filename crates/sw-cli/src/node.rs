@@ -28,7 +28,8 @@ const SKEW: u64 = 300;
 /// Where the proof's signature starts, after the enrol document.
 const SIGNATURE: &[u8] = b"-----BEGIN SSH SIGNATURE-----\n";
 /// Root's command on a server that prints its report key.
-const KEY_ON_SERVER: &str = "sudo /usr/lib/starwalk-node/starwalk-node-priv key | ssh-keygen -lf -";
+pub(crate) const KEY_ON_SERVER: &str =
+    "sudo /usr/lib/starwalk-node/starwalk-node-priv key | ssh-keygen -lf -";
 
 /// The host key of a server, as it was read before logging in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,6 +180,17 @@ pub(crate) fn fingerprint_form(text: &str) -> Result<String, Fail> {
     }
 }
 
+/// The one fingerprint in what a person pasted: `ssh-keygen -l` prints it between other words, and the line with the
+/// command may have come along. Two different ones are as good as none.
+pub(crate) fn fingerprint_in(pasted: &str) -> Option<String> {
+    let mut found = pasted
+        .split_ascii_whitespace()
+        .filter(|word| word.starts_with("SHA256:"))
+        .filter_map(|word| fingerprint_form(word).ok());
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)
+}
+
 /// One line for each step, such as `[2/6]  Checking the server`.
 pub(crate) fn step(cx: &mut Cx<'_>, number: u8, of: u8, label: &str, detail: &str) {
     cx.tty
@@ -280,10 +292,14 @@ pub(crate) fn pinned_in(folder: &Folder, node: &str) -> Result<Option<SwNode>, F
 
 /// Writes the record of a node.
 pub(crate) fn save(cx: &Cx<'_>, pin: &SwNode) -> Result<(), Fail> {
+    save_in(&cx.folder, pin)
+}
+
+fn save_in(folder: &Folder, pin: &SwNode) -> Result<(), Fail> {
     let bytes = pin
         .to_bytes()
         .map_err(|why| Fail::Failed(format!("Cannot write the pin ({}).", why.code())))?;
-    cx.folder.sub("nodes")?.write(&pin.node, &bytes)
+    folder.sub("nodes")?.write(&pin.node, &bytes)
 }
 
 /// The key that `sw` pinned for a node, if it pinned one.
@@ -294,20 +310,29 @@ fn pinned(cx: &Cx<'_>, node: &str) -> Result<Option<PublicKey>, Fail> {
 /// Pins a key for a node. Where the node's journal stands belongs to the key, so it starts again. The bundles
 /// that were sent for the name stay known.
 fn pin_key(cx: &Cx<'_>, node: &str, key: &PublicKey) -> Result<(), Fail> {
-    let bundle = record(cx, node).ok().flatten().and_then(|old| old.bundle);
-    save(
-        cx,
-        &SwNode {
-            node: node.to_owned(),
-            report_key: key.clone(),
-            pinned: (cx.now)(),
-            epoch: None,
-            rseq: None,
-            rdigest: None,
-            seq: None,
-            bundle,
-        },
-    )
+    pin_in(&cx.folder, node, key, (cx.now)()).map(|_| ())
+}
+
+/// The same, in `sw`'s folder. It gives what was written.
+pub(crate) fn pin_in(
+    folder: &Folder,
+    node: &str,
+    key: &PublicKey,
+    now: u64,
+) -> Result<SwNode, Fail> {
+    let old = pinned_in(folder, node).ok().flatten();
+    let pin = SwNode {
+        node: node.to_owned(),
+        report_key: key.clone(),
+        pinned: now,
+        epoch: None,
+        rseq: None,
+        rdigest: None,
+        seq: None,
+        bundle: old.and_then(|old| old.bundle),
+    };
+    save_in(folder, &pin)?;
+    Ok(pin)
 }
 
 /// `sw node add`, over the person's own `ssh`.
@@ -887,7 +912,7 @@ pub fn revoke(cx: &mut Cx<'_>, node: &str) -> Result<(), Fail> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{Signature, fingerprint_form, name, required};
+    use super::{Signature, fingerprint_form, fingerprint_in, name, required};
 
     #[test]
     fn a_required_signature_is_one_that_cosign_verified() {
@@ -897,6 +922,33 @@ mod tests {
         }
         for signature in [NoCosign, Absent] {
             assert!(required(true, signature).is_err(), "{signature:?}");
+        }
+    }
+
+    /// What `ssh-keygen -l` prints, however it was copied.
+    #[test]
+    fn a_pasted_fingerprint_is_found() {
+        let print = format!("SHA256:{}", "Ab3+/".repeat(9).split_at(43).0);
+        let other = format!("SHA256:{}", "a".repeat(43));
+        for pasted in [
+            print.clone(),
+            format!("  256 {print} app-1 (ED25519)\r\n"),
+            format!("$ sudo key | ssh-keygen -lf - 256 {print} no comment (ED25519) $"),
+            format!("256 {print} app-1 256 {print} app-1"),
+        ] {
+            assert_eq!(fingerprint_in(&pasted), Some(print.clone()), "{pasted}");
+        }
+        let cut = print.split_at(40).0;
+        for pasted in [
+            "",
+            "yes",
+            "SHA256:",
+            cut,
+            print.trim_start_matches("SHA256:"),
+            &format!("{print} {other}"),
+            &format!("{print}x"),
+        ] {
+            assert_eq!(fingerprint_in(pasted), None, "{pasted}");
         }
     }
 

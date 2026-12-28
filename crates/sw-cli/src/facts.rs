@@ -9,7 +9,7 @@ use sw_docs::v2::facts::{Facts, Image};
 use sw_docs::v2::lookup::Outcome;
 use sw_docs::v2::report::Report;
 use sw_docs::v2::wire::{Lines, Read, ReadKind};
-use sw_sig::{Namespace, Require, new_id, verify};
+use sw_sig::{Namespace, Require, claimed_key, new_id, verify};
 use sw_text::{PublicKey, Refusal};
 
 use crate::Fail;
@@ -73,20 +73,44 @@ fn failed(response: &Response, node: &str) -> Fail {
     })
 }
 
-/// The newest report that Horizon has of the server.
-pub(crate) fn report(line: Line<'_>, pin: &SwNode) -> Result<Report, Fail> {
-    let node = pin.node.as_str();
+/// The newest report that Horizon has of the server, as it came.
+fn newest(line: Line<'_>, node: &str) -> Result<Response, Fail> {
     let path = format!("/api/v1/nodes/{node}/report");
     let response = call(line.folder, line.live, "GET", &path, None)?;
     match response.status {
-        200 => {}
-        404 => {
-            return Err(Fail::Failed(format!(
-                "Horizon has no report of {node} yet."
-            )));
-        }
-        _ => return Err(failed(&response, node)),
+        200 => Ok(response),
+        404 => Err(Fail::Failed(format!(
+            "Horizon has no report of {node} yet."
+        ))),
+        _ => Err(failed(&response, node)),
     }
+}
+
+/// The key that signed the newest report which Horizon has of a server. Nobody has compared it, so it says nothing of
+/// the server before a person did (C6 9).
+pub(crate) fn unproven(line: Line<'_>, node: &str) -> Result<PublicKey, Fail> {
+    let response = newest(line, node)?;
+    let wrong = || {
+        Fail::Refused(format!(
+            "What Horizon has from {node} is not signed as a report of {node}. Approve nothing there, and tell whoever runs Horizon."
+        ))
+    };
+    let all = parts::parse(&response.body).map_err(|_| wrong())?;
+    let key = all.last().and_then(|signature| claimed_key(signature));
+    let key = key.ok_or_else(wrong)?;
+    let document = signed(&response.body, &key, node).map_err(|_| wrong())?;
+    let report = Report::parse(document).map_err(|why| unreadable(node, why))?;
+    if report.node == node {
+        Ok(key)
+    } else {
+        Err(wrong())
+    }
+}
+
+/// The newest report, if the pinned key signed it.
+pub(crate) fn report(line: Line<'_>, pin: &SwNode) -> Result<Report, Fail> {
+    let node = pin.node.as_str();
+    let response = newest(line, node)?;
     let document = signed(&response.body, &pin.report_key, node)?;
     let report = Report::parse(document).map_err(|why| unreadable(node, why))?;
     if report.node != node {
