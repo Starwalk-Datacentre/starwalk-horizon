@@ -318,9 +318,9 @@ Domains and public certificates for apps (phase 3), builds (phase 5), people and
 
 ## 15. What is not Rust
 
-Everything we write is Rust: the product, the tests, the checks and the generators (Rohan, 19 Dec 2026). This section lists what is not, so that nothing is hidden. Rohan agreed the first three exceptions in 15.1 on 19 Dec 2026: asked "Are the three exceptions fine?", he answered "Approve all three". He agreed the fourth on 22 Dec 2026: asked "Should I add the exception, or rework it?", he answered "Add the exception".
+Everything we write is Rust: the product, the tests, the checks and the generators (Rohan, 19 Dec 2026). This section lists what is not, so that nothing is hidden. Rohan agreed the first three exceptions in 15.1 on 19 Dec 2026: asked "Are the three exceptions fine?", he answered "Approve all three". He agreed the fourth on 22 Dec 2026: asked "Should I add the exception, or rework it?", he answered "Add the exception". He agreed the fifth on 28 Dec 2026, after the trial `docs/spikes/T3-window.md`: asked "Which window should StarWalk use?", he answered "Web view".
 
-### 15.1 The four exceptions
+### 15.1 The five exceptions
 
 | What | Where it is used | Why it is not Rust | What keeps it small |
 |---|---|---|---|
@@ -328,11 +328,13 @@ Everything we write is Rust: the product, the tests, the checks and the generato
 | SQLite | Horizon's two databases, in the web and parse programs only | The stores written in Rust are years younger, and a damaged record of what is deployed costs more than a rare bug in a C library that needs SQL or a database file we never take from outside | Defensive mode, no trusted schema, no symlinks, bound parameters only, one storage module. The web process opens the database that the parse process writes read only |
 | HTML and CSS in the browser | The web UI (section 8) | A browser runs HTML and CSS. JavaScript and WebAssembly would add a second language and a larger attack surface | Pages are rendered on the server, with a strict content security policy, no script and no WebAssembly |
 | The commands `sw` sends over SSH | `sw node add`, on the server it adds | SSH hands a command to the server's shell, and a new server has none of our programs yet | A few short POSIX shell commands that look at the server, copy files, check their SHA-256, start the installer stub and the node helper, and tidy up. The choices are made in Rust. A value put into a command is checked or quoted. Root checks a sent file before it uses it |
+| HTML and CSS in StarWalk's window | The window on a person's computer, which shows what they approve (C8 4.1) | The window uses the web view that the system already has. The other way, a library that draws everything itself, brings more outside code, and its part for screen readers broke our rules on Linux when we tried it | Script is switched off. The window loads its own pages only and nothing from the network. It holds no key |
 
 ### 15.2 Not ours, and agreed before
 
 | What | Why |
 |---|---|
+| The system's web view: WebKit on a Mac, WebKitGTK on Linux | It draws StarWalk's window. The system keeps it up to date. We use it through `wry` and `tao`, which are Rust |
 | AWS-LC, the C library under `aws-lc-rs` | The one crypto library, as in core |
 | OpenSSH on the admin's machine | `sw` signs by running `ssh-keygen`, which supports hardware keys. Our own verifier is Rust, and it is checked against OpenSSH |
 | systemd, Podman, the kernel's packet filter (`nftables`) and `mount` on the node | The node drives them with fixed verbs and root owned templates. We do not rebuild them |
@@ -340,7 +342,7 @@ Everything we write is Rust: the product, the tests, the checks and the generato
 | Apps | They run in containers and can be written in any language |
 | `cargo-deny`, `cargo-audit`, `cosign` and the GitHub workflow files | Tools and configuration of the build, not code in the product |
 
-Not decided yet: the edge proxy of phase 3 (domains and certificates for apps). It gets its own plan, and it is added to 15.1 if it is not Rust. What draws StarWalk's window on a person's computer is not decided either. It is put to Rohan before it is built.
+Not decided yet: the edge proxy of phase 3 (domains and certificates for apps). It gets its own plan, and it is added to 15.1 if it is not Rust.
 
 ### 15.3 What an attacker gets
 
@@ -350,4 +352,5 @@ Not decided yet: the edge proxy of phase 3 (domains and certificates for apps). 
 | A memory bug in AWS-LC | The same as in core. The signature checks are tested against OpenSSH and fuzzed |
 | A mistake in an installer stub | A wrong install on the machine being installed, at install time. A swapped download is covered in 14.9 |
 | A mistake in a command `sw` sends | The wrong thing run as root on the server being added. The command runs on no other machine |
+| A fault in the web view behind StarWalk's window | They have to bring it into the window first, which loads nothing from outside and runs no script. Then: code on the computer of the person who approves. It can read what is typed into the window, and show one thing while another is sent to be signed. It finds no key, and it gets one signature for each touch |
 | Script in the browser | There is none. Text from a node cannot become a script, because no script runs |

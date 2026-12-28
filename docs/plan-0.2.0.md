@@ -150,7 +150,7 @@ Each line is confirmed with numbers before it goes into the product. I expect no
 
 | What | For | Why not our own | Where it runs |
 |---|---|---|---|
-| A window library: `wry` with `tao` for the system's web view, or `egui`, which draws itself | The window | A window is much code on three systems | On your computer, in a program that has no keys. Rohan picks after T3. With the web view it holds HTML and CSS and no script, as the pages do, and that goes into the list in `docs/design.md` section 15 |
+| A window library: `wry` with `tao`, for the system's web view | The window | A window is much code on three systems | On your computer, in a program that has no keys. Picked by Rohan on 28 Dec 2026, after T3 (`docs/spikes/T3-window.md`). It holds HTML and CSS and no script, as the pages do (`docs/design.md` section 15) |
 | A reader for YAML: `saphyr-parser` or `yaml-rust2` | Compose files | YAML has many ways to say one thing, and reading one of them wrong is a wrong approval | On your computer, in the part that has no keys, no network and no files |
 | An HTTPS client: `ureq`, on the TLS library that we use | The lookup | Registries send answers in pieces and lead to other hosts | On the server, as a user without files and rights. It trusts the certificates that the server trusts |
 | A few lines for the cage on Linux: `landlock`, `seccompiler` | The file reader | They need `unsafe`, which our own code does not have | On your computer |
@@ -230,7 +230,7 @@ If something has to give, this is the order, and safety is never on the list: th
 |---|---|---|
 | 1 | That he tries the drawing of the whole dashboard and says what has to change. Then a yes to `docs/ui-plan.md` and to revision 24 | Done on 25 Dec 2026 |
 | 2 | About five minutes at the Mac for T1. I make one test key in its chip, he touches the reader a few times, and I delete the key | At the start |
-| 3 | A look at two windows, and which one it is | After T3, before part 2b |
+| 3 | A look at two windows, and which one it is | Done on 28 Dec 2026: the web view |
 | 4 | Pressing each part, and a commit when it is right | After each part |
 | 5 | Short answers on opening an app at home and on passwords (section 4) | While part 1 is built |
 | 6 | A machine with a graphics card and a USB stick, or a yes to use the lab machine for that | Before part 5 |
