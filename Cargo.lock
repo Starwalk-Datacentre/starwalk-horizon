@@ -1062,7 +1062,6 @@ dependencies = [
 name = "starwalk-node-lookup"
 version = "0.1.2"
 dependencies = [
- "listenfd",
  "rustix",
  "rustls",
  "sw-docs",

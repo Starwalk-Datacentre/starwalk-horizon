@@ -25,8 +25,8 @@ pub const UNITS: [(&str, &str); 7] = [
         include_str!("../../../packaging/node/starwalk-node-lookup.socket"),
     ),
     (
-        "starwalk-node-lookup.service",
-        include_str!("../../../packaging/node/starwalk-node-lookup.service"),
+        "starwalk-node-lookup@.service",
+        include_str!("../../../packaging/node/starwalk-node-lookup@.service"),
     ),
     (
         "starwalk-node-filter.service",

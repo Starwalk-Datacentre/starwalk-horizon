@@ -9,15 +9,15 @@ fn say(line: &str) {
     let _ = writeln!(io::stderr(), "{line}");
 }
 
-/// Takes one connection from the socket that systemd hands over. systemd starts the program again for the next one.
+/// Answers the one connection that systemd hands over as the standard input. The next one gets a process of its own.
 #[cfg(target_os = "linux")]
 fn serve() -> Result<(), String> {
-    let listener = listenfd::ListenFd::from_env()
-        .take_unix_listener(0)
-        .map_err(|e| e.to_string())?
-        .ok_or("the socket is missing: systemd starts this program")?;
-    let (stream, _) = listener.accept().map_err(|e| e.to_string())?;
-    let caller = rustix::net::sockopt::socket_peercred(&stream).map_err(|e| e.to_string())?;
+    use std::os::fd::AsFd;
+    use std::os::unix::net::UnixStream;
+    let input = io::stdin().as_fd().try_clone_to_owned();
+    let stream = UnixStream::from(input.map_err(|e| e.to_string())?);
+    let caller = rustix::net::sockopt::socket_peercred(&stream)
+        .map_err(|_| "the socket is missing: systemd starts this program")?;
     if !caller.uid.is_root() {
         return Err("denied: a caller of the wrong user".to_owned());
     }

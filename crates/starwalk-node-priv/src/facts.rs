@@ -4,9 +4,9 @@
 //! where to ask, and signs what was found. Everything but the times by this server's own clock is what a registry or
 //! an image claims, and each of it has a narrow form by the time it arrives here.
 //!
-//! The questions go one after the other, because the lookup takes one at a time. What has to be known comes first. When
-//! the time runs out, the rest is left out.
+//! What has to be known comes first. When the time runs out, the rest is left out.
 
+use std::thread;
 use std::time::{Duration, Instant};
 
 use sw_docs::v2::facts::{Before, Image};
@@ -144,8 +144,16 @@ impl Asker<'_> {
     /// Why nothing was found. What it is and what it says about itself have to be known. The rest is left out.
     pub(crate) fn image(&self, typed: &str, now: u64) -> Result<Image, Outcome> {
         let digest = self.digest(typed)?;
-        let about = *self.about(digest)?;
-        let tags = self.tags(typed).ok();
+        // These two take the longest, and neither needs the other.
+        let (about, tags) = thread::scope(|scope| {
+            let list = thread::Builder::new()
+                .name("starwalk-facts".to_owned())
+                .spawn_scoped(scope, || self.tags(typed).ok());
+            let about = self.about(digest);
+            let tags = list.ok().and_then(|list| list.join().ok()).flatten();
+            (about, tags)
+        });
+        let about = *about?;
         let version = tags
             .as_ref()
             .and_then(|tags| self.version(typed, digest, tags));

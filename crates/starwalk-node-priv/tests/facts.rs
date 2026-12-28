@@ -129,9 +129,11 @@ fn a_typed_name_is_a_version_today() {
         ("16.8-alpine", [1; 32])
     );
     assert_eq!(before.made, START - 60 * DAY);
-    // What has to be known comes first.
+    // What has to be known comes first. The second and the third go together.
+    let mut asked = world.shelf.asked();
+    asked[1..3].sort();
     assert_eq!(
-        world.shelf.asked(),
+        asked,
         [
             "digest docker.io/library/postgres 16-alpine",
             "about docker.io/library/postgres 2",

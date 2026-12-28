@@ -8,8 +8,9 @@ SocketUser=root
 SocketGroup=root
 SocketMode=0600
 DirectoryMode=0755
-Accept=no
-Service=starwalk-node-lookup.service
+# Each question has a process of its own, and several run at the same time: starwalk-node-lookup@.service.
+Accept=yes
+MaxConnections=16
 RemoveOnStop=yes
 # The program answers one question and ends, so many starts in a row are what it is for.
 TriggerLimitIntervalSec=0

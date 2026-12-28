@@ -17,7 +17,6 @@ rustls.workspace = true
 ureq.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-listenfd.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]

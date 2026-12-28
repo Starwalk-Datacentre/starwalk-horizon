@@ -2,14 +2,18 @@
 # it has a user of its own, no right, and sees no file but the few that it needs to reach a registry.
 [Unit]
 Description=StarWalk registry lookup
-Requires=starwalk-node-lookup.socket
-After=starwalk-node-lookup.socket
 StartLimitIntervalSec=0
+# One that failed is in the journal. It must not stay behind as a unit, because every question makes one.
+CollectMode=inactive-or-failed
 
 [Service]
 User=swn-lookup
 Group=swn-lookup
 ExecStart=/usr/lib/starwalk-node/starwalk-node-lookup serve
+# The connection of the one who asks, and nothing else is written to it than the answer.
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
 # One question takes 30 seconds at most.
 RuntimeMaxSec=60
 MemoryMax=128M

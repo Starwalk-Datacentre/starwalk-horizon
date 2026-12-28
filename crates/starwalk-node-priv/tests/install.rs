@@ -100,12 +100,19 @@ fn node_install() {
         "SocketUser=root",
         "SocketGroup=root",
         "SocketMode=0600",
-        "Accept=no",
+        "Accept=yes",
+        "MaxConnections=16",
     ] {
         assert!(has(door, line), "{line}");
     }
-    let lookup = unit("starwalk-node-lookup.service");
+    // systemd refuses a socket that takes each connection for itself and names one service.
+    assert!(!door.contains("Service="));
+    let lookup = unit("starwalk-node-lookup@.service");
     for line in [
+        "StandardInput=socket",
+        "StandardOutput=journal",
+        "StandardError=journal",
+        "CollectMode=inactive-or-failed",
         "User=swn-lookup",
         "NoNewPrivileges=yes",
         "CapabilityBoundingSet=",

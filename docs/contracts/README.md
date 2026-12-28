@@ -44,6 +44,8 @@ Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 1
 
 **Revision 34** (28 Dec 2026) is about what a server finds out about an image. One key gets another name, because it clashed with the version line that every document has, and the lookup hands on an image's date, size, user, check and source link.
 
+**Revision 35** (28 Dec 2026) lets a server ask registries several questions at the same time, each in a process of its own.
+
 ## How a contract is laid out
 
 Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets that must exist (names only), and last, **what an attacker gets** as a table.
