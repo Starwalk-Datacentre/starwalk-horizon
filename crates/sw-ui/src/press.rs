@@ -43,6 +43,11 @@ pub enum Act {
     Review,
     /// Of what was typed on a page, in the same window.
     Continue,
+    /// Keeps what was typed for later.
+    Draft,
+    /// Of such a draft.
+    Discard,
+    AddVariable,
     SignOut,
 }
 
@@ -67,6 +72,9 @@ impl Act {
             Act::SendAgain => "Send again",
             Act::Review => "Review",
             Act::Continue => "Continue in StarWalk",
+            Act::Draft => "Save draft",
+            Act::Discard => "Discard",
+            Act::AddVariable => "Add",
             Act::SignOut => "Sign out",
         }
     }
@@ -92,6 +100,8 @@ impl Act {
             Act::SendAgain => "send-again",
             Act::Review => "review",
             Act::Continue => "continue",
+            Act::Draft | Act::AddVariable => "save",
+            Act::Discard => "discard",
             Act::SignOut => "sign-out",
         }
     }
@@ -110,7 +120,9 @@ impl Act {
             Act::Revoke => Icon::Ban,
             Act::AddKey => Icon::Key,
             Act::RemoveKey => Icon::Trash,
-            Act::Save | Act::Apply => Icon::Check,
+            Act::Save | Act::Apply | Act::Draft => Icon::Check,
+            Act::Discard => Icon::Cross,
+            Act::AddVariable => Icon::Plus,
             Act::Automatic | Act::SendAgain => Icon::Refresh,
             Act::Review | Act::Continue => Icon::Key,
             Act::SignOut => Icon::Out,
@@ -130,7 +142,10 @@ impl Act {
             | Act::Automatic
             | Act::SendAgain
             | Act::Review
-            | Act::Continue => Risk::None,
+            | Act::Continue
+            | Act::Draft
+            | Act::Discard
+            | Act::AddVariable => Risk::None,
             Act::Restart | Act::Lock | Act::Reset => Risk::Interrupts,
             Act::Stop | Act::Disconnect | Act::Revoke | Act::RemoveKey => Risk::Removes,
         }
@@ -192,6 +207,19 @@ fn fields(form: &Form<'_>, act: Act, button: Html) -> Html {
 pub fn submit(act: Act, look: Look) -> Html {
     let class = format!("{} {}", look.class(), act.colour());
     html! { button type="submit" class=(class) { (icon(act.icon())) (act.word()) } }
+}
+
+/// One of several buttons of such a form. The form says with `do` which one was pressed.
+#[must_use]
+pub fn submits(act: Act, look: Look) -> Html {
+    let class = format!("{} {}", look.class(), act.colour());
+    html! {
+        @if look == Look::Row {
+            button type="submit" name="do" value=(act.verb()) class=(class) aria-label=(act.word()) data-tip=(act.word()) { (icon(act.icon())) }
+        } @else {
+            button type="submit" name="do" value=(act.verb()) class=(class) { (icon(act.icon())) (act.word()) }
+        }
+    }
 }
 
 /// A button that acts at once. `of` is what it acts on, for a row, where the word alone does not say it.

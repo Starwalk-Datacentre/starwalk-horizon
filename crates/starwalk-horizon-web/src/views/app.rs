@@ -1,5 +1,6 @@
 //! One app (docs/ui-plan.md section 8.3).
 
+use sw_docs::v2::Action;
 use sw_ui::chart::{Chart, month, upper_edge};
 use sw_ui::page::{
     Sign, Weight, block, choose, command, empty, facts, many, note, picture, state, tabs, thing,
@@ -10,6 +11,7 @@ use sw_ui::{Html, html};
 
 use super::activity::{self, Asked, Event};
 use super::events::{self, Decided};
+use super::requests::{Request, Standing};
 use super::scene::{Placed, Scene, word_of};
 use super::{apps, load, size};
 use crate::history::{self, Range};
@@ -214,10 +216,16 @@ fn sections(scene: &Scene<'_>, address: &str, here: &str) -> Html {
             format!("{address}/{tab}")
         }
     };
-    let list: Vec<(&str, String)> = [("Overview", ""), ("Logs", "logs"), ("Activity", "activity")]
+    let all = [
+        ("Overview", ""),
+        ("Logs", "logs"),
+        ("Settings", "settings"),
+        ("Activity", "activity"),
+    ];
+    let list: Vec<(&str, String)> = all
         .into_iter()
-        // Only an Admin and an Operator read logs.
-        .filter(|(_, tab)| *tab != "logs" || scene.writer)
+        // Only an Admin and an Operator read logs and change an app.
+        .filter(|(_, tab)| !matches!(*tab, "logs" | "settings") || scene.writer)
         .map(|(word, tab)| (word, to(tab)))
         .collect();
     let list: Vec<(&str, &str, bool)> = list
@@ -320,15 +328,50 @@ pub(crate) fn activity(
     html! { (top(scene, at, "Activity")) (activity::list(&events, asked, &page, (false, scene.opens()), html! {}, scene.now)) }
 }
 
-/// An app that its server does not report any more. What happened to it is kept.
-pub(crate) fn gone(scene: &Scene<'_>, node: &str, name: &str, decided: &[Decided]) -> Html {
-    let line = html! { "Was on " a href=(format!("/servers/{node}")) { (node) } };
+/// How long after a receipt the report with the app in it may take, in seconds.
+const REPORT_WAIT: u64 = 60;
+
+/// An app that its server does not report: it comes, or it is gone. What happened to it is kept.
+pub(crate) fn not_there(
+    scene: &Scene<'_>,
+    node: &str,
+    name: &str,
+    coming: Option<&Request>,
+    decided: &[Decided],
+) -> Html {
+    // The server has it, and its next report says so.
+    let begun = decided.first().is_some_and(|last| {
+        last.action == Some(Action::Deploy)
+            && last.done()
+            && scene.now.saturating_sub(last.received) < REPORT_WAIT
+    });
+    // It never ran, and the receipt says why.
+    let failed = decided
+        .first()
+        .filter(|last| last.action == Some(Action::Deploy) && !last.done())
+        .map(|last| events::why(&last.code));
+    let wait = format!("Waiting for {node}");
+    let (on, sign, state) = match coming.map(|request| &request.standing) {
+        Some(Standing::Sent) if scene.answers(node) => ("On ", Sign::Busy, "Installing"),
+        Some(Standing::Sent) => ("On ", Sign::Unknown, wait.as_str()),
+        Some(Standing::Unsigned | Standing::Refused(_)) => ("On ", Sign::Warn, "Not approved yet"),
+        None if begun => ("On ", Sign::Busy, "Starting"),
+        None if failed.is_some() => ("For ", Sign::Bad, "Did not start"),
+        None => ("Was on ", Sign::Unknown, "Not reported"),
+    };
+    let line = html! { (on) a href=(format!("/servers/{node}")) { (node) } };
     let which = scene
         .chosen(node, name)
         .unwrap_or_else(|| sw_ui::library::of_app(name, None));
     html! {
-        (thing(picture(&which, true, true), name, sw_ui::page::state_pill(Sign::Unknown, "Not reported"), line, html! {}))
-        (note(Weight::Plain, "This app is not there now", html! { p { (node) " does not report it. It was removed, or never ran." } }, html! {}))
+        (thing(picture(&which, true, true), name, sw_ui::page::state_pill(sign, state), line, html! {}))
+        @if coming.is_some() { (scene.requested(node, Some(name))) }
+        @else if begun { (note(Weight::Plain, &format!("{node} has started it"), html! { p { "This page shows it with the next report, in a few seconds." } }, html! {})) }
+        @else if let Some(why) = failed {
+            (note(Weight::Bad, &format!("{name} is not running"), html! { p { "It is not on " (node) @if !why.is_empty() { ": " (why) } "." } },
+                html! { @if scene.writer { (go("Add it again", None, "/add-app", Look::Outlined)) } }))
+        }
+        @else { (note(Weight::Plain, "This app is not there now", html! { p { (node) " does not report it. It was removed, or never ran." } }, html! {})) }
         @if decided.is_empty() { (empty("No activity yet", html! {})) }
         @else { (block("Activity", html! {}, events::list(decided, scene.now))) }
     }

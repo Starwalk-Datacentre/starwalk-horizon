@@ -67,7 +67,7 @@ pub(crate) fn page(here: Part, body: Html) -> Html {
     }
 }
 
-fn part(title: &str, what: &str, inner: Html) -> Html {
+pub(super) fn part(title: &str, what: &str, inner: Html) -> Html {
     html! {
         section class="part" {
             div { h2 { (title) } @if !what.is_empty() { p { (what) } } }

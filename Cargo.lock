@@ -1032,6 +1032,7 @@ dependencies = [
  "sw-password",
  "sw-pkcs12",
  "sw-pki",
+ "sw-policy",
  "sw-release",
  "sw-sig",
  "sw-store",

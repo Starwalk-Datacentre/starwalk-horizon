@@ -16,6 +16,7 @@ pub(crate) mod scene;
 pub(crate) mod search;
 pub(crate) mod servers;
 pub(crate) mod settings;
+pub(crate) mod tuning;
 pub(crate) mod users;
 
 use std::fmt::Write as _;

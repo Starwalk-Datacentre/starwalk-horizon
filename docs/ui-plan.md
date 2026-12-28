@@ -208,7 +208,7 @@ The menu has Overview, Apps, Servers and Activity, and below them Users and Sett
 | Versions | The major version, what is waiting and until when, what is available, what is current, what ran before. Each with what one can do about it, and why one failed. The update policy |
 | Backups | The backups on the server, what is in them and what is not, and **Restore** |
 | Domains | Its route, below. Its domains, who has access, and the local address |
-| Settings | Icon, environment variables, secrets, memory limit, volumes, permissions, health check. Changes are a draft until you approve them |
+| Settings | Icon, environment variables, secrets, memory limit, updates, volumes, permissions, health check. Changes are a draft until you approve them. Updates move to Versions once that tab is there |
 | Activity | What happened to it, and who did it |
 
 Beside the tabs there is one page more: **the approval,** the signed text word for word, with the command that shows the same text on the server without Horizon.
@@ -354,7 +354,7 @@ The pages have none, today and in this plan (`docs/design.md` 15).
 
 - No button copies something. One press on a command marks all of it.
 - A choice in a form counts after **Save**. Where one press has to be enough, the choice is a button.
-- The bar "Unsaved changes" in the settings of an app appears with the first change. It does not count the changes.
+- The bar at the foot of the settings of an app is always there, because a page without a script cannot see the first change. It has another color, the word **Draft** and the button **Discard** once a draft is saved.
 - No keys for single actions. The search field takes their place.
 - The graph cannot be dragged, and the wheel of the mouse does not zoom it. It scrolls in both directions, and links change its size. A script could do both. My view: that is not worth the first script.
 

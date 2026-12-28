@@ -19,6 +19,8 @@ sw-pki = { path = "../sw-pki" }
 sw-horizon = { path = "../sw-horizon" }
 sw-form = { path = "../sw-form" }
 sw-journal = { path = "../sw-journal" }
+# Which setting looks like a password. The page takes none, as `sw` does not.
+sw-policy = { path = "../sw-policy" }
 sw-store = { path = "../sw-store" }
 sw-ui = { path = "../sw-ui" }
 sw-password = { path = "../sw-password" }

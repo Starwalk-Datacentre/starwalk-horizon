@@ -30,6 +30,8 @@ pub(crate) struct Request {
     /// `None` for a container in Docker, and for the server itself.
     pub app: Option<String>,
     pub node: String,
+    /// It puts an app there, or changes one.
+    pub deploys: bool,
     /// The images that it asks for.
     pub images: Vec<String>,
     pub reason: String,

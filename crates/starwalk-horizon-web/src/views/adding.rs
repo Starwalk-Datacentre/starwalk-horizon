@@ -166,6 +166,11 @@ pub(crate) fn unfinished(scene: &Scene<'_>, node: &str, app: &str) -> Html {
             false
         }
     };
+    // The page of an app that is not there yet has no settings.
+    let there = scene
+        .apps()
+        .iter()
+        .any(|at| at.node.name == node && at.app.name == app);
     html! {
         @if held {
             (note(
@@ -176,6 +181,7 @@ pub(crate) fn unfinished(scene: &Scene<'_>, node: &str, app: &str) -> Html {
                     form method="post" action=(format!("/apps/{node}/{app}/changes")) {
                         input type="hidden" name="csrf" value=(scene.csrf());
                         (submit(Act::Continue, Look::Outlined))
+                        @if there { (go("Settings", None, &format!("/apps/{node}/{app}/settings"), Look::Plain)) }
                     }
                 },
             ))

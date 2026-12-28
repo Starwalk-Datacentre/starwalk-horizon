@@ -84,12 +84,20 @@ pub(crate) fn page(
         .report
         .as_ref()
         .and_then(|report| report.apps.iter().find(|a| a.name == name));
-    if running.is_none() && decided.is_empty() {
+    let mut coming = scene.coming();
+    let coming = coming.find(|(app, request)| *app == name && request.node == node);
+    if running.is_none() && decided.is_empty() && coming.is_none() {
         return ctx.missing();
     }
     let body = match running {
         Some(app) => draw(&scene, Placed { node: &found, app }, &decided),
-        None => app::gone(&scene, node, name, &decided),
+        None => app::not_there(
+            &scene,
+            node,
+            name,
+            coming.map(|(_, request)| request),
+            &decided,
+        ),
     };
     let here = format!("/apps/{node}/{name}");
     scene.page(

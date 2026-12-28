@@ -4,10 +4,11 @@ use sw_docs::v2::Action;
 use sw_form::Form;
 use sw_text::Scalar;
 use sw_ui::chart::spark;
-use sw_ui::page::{Sign, choose, empty, head, many};
+use sw_ui::page::{Sign, Weight, choose, empty, head, many, note};
 use sw_ui::press::{Act, Look, adds, go};
 use sw_ui::{Html, Icon, html, icon};
 
+use super::requests::Standing;
 use super::scene::{Placed, Scene};
 use super::{load, size};
 
@@ -263,6 +264,22 @@ fn table(scene: &Scene<'_>, list: &[(Placed<'_>, Sign)], filter: &Filter) -> Htm
     }
 }
 
+/// The apps that are not there yet: somebody asked for them, or their server installs them now.
+fn coming(scene: &Scene<'_>) -> Html {
+    html! {
+        @for (app, request) in scene.coming() {
+            @let node = &request.node;
+            @let to = scene.place(node, Some(app));
+            @let (title, words) = match request.standing {
+                Standing::Sent if !scene.answers(node) => (format!("{app} waits for {node}"), format!("{node} is offline. It installs {app} when it is back.")),
+                Standing::Sent => (format!("{app} is being installed"), format!("{node} gets the image and starts it.")),
+                Standing::Unsigned | Standing::Refused(_) => (format!("{app} is not approved yet"), format!("{} wants to add it to {node}.", request.by)),
+            };
+            (note(Weight::Plain, &title, html! { p { (words) } }, go("Open", None, &to, Look::Outlined)))
+        }
+    }
+}
+
 pub(crate) fn list(scene: &Scene<'_>, filter: &Filter) -> Html {
     let all: Vec<(Placed<'_>, Sign)> = scene
         .apps()
@@ -283,10 +300,12 @@ pub(crate) fn list(scene: &Scene<'_>, filter: &Filter) -> Html {
         @if scene.nodes.is_empty() && scene.admin { (go("Add server", Some(Icon::Server), "/add-server", Look::Main)) }
         @if !scene.nodes.is_empty() && scene.writer { (adds("Add app", "/add-app", Look::Main)) }
     };
+    let coming = coming(scene);
     if all.is_empty() {
         return html! {
             (head("Apps", facts, add))
-            (empty("No apps yet", html! { p { "An app is listed here as soon as its server reports it." } }))
+            (coming)
+            @if scene.coming().next().is_none() { (empty("No apps yet", html! { p { "An app is listed here as soon as its server reports it." } })) }
         };
     }
     let here: Vec<(Placed<'_>, Sign)> = all
@@ -332,6 +351,7 @@ pub(crate) fn list(scene: &Scene<'_>, filter: &Filter) -> Html {
     };
     html! {
         (head("Apps", facts, add))
+        (coming)
         div class="tools" {
             (choose("Show", &shows))
             @if servers.len() > 2 { (choose("Server", &servers)) }

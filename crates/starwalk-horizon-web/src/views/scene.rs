@@ -16,7 +16,7 @@ use sw_ui::page::{
 use sw_ui::press::{Act, Ask, Form, Look, asks, go, held, press};
 use sw_ui::{Html, Icon, html};
 
-use super::requests::Request;
+use super::requests::{Request, Standing};
 use super::{Node, client_days, role_word};
 use crate::history::{self, Range};
 use crate::http::{CUT, Reply, page};
@@ -490,9 +490,21 @@ impl<'a> Scene<'a> {
         ))
     }
 
-    /// The page of an app, or of its server while the server does not report it.
+    /// What asks for an app that its server does not report yet.
+    pub(crate) fn coming(&self) -> impl Iterator<Item = (&str, &Request)> {
+        self.requests.iter().filter_map(|request| {
+            let app = request.app.as_deref().filter(|_| request.deploys)?;
+            (!self.reports(&request.node, app)).then_some((app, request))
+        })
+    }
+
+    /// The page of an app, or of its server while there is no such app and nobody asked for one.
     pub(crate) fn place(&self, node: &str, app: Option<&str>) -> String {
-        match app.filter(|app| self.reports(node, app)) {
+        let is = |app: &&str| {
+            let mut coming = self.coming();
+            self.reports(node, app) || coming.any(|(name, one)| name == *app && one.node == node)
+        };
+        match app.filter(is) {
             Some(app) => format!("/apps/{node}/{app}"),
             None => format!("/servers/{node}"),
         }
@@ -776,9 +788,17 @@ impl<'a> Scene<'a> {
         list
     }
 
+    /// Whether the server is one that reports now.
+    pub(crate) fn answers(&self, node: &str) -> bool {
+        let mut nodes = self.nodes.iter();
+        nodes.any(|one| one.name == node && one.reporting(self.now))
+    }
+
     /// Whether something is being done now.
     fn busy(&self) -> bool {
+        let sent = |one: &Request| one.standing == Standing::Sent && self.answers(&one.node);
         !self.waiting.is_empty()
+            || self.coming().any(|(_, one)| sent(one))
             || self
                 .apps()
                 .iter()
@@ -850,7 +870,9 @@ impl<'a> Scene<'a> {
         // A page is loaded again after 30 seconds, and after 3 while something is being done. One with lines that open
         // to be read would close them, so it is loaded again only for what is being done.
         let reads = body.contains("<details");
-        let again = if self.busy() {
+        // An app that is not reported yet has a state only on its own page.
+        let begins = body.contains("class=\"st pill busy\"");
+        let again = if self.busy() || begins {
             Some(3)
         } else {
             (!reads).then_some(30)

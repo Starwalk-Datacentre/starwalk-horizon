@@ -36,6 +36,8 @@ pub(crate) struct App {
     pub name: String,
     pub environment: String,
     pub generation: u32,
+    /// The approval in force. An app of 0.1.0 names none.
+    pub approval: Option<[u8; 32]>,
     /// The image of its main container: the one that its first port leads to, or else its first. `None` when it has no
     /// container.
     pub image: Option<Image>,
@@ -189,6 +191,7 @@ fn app_1(app: reports::ReportApp) -> App {
         name: app.name,
         environment: app.environment,
         generation: app.generation,
+        approval: None,
         image: Some(app.image),
         tag: None,
         state: app.state,
@@ -258,6 +261,7 @@ fn app_2(app: v2::report::App, rules: &[v2::policy::Environment]) -> App {
         name: app.name,
         environment: app.environment,
         generation: app.generation,
+        approval: app.approval,
         state: app.state.as_str().to_owned(),
         since: app.since,
     }

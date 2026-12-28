@@ -19,7 +19,7 @@ use crate::state::{App, lock};
 use crate::views::errors;
 use crate::{
     activity, adding, apps, icons, login, logs, members, overview, policy, pressed, requests,
-    search, servers, settings, signing,
+    search, servers, settings, signing, tuning,
 };
 use sw_form::Form;
 
@@ -95,6 +95,8 @@ impl Body for Content {
 
 /// The most one form holds.
 const MOST_BODY: usize = 16 * 1024;
+/// The same for the settings of an app, which has a field for each of its variables. A draft holds no more (C8 5).
+const MOST_LONG_BODY: usize = 64 * 1024;
 
 pub(crate) fn respond(status: StatusCode, content_type: &'static str, body: Bytes) -> Reply {
     let mut response = Response::new(Content::all(body));
@@ -183,17 +185,23 @@ fn asset(name: &str) -> Reply {
 }
 
 /// The fields of a form, bounded in size and in time.
-async fn read_form<B>(app: &App, headers: &HeaderMap, body: B) -> Result<Form, Reply>
+async fn read_form<B>(app: &App, path: &str, headers: &HeaderMap, body: B) -> Result<Form, Reply>
 where
     B: Body<Data = Bytes> + Send + Unpin,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
+    let long = path.starts_with("/apps/") && path.ends_with("/settings");
+    let (most, fields) = if long {
+        (MOST_LONG_BODY, sw_form::MOST_LISTED)
+    } else {
+        (MOST_BODY, sw_form::MOST_FIELDS)
+    };
     let length = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok())
         .ok_or_else(|| words(StatusCode::LENGTH_REQUIRED, "length required\n"))?;
-    if length > MOST_BODY {
+    if length > most {
         return Err(words(StatusCode::PAYLOAD_TOO_LARGE, "too large\n"));
     }
     let form_type = headers
@@ -207,11 +215,11 @@ where
     if !form_type {
         return Err(words(StatusCode::UNSUPPORTED_MEDIA_TYPE, "not a form\n"));
     }
-    let collected = tokio::time::timeout(app.body_wait, Limited::new(body, MOST_BODY).collect())
+    let collected = tokio::time::timeout(app.body_wait, Limited::new(body, most).collect())
         .await
         .map_err(|_| words(StatusCode::REQUEST_TIMEOUT, "too slow\n"))?
         .map_err(|_| words(StatusCode::BAD_REQUEST, "bad request\n"))?;
-    Form::parse(&collected.to_bytes())
+    Form::parse_of(&collected.to_bytes(), fields)
         .ok_or_else(|| words(StatusCode::BAD_REQUEST, "bad request\n"))
 }
 
@@ -228,7 +236,7 @@ pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incom
     }
     let form = match head.method {
         Method::GET | Method::HEAD => None,
-        Method::POST => match read_form(&app, &head.headers, body).await {
+        Method::POST => match read_form(&app, head.uri.path(), &head.headers, body).await {
             Ok(form) => Some(form),
             Err(reply) => return reply,
         },
@@ -325,6 +333,8 @@ async fn signed_in(
         (None, ["apps", node, name]) => apps::show(&ctx, node, name, query),
         (Some(form), ["apps", node, name]) => pressed::app(&ctx, node, name, &form).await,
         (Some(_), ["apps", node, name, "changes"]) => adding::go_on(&ctx, node, name),
+        (None, ["apps", node, name, "settings"]) => tuning::show(&ctx, node, name),
+        (Some(form), ["apps", node, name, "settings"]) => tuning::choose(&ctx, node, name, &form),
         (None, ["apps", node, name, "activity"]) => apps::activity(&ctx, node, name, query),
         // Each of the two asks a server, which a request for the headers alone does not.
         (None, ["apps", node, name, "logs"]) if *method == Method::GET => {

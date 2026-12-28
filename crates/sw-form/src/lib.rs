@@ -4,7 +4,10 @@
 
 use zeroize::Zeroize;
 
-const MOST_FIELDS: usize = 16;
+/// The most fields of any other form.
+pub const MOST_FIELDS: usize = 16;
+/// The most fields of a form that lists things, such as the variables of an app.
+pub const MOST_LISTED: usize = 512;
 const MOST_VALUE: usize = 4096;
 
 /// The fields of a form.
@@ -77,12 +80,18 @@ impl Form {
     /// a bad escape, a control character or bytes that are not UTF-8.
     #[must_use]
     pub fn parse(body: &[u8]) -> Option<Form> {
+        Form::parse_of(body, MOST_FIELDS)
+    }
+
+    /// The same with another bound for the number of fields.
+    #[must_use]
+    pub fn parse_of(body: &[u8], most: usize) -> Option<Form> {
         let mut form = Form(Vec::new());
         if body.is_empty() {
             return Some(form);
         }
         for pair in body.split(|b| *b == b'&') {
-            if form.0.len() >= MOST_FIELDS {
+            if form.0.len() >= most {
                 return None;
             }
             let at = pair.iter().position(|b| *b == b'=')?;
@@ -95,6 +104,20 @@ impl Form {
             form.0.push((name, value));
         }
         Some(form)
+    }
+
+    /// The value of a field that is there, also of an empty one.
+    #[must_use]
+    pub fn has(&self, name: &str) -> Option<&str> {
+        let mut all = self.0.iter();
+        all.find(|(n, _)| n == name).map(|(_, value)| &**value)
+    }
+
+    /// The fields whose names begin like this: the rest of each name, and the value.
+    pub fn starting<'a>(&'a self, with: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.0
+            .iter()
+            .filter_map(move |(name, value)| Some((name.strip_prefix(with)?, &**value)))
     }
 
     /// The value of a field, or an empty text.
@@ -140,5 +163,11 @@ mod tests {
         let many: Vec<String> = (0..17).map(|n| format!("f{n}=1")).collect();
         assert!(Form::parse(many.join("&").as_bytes()).is_none());
         assert!(Form::parse(format!("a={}", "x".repeat(4097)).as_bytes()).is_none());
+        // A form that lists things has more of them, and the other rules stay.
+        let long = Form::parse_of(many.join("&").as_bytes(), 17).unwrap();
+        assert_eq!((long.has("f16"), long.has("f17")), (Some("1"), None));
+        assert_eq!(long.starting("f1").count(), 8);
+        assert!(long.starting("f1").any(|field| field == ("6", "1")));
+        assert!(Form::parse_of(b"a=1&a=2", 17).is_none());
     }
 }

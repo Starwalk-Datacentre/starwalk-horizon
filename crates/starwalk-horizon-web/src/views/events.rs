@@ -202,8 +202,7 @@ pub(super) fn said(decided: &Decided, by: Option<Html>, links: bool) -> Html {
             @if done { ", now version " (decided.policy_version) } @else if !reason.is_empty() { ": " (reason) }
         };
     }
-    // A receipt of 0.1.0 does not say what the approval was for.
-    let (past, verb) = decided.action.map_or(("changed", "change"), verbs);
+    let (past, verb) = done_with(decided);
     html! {
         @match (by, done) {
             (Some(by), true) => { (by) " " (past) " " (what) }
@@ -240,6 +239,16 @@ pub(crate) fn outcome(action: Action, app: &str, node: &str, end: &Receipt) -> (
     )
 }
 
+/// The words for what a receipt says. The first approval of an app adds it. A receipt of 0.1.0 does not say what the
+/// approval was for.
+fn done_with(decided: &Decided) -> (&'static str, &'static str) {
+    match decided.action {
+        Some(Action::Deploy) if decided.generation == Some(1) => ("added", "add"),
+        Some(action) => verbs(action),
+        None => ("changed", "change"),
+    }
+}
+
 /// The list, newest first.
 pub(crate) fn list(decided: &[Decided], now: u64) -> Html {
     html! {
@@ -262,7 +271,7 @@ pub(crate) fn list(decided: &[Decided], now: u64) -> Html {
 
 /// What was done to an app last, for its row: `Restarted by admin-ops`, and when.
 pub(crate) fn last(decided: &Decided) -> (String, u64) {
-    let (past, _) = decided.action.map_or(("changed", "change"), verbs);
+    let (past, _) = done_with(decided);
     let done = decided.done();
     let mut words: String = if done {
         past.to_owned()

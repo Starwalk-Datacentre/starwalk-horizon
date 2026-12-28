@@ -20,7 +20,7 @@ use crate::views::scene::{Scene, Sheet};
 /// The longest name of an image that anybody types.
 const MOST_IMAGE: usize = 300;
 /// No app runs with less than this, in megabytes.
-const LEAST_MEMORY: u32 = 16;
+pub(crate) const LEAST_MEMORY: u32 = 16;
 
 fn page(ctx: &Ctx<'_>, typed: &Typed, wrong: &Wrong) -> Reply {
     let scene = match Scene::of(ctx) {

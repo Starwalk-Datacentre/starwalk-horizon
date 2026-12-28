@@ -25,7 +25,7 @@ use sw_cli::Fail;
 use sw_cli::commands::system_now;
 use sw_cli::folder::Folder;
 use sw_cli::window::{Setup, run};
-use sw_docs::v2::approval::{Approval, Ask, Change as Act, List, Power};
+use sw_docs::v2::approval::{Approval, Ask, Change as Act, Data, Deploy, List, Mount, Power, What};
 use sw_docs::v2::changes::{Asked, Change, Changes};
 use sw_docs::v2::facts::{Facts, Image};
 use sw_docs::v2::open::{Address, Window};
@@ -1007,6 +1007,367 @@ fn page_takes_no_password() {
     assert_eq!(viewer.post("/add-app", &[("csrf", &csrf)]).status, 403);
     let go_on = viewer.post("/apps/app-1/web/changes", &[("csrf", &csrf)]);
     assert_eq!(go_on.status, 403);
+}
+
+/// The app `web` as it runs with this approval.
+fn running(base: [u8; 32]) -> impl Fn(&mut Report) {
+    move |report| {
+        let mut app = report.apps[0].clone();
+        (app.name, app.environment) = ("web".to_owned(), "production".to_owned());
+        (app.generation, app.approval) = (4, Some(base));
+        app.containers.truncate(1);
+        app.containers[0].name = "web".to_owned();
+        report.apps = vec![app];
+    }
+}
+
+/// An approval of `web` that Horizon holds, with something in it changed. Gives its digest.
+fn holds(desk: &Desk, id: &str, change: &dyn Fn(&mut Deploy)) -> [u8; 32] {
+    let first = Wanted {
+        image: "docker.io/library/nginx",
+        ..wanted(id, "web")
+    };
+    let mut approval = Approval::parse(&first.text()).unwrap();
+    let Ask::App(_, Act::Deploy(deploy)) = &mut approval.ask else {
+        panic!("{approval:?}");
+    };
+    change(deploy);
+    let text = approval.to_bytes().unwrap();
+    let digest = sha256(&text);
+    let new = sw_store::NewProposal {
+        id,
+        node: "app-1",
+        app: Some("web"),
+        docker: None,
+        environment: Some("production"),
+        action: "deploy",
+        proposer: first.proposer,
+        created: first.created,
+        expires: first.created + first.lasts,
+        intent: &text,
+        digest: &digest,
+        generation: first.generation,
+        files: None,
+    };
+    let beside = sw_store::Beside::default();
+    let mut people = desk.world.people();
+    people.add_proposals(&[new], &beside, now()).unwrap();
+    digest
+}
+
+const SETTINGS: &str = "/apps/app-1/web/settings";
+
+/// The form of the settings page, with some of its fields typed over and the button that is pressed.
+fn tunes(
+    desk: &mut Desk,
+    from: [u8; 32],
+    button: &str,
+    typed: &[(&str, &str)],
+) -> common::visitor::Answer {
+    let hex: String = from.iter().map(|byte| format!("{byte:02x}")).collect();
+    let csrf = desk.csrf.clone();
+    let mut fields = vec![
+        ("csrf", csrf.as_str()),
+        ("approval", hex.as_str()),
+        ("do", button),
+        ("v web DB_PASSWORD", "x1"),
+        ("v web GREETING", "hello"),
+        ("k web", ""),
+        ("n web", ""),
+        ("memory", ""),
+        ("updates", "show"),
+        ("wait", "3"),
+    ];
+    let names: Vec<String> = (0..30).map(|n| format!("v web V{n:02}")).collect();
+    fields.extend(names.iter().map(|name| (name.as_str(), "1")));
+    for (name, value) in typed {
+        fields.retain(|(held, _)| held != name);
+        fields.push((name, value));
+    }
+    desk.visitor.post(SETTINGS, &fields)
+}
+
+/// docs/ui-plan.md section 8.3 and C8 5: what is chosen on the settings page of an app is a draft of this person, holds
+/// only what is new, takes no password, and becomes an approval in the window.
+#[test]
+fn settings_of_an_app_are_a_draft() {
+    let mut desk = Desk::new("window-tune");
+    let mut server = Server::new(&desk);
+    let base = holds(&desk, ID, &|deploy| {
+        let web = &mut deploy.containers[0];
+        let mut set =
+            |name: &str, value: &str| web.settings.insert(name.to_owned(), value.to_owned());
+        set("GREETING", "hello");
+        set("DB_PASSWORD", "x1");
+        set("MOTD", "two\nlines");
+        for n in 0..30 {
+            set(&format!("V{n:02}"), "1");
+        }
+        web.access = vec![Power::AllRights, Power::Vpn];
+    });
+    server.reports(&desk, &running(base));
+    let page = desk.visitor.get(SETTINGS).text();
+    for words in [
+        "name=\"v web GREETING\" value=\"hello\"",
+        "value=\"Several lines\" disabled",
+        "name=\"x web vpn\"",
+        "<option value=\"\" selected>No limit</option>",
+        "value=\"show\" checked",
+        "name=\"wait\" value=\"3\"",
+        "Continue in StarWalk",
+        "Takes connections at port 8080",
+        "class=\"changes\"",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    assert!(!page.contains("v web MOTD") && !page.contains("Discard"));
+    let app = desk.visitor.get("/apps/app-1/web").text();
+    assert!(app.contains("href=\"/apps/app-1/web/settings\""));
+
+    // Changes for an app of this name that was not there yet are not about this one.
+    let before = Changes {
+        node: "app-1".to_owned(),
+        app: "web".to_owned(),
+        approval: None,
+        by: "admin-ops".to_owned(),
+        time: now(),
+        changes: vec![Change::WaitDays(9)],
+    };
+    let before = before.to_bytes().unwrap();
+    let new = sw_store::NewChanges {
+        person: "admin-ops",
+        node: "app-1",
+        app: "web",
+        list: &before,
+        digest: &sha256(&before),
+    };
+    assert!(desk.world.people().put_changes(&new, now()).unwrap());
+    let page = desk.visitor.get(SETTINGS).text();
+    assert!(!page.contains("Discard") && page.contains("name=\"wait\" value=\"3\""));
+
+    // Nothing new is no draft.
+    assert_eq!(tunes(&mut desk, base, "save", &[]).status, 303);
+    assert!(!desk.list_is_there());
+    assert!(
+        desk.visitor
+            .get(SETTINGS)
+            .text()
+            .contains("Nothing is changed yet")
+    );
+
+    // What does not fit is said where it stands, and nothing is kept. A password is not even sent back.
+    let password = [("k web", "API_TOKEN"), ("n web", "s3cr3t-of-mine")];
+    let cases: [(&[(&str, &str)], &str); 7] = [
+        (&password, "This looks like a password."),
+        (
+            &[("v web DB_PASSWORD", "s3cr3t-of-mine")],
+            "This looks like a password.",
+        ),
+        (&[("k web", "A B"), ("n web", "1")], "A name has letters"),
+        (&[("n web", "1")], "Type a name for it."),
+        (
+            &[("k web", "GREETING"), ("n web", "1")],
+            "It is there already.",
+        ),
+        (&[("wait", "31")], "A number of days from 0 to 30."),
+        (&[("wait", "soon")], "A number of days from 0 to 30."),
+    ];
+    for (typed, words) in cases {
+        let page = tunes(&mut desk, base, "continue", typed);
+        assert_eq!(page.status, 422, "{words}");
+        let page = page.text();
+        assert!(page.contains(words), "{words}");
+        assert!(page.contains("Your changes were not saved") && !page.contains("Discard"));
+        assert!(!page.contains("s3cr3t-of-mine"));
+        assert!(!desk.list_is_there(), "{words}");
+    }
+
+    // A draft holds only what is new, and comes back as it was typed.
+    let typed = [
+        ("v web GREETING", "good day"),
+        ("d web DB_PASSWORD", "yes"),
+        ("k web", "TZ"),
+        ("n web", "Europe/Berlin"),
+        ("x web vpn", "yes"),
+        ("memory", "512"),
+        ("updates", "self"),
+        ("wait", "5"),
+        // Nothing of this is on the page, or can be typed there.
+        ("v web MOTD", "x"),
+        ("v db GREETING", "x"),
+        ("setting", "x"),
+    ];
+    assert_eq!(tunes(&mut desk, base, "save", &typed).status, 303);
+    let list = desk.world.people().changes("admin-ops", "app-1", "web");
+    let list = Changes::parse(&list.unwrap().unwrap()).unwrap();
+    assert_eq!((list.by.as_str(), list.approval), ("admin-ops", Some(base)));
+    let set = |name: &str, value: Option<&str>| Change::Setting {
+        container: "web".to_owned(),
+        name: name.to_owned(),
+        value: value.map(str::to_owned),
+    };
+    let no_vpn = Change::Access {
+        container: "web".to_owned(),
+        access: Asked::Vpn,
+        wanted: false,
+    };
+    assert_eq!(
+        list.changes,
+        [
+            Change::Updates(Updates::SelfDone),
+            Change::WaitDays(5),
+            Change::Memory(Some(512)),
+            set("DB_PASSWORD", None),
+            set("GREETING", Some("good day")),
+            set("TZ", Some("Europe/Berlin")),
+            no_vpn,
+        ]
+    );
+    let page = desk.visitor.get(SETTINGS).text();
+    for words in [
+        "class=\"changes on\"",
+        "Discard",
+        "value=\"good day\"",
+        "name=\"v web TZ\" value=\"Europe/Berlin\"",
+        "name=\"d web DB_PASSWORD\" value=\"yes\" checked",
+        "name=\"x web vpn\" value=\"yes\" checked",
+        "name=\"x web all-rights\" value=\"yes\" aria-label",
+        "<option value=\"512\" selected>",
+        "value=\"self\" checked",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    assert_eq!(tunes(&mut desk, base, "discard", &typed).status, 303);
+    assert!(!desk.list_is_there());
+
+    // The page was made from this approval, and another one is in force by now.
+    let newer = holds(&desk, "5k2f9qxm4a8b6c3d5e1g0h2j4n", &|deploy| {
+        deploy.memory_mb = Some(300);
+        let web = &mut deploy.containers[0];
+        web.settings.insert("GREETING".to_owned(), "hi".to_owned());
+        web.settings
+            .insert("MOTD".to_owned(), "two\nlines".to_owned());
+    });
+    server.reports(&desk, &running(newer));
+    assert_eq!(tunes(&mut desk, base, "save", &typed[..1]).status, 303);
+    let page = desk.visitor.get(SETTINGS).text();
+    assert!(page.contains("web was changed after you had begun"));
+    assert!(
+        page.contains("value=\"good day\"") && page.contains("<option value=\"300\" selected>")
+    );
+    // Neither an approval that nobody knows nor the one of another app is a base.
+    let other = Wanted {
+        image: "docker.io/library/nginx",
+        ..wanted("4k2f9qxm4a8b6c3d5e1g0h2j4n", "db")
+    };
+    let other = sha256(&other.hold(&desk.world));
+    for unknown in [[7; 32], other] {
+        assert_eq!(tunes(&mut desk, unknown, "save", &typed).status, 303);
+        let page = desk.visitor.get(SETTINGS).text();
+        assert!(page.contains("Your changes were not saved"), "{page}");
+    }
+
+    // The rules of the server ask for more days than the app has.
+    server.reports(&desk, &|report| {
+        running(newer)(report);
+        report.environments[0].wait_days_min = 4;
+    });
+    let page = tunes(&mut desk, newer, "save", &[]);
+    assert_eq!(page.status, 422);
+    assert!(page.text().contains("A number of days from 4 to 30."));
+    server.reports(&desk, &running(newer));
+
+    // Only this form is longer than others.
+    let csrf = desk.csrf.clone();
+    let names: Vec<String> = (0..17).map(|n| format!("f{n}")).collect();
+    let mut many: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "1")).collect();
+    many.push(("csrf", &csrf));
+    assert_eq!(desk.visitor.post("/apps/app-1/web", &many).status, 400);
+    let large = "x".repeat(4000);
+    let large: Vec<_> = names[..9]
+        .iter()
+        .map(|name| (name.as_str(), &*large))
+        .collect();
+    assert_eq!(desk.visitor.post("/apps/app-1/web", &large).status, 413);
+    assert_eq!(desk.visitor.post(SETTINGS, &large).status, 403);
+    let huge: Vec<_> = (0..70).map(|n| format!("v web W{n}")).collect();
+    let word = "x".repeat(1000);
+    let huge: Vec<_> = huge.iter().map(|name| (name.as_str(), &*word)).collect();
+    assert_eq!(desk.visitor.post(SETTINGS, &huge).status, 413);
+
+    // On to the window, and the signature.
+    let hex: String = newer.iter().map(|byte| format!("{byte:02x}")).collect();
+    let fields = [
+        ("approval", hex.as_str()),
+        ("do", "continue"),
+        ("v web GREETING", "good day"),
+        ("memory", "512"),
+        ("updates", "show"),
+        ("wait", "3"),
+    ];
+    let link = desk.goes_on(SETTINGS, &fields);
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("Unlock StarWalk");
+    window.press(&desk.unlock());
+    for words in ["Change web", "Setting GREETING", "good day", "300", "512"] {
+        window.says(words);
+    }
+    window.press("do=approve");
+    window.look();
+    window.says("Approved");
+    window.close();
+    let (approval, _) = desk.sent();
+    let Ask::App(of, Act::Deploy(deploy)) = &approval.ask else {
+        panic!("{approval:?}");
+    };
+    assert_eq!((of.generation, of.base), (5, Some(newer)));
+    assert_eq!(deploy.memory_mb, Some(512));
+    let settings = &deploy.containers[0].settings;
+    assert_eq!(
+        (settings["GREETING"].as_str(), settings["MOTD"].as_str()),
+        ("good day", "two\nlines")
+    );
+    assert!(!desk.list_is_there());
+
+    // An app that `sw` cannot write yet, one that nobody can read, and one that is not there.
+    let folders = holds(&desk, "6k2f9qxm4a8b6c3d5e1g0h2j4n", &|deploy| {
+        deploy.data.insert(
+            "html".to_owned(),
+            Data {
+                copy: true,
+                from_docker: None,
+            },
+        );
+        deploy.containers[0].mounts = vec![Mount {
+            what: What::Data("html".to_owned()),
+            write: true,
+            path: "/usr/share/nginx/html".to_owned(),
+        }];
+    });
+    for (approval, words) in [
+        (folders, "It has files or folders"),
+        ([9; 32], "Horizon has no approval of this app"),
+    ] {
+        server.reports(&desk, &running(approval));
+        let page = desk.visitor.get(SETTINGS).text();
+        assert!(
+            page.contains(words) && !page.contains("name=\"updates\""),
+            "{words}"
+        );
+        assert_eq!(tunes(&mut desk, approval, "save", &typed).status, 200);
+        assert!(!desk.list_is_there());
+    }
+    assert_eq!(desk.visitor.get("/apps/app-1/shop/settings").status, 404);
+
+    // A Viewer has no such tab.
+    let (package, passphrase) = package_for(&desk.world, "viewer-one", Role::Viewer);
+    with_password(&desk.world, "viewer-one");
+    let person = person_of(&package, &passphrase);
+    let mut viewer = Visitor::new(&desk.world, desk.web.address(), &person);
+    let csrf = viewer.signed_in();
+    assert!(!viewer.get("/apps/app-1/web").text().contains("/settings\""));
+    assert_eq!(viewer.get(SETTINGS).status, 403);
+    assert_eq!(viewer.post(SETTINGS, &[("csrf", &csrf)]).status, 403);
 }
 
 /// What the server found, what is changed before it signs that, and what the window says to it.

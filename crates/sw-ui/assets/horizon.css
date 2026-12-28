@@ -635,6 +635,35 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 .sel select { appearance: none; height: 38px; min-width: 150px; padding: 0 34px 0 11px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surf); color: var(--fg); font: inherit; cursor: pointer; }
 .sel select:hover { border-color: var(--line3); }
 .sel .ic { position: absolute; right: 11px; width: 14px; height: 14px; color: var(--dim); pointer-events: none; }
+/* The settings of an app: a draft until somebody approves it. */
+.iconrow { display: flex; align-items: center; gap: 15px; }
+.settings .part:first-of-type { border-top: 1px solid var(--line); padding-top: 26px; }
+.settings .field { margin: 0; }
+.settings .field input { width: 90px; }
+.settings .err { margin: 0; }
+.env + h3 { margin-top: 20px; }
+.var { display: grid; grid-template-columns: minmax(120px, 250px) minmax(0, 1fr) 34px; align-items: center; gap: 4px 12px; padding: 4px 0; }
+.var code { font-size: 12.5px; }
+.var > input { width: 100%; min-width: 0; height: 34px; padding: 0 11px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surf); color: var(--fg); font: 400 12.5px var(--mono); }
+.var > input:hover { border-color: var(--line3); }
+.var > input:disabled { color: var(--dim); }
+.var > .err { grid-column: 2 / -1; }
+.var.new > input { border-color: #b98a3a; }
+.var:has(> label.ib input:checked) code { color: var(--dim); text-decoration: line-through; }
+.var:has(> label.ib input:checked) > input { opacity: .35; }
+.var.add:not(:first-child) { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.limit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.limit small { color: var(--dim); }
+.powers li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); line-height: 1.4; }
+.powers li:first-child { padding-top: 0; border-top: 0; }
+.powers small { display: block; color: var(--dim); }
+.powers li:has(input:checked) > span { color: var(--dim); text-decoration: line-through; }
+.powers + .mut { margin-top: 10px; }
+.changes { position: sticky; bottom: 20px; z-index: 14; display: flex; align-items: center; gap: 10px 16px; margin-top: 10px; padding: 9px 9px 9px 18px; border: 1px solid var(--line3); border-radius: 13px; background: #0d0d0d; box-shadow: 0 18px 50px #000; }
+.changes.on { border-color: #6b5227; background: #171106; }
+.changes p { flex: 1; min-width: 0; color: var(--mut); font-size: 13.5px; }
+.changes b { color: #fff; font-weight: 600; }
+.changes .acts { margin: 0; flex-wrap: nowrap; }
 .rules li { display: flex; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); line-height: 1.4; }
 .rules li:first-child { border-top: 0; padding-top: 0; }
 .rules .ic { flex: none; margin-top: 2px; color: var(--dim); }
@@ -788,6 +817,19 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
   .tbl:not(.plain) .c-acts { grid-column: 2; }
   .tbl.plain .c-wide { display: none; }
   .part { grid-template-columns: minmax(0, 1fr); }
+  .var { grid-template-columns: minmax(0, 1fr) 40px; padding: 8px 0; }
+  .var > label:first-child { grid-column: 1 / -1; }
+  .var > input { height: 40px; font-size: 16px; }
+  .var.add > input:first-child { grid-column: 1 / -1; }
+  .var > .err { grid-column: 1 / -1; }
+  .changes { bottom: calc(70px + env(safe-area-inset-bottom)); flex-wrap: wrap; gap: 8px; padding: 10px; }
+  .changes p { padding-left: 4px; }
+  .changes p span { display: none; }
+  .changes .acts { display: contents; }
+  .changes .btn { flex: none; }
+  .changes .btn.main { flex: 1 0 100%; }
+  .changes:not(.on) p { display: none; }
+  .changes:not(.on) .btn { flex: 1; }
   /* What is done to a user is on their own page. */
   .tbl.people .row > :is(.c-role, .c-keys, .c-seen, .c-acts) { display: none; }
   .give div { flex-wrap: wrap; }

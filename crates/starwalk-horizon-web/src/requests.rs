@@ -118,6 +118,7 @@ fn request(app: &App, proposal: Proposal) -> Result<Option<Request>, sw_store::E
         images: approval.as_ref().map(images).unwrap_or_default(),
         reason: approval.and_then(|it| it.reason).unwrap_or_default(),
         digest: hex(&proposal.digest),
+        deploys: Action::from_word(&proposal.action) == Some(Action::Deploy),
         app: proposal.app,
         node: proposal.node,
         by: proposal.proposer,

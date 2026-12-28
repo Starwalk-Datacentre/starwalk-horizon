@@ -1053,6 +1053,24 @@ fn a_request_waits_where_it_belongs() {
     assert!(!server.contains("sw approve 11111111"), "{server}");
     assert!(!admin.get("/servers/web-1").text().contains("sw approve"));
 
+    // An app that is not there has a page from the moment somebody asks for it, and the list names it.
+    let notes = admin.get("/apps/app-1/notes").text();
+    follows_the_rules("an app that is asked for", &notes, &mut looks);
+    for words in ["Not approved yet", "sw approve 22222222<"] {
+        assert!(notes.contains(words), "{words}: {notes}");
+    }
+    assert!(!notes.contains("It was removed"), "{notes}");
+    let list = admin.get("/apps").text();
+    follows_the_rules("the list with an app that comes", &list, &mut looks);
+    for words in [
+        "notes is not approved yet",
+        "admin-dev wants to add it to app-1.",
+    ] {
+        assert!(list.contains(words), "{words}: {list}");
+    }
+    assert!(!list.contains("shop is not approved yet"), "{list}");
+    assert_eq!(admin.get("/apps/web-1/notes").status, 404);
+
     // The button opens StarWalk's window. The page after it goes on by itself, and says what to do without a window.
     for page in [&app, &server] {
         assert!(page.contains("/open\""), "{page}");
@@ -1093,7 +1111,7 @@ fn a_request_waits_where_it_belongs() {
     for (from, to) in [
         ("/proposals", "/"),
         ("/proposals/11111111", "/apps/app-1/shop"),
-        ("/proposals/22222222", "/servers/app-1"),
+        ("/proposals/22222222", "/apps/app-1/notes"),
     ] {
         let away = admin.get(from);
         assert_eq!(
@@ -1177,6 +1195,155 @@ fn a_request_waits_where_it_belongs() {
             .post("/requests/0aaaaaaa/send", &[("csrf", &csrf)])
             .status,
         404
+    );
+}
+
+/// An app that somebody approved a moment ago has a page before its server reports it: first it is being installed, then
+/// it starts, and one that never came says so.
+#[test]
+fn an_app_has_its_page_from_the_start() {
+    use sw_docs::v2::click::Target;
+    use sw_docs::v2::receipt::Receipt;
+    let (world, _web, mut admin, _, _) = horizon("coming");
+    enrolled(&world, &["app-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|report| report.apps.clear());
+    assert_eq!(admin.get("/apps/app-1/notes").status, 404);
+    let id = "22222222bbbbbbbbbbbbbbbbbb";
+    asked(&world, id, "app-1", "notes", 2000);
+    let signature = sw_store::StoredSignature {
+        key: "a key".to_owned(),
+        person: "admin-ops".to_owned(),
+        signature: b"a signature".to_vec(),
+        added: now(),
+        over_list: false,
+    };
+    world.people().add_signature(id, &signature).unwrap();
+    let soon = "http-equiv=\"refresh\" content=\"3\"";
+    let mut looks = std::collections::BTreeMap::new();
+
+    // Approved, and on its way.
+    let page = admin.get("/apps/app-1/notes").text();
+    follows_the_rules("an app that is being installed", &page, &mut looks);
+    for words in ["Installing", "Deploy of notes was sent to app-1", soon] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    let list = admin.get("/apps").text();
+    for words in [
+        "notes is being installed",
+        "app-1 gets the image and starts it.",
+    ] {
+        assert!(list.contains(words), "{words}: {list}");
+    }
+    assert!(!list.contains("No apps yet"), "{list}");
+
+    // The receipt comes before the report. The page knows for how long that is so.
+    let proposal = world.people().proposal(id).unwrap().unwrap();
+    let mut put = |rseq: u32, received: u64, change: &dyn Fn(&mut Receipt)| {
+        let mut receipt = Receipt::parse(include_bytes!(
+            "../../../tests/vectors/receipt-2/valid-signed.in"
+        ))
+        .unwrap();
+        (receipt.epoch, receipt.rseq, receipt.time) = (1, rseq, received);
+        (receipt.digest, receipt.reference) = (proposal.digest, Some(id.to_owned()));
+        (receipt.result, receipt.code) = ("applied".to_owned(), "ok".to_owned());
+        receipt.container = None;
+        (receipt.target, receipt.generation) = (Target::App("notes".to_owned()), Some(1));
+        change(&mut receipt);
+        view.put_receipt(&sw_store::ReceiptRow {
+            node: "app-1",
+            epoch: 1,
+            rseq,
+            received,
+            kind: "intent",
+            reference: Some(id),
+            app: Some("notes"),
+            item: &proposal.digest,
+            document: &receipt.to_bytes().unwrap(),
+            signature: b"signature",
+        })
+        .unwrap();
+    };
+    put(1, now(), &|_| {});
+    let page = admin.get("/apps/app-1/notes").text();
+    follows_the_rules("an app that was started", &page, &mut looks);
+    for words in ["Starting", "app-1 has started it", " added ", soon] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    // A failure of something that came after it changes nothing about that.
+    put(2, now() - 61, &|_| {});
+    let page = admin.get("/apps/app-1/notes").text();
+    for words in ["Not reported", "It was removed, or never ran."] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    assert!(!page.contains(soon), "{page}");
+    // One that failed is not coming either.
+    put(3, now(), &|receipt| {
+        receipt.result = "rolled_back".to_owned();
+        receipt.code = "start_failed".to_owned();
+    });
+    let page = admin.get("/apps/app-1/notes").text();
+    for words in [
+        "Did not start",
+        "It is not on app-1: it did not start.",
+        " could not add ",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    assert!(!page.contains("It was removed"), "{page}");
+}
+
+/// Only an app that is to be there comes, and only a server that answers is waited for.
+#[test]
+fn only_what_comes_is_shown_as_coming() {
+    let (world, _web, mut admin, _, _) = horizon("not-coming");
+    enrolled(&world, &["app-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now() - 3600, &|_| {});
+    drop(view);
+    let made = now();
+    let row = sw_store::NewProposal {
+        id: "33333333aaaaaaaaaaaaaaaaaa",
+        node: "app-1",
+        app: Some("old"),
+        docker: None,
+        environment: Some("production"),
+        action: "remove",
+        proposer: "admin-dev",
+        created: made,
+        expires: made + 3000,
+        intent: b"",
+        digest: &[1; 32],
+        generation: 0,
+        files: None,
+    };
+    let none = sw_store::Beside::default();
+    world.people().add_proposals(&[row], &none, made).unwrap();
+    assert_eq!(admin.get("/apps/app-1/old").status, 404);
+    assert!(
+        !admin
+            .get("/apps")
+            .text()
+            .contains("old is not approved yet")
+    );
+
+    let id = "22222222bbbbbbbbbbbbbbbbbb";
+    asked(&world, id, "app-1", "notes", 2000);
+    let signature = sw_store::StoredSignature {
+        key: "a key".to_owned(),
+        person: "admin-ops".to_owned(),
+        signature: b"a signature".to_vec(),
+        added: now(),
+        over_list: false,
+    };
+    world.people().add_signature(id, &signature).unwrap();
+    let page = admin.get("/apps/app-1/notes").text();
+    assert!(page.contains("Waiting for app-1"), "{page}");
+    assert!(!page.contains("content=\"3\""), "{page}");
+    let list = admin.get("/apps").text();
+    assert!(
+        list.contains("app-1 is offline. It installs notes when it is back."),
+        "{list}"
     );
 }
 
@@ -2513,6 +2680,7 @@ fn pages_keep_the_rules_of_the_design() {
             paths.push(format!("/apps/{node}/{app}"));
         }
         paths.push(format!("/apps/{node}/blog/activity"));
+        paths.push(format!("/apps/{node}/blog/settings"));
     }
     paths.push("/apps/web-2/shop".to_owned());
     paths.push("/apps/edge-1/photos/logs".to_owned());
