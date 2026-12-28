@@ -14,6 +14,8 @@ pub(crate) const PER_MINUTE: usize = 120;
 const LOGINS_PER_MINUTE: usize = 10;
 /// A node serves one read of logs at a time, and this long apart (C8 5).
 const BETWEEN_LOGS: Duration = Duration::from_secs(2);
+/// The most questions about an image that a node takes in a minute (C5 10). It says nothing to one more.
+const IMAGES_PER_MINUTE: usize = 30;
 /// The most pages of one person that are kept open (docs/ui-plan.md 11.1). A browser has six connections to one
 /// address, so two stay free for the next press.
 const MOST_OPEN: usize = 4;
@@ -33,6 +35,20 @@ fn forget_old(queue: &mut VecDeque<u64>, now: u64) {
     }
 }
 
+/// Counts one more in this minute, or gives the seconds until there is room.
+fn count(queue: &mut VecDeque<u64>, most: usize, now: u64) -> Result<(), u64> {
+    forget_old(queue, now);
+    match queue.front() {
+        Some(first) if queue.len() >= most => {
+            Err(first.saturating_add(60).saturating_sub(now).max(1))
+        }
+        _ => {
+            queue.push_back(now);
+            Ok(())
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Limits {
     requests: HashMap<String, VecDeque<u64>>,
@@ -40,6 +56,8 @@ pub(crate) struct Limits {
     wrong: VecDeque<u64>,
     /// The reads of logs of each node: nothing while one waits, else when the last one ended.
     logs: HashMap<String, Option<Instant>>,
+    /// The questions about images that each node was asked.
+    images: HashMap<String, VecDeque<u64>>,
     /// How many pages of each person are kept open.
     open: HashMap<String, usize>,
 }
@@ -47,32 +65,29 @@ pub(crate) struct Limits {
 impl Limits {
     /// Counts a request of a person, or gives the seconds to wait when they have made too many.
     pub(crate) fn request(&mut self, person: &str, now: u64) -> Result<(), u64> {
-        let queue = self.requests.entry(person.to_owned()).or_default();
-        forget_old(queue, now);
-        match queue.front() {
-            Some(first) if queue.len() >= PER_MINUTE => {
-                Err(first.saturating_add(60).saturating_sub(now).max(1))
-            }
-            _ => {
-                queue.push_back(now);
-                Ok(())
-            }
-        }
+        count(
+            self.requests.entry(person.to_owned()).or_default(),
+            PER_MINUTE,
+            now,
+        )
     }
 
     /// Counts a sign in attempt of `sw` on a certificate, or gives the seconds to wait (C8 7: 10 a minute).
     pub(crate) fn login(&mut self, certificate: &[u8; 32], now: u64) -> Result<(), u64> {
-        let queue = self.logins.entry(*certificate).or_default();
-        forget_old(queue, now);
-        match queue.front() {
-            Some(first) if queue.len() >= LOGINS_PER_MINUTE => {
-                Err(first.saturating_add(60).saturating_sub(now).max(1))
-            }
-            _ => {
-                queue.push_back(now);
-                Ok(())
-            }
-        }
+        count(
+            self.logins.entry(*certificate).or_default(),
+            LOGINS_PER_MINUTE,
+            now,
+        )
+    }
+
+    /// Counts a question about an image to a node, or gives the seconds to wait.
+    pub(crate) fn image(&mut self, node: &str, now: u64) -> Result<(), u64> {
+        count(
+            self.images.entry(node.to_owned()).or_default(),
+            IMAGES_PER_MINUTE,
+            now,
+        )
     }
 
     /// Takes the one read of logs of a node, or gives the seconds to wait: one is waiting, or the last one
@@ -244,6 +259,12 @@ mod tests {
         assert_eq!(limits.request("admin-ops", 112), Err(48));
         assert_eq!(limits.request("admin-dev", 112), Ok(()));
         assert_eq!(limits.request("admin-ops", 160), Ok(()));
+        for _ in 0..30 {
+            assert_eq!(limits.image("app-1", 100), Ok(()));
+        }
+        assert_eq!(limits.image("app-1", 130), Err(30));
+        assert_eq!(limits.image("web-1", 130), Ok(()));
+        assert_eq!(limits.image("app-1", 160), Ok(()));
         for _ in 0..20 {
             limits.wrong(200);
         }

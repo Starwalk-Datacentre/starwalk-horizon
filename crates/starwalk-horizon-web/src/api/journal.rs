@@ -174,7 +174,7 @@ fn question(asked: &Read, id: &str, now: u64, outdated: bool) -> Result<Vec<u8>,
     .map_err(from_refusal)
 }
 
-fn queue(app: &App, node: &str, id: &str, read: Vec<u8>) -> Result<Name, Fail> {
+pub(super) fn queue(app: &App, node: &str, id: &str, read: Vec<u8>) -> Result<Name, Fail> {
     let frame = Frame::new(Kind::Read.byte(), vec![read])
         .to_bytes()
         .map_err(|why| internal(app, &why.as_str()))?;

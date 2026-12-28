@@ -307,8 +307,8 @@ fn both_versions_and_answers() {
     assert_eq!(view.answer("web-1", one).unwrap(), None);
     drop(view);
 
-    // The first answer stands. One that does not read is set aside, and so are a version that nobody knows, facts,
-    // which nothing asks for yet, and logs with a broken header.
+    // The first answer stands. One that does not read is set aside, and so are a version that nobody knows, facts
+    // without content, and logs with a broken header.
     answer(one, "received", "");
     answer("8k2f9qxm4a8b6c3d5e1g0h2j4n", "maybe", "");
     let unknown = String::from_utf8(new).unwrap();
@@ -323,6 +323,30 @@ fn both_versions_and_answers() {
     let view = View::open_read_only(&world.layout.view_db()).unwrap();
     let said = view.answer("app-1", one).unwrap().unwrap();
     assert_eq!(said.code.as_deref(), Some("busy"));
+}
+
+/// What a server found out is kept under its question's id, as it came. Facts that name another server are not.
+#[test]
+fn facts_are_kept_as_they_came() {
+    let world = World::new("facts");
+    let app = TestKey::new(2).unwrap();
+    let web = TestKey::new(3).unwrap();
+    world.enrol("app-1", &app, RecordState::Active);
+    world.enrol("web-1", &web, RecordState::Active);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/vectors/facts/valid-facts-image.in");
+    let facts = std::fs::read(path).unwrap();
+    let id = "3q8d5n1w7r2t4y6b9c0e2f4g6h";
+    world.put(Carries::Facts, "app-1", &app, &facts, None);
+    world.put(Carries::Facts, "web-1", &web, &facts, None);
+    let done = starwalk_horizon_parse::run(&world.layout, quiet).unwrap();
+    assert_eq!((done.stored, done.set_aside), (1, 1));
+    let view = View::open_read_only(&world.layout.view_db()).unwrap();
+    let held = view.facts("app-1", id).unwrap().unwrap();
+    assert_eq!(held.document, facts);
+    let signed = app.sign_software(Namespace::Report, &facts).unwrap();
+    assert_eq!(held.signature, signed);
+    assert_eq!(view.facts("web-1", id).unwrap(), None);
 }
 
 /// Logs of version 2: each line has its time and its container, and is checked before it is kept.

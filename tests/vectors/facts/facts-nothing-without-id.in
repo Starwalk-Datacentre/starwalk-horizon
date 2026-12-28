@@ -1,0 +1,9 @@
+format = starwalk-facts
+version = 1
+node = app-1
+time = 1799006460
+kind = image
+code = not_found
+source = ghcr.io/example/photos
+asked = 2
+

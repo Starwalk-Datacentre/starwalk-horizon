@@ -7,6 +7,7 @@
 
 mod bundles;
 pub(crate) mod clicks;
+mod facts;
 pub(crate) mod journal;
 mod keys;
 pub(crate) mod links;
@@ -112,6 +113,7 @@ async fn dispatch(app: &Arc<App>, client: &Client, call: Call<'_>, bytes: &[u8])
         Call::Revoke(node) => nodes::revoke(app, client, node).await,
         Call::Receipts { node, epoch, after } => journal::receipts(app, node, epoch, after),
         Call::Logs(node) => journal::logs(app, client, node, bytes).await,
+        Call::Facts(node) => facts::ask(app, client, node, bytes).await,
         Call::Click(node) => clicks::click(app, client, node, bytes).await,
         Call::Bundle => bundles::submit(app, client, bytes).await,
     }
@@ -178,7 +180,7 @@ fn role_may(call: &Call<'_>, role: Role) -> bool {
         // Any person with a registered key signs in and registers their own keys.
         Call::Login | Call::LoginAnswer | Call::Open | Call::PutKeys => true,
         Call::Proposals | Call::Proposal(_) => writer || role == Role::Viewer,
-        Call::Send | Call::Signature(_) | Call::Logs(_) | Call::Click(_) => writer,
+        Call::Send | Call::Signature(_) | Call::Logs(_) | Call::Facts(_) | Call::Click(_) => writer,
         // A report and the receipts are the audit log's, which an Auditor reads (C7 8).
         Call::Report(_) | Call::Receipts { .. } => true,
         Call::Revoke(_) | Call::Enrol { .. } | Call::Bundle => role == Role::Admin,

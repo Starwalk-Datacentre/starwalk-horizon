@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use common::{Browser, Person, TLS13, Wanted, World, kept_out, let_in, now, sha256};
 use starwalk_horizon_issuer as issuer;
 use starwalk_horizon_web::{Timing, nodes, queue};
+use sw_docs::v2;
 use sw_docs::{Icall, Op, Read, Receipt, ReceiptKind};
 use sw_frame::{Frame, Kind};
 use sw_horizon::outbox::{self, Asks};
@@ -338,6 +339,32 @@ fn outbox_flow() {
     // A read without an answer goes after 60 seconds.
     assert_eq!(queue::clean(layout, &view, at + 61).unwrap(), 1);
     assert_eq!(queued(layout), [waiting]);
+    // A question about an image goes with the answer that has its id.
+    let image = v2::wire::Read {
+        id: report.to_owned(),
+        kind: v2::wire::ReadKind::Image,
+        app: None,
+        container: None,
+        docker: Vec::new(),
+        image: Some((
+            sw_text::Source {
+                registry: "docker.io".to_owned(),
+                path: "library/postgres".to_owned(),
+            },
+            "16".to_owned(),
+        )),
+        lines: v2::wire::Lines::default(),
+    };
+    let image = Frame::new(Kind::Read.byte(), vec![image.to_bytes().unwrap()])
+        .to_bytes()
+        .unwrap();
+    outbox::queue(layout, "web-1", report, Asks::Read, &image, at + 70).unwrap();
+    view.put_facts("web-1", waiting, at + 71, b"d", b"s")
+        .unwrap();
+    assert_eq!(queue::clean(layout, &view, at + 72).unwrap(), 0);
+    view.put_facts("web-1", report, at + 72, b"d", b"s")
+        .unwrap();
+    assert_eq!(queue::clean(layout, &view, at + 73).unwrap(), 1);
     // A receipt from before the file was queued does not answer it.
     let again = intent(answered, at + 1000);
     outbox::queue(
@@ -443,7 +470,7 @@ fn what_0_1_0_queued_goes_on() {
             std::slice::from_ref(&name)
         );
         let frame = outbox::read(layout, "web-1", &name).unwrap().unwrap();
-        let new = sw_docs::v2::wire::Work::parse(&frame.parts[0]).unwrap();
+        let new = v2::wire::Work::parse(&frame.parts[0]).unwrap();
         assert_eq!((new.kind, new.id.as_str()), (header.kind, id));
         assert_eq!((new.digest, new.parts.signatures), (header.digest, 2));
         assert_eq!(frame.parts[1..], rest);

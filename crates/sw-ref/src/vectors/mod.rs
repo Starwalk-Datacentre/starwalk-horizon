@@ -17,6 +17,7 @@ mod approval_cases;
 pub mod docs;
 pub mod ecdsa_cases;
 pub mod evaluate;
+mod facts_cases;
 pub mod frame_cases;
 mod lookup_cases;
 pub mod more;

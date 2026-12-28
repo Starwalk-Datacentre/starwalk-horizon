@@ -42,6 +42,8 @@ pub enum Call<'a> {
     /// `POST /api/v1/nodes/<name>/logs`. What is asked for stands in the body, so that a word that somebody looks for
     /// is in no address.
     Logs(&'a str),
+    /// `POST /api/v1/nodes/<name>/facts`: the server finds something out.
+    Facts(&'a str),
     /// `POST /api/v1/nodes/<name>/clicks`
     Click(&'a str),
     /// `POST /api/v1/nodes/<name>/revoke`
@@ -77,7 +79,9 @@ impl Call<'_> {
             | Call::Report(_)
             | Call::Receipts { .. }
             | Call::Revoke(_) => Body::None,
-            Call::Open | Call::PutKeys | Call::Logs(_) | Call::Click(_) => Body::Text,
+            Call::Open | Call::PutKeys | Call::Logs(_) | Call::Facts(_) | Call::Click(_) => {
+                Body::Text
+            }
             Call::LoginAnswer
             | Call::Send
             | Call::Signature(_)
@@ -186,6 +190,7 @@ pub fn route<'a>(method: &str, target: &'a str) -> Result<Call<'a>, Fail> {
             });
         }
         ("POST", ["nodes", node, "logs"]) => Call::Logs(name(node)?),
+        ("POST", ["nodes", node, "facts"]) => Call::Facts(name(node)?),
         ("POST", ["nodes", node, "clicks"]) => Call::Click(name(node)?),
         ("POST", ["nodes", node, "revoke"]) => Call::Revoke(name(node)?),
         ("POST", ["nodes"]) => {
@@ -242,6 +247,7 @@ mod tests {
             })
         );
         assert_eq!(post("/api/v1/nodes/app-1/logs"), Ok(Call::Logs("app-1")));
+        assert_eq!(post("/api/v1/nodes/app-1/facts"), Ok(Call::Facts("app-1")));
         assert_eq!(post("/api/v1/nodes/app-1/clicks"), Ok(Call::Click("app-1")));
         assert_eq!(
             post("/api/v1/nodes/app-1/revoke"),
@@ -301,6 +307,7 @@ mod tests {
             Err(Fail::BadFormat)
         );
         assert_eq!(route("GET", "/api/v1/nodes/n/logs"), Err(Fail::NotFound));
+        assert_eq!(route("GET", "/api/v1/nodes/n/facts"), Err(Fail::NotFound));
         assert_eq!(
             route("GET", "/api/v1/nodes/n/apps/a/logs"),
             Err(Fail::NotFound)

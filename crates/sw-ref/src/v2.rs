@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::approval;
 use crate::caps::is_refusal_of_version_1;
+use crate::facts;
 use crate::internal::user_of;
 use crate::lookup;
 use crate::schemas::{POLICY_APP, POLICY_SIGNER};
@@ -1309,7 +1310,7 @@ pub(crate) fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
 }
 
 /// The groups of cases, each with its schema. The cases of `hcall-2` and `hcall-2-answer` name a verb.
-pub static GROUPS: [(&str, &Schema); 24] = [
+pub static GROUPS: [(&str, &Schema); 25] = [
     ("policy-2", &POLICY),
     ("click", &CLICK),
     ("ask", &ASK),
@@ -1334,6 +1335,7 @@ pub static GROUPS: [(&str, &Schema); 24] = [
     ("lookup", &lookup::LOOKUP),
     ("found", &lookup::FOUND),
     ("versions", &lookup::VERSIONS),
+    ("facts", &facts::FACTS),
 ];
 
 /// The schema of a group of this file.
@@ -1392,6 +1394,7 @@ pub fn check(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Doc, Refuse>
         "lookup" => lookup::question_rules(&doc),
         "found" => lookup::answer_rules(&doc),
         "versions" => lookup::versions_rules(&doc),
+        "facts" => facts::rules(&doc),
         _ => Ok(()),
     }
     .map_err(Refuse::bad)?;
@@ -1413,6 +1416,16 @@ mod tests {
         assert_eq!(all, both);
         let clicks: BTreeSet<&str> = CLICKS.iter().copied().chain(ONLY_CLICKS).collect();
         assert_eq!(verbs.iter().copied().collect::<BTreeSet<_>>(), clicks);
+    }
+
+    /// C1 3: a key stands once, and the first two lines of a document take these two names.
+    #[test]
+    fn no_format_has_a_second_version() {
+        for (group, schema) in GROUPS {
+            for key in schema.top {
+                assert!(!["format", "version"].contains(&key.name), "{group}");
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,24 @@
+format = starwalk-facts
+version = 1
+node = app-1
+id = 3q8d5n1w7r2t4y6b9c0e2f4g6h
+time = 1799006460
+code = ok
+source = docker.io/library/postgres
+asked = 16-alpine
+line = 16.*-alpine
+tag = 16.9-alpine
+digest = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+made = 1798900000
+first_seen = 1799006455
+size_mb = 109
+port = 443
+port = 53/udp
+port = 5432
+data = /config
+data = /var/lib/postgresql/data
+user = postgres:70
+health = no
+link = https://github.com/docker-library/postgres
+before = 16.8-alpine sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 1796000000
+

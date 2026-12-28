@@ -5,7 +5,7 @@
 use super::Set;
 use super::docs::Group;
 use super::mutations::mutate_once;
-use super::{approval_cases, lookup_cases};
+use super::{approval_cases, facts_cases, lookup_cases};
 use crate::examples::Built;
 use crate::internal::user_of;
 use crate::rng::Rng;
@@ -481,6 +481,9 @@ fn bases(built: &Built) -> Vec<Base> {
     out.push(("sending", None, "sending", file("api/sending")));
     out.push(("proposals", None, "proposals", file("api/proposals")));
     out.push(("held", None, "held", file("api/held")));
+    for (group, name, text) in facts_cases::BASES {
+        out.push((group, None, name, fill(text)));
+    }
     out
 }
 
@@ -3019,6 +3022,7 @@ pub fn add_all(set: &mut Set, built: &Built) -> Result<(), String> {
         .iter()
         .chain(approval_cases::CASES)
         .chain(lookup_cases::CASES)
+        .chain(facts_cases::CASES)
     {
         let (group, verb, base, text) = find(which)?;
         let mut changed = text.clone();
@@ -3053,6 +3057,7 @@ pub fn add_all(set: &mut Set, built: &Built) -> Result<(), String> {
         .iter()
         .chain(approval_cases::LIMITS)
         .chain(lookup_cases::LIMITS)
+        .chain(facts_cases::LIMITS)
     {
         let (group, verb, base, text) = find(which)?;
         for (count, want) in [(*most, true), (most.saturating_add(1), false)] {

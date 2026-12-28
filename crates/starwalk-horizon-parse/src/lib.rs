@@ -355,8 +355,15 @@ fn one(view: &mut View, layout: &Layout, file: &str) -> Result<Outcome, String> 
             }
             Err(refusal) => refused(refusal),
         },
-        // Both come with the parts that ask for them. Until then nothing asks, and nothing is to be stored.
-        Carries::Facts => Outcome::Bad("facts are not read by this release".to_owned()),
+        Carries::Facts => match v2::facts::Facts::parse(document) {
+            Ok(facts) if facts.node != node => other(),
+            Ok(facts) => {
+                view.put_facts(node, &facts.id, name.arrival, document, signature)
+                    .map_err(database)?;
+                Outcome::Stored
+            }
+            Err(refusal) => refused(refusal),
+        },
         Carries::Answer => Outcome::Bad("too many parts".to_owned()),
         Carries::Logs => {
             let body = frame.parts.get(2).map(Vec::as_slice).unwrap_or_default();

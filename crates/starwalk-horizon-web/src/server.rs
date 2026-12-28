@@ -51,6 +51,8 @@ pub struct Timing {
     pub handover: Duration,
     /// How long a node has to answer a read of logs (C8 5).
     pub logs: Duration,
+    /// How long a node has to find something out. Its helper has 30 seconds (C10 4.5), and the way takes a few.
+    pub facts: Duration,
     /// How long a node has to answer a click (C5 7.1).
     pub click: Duration,
     /// How often Horizon looks for an app that began to fail, to read one line of its log.
@@ -71,6 +73,7 @@ impl Default for Timing {
             clean: seconds(5),
             handover: seconds(1),
             logs: seconds(15),
+            facts: seconds(35),
             click: seconds(2),
             trouble: seconds(10),
             kept_open: seconds(300),
@@ -183,6 +186,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
         changing: tokio::sync::Mutex::new(()),
         body_wait: timing.head,
         logs_wait: timing.logs,
+        facts_wait: timing.facts,
         click_wait: timing.click,
         kept_open: timing.kept_open,
     });

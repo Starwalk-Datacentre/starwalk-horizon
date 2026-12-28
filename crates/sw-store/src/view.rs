@@ -8,12 +8,18 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use crate::{Error, open_to_read, open_to_write, signed, unsigned};
 
 /// The version of `view.db`.
-pub const VIEW_VERSION: i64 = 3;
+pub const VIEW_VERSION: i64 = 4;
 /// The oldest version that is still read. Until the parse process has run once after an update, the file has the
 /// version of the release before.
 pub const VIEW_OLDEST: i64 = 1;
 /// How long the lines of a log are kept, in seconds (C6 7.1).
 pub const LOGS_KEPT: u64 = 3600;
+/// How long what a server found out is kept, in seconds. Whoever asked waits about a minute for it, and `sw` takes no
+/// answer that is older than two (C8 5).
+pub const FACTS_KEPT: u64 = 300;
+/// The most answers of one server that are kept, so that one that sends them unasked takes no room. It is asked at
+/// most 43 times a minute (C5 10).
+const MOST_FACTS: i64 = 256;
 /// How long an answer to a click is kept, in seconds. Whoever clicked waits two seconds for it.
 const ANSWER_KEPT: u64 = 86_400;
 const SCHEMA: &str = "
@@ -46,9 +52,15 @@ CREATE TABLE history (
     PRIMARY KEY (node, app, step, at)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX history_at ON history (step, at, node);
+CREATE TABLE fact (
+    node TEXT NOT NULL, id TEXT NOT NULL, received INTEGER NOT NULL,
+    document BLOB NOT NULL, signature BLOB NOT NULL,
+    PRIMARY KEY (node, id)
+) STRICT;
 ";
-/// From version 1: the answers to clicks. From version 2: the numbers for the charts.
-const UPGRADES: [(i64, &str); 2] = [
+/// From version 1: the answers to clicks. From version 2: the numbers for the charts. From version 3: what servers
+/// found out.
+const UPGRADES: [(i64, &str); 3] = [
     (
         1,
         "
@@ -69,6 +81,16 @@ CREATE TABLE history (
     PRIMARY KEY (node, app, step, at)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX history_at ON history (step, at, node);
+",
+    ),
+    (
+        3,
+        "
+CREATE TABLE fact (
+    node TEXT NOT NULL, id TEXT NOT NULL, received INTEGER NOT NULL,
+    document BLOB NOT NULL, signature BLOB NOT NULL,
+    PRIMARY KEY (node, id)
+) STRICT;
 ",
     ),
 ];
@@ -197,6 +219,13 @@ pub struct HeldLogs {
     pub document: Vec<u8>,
     pub signature: Vec<u8>,
     pub body: Vec<u8>,
+}
+
+/// What a server found out, as the parse process checked it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldFacts {
+    pub document: Vec<u8>,
+    pub signature: Vec<u8>,
 }
 
 fn receipt_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, Vec<u8>, Vec<u8>)> {
@@ -488,6 +517,60 @@ impl View {
             "DELETE FROM log WHERE received <= ?1",
             [signed(now.saturating_sub(LOGS_KEPT))?],
         )?)
+    }
+
+    /// Keeps what a server found out, and forgets what came five minutes ago or more. The first answer to an id stands.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn put_facts(
+        &mut self,
+        node: &str,
+        id: &str,
+        received: u64,
+        document: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM fact WHERE received <= ?1",
+            [signed(received.saturating_sub(FACTS_KEPT))?],
+        )?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO fact (node, id, received, document, signature)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![node, id, signed(received)?, document, signature],
+        )?;
+        transaction.execute(
+            "DELETE FROM fact WHERE node = ?1 AND rowid NOT IN
+                 (SELECT rowid FROM fact WHERE node = ?1 ORDER BY received DESC, rowid DESC LIMIT ?2)",
+            params![node, MOST_FACTS],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// What a server found out for the question with this id.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn facts(&self, node: &str, id: &str) -> Result<Option<HeldFacts>, Error> {
+        if self.version < 4 {
+            return Ok(None);
+        }
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT document, signature FROM fact WHERE node = ?1 AND id = ?2",
+                params![node, id],
+                |r| {
+                    Ok(HeldFacts {
+                        document: r.get(0)?,
+                        signature: r.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 
     /// Writes down what a server said to a click, and forgets the answers of more than a day ago. The first answer
@@ -794,8 +877,8 @@ impl View {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::{
-        Answered, Health, MOST_PLACES, Point, Put, Reading, ReceiptRow, ReportRow, Step, Usage,
-        View,
+        Answered, Health, MOST_FACTS, MOST_PLACES, Point, Put, Reading, ReceiptRow, ReportRow,
+        Step, Usage, View,
     };
 
     fn scratch(name: &str) -> std::path::PathBuf {
@@ -824,6 +907,34 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         let holds = |what: &[u8]| bytes.windows(what.len()).any(|w| w == what);
         assert!(holds(b"a secret of blog") && !holds(b"a secret of shop"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_was_found_out_is_kept_for_five_minutes_and_not_without_end() {
+        let dir = scratch("facts");
+        let path = dir.join("view.db");
+        let mut view = View::open(&path).unwrap();
+        view.put_facts("app-1", "a", 1000, b"first", b"s").unwrap();
+        view.put_facts("app-1", "a", 1001, b"second", b"s").unwrap();
+        let held = view.facts("app-1", "a").unwrap().unwrap();
+        assert_eq!(held.document, b"first");
+        // Another server's answer to the same id is no answer.
+        assert_eq!(view.facts("web-1", "a").unwrap(), None);
+        view.put_facts("web-1", "b", 1299, b"d", b"s").unwrap();
+        assert!(view.facts("app-1", "a").unwrap().is_some());
+        view.put_facts("web-1", "c", 1300, b"d", b"s").unwrap();
+        assert_eq!(view.facts("app-1", "a").unwrap(), None);
+        // One that sends many pushes out its own, and nobody else's.
+        for n in 0..=MOST_FACTS {
+            let id = format!("n{n}");
+            view.put_facts("app-1", &id, 1301, b"d", b"s").unwrap();
+        }
+        assert_eq!(view.facts("app-1", "n0").unwrap(), None);
+        view.put_facts("web-1", "d", 1301, b"d", b"s").unwrap();
+        for (node, id) in [("app-1", "n1"), ("app-1", "n256"), ("web-1", "b")] {
+            assert!(view.facts(node, id).unwrap().is_some(), "{id}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1065,12 +1176,15 @@ mod tests {
         drop(view);
         rusqlite::Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE history; DROP TABLE answer; PRAGMA user_version = 1;")
+            .execute_batch(
+                "DROP TABLE fact; DROP TABLE history; DROP TABLE answer; PRAGMA user_version = 1;",
+            )
             .unwrap();
         let id = "7a4c2e9g1j5m8p3r6t0v4x7z2b";
         let old = View::open_read_only(&path).unwrap();
         assert_eq!(old.receipts("web-1").unwrap(), 1);
         assert_eq!(old.answer("web-1", id).unwrap(), None);
+        assert_eq!(old.facts("web-1", id).unwrap(), None);
         let points = |view: &View| view.history("web-1", None, Step::Minute, 0, 9999).unwrap();
         assert!(points(&old).is_empty());
         drop(old);
@@ -1088,6 +1202,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(points(&view).len(), 1);
+        view.put_facts("web-1", id, 1000, b"d", b"s").unwrap();
+        assert!(view.facts("web-1", id).unwrap().is_some());
         let locked = said("refused", Some("locked"));
         view.put_answer("web-1", id, 1000, &locked).unwrap();
         view.put_answer("web-1", id, 1001, &said("received", None))
@@ -1103,6 +1219,36 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A database that was brought up, from whichever version, is the one that a new installation makes.
+    #[test]
+    fn every_version_is_brought_up_to_the_same_tables() {
+        let dir = scratch("upgrades");
+        let tables = |path: &std::path::Path| -> Vec<(String, String)> {
+            let connection = rusqlite::Connection::open(path).unwrap();
+            let mut all = connection
+                .prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
+                .unwrap();
+            let rows = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let new = dir.join("new.db");
+        drop(View::open(&new).unwrap());
+        for (version, gone) in [
+            (3, "DROP TABLE fact;"),
+            (2, "DROP TABLE fact; DROP TABLE history;"),
+        ] {
+            let path = dir.join(format!("{version}.db"));
+            drop(View::open(&path).unwrap());
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(&format!("{gone} PRAGMA user_version = {version};"))
+                .unwrap();
+            drop(View::open(&path).unwrap());
+            assert_eq!(tables(&path), tables(&new), "{version}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn an_unknown_version_is_refused_and_a_link_is_not_followed() {
         let dir = scratch("version");
@@ -1110,12 +1256,12 @@ mod tests {
         drop(View::open(&path).unwrap());
         rusqlite::Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 4;")
+            .execute_batch("PRAGMA user_version = 5;")
             .unwrap();
-        assert!(matches!(View::open(&path), Err(crate::Error::Version(4))));
+        assert!(matches!(View::open(&path), Err(crate::Error::Version(5))));
         assert!(matches!(
             View::open_read_only(&path),
-            Err(crate::Error::Version(4))
+            Err(crate::Error::Version(5))
         ));
         let link = dir.join("link.db");
         std::os::unix::fs::symlink(&path, &link).unwrap();

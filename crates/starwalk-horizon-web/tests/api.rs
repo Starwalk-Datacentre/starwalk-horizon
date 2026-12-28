@@ -53,6 +53,7 @@ impl Horizon {
         let timing = Timing {
             clean: Duration::from_millis(100),
             logs: Duration::from_secs(3),
+            facts: Duration::from_secs(3),
             ..Timing::default()
         };
         let mut cfg = config();
@@ -546,6 +547,12 @@ fn roles() {
             logs.status,
             if writes { 404 } else { 403 },
             "{name} reads logs"
+        );
+        let facts = ask_image(&api);
+        assert_eq!(
+            facts.status,
+            if writes { 404 } else { 403 },
+            "{name} asks for facts"
         );
         let click = ask_click(&api, "stop", "app = photos\n");
         assert_eq!(
@@ -1681,6 +1688,40 @@ fn asked_logs(horizon: &Horizon) -> Read {
     found.unwrap()
 }
 
+/// Asks `app-1` for something. Gives what came back.
+fn ask_facts(api: &Api, question: &str) -> Response {
+    let path = "/api/v1/nodes/app-1/facts";
+    api.call("POST", path, Some((TEXT, question.as_bytes())))
+        .unwrap()
+}
+
+/// A question about what an image is today.
+const ABOUT_AN_IMAGE: &str =
+    "format = starwalk-read\nversion = 2\nid = 3q8d5n1w7r2t4y6b9c0e2f4g6h\nkind = image
+source = docker.io/library/postgres\ntag = 16-alpine\n";
+
+fn ask_image(api: &Api) -> Response {
+    ask_facts(api, ABOUT_AN_IMAGE)
+}
+
+/// A report of version 2 from `app-1`, received now.
+fn new_report(horizon: &Horizon) {
+    let new = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/vectors/report-2/valid-report.in");
+    sw_store::View::open(&horizon.world.layout.view_db())
+        .unwrap()
+        .put_report(&sw_store::ReportRow {
+            node: "app-1",
+            epoch: 2,
+            seq: 1,
+            received: horizon.now.load(Ordering::SeqCst),
+            document: &std::fs::read(new).unwrap(),
+            signature: b"signature",
+            readings: &[],
+        })
+        .unwrap();
+}
+
 /// Asks for a click on `app-1`. `what` is the line of the app or the container.
 fn ask_click(api: &Api, verb: &str, what: &str) -> Response {
     let ask = format!("format = starwalk-ask\nversion = 1\nverb = {verb}\n{what}");
@@ -2114,4 +2155,109 @@ fn clicks_call() {
     // And one that was cut off.
     enrolled(&horizon, "app-1", RecordState::Revoked);
     expect(&stop(), 404, Fail::NotFound);
+}
+
+/// C8 5: who may have a server find something out, what may be asked, and that the answer comes back as the server
+/// signed it.
+#[test]
+fn facts_call() {
+    let horizon = Horizon::start("facts", false);
+    let operator = signed_in(&horizon, "admin-dev", Role::Operator, 42);
+    let layout = &horizon.world.layout;
+
+    // A server that Horizon does not know, one that has sent nothing, and one with 0.1.0, which finds nothing out.
+    expect(&ask_image(&operator), 404, Fail::NotFound);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    expect(&ask_image(&operator), 503, Fail::NodeOffline);
+    report(&horizon, 1, &["photos"]);
+    expect(&ask_image(&operator), 400, Fail::BadVersion);
+    new_report(&horizon);
+
+    // Other questions have a call of their own, or none yet.
+    let start = "format = starwalk-read\nversion = 2\nid = 3q8d5n1w7r2t4y6b9c0e2f4g6h\n";
+    let container = "ab".repeat(32);
+    for (what, question) in [
+        ("nothing", String::new()),
+        ("a report", format!("{start}kind = report\n")),
+        ("a look", format!("{start}kind = look\n")),
+        ("logs", format!("{start}kind = logs\napp = photos\n")),
+        (
+            "docker",
+            format!("{start}kind = docker\ndocker = {container}\n"),
+        ),
+        ("writes", format!("{start}kind = writes\napp = photos\n")),
+        ("no image", format!("{start}kind = image\n")),
+        ("more", format!("{ABOUT_AN_IMAGE}app = photos\n")),
+    ] {
+        let refused = ask_facts(&operator, &question);
+        assert_eq!(refused.status, 400, "{what}");
+        assert_eq!(refusal(&refused), Some(Fail::BadFormat), "{what}");
+    }
+    assert!(files(&horizon).is_empty(), "one of these is on its way");
+
+    // Horizon puts its own id in, and passes the rest on. Answers of another server and to another question do not
+    // count, and the right one comes back byte for byte.
+    std::thread::scope(|scope| {
+        let call = scope.spawn(|| ask_image(&operator));
+        let mut asked = None;
+        wait_for("a question", || {
+            asked = files(&horizon)
+                .iter()
+                .find(|name| name.asks == Asks::Read)
+                .and_then(|name| outbox::read(layout, "app-1", name).ok()?);
+            asked.is_some()
+        });
+        let asked = v2::wire::Read::parse(&asked.unwrap().parts[0]).unwrap();
+        assert_ne!(asked.id, "3q8d5n1w7r2t4y6b9c0e2f4g6h");
+        let sent = v2::wire::Read::parse(ABOUT_AN_IMAGE.as_bytes()).unwrap();
+        assert_eq!((asked.kind, &asked.image), (sent.kind, &sent.image));
+        let mut view = sw_store::View::open(&layout.view_db()).unwrap();
+        let mut put = |node: &str, id: &str, document: &[u8]| {
+            view.put_facts(node, id, now(), document, b"signed")
+                .unwrap();
+        };
+        put("web-1", &asked.id, b"of another server");
+        put("app-1", &sent.id, b"to another question");
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!call.is_finished());
+        put("app-1", &asked.id, b"what the server found");
+        let answer = call.join().unwrap();
+        assert_eq!(answer.status, 200, "{:?}", refusal(&answer));
+        assert_eq!(
+            sw_api::parts::parse(&answer.body).unwrap(),
+            [b"what the server found".as_slice(), b"signed"]
+        );
+    });
+    wait_for("an empty outbox", || files(&horizon).is_empty());
+
+    // No answer. The question goes away, so that the server does not look for nobody.
+    let started = Instant::now();
+    expect(&ask_image(&operator), 504, Fail::Timeout);
+    assert!(started.elapsed() >= Duration::from_secs(3));
+    assert!(files(&horizon).is_empty());
+
+    // A server that has been silent for longer than 100 seconds, and one that was cut off.
+    horizon.later(101);
+    expect(&ask_image(&operator), 503, Fail::NodeOffline);
+    enrolled(&horizon, "app-1", RecordState::Revoked);
+    expect(&ask_image(&operator), 404, Fail::NotFound);
+}
+
+/// C5 10: a server takes 30 questions about images in a minute. Horizon says so, and does not send one more that the
+/// server would leave without an answer.
+#[test]
+fn a_server_is_asked_about_thirty_images_a_minute() {
+    let horizon = Horizon::start("facts-rate", false);
+    let operator = signed_in(&horizon, "admin-dev", Role::Operator, 42);
+    enrolled(&horizon, "app-1", RecordState::Active);
+    new_report(&horizon);
+    std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..31)
+            .map(|_| scope.spawn(|| ask_image(&operator)))
+            .collect();
+        let answers: Vec<Response> = calls.into_iter().map(|c| c.join().unwrap()).collect();
+        let late = answers.iter().filter(|a| a.status == 504).count();
+        let refused = answers.iter().filter(|a| is_rate(a)).count();
+        assert_eq!((late, refused), (30, 1));
+    });
 }

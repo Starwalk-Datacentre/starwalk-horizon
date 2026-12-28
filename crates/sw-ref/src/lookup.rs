@@ -73,9 +73,9 @@ pub static VERSIONS: Schema = schema(
 );
 
 /// Which keys stand beside the first ones: those that must, and those that may.
-type Row = (&'static [&'static str], &'static [&'static str]);
+pub(crate) type Row = (&'static [&'static str], &'static [&'static str]);
 
-fn stands(doc: &Doc, always: &[&str], (must_be, may_be): Row) -> bool {
+pub(crate) fn stands(doc: &Doc, always: &[&str], (must_be, may_be): Row) -> bool {
     let there: BTreeSet<&str> = doc.top_keys().filter(|k| !always.contains(k)).collect();
     must_be.iter().all(|k| there.contains(k))
         && there

@@ -389,6 +389,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "facts"
+path = "fuzz_targets/facts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "versions"
 path = "fuzz_targets/versions.rs"
 test = false

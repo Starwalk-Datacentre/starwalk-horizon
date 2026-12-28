@@ -43,6 +43,8 @@ pub(crate) struct App {
     pub body_wait: Duration,
     /// How long a node has to answer a read of logs (C8 5).
     pub logs_wait: Duration,
+    /// How long a node has to find something out (C10 4.5).
+    pub facts_wait: Duration,
     /// How long a node has to answer a click (C5 7.1).
     pub click_wait: Duration,
     /// How long a page is kept open.

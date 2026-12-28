@@ -42,6 +42,8 @@ Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 1
 
 **Revision 33** (27 Dec 2026) lets the lookup start a long list of versions at the one that runs today. Without it the versions of an image with tens of thousands of tags would never show.
 
+**Revision 34** (28 Dec 2026) is about what a server finds out about an image. One key gets another name, because it clashed with the version line that every document has, and the lookup hands on an image's date, size, user, check and source link.
+
 ## How a contract is laid out
 
 Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets that must exist (names only), and last, **what an attacker gets** as a table.

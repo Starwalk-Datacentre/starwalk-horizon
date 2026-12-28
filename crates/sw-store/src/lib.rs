@@ -28,8 +28,8 @@ pub use people::{
     State, StoredSignature, revoked_people, settle_restored,
 };
 pub use view::{
-    Answered, Health, HeldLogs, HeldReceipt, LOGS_KEPT, Point, Put, Reading, ReceiptRow, ReportRow,
-    SignedReport, Step, Usage, VIEW_OLDEST, VIEW_VERSION, View,
+    Answered, FACTS_KEPT, Health, HeldFacts, HeldLogs, HeldReceipt, LOGS_KEPT, Point, Put, Reading,
+    ReceiptRow, ReportRow, SignedReport, Step, Usage, VIEW_OLDEST, VIEW_VERSION, View,
 };
 
 /// Why the storage did not do what was asked.

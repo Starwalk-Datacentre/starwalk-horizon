@@ -80,6 +80,8 @@ fn folders(outbox: &std::path::Path) -> io::Result<Vec<String>> {
 enum Awaited {
     /// The logs with its id.
     Logs(String),
+    /// The facts with its id.
+    Facts(String),
     /// The next report.
     Report,
     /// An answer that no table holds yet. The file goes after its time.
@@ -92,7 +94,8 @@ fn awaited(header: &[u8]) -> Option<Awaited> {
         return Some(match read.kind {
             ReadKind::Logs => Awaited::Logs(read.id),
             ReadKind::Report | ReadKind::Look => Awaited::Report,
-            ReadKind::Docker | ReadKind::Image | ReadKind::Writes => Awaited::Nothing,
+            ReadKind::Image => Awaited::Facts(read.id),
+            ReadKind::Docker | ReadKind::Writes => Awaited::Nothing,
         });
     }
     let read = wire::Read::parse(header).ok()?;
@@ -170,6 +173,7 @@ fn over(layout: &Layout, view: &View, node: &str, name: &Name, now: u64) -> io::
                 Some(Awaited::Logs(id)) => view
                     .read_answered(node, Some(&id), name.queued)
                     .map_err(database)?,
+                Some(Awaited::Facts(id)) => view.facts(node, &id).map_err(database)?.is_some(),
                 Some(Awaited::Report) => view
                     .read_answered(node, None, name.queued)
                     .map_err(database)?,

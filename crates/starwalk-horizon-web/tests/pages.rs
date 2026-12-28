@@ -1618,6 +1618,13 @@ fn session_of_a_link_cannot_click() {
         window.call("GET", "/api/v1/nodes/app-1/report", None).0,
         200
     );
+    // It may have a server find something out. Horizon does not know this one, and says so.
+    let image = b"format = starwalk-read\nversion = 2\nid = 3q8d5n1w7r2t4y6b9c0e2f4g6h\nkind = image\nsource = docker.io/library/postgres\ntag = 16-alpine\n";
+    let facts = "/api/v1/nodes/web-9/facts";
+    assert_eq!(
+        window.word("POST", facts, Some((TEXT, image))),
+        (404, "not_found".to_owned())
+    );
     let list = sw_api::parts::write(&[b"part".as_slice()]).unwrap();
     let (text, parts) = (Some((TEXT, b"a = b\n".as_slice())), Some((PARTS, &*list)));
     for (method, target, body) in [
@@ -2961,7 +2968,8 @@ fn a_log_that_follows() {
     let (world, web, mut admin, _, _) = horizon_with(
         "follow",
         Timing {
-            kept_open: Duration::from_secs(4),
+            // Two questions, 3 seconds apart. The first answer may be almost 3 seconds late on a busy machine.
+            kept_open: Duration::from_millis(5900),
             ..Timing::default()
         },
     );

@@ -742,6 +742,21 @@ pub fn list(data: &[u8]) -> Result<(), Fault> {
     )
 }
 
+/// The fuzz target `facts`: arbitrary bytes into the reader of what a server found out.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn facts(data: &[u8]) -> Result<(), Fault> {
+    use v2::facts::{Facts, SCHEMA};
+    both(
+        data,
+        "format = starwalk-facts\nversion = 1\n",
+        SCHEMA.max_bytes,
+        Facts::parse,
+        Facts::to_bytes,
+    )
+}
+
 /// The fuzz target `versions`: arbitrary bytes into the readers of a question to the lookup, of its answer, and of what
 /// a server saw.
 ///

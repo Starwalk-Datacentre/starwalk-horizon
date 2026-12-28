@@ -239,6 +239,7 @@ fn is_covered(group: &str) -> bool {
             | "lookup"
             | "found"
             | "versions"
+            | "facts"
     )
 }
 
@@ -613,6 +614,7 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         "lookup" => v2::lookup::Lookup::parse(input)?.to_bytes(),
         "found" => v2::lookup::Found::parse(input)?.to_bytes(),
         "versions" => v2::lookup::Versions::parse(input)?.to_bytes(),
+        "facts" => v2::facts::Facts::parse(input)?.to_bytes(),
         "appstate" => {
             let state = v2::appstate::AppState::parse(input)?;
             // As for version 1 of the state (G11).

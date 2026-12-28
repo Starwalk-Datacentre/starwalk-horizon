@@ -13,6 +13,7 @@ pub mod b64;
 pub mod caps;
 pub mod checks;
 pub mod examples;
+pub mod facts;
 pub mod frames;
 pub mod internal;
 pub mod lookup;
