@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -32,10 +33,17 @@ use sw_docs::v2::{Action, Published, Running};
 use sw_sig::sha256;
 use sw_text::{InnerPort, Subnet};
 
-static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+thread_local! {
+    /// What this test was told. Each test has a thread of its own, and counts its own lines only.
+    static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
 fn log(line: &str) {
-    LOG.lock().unwrap().push(line.to_owned());
+    LOG.with_borrow_mut(|lines| lines.push(line.to_owned()));
+}
+
+fn told() -> Vec<String> {
+    LOG.with_borrow(Clone::clone)
 }
 
 /// The kernel's filter behind `nft`, which shows a rule in its own words, and never as it was written.
@@ -460,10 +468,7 @@ fn filter_comes_back() {
     let now = kernel().table.clone().unwrap();
     assert!(now.contains("elements = { 992, 996 }"), "{now}");
     // Without `nft` it is said that the filter is not there, once, and it comes when `nft` does.
-    let count = |words: &str| {
-        let lines = LOG.lock().unwrap();
-        lines.iter().filter(|l| l.contains(words)).count()
-    };
+    let count = |words: &str| told().iter().filter(|l| l.contains(words)).count();
     let said = || count("is not in place");
     let (before, blamed) = (said(), count("somebody changed the filter"));
     kernel().broken = true;
@@ -556,9 +561,7 @@ fn page_opens_for_the_home_network_only() {
     assert_eq!((now.home, now.open.len()), (Some(home("10.0.0.7", 24)), 0));
     assert_eq!(set("near").as_deref(), Some("10.0.0.0/24"));
     assert_eq!(place.kernel.0.lock().unwrap().loads, loads + 1);
-    let said = LOG
-        .lock()
-        .unwrap()
+    let said = told()
         .iter()
         .any(|line| line.contains("is 10.0.0.7 at home now"));
     assert!(said);
@@ -566,7 +569,7 @@ fn page_opens_for_the_home_network_only() {
     tables(&place, "10.0.0.8", &[]);
     assert_eq!(look().home, Some(home("10.0.0.8", 24)));
     look();
-    let lines = LOG.lock().unwrap().clone();
+    let lines = told();
     let said = lines
         .iter()
         .filter(|line| line.contains("is 10.0.0.8 at home now"));

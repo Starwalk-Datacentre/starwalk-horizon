@@ -1,6 +1,6 @@
 # C8 Proposal API
 
-Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 14 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 14 with those answers?", he answered "Apply it (Recommended)". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 16 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 16 to C8?", he answered "Apply it (Recommended)". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 29 of 27 Dec 2026, points A, B, C, D, G and H, was approved by Rohan on 27 Dec 2026: asked "Release 0.1.2 now, including the six small contract changes it needs?", he answered "Yes, release it". Revision 31 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve C12 with my view on the six choices, and C11 changes A to C?", he answered "Approve all". Revision 32 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve contracts revision 32, points A to F?", he answered "Approve A to F". See `conventions.md` section 11.
+Status: **frozen.** Written by the platform agent, 18 Dec 2026. Batch C approved by Rohan, 18 Dec 2026: asked "Approve batch C?", he answered "Approve it". A change starts as a dated revision in `conventions.md` section 11. Revision 4 of 19 Dec 2026 (batch D) was approved by Rohan on 19 Dec 2026: asked "Approve batch D?", he answered "Approve it". Revision 6 of 20 Dec 2026 was approved by Rohan on 20 Dec 2026: asked "Apply revision 6, as proposed, to the contracts?", he answered "Approve it". Revision 12 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 12 to the frozen contracts?", he answered "Apply it (Recommended)". Revision 14 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 14 with those answers?", he answered "Apply it (Recommended)". Revision 15 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "How should I fix it (contract revision 15, part A)?", he answered "Agent drops it (Recommended)", and asked "Should sw keep the server's policy (contract revision 15, part B)?", he answered "Keep it (Recommended)". Revision 16 of 22 Dec 2026 was approved by Rohan on 22 Dec 2026: asked "Apply contract revision 16 to C8?", he answered "Apply it (Recommended)". Revision 21 of 23 Dec 2026 was approved by Rohan on 23 Dec 2026: asked "Do you approve contracts revision 21, points A to E?", he answered "Approve it". Revision 23 of 24 Dec 2026 was approved by Rohan on 24 Dec 2026: asked "Do you approve contracts revision 23, points A to J?", he answered "Approve it". Revision 24 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve the design and contracts revision 24, so I start with part 1?", he answered "Start building". Revision 25 of 25 Dec 2026 was approved by Rohan on 25 Dec 2026: asked "Do you approve contracts revision 25, points A, B and C?", he answered "Approve all three". Revision 29 of 27 Dec 2026, points A, B, C, D, G and H, was approved by Rohan on 27 Dec 2026: asked "Release 0.1.2 now, including the six small contract changes it needs?", he answered "Yes, release it". Revision 31 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve C12 with my view on the six choices, and C11 changes A to C?", he answered "Approve all". Revision 32 of 27 Dec 2026 was approved by Rohan on 27 Dec 2026: asked "Do you approve contracts revision 32, points A to F?", he answered "Approve A to F". Revision 36 of 28 Dec 2026 was approved by Rohan on 28 Dec 2026: asked "Do you approve A to E, with the two trial packages on the Arch machine?", he answered "Approve all of it". See `conventions.md` section 11.
 
 **Revisions 23 and 24 are approved and not built yet.** This text is what gets built next. What release 0.1.0 does is in [this file at the tag `v0.1.0`](https://github.com/Starwalk-Datacentre/starwalk-horizon/blob/v0.1.0/docs/contracts/proposal-api.md).
 
@@ -117,15 +117,15 @@ The two documents:
 
 ### 4.1 The window, and the link that opens it
 
-A button on a page opens `starwalk:<Horizon's host>/<code>`. The system hands it to `sw`, which opens its window.
+A button on a page opens `starwalk:<Horizon's host>/<code>`. The system hands it to the window, a small program that only draws. The window starts `sw`, which does everything below, and shows the pages that `sw` writes (C10 3.4). Where both come from is in C9 4.1.
 
 - `sw` compares the host with `horizon` in its own `sw.conf`. Another host: it says so and connects to nothing.
 - The code is an `id`. Horizon makes it for one person and one request. It works once, for 5 minutes, on a connection with that person's certificate.
-- `sw` sends it with `POST /api/v1/open` and gets a session of 15 minutes. With it `sw` can read this request, the list of changes that the link is about (section 5), reports and approvals, ask a server for facts, and send one approval or one list. It cannot click, read logs, add a server or remove one.
+- `sw` sends it with `POST /api/v1/open` and gets a session of 15 minutes. With it `sw` can read this request, the list of changes that the link is about (section 5), reports and approvals, ask a server for facts, and send one approval or one list. For a link about `deploy <node> <app>` or `change <node> <app>` it can also read the draft of that app (section 5), and of no other. It cannot change a draft, click, read logs, add a server or remove one.
 
 So the page and the window need one touch together, not two. A link from a stranger's page opens at most a window with a request that this person asked for in Horizon.
 
-**In the window** a person drops a compose file, pastes a `docker run` line, types a name, or picks from the server's Docker. All four become the same request. Passwords are typed here and nowhere else.
+**In the window** a person drops a compose file, pastes a `docker run` line, types a name, or picks from the server's Docker. All four become the same request. Passwords are typed here and nowhere else. When there is no `identity.pem`, the window asks for the passphrase of the package first, as `sw login` does (3.1).
 
 **`starwalk-open`**, version 1, has one key: `code`, an `id`.
 
@@ -290,6 +290,13 @@ A taken Horizon can skip all of this. The node checks everything again (C2 5).
 4. Sign those bytes with OpenSSH: `ssh-keygen -Y sign -f <key> -n starwalk-intent <file>`, and for a list `-n starwalk-list`. The admin touches the key.
 5. `POST /api/v1/proposals/<id>/signature` with the signature file.
 
+**A PIN or a passphrase, in the window.** `ssh-keygen` has no terminal there. When it needs a PIN of the key, or the passphrase of a key file, it asks a helper program, which is a normal part of OpenSSH.
+
+- `sw` starts `ssh-keygen` with `SSH_ASKPASS` as its own path and `SSH_ASKPASS_REQUIRE` as `force`. `ssh-keygen` then starts `sw` with its question as the only argument. `sw` knows by `SW_ASK`, the path of a socket, that it was started for this.
+- That `sw` hands the question over the socket to the first one, which shows it in the window as text. The answer comes back the same way, and goes to `ssh-keygen` on its standard output.
+- The socket is in a new folder of mode 0700, takes a caller of the same user only, and is gone when the signing has ended. A question has at most 1024 bytes, an answer at most 512. After 120 seconds without an answer the signing ends.
+- An answer stands in no argument, no environment, no file and no log, and is wiped after use. The window never answers for the person.
+
 ### 5.3 The commands of `sw`
 
 | Command | Does |
@@ -297,7 +304,8 @@ A taken Horizon can skip all of this. The node checks everything again (C2 5).
 | `sw login [--horizon <host>[:<port>]] [--package <file>] [--key <file>]` | Signs in (3.1 and 4). The first time it needs `--horizon` and `--package`, and keeps them in `sw.conf` and `package.p12`. After that it needs nothing. It asks for the passphrase only when there is no `identity.pem` |
 | `sw logout` | Removes `identity.pem` and `session` |
 | `sw proposals` | Lists the proposals: the short reference, the action, the app, the node and environment, the signatures held and the time left |
-| `sw open <link>` | What the browser calls (4.1) |
+| `sw open <link>` | Opens the window with a link that was copied by hand. Where there is no window, it says so and names the command for the terminal |
+| `sw window` | What the window starts (C10 3.4). It is not for people |
 | `sw approve <short reference> [--key <file>]` | The steps of 5.2, for a second person or without a window. The sentences of C2 7 come first, then the full text. It signs in first if there is no live session |
 | `sw app add <node> <a name, a file or a docker run line>` | The window's work in the terminal, with the same sentences |
 | `sw app edit`, `sw app remove`, `sw app restore <node>/<app>` | |
@@ -621,6 +629,8 @@ With revision 23. Each name is a test that must exist before the part it names i
 
 With revision 24, in the same way: `changes_take_the_closed_list_only`, `changes_stand_beside_what_holds_now`, also after somebody else has changed the app, `changes_belong_to_one_person`, `page_takes_no_password`, `approval_in_force_is_kept`. Fuzz target: `changes`.
 
+With revision 36, in the same way: `pin_is_in_no_list_of_processes`, `link_reads_only_its_own_draft`.
+
 ## 11. What an attacker gets
 
 | If this happens | They get |
@@ -631,6 +641,7 @@ With revision 24, in the same way: `changes_take_the_closed_list_only`, `changes
 | A copy of `identity.pem` | A connection to Horizon, until the certificate ends or is revoked. No login: that needs the password or a touch |
 | A link on a stranger's page | At most a window that says that the code is not valid. No signature and no session |
 | The session of a link | 15 minutes to read, to ask for facts and to send one approval or one list. No click, no log and no server added |
+| Another program of the same person that asks for the PIN | What it can do today: show a window that looks like ours. The socket of `sw` answers `ssh-keygen` and never shows a PIN again |
 | A taken Horizon that changes a list of changes, or makes one up | A window that shows these changes, each beside the value that holds now, and an access first. Who reads it sees it, and who does not read it signs it. That is so with any request |
 | Somebody types a password into a variable on a page | Horizon refuses it when its name or its form gives it away. When neither does, Horizon has it in plain text, as every variable |
 | A taken Horizon that changes the approval that it keeps | A page that is wrong. What an app may do is decided on the server, which has its own copy |

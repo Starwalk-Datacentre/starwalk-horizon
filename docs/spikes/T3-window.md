@@ -2,7 +2,7 @@
 
 Trial result, 28 Dec 2026. Throwaway work, not a contract. Two small programs showed the same made up request: a new app, what it may do, who can open it, a password field and a button. Neither signed anything, held a key or used the network.
 
-**Tried on** a Mac with Apple silicon and 8 GB of memory, macOS 27. The numbers for Linux come from the package lists only. Nothing was built or started there.
+**Tried on** a Mac with Apple silicon and 8 GB of memory, macOS 27. The numbers for Linux in this table come from the package lists only. The web view was built and used on Linux later the same day, see below.
 
 | | The system's web view (`wry` 0.58, `tao` 0.38) | Draws itself (`egui`, `eframe` 0.38) |
 |---|---|---|
@@ -37,10 +37,27 @@ Trial result, 28 Dec 2026. Throwaway work, not a contract. Two small programs sh
 
 - The window can use the style of the pages.
 - The button's answer is a page of Horizon that goes on to the window. The header stays as it is.
-- On a Mac the window is a small app beside `sw`. Who puts it there, and where, goes into C9 4.1 before it is built.
-- On Linux `sw` is one static file today, and a window cannot be part of such a file. How the window gets there is still to be tried. The terminal can do everything that the window can.
+- On a Mac the window is a small app beside `sw`. Who puts it there, and where, is in C9 4.1 (contracts revision 36).
+- On Linux `sw` is one static file, and a window cannot be part of such a file. So the window is a program of its own on both systems. The terminal can do everything that the window can.
 
-**Not tried:** the link from Chrome and Firefox, how often Safari asks before it opens the window, a screen reader, light mode, and Linux.
+**The web view on Linux,** 28 Dec 2026, on Arch Linux with GNOME 51, GTK 3.24 and WebKitGTK 2.54, in a desktop session without a screen, with keys pressed by a program:
+
+| Question | Answer |
+|---|---|
+| Does it look the same? | Yes, with the same page and style |
+| Time to open | 0.4 to 0.7 seconds |
+| Size and memory | 0.8 MB. 96 MB, and about 220 MB in two programs of the system, without a graphics card |
+| Does a form arrive whole? | Yes, with special characters and umlauts. `wry` needs its option `linux-body` for that |
+| Is script off? | Yes, also for the program itself |
+| The Tab key | Reaches the choice, the password, the document and the button, in that order |
+| What a screen reader gets | Every control with its name and its explanation. Read by a program, not heard |
+| The link, through the desktop | One `.desktop` file is enough. `gio open` and `xdg-open` hand it over whole |
+| The link, from Firefox 160 and Brave 1.98 | Both ask first, by the name StarWalk, with a box to remember the answer. The page that goes on by itself works in both. The last press on their button was not made |
+| A passphrase without a terminal | `ssh-keygen` asks a helper program, only with `SSH_ASKPASS_REQUIRE=force`. It asks once |
+
+The WebKitGTK of the package list was newer than one library of that machine, which reads pictures in the JPEG XL format. The trial used the older one. The window shows no such picture.
+
+**Not tried:** how often Safari asks before it opens the window, Chrome itself, a person with a screen reader, light mode, a PIN of a real security key, an app in `/Library/StarWalk`, and Debian or Ubuntu with a desktop.
 
 ## What an attacker gets
 

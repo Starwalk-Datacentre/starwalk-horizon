@@ -1721,15 +1721,70 @@ fn session_of_a_link_reads_the_changes_it_is_about() {
     for (window, target) in [
         (&change, changes("app-1", "shop")),
         (&change, changes("app-2", "photos")),
-        (&change, "/api/v1/nodes/app-1/apps/photos/draft".to_owned()),
         (&deploy, changes("app-1", "photos")),
     ] {
         assert_eq!(window.word("GET", &target, None), forbidden(), "{target}");
     }
-    let draft = sw_api::parts::write(&[b"services: {}".as_slice()]).unwrap();
-    let put = Some((sw_api::PARTS, &*draft));
-    let target = "/api/v1/nodes/app-1/apps/photos/draft";
-    assert_eq!(change.word("PUT", target, put), forbidden());
+}
+
+/// C8 4.1, revision 36: a link that is about changing an app reads the draft of this app, to show what is new in the
+/// file. It reads no other draft and changes none, and a link about something else reads none.
+#[test]
+fn link_reads_only_its_own_draft() {
+    let (world, web, _, _, _) = horizon("link-draft");
+    enrolled(&world, &["app-1", "app-2"]);
+    let at = web.address();
+    let (person, _, _) = member(&world, at, "admin-dev", Role::Admin);
+    for (node, app) in [("app-1", "photos"), ("app-1", "shop"), ("app-2", "photos")] {
+        let draft = sw_store::NewDraft {
+            node,
+            app,
+            draft: "services: {}",
+            person: "admin-ops",
+        };
+        world.people().put_draft(&draft, now()).unwrap();
+    }
+    let draft = |node: &str, app: &str| format!("/api/v1/nodes/{node}/apps/{app}/draft");
+    let parts = sw_api::parts::write(&[b"services: {}".as_slice()]).unwrap();
+    let forbidden = || (403, "forbidden".to_owned());
+    for (token, about, reads) in [
+        ("4c7n0w3z6r9t2y5b8d1f4h7k0m", "change app-1 photos", true),
+        ("6t9y2b5d8f1h4k7n0q3s6v9x2z", "deploy app-1 photos", true),
+        ("1a4c7n0w3z6r9t2y5b8d1f4h7k", "stop app-1 photos", false),
+        ("2b5d8f1h4k7n0q3s6v9x2z5c8e", "deploy app-1", false),
+        (
+            "3c6f9h2k5n8q1s4v7x0z3b6d9g",
+            "approve 11111111aaaaaaaaaaaaaaaaaa",
+            false,
+        ),
+    ] {
+        let digest = sha256(&person.certificate);
+        let hash = sha256(token.as_bytes());
+        let end = now() + 900;
+        let opened =
+            world
+                .people()
+                .open_link_session(&hash, "admin-dev", &digest, about, now(), end);
+        opened.unwrap();
+        let window = Window {
+            token: Some(token.to_owned()),
+            ..Window::of(&world, at, &person)
+        };
+        if reads {
+            let (status, body) = window.call("GET", &draft("app-1", "photos"), None);
+            assert_eq!((status, &body), (200, &parts), "{about}");
+        } else {
+            let answer = window.word("GET", &draft("app-1", "photos"), None);
+            assert_eq!(answer, forbidden(), "{about}");
+        }
+        for (node, app) in [("app-1", "shop"), ("app-2", "photos")] {
+            let answer = window.word("GET", &draft(node, app), None);
+            assert_eq!(answer, forbidden(), "{about}: {app} on {node}");
+        }
+        let put = Some((sw_api::PARTS, &*parts));
+        let answer = window.word("PUT", &draft("app-1", "photos"), put);
+        assert_eq!(answer, forbidden(), "{about}");
+    }
 }
 
 /// C8 4.1: a window that was opened to write an approval sends one, and no second one. It signs nothing that others asked

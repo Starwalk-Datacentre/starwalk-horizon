@@ -258,3 +258,10 @@ C9	log_never_outgrows_its_limit	2.2	test
 C9	log_has_no_gap_between_two_files	2.2	test
 C9	log_search_ends_in_time	2.1	test
 C9	log_file	2.1	fuzz
+C8	link_reads_only_its_own_draft	2.2	test
+C8	pin_is_in_no_list_of_processes	2.2	test
+C9	installer_window	2.2	test
+C9	window_starts_only_our_sw	2.2	test
+C10	window_takes_only_whole_messages	2.2	test
+C10	window_and_sw_of_two_versions	2.2	test
+C10	window_frames	2.2	fuzz

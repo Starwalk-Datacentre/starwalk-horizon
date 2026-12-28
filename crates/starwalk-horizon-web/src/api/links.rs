@@ -6,7 +6,8 @@
 
 use sw_api::{Call, Fail};
 use sw_docs::SessionDoc;
-use sw_docs::v2::open::{About, Open};
+use sw_docs::v2::Action;
+use sw_docs::v2::open::{About, For, Open};
 use sw_sig::new_id;
 
 use super::{Answer, from_refusal, internal, text};
@@ -105,6 +106,16 @@ pub(super) fn may(app: &App, about: &About, call: &Call<'_>) -> Result<bool, Fai
         (Call::Changes { node, app }, About::Change { node: of, app: one }) => {
             node == of && app == one
         }
+        // The draft of the app that is changed. Changing the draft is not for a link.
+        (
+            Call::Draft { node, app },
+            About::Change { node: of, app: one }
+            | About::Ask {
+                action: Action::Deploy,
+                node: of,
+                what: For::App(one),
+            },
+        ) => node == of && app == one,
         // Whoever signs a list has to see all of it.
         (Call::Proposal(id), About::Approve(one)) => id == one || in_one_list(app, id, one)?,
         _ => false,

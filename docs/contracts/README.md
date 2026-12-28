@@ -46,6 +46,8 @@ Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 1
 
 **Revision 35** (28 Dec 2026) lets a server ask registries several questions at the same time, each in a process of its own.
 
+**Revision 36** (28 Dec 2026) says how StarWalk's window gets onto a person's computer, and how it works together with `sw`. The window only draws. `sw` does the work.
+
 ## How a contract is laid out
 
 Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets that must exist (names only), and last, **what an attacker gets** as a table.
