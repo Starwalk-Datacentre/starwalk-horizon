@@ -88,6 +88,8 @@ pub(crate) struct Report {
     /// The server still has 0.1.0. Horizon sends it no work until it is updated (C5 3).
     pub outdated: bool,
     pub time: u64,
+    /// The epoch and the number of the newest receipt that the server had written.
+    pub newest: (u32, u32),
     pub agent_version: (u16, u16, u16),
     pub policy_version: u32,
     pub policy_digest: [u8; 32],
@@ -149,6 +151,7 @@ macro_rules! common {
         Report {
             outdated: $outdated,
             time: $report.time,
+            newest: ($report.epoch, $report.rseq),
             agent_version: $report.agent_version,
             policy_version: $report.policy_version,
             policy_digest: $report.policy_digest,
@@ -423,6 +426,8 @@ pub(crate) struct Signature {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Receipt {
     pub time: u64,
+    /// The epoch of the server's records and its number there.
+    pub at: (u32, u32),
     pub about: About,
     pub reference: Option<String>,
     /// What was done. A receipt of version 1 does not say.
@@ -450,6 +455,7 @@ pub(crate) fn receipt(document: &[u8]) -> Option<Receipt> {
     if is_version_1(document) {
         let receipt = reports::Receipt::parse(document).ok()?;
         return Some(Receipt {
+            at: (receipt.epoch, receipt.rseq),
             place: format!("{}.{}", receipt.epoch, receipt.rseq),
             images: Vec::new(),
             container: None,
@@ -481,6 +487,7 @@ pub(crate) fn receipt(document: &[u8]) -> Option<Receipt> {
     }
     let receipt = v2::receipt::Receipt::parse(document).ok()?;
     Some(Receipt {
+        at: (receipt.epoch, receipt.rseq),
         place: format!("{}.{}", receipt.epoch, receipt.rseq),
         images: receipt
             .images

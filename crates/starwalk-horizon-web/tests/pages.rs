@@ -2698,7 +2698,10 @@ fn the_daily_buttons_of_the_pages() {
     enrolled(&world, &["app-1", "edge-1"]);
     let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
     let begun = now();
-    reported(&mut view, "app-1", 1, begun - 2, &|_| {});
+    // The server has written no receipt yet.
+    let none =
+        |report: &mut sw_docs::v2::report::Report| (report.rseq, report.rdigest) = (0, [0; 32]);
+    reported(&mut view, "app-1", 1, begun - 2, &none);
     reported(&mut view, "edge-1", 1, begun - 900, &|_| {});
 
     let layout = world.layout.clone();
@@ -2772,7 +2775,14 @@ fn the_daily_buttons_of_the_pages() {
             .any(|name| name.asks == sw_horizon::outbox::Asks::Read),
         "{asked:?}"
     );
-    reported(&mut view, "app-1", 2, now() + 1, &|_| {});
+    // A report that does not know the receipt was made before it, whatever its time says.
+    reported(&mut view, "app-1", 2, now() + 1, &none);
+    let page = admin.get("/apps/app-1/shop").text();
+    assert!(page.contains("Restarting"), "{page}");
+    // One that knows it was made after it, also in the same second.
+    reported(&mut view, "app-1", 3, receipt.time, &|report| {
+        report.rseq = 1
+    });
     let page = admin.get("/apps/app-1/shop").text();
     let ended = "Could not restart shop on app-1: the health check failed. It was rolled back.";
     assert!(page.contains(ended), "{page}");
@@ -2802,13 +2812,13 @@ fn the_daily_buttons_of_the_pages() {
     assert!(page.contains("app-1 is locked."), "{page}");
     assert!(page.contains("Locking"), "{page}");
     // As soon as the server reports the lock, that is what the page says.
-    reported(&mut view, "app-1", 3, now() + 2, &|report| {
+    reported(&mut view, "app-1", 4, now() + 2, &|report| {
         report.locked = Some(report.time);
     });
     let page = admin.get("/servers/app-1").text();
     assert!(page.contains("Locked since a moment ago"), "{page}");
     assert!(!page.contains("Locking"), "{page}");
-    reported(&mut view, "app-1", 4, now() + 3, &|_| {});
+    reported(&mut view, "app-1", 5, now() + 3, &|_| {});
 
     // A server that is offline gets nothing.
     let answer = admin.post(

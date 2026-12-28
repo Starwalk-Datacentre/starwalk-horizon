@@ -27,7 +27,7 @@ The rules of phase 1 hold (`docs/phase1-plan.md` section 2): the contract is the
 
 - **Each part ends with something Rohan presses himself,** on a test machine that he opens in his browser. When he says that it is right, he commits it, and the next part starts.
 - **What was never tried is tried first.** A trial is throwaway code, and its result is two pages in `docs/spikes/`.
-- **No release in between.** `main` moves on, the guide goes on describing 0.1.0, and a page that is not finished says so. A fix for 0.1.0 comes from a branch at its tag, so it never waits for this work.
+- **An alpha, a beta, then the release** (Rohan, 28 Dec 2026). The alpha comes when part 2 works, because a version that cannot add an app is of no use to anybody. The release comes when he has run Horizon on his own servers without downtime. Until then `main` moves on, the guide goes on describing 0.1, and a page that is not finished says so. A fix for 0.1.0 comes from a branch at its tag, so it never waits for this work.
 - **His own Horizon is not touched.** It stays on 0.1.0 until he updates it.
 
 ## 3. The interface

@@ -155,13 +155,14 @@ pub(crate) fn waiting(
             }
         }
     }
-    // The report that was made after the receipt has the new state.
+    // A report that knows the receipt was made after it, and has the new state. The times do not say so, for both can be
+    // of the same second.
     let shown = |w: &Waiting| {
         let report = nodes
             .iter()
             .find(|n| n.name == w.node)
             .and_then(|n| n.report.as_ref());
-        matches!((&w.ended, report), (Some(ended), Some(report)) if report.time > ended.time)
+        matches!((&w.ended, report), (Some(ended), Some(report)) if report.newest >= ended.at)
     };
     ask.retain(|node| {
         pressed
