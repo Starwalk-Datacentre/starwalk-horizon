@@ -63,6 +63,8 @@ pub struct Folders {
     pub horizon: PathBuf,
     /// The kernel's tables of the server's network: `/proc/1/net`.
     pub tables: PathBuf,
+    /// Where `catatonit` can be: [`crate::install::CATATONIT`].
+    pub catatonit: Vec<PathBuf>,
 }
 
 impl Folders {
@@ -78,6 +80,7 @@ impl Folders {
             system: PathBuf::from("/etc/systemd/system"),
             horizon: PathBuf::from("/opt/starwalk/current"),
             tables: PathBuf::from(crate::home::TABLES),
+            catatonit: crate::install::CATATONIT.map(PathBuf::from).to_vec(),
         }
     }
 }

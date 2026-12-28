@@ -163,6 +163,7 @@ fn place() -> Place {
         system: base.join("system"),
         horizon: base.join("horizon"),
         tables: base.join("tables"),
+        catatonit: Vec::new(),
     };
     for folder in [
         &folders.etc,

@@ -258,6 +258,7 @@ impl Server {
             system: base.join("system"),
             horizon: base.join("horizon"),
             tables: base.join("tables"),
+            catatonit: Vec::new(),
         };
         for folder in [&folders.lib, &folders.homes, &folders.etc, &folders.system] {
             std::fs::create_dir_all(folder).unwrap();

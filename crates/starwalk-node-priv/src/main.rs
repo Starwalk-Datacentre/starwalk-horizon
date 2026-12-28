@@ -401,10 +401,13 @@ mod linux {
 mod install {
     #[cfg(target_os = "linux")]
     pub(super) fn check() -> Result<(), String> {
-        use starwalk_node_priv::install::{look, missing, missing_for_apps};
+        use starwalk_node_priv::install::{hint, look, missing, missing_for_apps};
         let host = look();
         let mut lacking = missing(&host);
         lacking.extend(missing_for_apps(&host));
+        if let Some(hint) = hint(&host) {
+            super::say(hint);
+        }
         if lacking.is_empty() {
             super::out(b"this host can be a node\n")
         } else {

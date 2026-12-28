@@ -317,6 +317,7 @@ impl<C: Commands> Apps<C> {
     ) -> Result<(), Trouble> {
         let Change { held, new, .. } = change;
         let user = held.user.as_str();
+        self.can_begin(&held.app, new.deploy.containers.iter())?;
         // What an earlier try left goes first, so that it holds no port and no name.
         if self.account(user).is_some() {
             self.no_trial(until, held)?;
@@ -396,6 +397,24 @@ impl<C: Commands> Apps<C> {
         if let Err(failed) = self.as_user(until, SHORT, &held.user, &words) {
             (self.log)(&brief("keep-log", &failed));
         }
+    }
+
+    /// Whether this server has the first program that a container with `init` starts with. Podman would only say so when
+    /// it starts the container.
+    fn can_begin<'a>(
+        &self,
+        app: &str,
+        mut containers: impl Iterator<Item = &'a Container>,
+    ) -> Result<(), Trouble> {
+        let there = || self.folders.catatonit.iter().any(|path| path.is_file());
+        let Some(one) = containers.find(|one| one.init && !there()) else {
+            return Ok(());
+        };
+        (self.log)(&format!(
+            "{app}: {} asks for a small first program (init), and this server has none: install the package catatonit",
+            one.name
+        ));
+        Err(Trouble::With(one.name.clone(), "start_failed"))
     }
 
     /// Everything that a version needs before it can start, while the old one runs.
@@ -906,6 +925,10 @@ impl<C: Commands> Apps<C> {
     ) -> Result<(), Trouble> {
         let Held { app, user, .. } = held;
         let run = daily_run(held)?;
+        if verb != Action::Stop {
+            // Before the stop: a restart does not end an app that could not start again.
+            self.can_begin(app, run.staying()?.into_iter())?;
+        }
         self.start_manager(until, user)?;
         if verb == Action::Stop {
             // Off for the next start of the server first: a crash in between leaves it as people want it.

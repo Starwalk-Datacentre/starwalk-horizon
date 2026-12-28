@@ -108,12 +108,15 @@ impl Probes for SystemProbes {
             .unwrap_or("")
             .trim_matches('"');
         match id {
-            "debian" | "ubuntu" => "sudo apt install podman uidmap dbus-user-session passt",
-            "fedora" | "rhel" | "rocky" | "almalinux" => {
-                "sudo dnf install podman shadow-utils passt"
+            "debian" | "ubuntu" => {
+                "sudo apt install podman uidmap dbus-user-session passt slirp4netns nftables netavark aardvark-dns catatonit"
             }
-            "arch" => "sudo pacman -S podman passt",
-            _ => "install podman, newuidmap and passt",
+            // Without catatonit: not every version has a package of that name, and an unknown one stops the whole command.
+            "fedora" | "rhel" | "rocky" | "almalinux" => {
+                "sudo dnf install podman shadow-utils passt nftables netavark aardvark-dns"
+            }
+            "arch" => "sudo pacman -S podman passt nftables netavark aardvark-dns",
+            _ => "install podman, newuidmap, passt, nftables, netavark, aardvark-dns and catatonit",
         }
     }
 

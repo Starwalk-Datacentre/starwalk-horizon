@@ -849,7 +849,10 @@ impl Server {
             system: base.join("system"),
             horizon: base.join("horizon"),
             tables: base.join("tables"),
+            catatonit: vec![base.join("nowhere"), base.join("catatonit")],
         };
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("catatonit"), "").unwrap();
         let fake = Fake {
             folders,
             ground: Arc::default(),
@@ -1560,6 +1563,70 @@ fn nothing_starts_without_the_filter() {
     assert_eq!(server.deploy(&change), ended("failed", "no_filter", None));
     let ground = server.ground();
     assert!(ground.runs.is_empty() && ground.manager.is_none());
+}
+
+/// A container with `init` starts with `catatonit`. On a server that has none nothing is touched: what runs runs on, also
+/// at a restart, and what is stopped stays stopped. The container is named.
+#[test]
+fn without_a_first_program_nothing_is_touched() {
+    let refused = |result| ended(result, "start_failed", Some("web"));
+    let mut only_web = three();
+    only_web.containers[2].init = true;
+    for (name, before) in befores() {
+        let server = Server::with(&before);
+        let was = server.there();
+        let there = server.base.join("catatonit");
+        std::fs::remove_file(&there).unwrap();
+        // A link to nothing is none.
+        std::os::unix::fs::symlink(server.base.join("away"), &there).unwrap();
+        let to = change(before.clone(), only_web.clone());
+        let nothing = matches!(before, Before::Nothing);
+        let result = if nothing { "failed" } else { "rolled_back" };
+        assert_eq!(server.deploy(&to), refused(result), "{name}");
+        assert!(server.steps.lock().unwrap().is_empty(), "{name}");
+        if nothing {
+            assert_nothing(&server, name);
+        } else {
+            assert_eq!(server.there(), was, "{name}");
+        }
+        // One that does not ask for it needs none.
+        let without = change(before, three());
+        assert_eq!(server.deploy(&without), applied(), "{name}");
+    }
+
+    let server = Server::with(&today(only_web.clone()));
+    let mut now = held(today(only_web));
+    std::fs::remove_file(server.base.join("catatonit")).unwrap();
+    let was = server.there();
+    server.ground().ran.clear();
+    assert_eq!(server.daily(&now, Action::Restart), refused("failed"));
+    assert_eq!(server.there(), was);
+    let ran = server.ground().ran.join("\n");
+    assert!(!ran.contains(" stop "), "{ran}");
+    assert_eq!(server.daily(&now, Action::Stop), applied());
+    now.stopped = true;
+    assert_eq!(server.daily(&now, Action::Start), refused("rolled_back"));
+    assert!(server.there().runs.is_empty());
+    std::fs::write(server.base.join("catatonit"), "").unwrap();
+    assert_eq!(server.daily(&now, Action::Start), applied());
+}
+
+/// One that runs once is not started by a click, so what it asks for does not count there (C2 3.3).
+#[test]
+fn one_that_runs_once_needs_no_first_program_at_a_restart() {
+    let mut deploy = three();
+    deploy.containers[1].init = true;
+    assert!(deploy.containers[1].once);
+    let before = today(deploy.clone());
+    let server = Server::with(&before);
+    std::fs::remove_file(server.base.join("catatonit")).unwrap();
+    assert_eq!(
+        server.daily(&held(before.clone()), Action::Restart),
+        applied()
+    );
+    let to = change(before, deploy);
+    let refused = ended("rolled_back", "start_failed", Some("init"));
+    assert_eq!(server.deploy(&to), refused);
 }
 
 /// A page that opens in the home network: its port is in the filter before the app starts, which the stand-in checks at

@@ -91,6 +91,17 @@ pub fn settings() -> [(&'static str, String); 6] {
     ]
 }
 
+/// Where Podman finds `catatonit`, the first program of a container with `init`: beside its other programs, or where
+/// programs are.
+pub const CATATONIT: [&str; 6] = [
+    "/usr/local/libexec/podman/catatonit",
+    "/usr/local/lib/podman/catatonit",
+    "/usr/libexec/podman/catatonit",
+    "/usr/lib/podman/catatonit",
+    "/usr/local/bin/catatonit",
+    "/usr/bin/catatonit",
+];
+
 /// What the host has, as the checks find it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Host {
@@ -117,6 +128,8 @@ pub struct Host {
     pub nftables: bool,
     /// Podman's network with names: `netavark` and `aardvark-dns`.
     pub names: bool,
+    /// `catatonit` is there.
+    pub catatonit: bool,
 }
 
 /// What a host lacks, one line each, with the package to install. An empty list means the node
@@ -166,6 +179,15 @@ pub fn missing_for_apps(host: &Host) -> Vec<String> {
     ];
     let lacks = needs.iter().filter(|(there, _)| !there);
     lacks.map(|(_, what)| (*what).to_owned()).collect()
+}
+
+/// What a host lacks that only some apps ask for. It can be a node without it, and refuses such an app by itself.
+#[must_use]
+pub fn hint(host: &Host) -> Option<&'static str> {
+    (!host.catatonit).then_some(
+        "this server has no catatonit. Only an app that asks for a small first program (init) needs it: the package \
+         catatonit",
+    )
 }
 
 /// The users of apps in the text of `/etc/passwd`.
@@ -221,8 +243,8 @@ mod linux {
     use sw_files::Owner;
 
     use super::{
-        AGENT_FOLDER, APPS, FOLDERS, Host, PROGRAMS, SWN, UNITS, USERS, app_users, link, missing,
-        missing_for_apps, settings,
+        AGENT_FOLDER, APPS, CATATONIT, FOLDERS, Host, PROGRAMS, SWN, UNITS, USERS, app_users, hint,
+        link, missing, missing_for_apps, settings,
     };
     use crate::filter::NFT;
 
@@ -287,6 +309,7 @@ mod linux {
                     let there = |name| Path::new(folder).join(name).exists();
                     there("netavark") && there("aardvark-dns")
                 }),
+            catatonit: CATATONIT.iter().any(|path| exists(path)),
         }
     }
 
@@ -337,6 +360,9 @@ mod linux {
         let root = Owner { uid: 0, gid: 0 };
         if rustix::process::geteuid().as_raw() != 0 {
             return Err("the node is installed by root".to_owned());
+        }
+        if let Some(hint) = hint(&host) {
+            say(hint);
         }
         for (user, home) in USERS {
             if owner(user).is_none() {
@@ -445,7 +471,7 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
-    use super::{APPS, Host, UNITS, app_users, link, missing, missing_for_apps};
+    use super::{APPS, Host, UNITS, app_users, hint, link, missing, missing_for_apps};
 
     fn good() -> Host {
         Host {
@@ -460,7 +486,20 @@ mod tests {
             controllers: ["cpu", "memory", "pids"].map(str::to_owned).to_vec(),
             nftables: true,
             names: true,
+            catatonit: true,
         }
+    }
+
+    /// Only some apps ask for `catatonit`, so a server without it can be a node (C9 9.1), and is told of it.
+    #[test]
+    fn a_server_without_catatonit_is_told() {
+        assert_eq!(hint(&good()), None);
+        let without = Host {
+            catatonit: false,
+            ..good()
+        };
+        assert!(hint(&without).unwrap().ends_with("the package catatonit"));
+        assert!(missing(&without).is_empty() && missing_for_apps(&without).is_empty());
     }
 
     #[test]
