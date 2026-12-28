@@ -420,6 +420,15 @@ fn a_change_says_what_was_and_what_is() {
             "|Folder of the server photos|/mnt/photos, as 1000:1000|/mnt/pictures, as 1000:1000",
         ]
     );
+    // Naming no content changes nothing, for what runs stays (C2 3.3). A sentence says so, and there is no row for it.
+    let lines: Vec<&str> = before.lines().collect();
+    let at = lines.iter().position(|l| *l == "version = 2.4.1").unwrap();
+    assert!(lines[at + 1].starts_with("digest = "));
+    let less = [&lines[..at], &lines[at + 2..]].concat().join("\n") + "\n";
+    assert!(change(&before, &less).is_empty());
+    let said = say(&over(&before, &less), Base::Text(before.as_bytes()), &[]).unwrap();
+    let said = sentences(&said).join("\n");
+    assert!(said.contains("The version that runs now stays."), "{said}");
     // A container as a whole.
     let more = before.replace(
         "[container server]",

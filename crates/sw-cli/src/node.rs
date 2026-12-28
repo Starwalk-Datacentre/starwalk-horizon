@@ -17,6 +17,7 @@ use sw_text::{KeyKind, PublicKey, Scalar};
 
 use crate::Fail;
 use crate::commands::{Cx, Live, call, ensure, key_file, keygen_for, printed};
+use crate::folder::Folder;
 use crate::release::{self, Release};
 use crate::{keygen, net, ssh};
 
@@ -257,7 +258,12 @@ fn signed(held: &Held, key: &PublicKey) -> Option<()> {
 
 /// What `sw` keeps about a node it has pinned, if it pinned it (C8 3.1).
 pub(crate) fn record(cx: &Cx<'_>, node: &str) -> Result<Option<SwNode>, Fail> {
-    let Some(bytes) = cx.folder.sub("nodes")?.read(node, MOST_PIN)? else {
+    pinned_in(&cx.folder, node)
+}
+
+/// The same, out of `sw`'s folder.
+pub(crate) fn pinned_in(folder: &Folder, node: &str) -> Result<Option<SwNode>, Fail> {
+    let Some(bytes) = folder.sub("nodes")?.read(node, MOST_PIN)? else {
         return Ok(None);
     };
     SwNode::parse(&bytes)
@@ -267,7 +273,7 @@ pub(crate) fn record(cx: &Cx<'_>, node: &str) -> Result<Option<SwNode>, Fail> {
         .ok_or_else(|| {
             Fail::Refused(format!(
                 "sw's record of {node} is not one it wrote. Remove {}.",
-                cx.folder.path().join("nodes").join(node).display()
+                folder.path().join("nodes").join(node).display()
             ))
         })
 }

@@ -18,8 +18,8 @@ use crate::session::{self, Found, Signed};
 use crate::state::{App, lock};
 use crate::views::errors;
 use crate::{
-    activity, apps, icons, login, logs, members, overview, policy, pressed, requests, search,
-    servers, settings, signing,
+    activity, adding, apps, icons, login, logs, members, overview, policy, pressed, requests,
+    search, servers, settings, signing,
 };
 use sw_form::Form;
 
@@ -324,6 +324,7 @@ async fn signed_in(
         (None, ["apps"]) => apps::list(&ctx, query),
         (None, ["apps", node, name]) => apps::show(&ctx, node, name, query),
         (Some(form), ["apps", node, name]) => pressed::app(&ctx, node, name, &form).await,
+        (Some(_), ["apps", node, name, "changes"]) => adding::go_on(&ctx, node, name),
         (None, ["apps", node, name, "activity"]) => apps::activity(&ctx, node, name, query),
         // Each of the two asks a server, which a request for the headers alone does not.
         (None, ["apps", node, name, "logs"]) if *method == Method::GET => {
@@ -353,6 +354,8 @@ async fn signed_in(
         (Some(form), ["servers", name]) => pressed::server(&ctx, name, &form).await,
         (None, ["servers", name, "activity"]) => servers::activity(&ctx, name, query),
         (None, ["add-server"]) => servers::add(&ctx),
+        (None, ["add-app"]) => adding::form(&ctx, query),
+        (Some(form), ["add-app"]) => adding::add(&ctx, &form),
         (None, ["servers", name]) => servers::show(&ctx, name, query),
         (None, ["servers", name, "remove"]) => servers::removal_form(&ctx, name),
         (Some(form), ["servers", name, "remove"]) => servers::remove(&ctx, name, &form).await,

@@ -24,8 +24,9 @@ pub struct Target {
     pub port: u16,
 }
 
-/// How long a connection waits for Horizon to answer.
-const WAIT: Duration = Duration::from_secs(30);
+/// How long a connection waits for Horizon to answer. Horizon itself waits up to 35 seconds for a server that finds
+/// something out (C8 5).
+const WAIT: Duration = Duration::from_secs(45);
 const CONNECT: Duration = Duration::from_secs(10);
 
 /// What a library said, as printable ASCII and not too long: an error of TLS can carry names out of a

@@ -174,9 +174,8 @@ pub(crate) fn page(
             (note(Weight::Plain, "Your first sign in worked", html! { p { "Go back to the setup page and press Finish." } }, html! {}))
         }
     };
-    let add = html! { @if scene.admin { (adds("Add server", "/add-server", Look::Main)) } };
     if scene.nodes.is_empty() {
-        return html! { (setup) (first_day(first)) @if scene.admin { div class="acts block" { (add) } } };
+        return html! { (setup) (first_day(first)) @if scene.admin { div class="acts block" { (adds("Add server", "/add-server", Look::Main)) } } };
     }
     let apps: Vec<(Placed<'_>, Sign)> = scene
         .apps()
@@ -185,11 +184,8 @@ pub(crate) fn page(
         .collect();
     // An app that is down has the filled button of this page.
     let filled = apps.iter().any(|(_, sign)| *sign == Sign::Bad);
-    let add = if filled {
-        html! { @if scene.admin { (adds("Add server", "/add-server", Look::Outlined)) } }
-    } else {
-        add
-    };
+    let look = if filled { Look::Outlined } else { Look::Main };
+    let add = html! { @if scene.writer { (adds("Add app", "/add-app", look)) } };
     html! {
         (setup)
         (head("Overview", counts(scene, &apps), add))

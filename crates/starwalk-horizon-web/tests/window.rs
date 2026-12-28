@@ -25,14 +25,19 @@ use sw_cli::Fail;
 use sw_cli::commands::system_now;
 use sw_cli::folder::Folder;
 use sw_cli::window::{Setup, run};
-use sw_docs::SwConf;
-use sw_docs::v2::approval::List;
-use sw_docs::v2::open::Window;
+use sw_docs::v2::approval::{Approval, Ask, Change as Act, List, Power};
+use sw_docs::v2::changes::{Asked, Change, Changes};
+use sw_docs::v2::facts::{Facts, Image};
+use sw_docs::v2::open::{Address, Window};
+use sw_docs::v2::policy::{Environment, Set};
+use sw_docs::v2::report::{Report, Updates};
+use sw_docs::{SwConf, SwNode};
 use sw_frame::read_frame;
 use sw_frame::window::{FromWindow, Page, TO_WINDOW};
 use sw_sig::{Namespace, Require, verify};
 use sw_store::Role;
-use sw_text::PublicKey;
+use sw_testkit::TestKey;
+use sw_text::{InnerPort, PublicKey, Scalar};
 
 const ID: &str = "7k2f9qxm4a8b6c3d5e1g0h2j4n";
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -127,7 +132,7 @@ impl Pretend {
 struct Desk {
     world: World,
     /// Horizon runs as long as this is there.
-    _web: Handle,
+    web: Handle,
     visitor: Visitor,
     csrf: String,
     folder: Folder,
@@ -164,7 +169,7 @@ impl Desk {
         folder.write("package.p12", &package).unwrap();
         Desk {
             world,
-            _web: web,
+            web,
             visitor,
             csrf,
             folder,
@@ -582,4 +587,491 @@ fn window_says_what_the_bytes_say() {
     window.says("<span>1.2.4, sha256:");
     assert!(!window.page.contains("You never allowed"));
     window.close();
+}
+
+/// A server that Horizon knows and this computer pinned: `app-1`, with a report that it signs.
+struct Server {
+    key: TestKey,
+    seq: u32,
+}
+
+impl Server {
+    fn new(desk: &Desk) -> Server {
+        let key = TestKey::new(9).unwrap();
+        let public = key.software().unwrap();
+        starwalk_horizon_web::nodes::enrol(
+            &desk.world.layout,
+            "app-1",
+            public.clone(),
+            "admin-ops",
+            now(),
+        )
+        .unwrap();
+        let mut server = Server { key, seq: 0 };
+        server.pinned(desk, public);
+        server.reports(desk, &|_| {});
+        server
+    }
+
+    fn pinned(&self, desk: &Desk, report_key: PublicKey) {
+        let pin = SwNode {
+            node: "app-1".to_owned(),
+            report_key,
+            pinned: now(),
+            epoch: None,
+            rseq: None,
+            rdigest: None,
+            seq: None,
+            bundle: None,
+        };
+        let nodes = desk.folder.sub("nodes").unwrap();
+        nodes.write("app-1", &pin.to_bytes().unwrap()).unwrap();
+    }
+
+    fn sign(&self, document: &[u8]) -> Vec<u8> {
+        self.key.sign_software(Namespace::Report, document).unwrap()
+    }
+
+    fn report(seq: u32) -> Report {
+        let bytes = include_bytes!("../../../tests/vectors/report-2/valid-report.in");
+        let mut report = Report::parse(bytes).unwrap();
+        report.node = "app-1".to_owned();
+        (report.epoch, report.seq, report.time) = (1, seq, now());
+        report.registries = vec!["docker.io".to_owned()];
+        report.environments = vec![
+            Environment::new("production", Set::Normal),
+            Environment::new("strict", Set::Strict),
+        ];
+        report.max_validity = Some(3600);
+        report.home_address = Scalar::Subnet.parse("10.0.0.5/24").unwrap().as_subnet();
+        report
+    }
+
+    /// The next report, with something in it changed.
+    fn reports(&mut self, desk: &Desk, change: &dyn Fn(&mut Report)) {
+        self.seq += 1;
+        let mut report = Server::report(self.seq);
+        change(&mut report);
+        let document = report.to_bytes().unwrap();
+        self.put(desk, &document, &self.sign(&document));
+    }
+
+    fn put(&self, desk: &Desk, document: &[u8], signature: &[u8]) {
+        sw_store::View::open(&desk.world.layout.view_db())
+            .unwrap()
+            .put_report(&sw_store::ReportRow {
+                node: "app-1",
+                epoch: 1,
+                seq: self.seq,
+                received: now(),
+                document,
+                signature,
+                readings: &[],
+            })
+            .unwrap();
+    }
+
+    /// Answers the next question about an image, as the server does and Horizon passes it on.
+    fn answers(&self, desk: &Desk, found: Result<Image, &str>, change: &dyn Fn(&mut Facts)) {
+        let layout = &desk.world.layout;
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let question = loop {
+            if let Some(question) = common::next_question(layout, "app-1") {
+                break question;
+            }
+            assert!(std::time::Instant::now() < until, "nobody asked");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let (source, asked) = question.image.unwrap();
+        let mut facts = Facts {
+            node: "app-1".to_owned(),
+            id: question.id.clone(),
+            time: now(),
+            source,
+            asked,
+            found: found.map(Box::new).map_err(str::to_owned),
+        };
+        change(&mut facts);
+        let document = facts.to_bytes().unwrap();
+        sw_store::View::open(&layout.view_db())
+            .unwrap()
+            .put_facts(
+                "app-1",
+                &question.id,
+                now(),
+                &document,
+                &self.sign(&document),
+            )
+            .unwrap();
+    }
+}
+
+fn nginx() -> Image {
+    let line = Scalar::Line.parse("1.*.*").unwrap();
+    let port = |port| InnerPort { port, udp: false };
+    Image {
+        line: line.as_line().cloned(),
+        version: "1.29.4".to_owned(),
+        digest: [1; 32],
+        made: Some(now() - 40 * 86_400),
+        first_seen: now(),
+        size_mb: Some(60),
+        ports: vec![port(80)],
+        folders: Vec::new(),
+        user: None,
+        health: false,
+        link: None,
+        before: None,
+    }
+}
+
+impl Desk {
+    /// Fills in the page that adds an app, and gives the link that it goes on to.
+    fn adds(&mut self, image: &str, name: &str, port: &str) -> String {
+        let fields = [
+            ("image", image),
+            ("name", name),
+            ("port", port),
+            ("server", "app-1"),
+        ];
+        self.goes_on("/add-app", &fields)
+    }
+
+    /// Presses a button of a page that goes on to the window, and gives the link.
+    fn goes_on(&mut self, to: &str, fields: &[(&str, &str)]) -> String {
+        let csrf = self.csrf.clone();
+        let mut all = vec![("csrf", csrf.as_str())];
+        all.extend_from_slice(fields);
+        let page = self.visitor.post(to, &all);
+        assert_eq!(page.status, 200, "{}", page.text());
+        let page = page.text();
+        let address = page.split("content=\"0;url=").nth(1).unwrap();
+        let address = address.split('"').next().unwrap();
+        assert!(Address::parse(address).is_ok());
+        address.to_owned()
+    }
+
+    /// What this person chose for the app `web` that is there.
+    fn chooses(&self, from: [u8; 32], changes: Vec<Change>) {
+        let list = Changes {
+            node: "app-1".to_owned(),
+            app: "web".to_owned(),
+            approval: Some(from),
+            by: "admin-ops".to_owned(),
+            time: now(),
+            changes,
+        };
+        let list = list.to_bytes().unwrap();
+        let new = sw_store::NewChanges {
+            person: "admin-ops",
+            node: "app-1",
+            app: "web",
+            list: &list,
+            digest: &sha256(&list),
+        };
+        assert!(self.world.people().put_changes(&new, now()).unwrap());
+    }
+
+    fn list_is_there(&self) -> bool {
+        let people = self.world.people();
+        people
+            .changes("admin-ops", "app-1", "web")
+            .unwrap()
+            .is_some()
+    }
+
+    /// The newest request in Horizon for the app `web`, with its only signature.
+    fn sent(&self) -> (Approval, Vec<u8>) {
+        let people = self.world.people();
+        let mut all = people.proposals(now(), 10).unwrap();
+        all.retain(|one| one.app.as_deref() == Some("web"));
+        all.sort_by_key(|one| one.generation);
+        let last = all.pop().unwrap();
+        let held = people.signatures(&last.id).unwrap();
+        assert_eq!(held.len(), 1);
+        let keys = [self.key.blob()];
+        let good = verify(
+            &held[0].signature,
+            &last.intent,
+            Namespace::Intent,
+            &keys,
+            Require::Any,
+        );
+        assert!(good.is_ok());
+        (Approval::parse(&last.intent).unwrap(), last.intent)
+    }
+
+    fn sent_nothing(&self) {
+        assert!(self.world.people().proposals(now(), 10).unwrap().is_empty());
+    }
+}
+
+/// C8 5 and `changes_stand_beside_what_holds_now`: a new app from the page in Horizon to the signature, and then a
+/// change of it, also after somebody else has changed it.
+#[test]
+fn changes_stand_beside_what_holds_now() {
+    let mut desk = Desk::new("window-add");
+    let mut server = Server::new(&desk);
+    let link = desk.adds("nginx", "web", "");
+    assert!(desk.list_is_there());
+    let (mine, its) = (&desk, &server);
+    let mut window = std::thread::scope(|all| {
+        all.spawn(|| its.answers(mine, Ok(nginx()), &|_| {}));
+        let mut window = Pretend::open(&mine.folder, RELEASE, &link);
+        window.says("Unlock StarWalk");
+        window.press(&mine.unlock());
+        window
+    });
+    for words in [
+        "Add web to app-1",
+        "In the environment production.",
+        "<small>Official image. It starts with 1.29.4.</small>",
+        "value=\"environment production\" aria-pressed=\"true\"",
+        "value=\"open home\" aria-pressed=\"true\">In my network, at 10.0.0.5<",
+        "image = docker.io/library/nginx",
+        "version = 1.29.4",
+        "open = home",
+        "You sign as admin-ops.",
+    ] {
+        window.says(words);
+    }
+    // The rules of the other environment say no. The page says why, and what was there stays.
+    window.press("do=environment+strict");
+    window.says("In strict ");
+    window.says("In the environment production.");
+    window.says("value=\"approve\"");
+    // Each choice is a new text, and a press on the page before it signs nothing.
+    let before = window.number;
+    window.press("do=open+server");
+    window.says("value=\"open server\" aria-pressed=\"true\"");
+    assert!(!window.page.contains("open = home"));
+    window.send(before, "do=approve");
+    window.press("do=approve");
+    window.says("Touch your security key to approve");
+    window.look();
+    window.says("Horizon has your approval and sends it to app-1.");
+    window.close();
+    let (approval, text) = desk.sent();
+    let Ask::App(of, Act::Deploy(deploy)) = &approval.ask else {
+        panic!("{approval:?}");
+    };
+    assert_eq!((of.generation, of.base), (1, None));
+    assert_eq!(deploy.containers[0].digest, Some([1; 32]));
+    assert_eq!(
+        (&deploy.page, deploy.open_home),
+        (&Some(("web".to_owned(), 80)), false)
+    );
+    assert!(!desk.list_is_there(), "it was carried out");
+
+    // It runs, and this person wants something else.
+    let base = sha256(&text);
+    let runs = |base: [u8; 32]| {
+        move |report: &mut Report| {
+            let mut app = report.apps[0].clone();
+            (app.name, app.environment) = ("web".to_owned(), "production".to_owned());
+            (app.generation, app.approval) = (4, Some(base));
+            app.containers.truncate(1);
+            app.containers[0].name = "web".to_owned();
+            report.apps = vec![app];
+        }
+    };
+    server.reports(&desk, &runs(base));
+    let access = Change::Access {
+        container: "web".to_owned(),
+        access: Asked::Vpn,
+        wanted: true,
+    };
+    let chosen = || {
+        vec![
+            Change::Updates(Updates::SelfDone),
+            Change::Memory(Some(512)),
+            access.clone(),
+        ]
+    };
+    // It began from an approval that is not in force any more.
+    desk.chooses([9; 32], chosen());
+    let app = desk.visitor.get("/apps/app-1/web").text();
+    assert!(app.contains("You have changes that are not approved yet"));
+    let link = desk.goes_on("/apps/app-1/web/changes", &[]);
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    for words in [
+        "Change web",
+        "You changed web after you had begun this, with an approval of ",
+        "The access vpn is left out.",
+        "<th scope=\"row\">Updates</th><td><span>by a click</span></td><td><span>by itself, at night</span></td>",
+        "512",
+    ] {
+        window.says(words);
+    }
+    window.press("do=approve");
+    window.look();
+    window.says("Approved");
+    window.close();
+    let (approval, _) = desk.sent();
+    let Ask::App(of, Act::Deploy(deploy)) = &approval.ask else {
+        panic!("{approval:?}");
+    };
+    assert_eq!((of.generation, of.base), (5, Some(base)));
+    assert_eq!(
+        (deploy.updates, deploy.memory_mb),
+        (Updates::SelfDone, Some(512))
+    );
+    assert!(!deploy.containers[0].access.contains(&Power::Vpn));
+    assert_eq!(deploy.containers[0].digest, None, "what runs stays");
+    assert!(!desk.list_is_there());
+}
+
+/// `page_takes_no_password` and C7 8: who may add an app, and what the page says to what does not fit. What fits is kept
+/// for this person alone, and nothing goes to a server.
+#[test]
+fn page_takes_no_password() {
+    let mut desk = Desk::new("window-page");
+    // Without a server there is nowhere to add one.
+    let none = desk.visitor.get("/add-app").text();
+    assert!(none.contains("No server can take an app now"));
+    assert!(!none.contains("name=\"image\""));
+    let mut server = Server::new(&desk);
+    let page = desk.visitor.get("/add-app?server=app-1").text();
+    for words in [
+        "name=\"image\"",
+        "name=\"memory\"",
+        "value=\"app-1\" checked",
+        "Continue in StarWalk",
+        "docker.io",
+    ] {
+        assert!(page.contains(words), "{words}");
+    }
+    // It asks for no password and has no place for one: these fields, and nothing for a setting.
+    assert!(!page.contains("type=\"password\"") && !page.contains("name=\"setting"));
+    // Without a rule that asks for it there is no field for the memory.
+    server.reports(&desk, &|report| {
+        report.environments = vec![Environment::new("production", Set::Normal)];
+    });
+    assert!(
+        !desk
+            .visitor
+            .get("/add-app")
+            .text()
+            .contains("name=\"memory\"")
+    );
+
+    let csrf = desk.csrf.clone();
+    let good = ["nginx", "web", "8080", "512", "app-1"];
+    let names = ["image", "name", "port", "memory", "server"];
+    for (at, value, words) in [
+        (0, "", "Type the name of an image"),
+        (0, "docker run nginx", "Only the name of the image"),
+        (
+            0,
+            "https://hub.docker.com/_/nginx",
+            "Only the name of the image",
+        ),
+        (1, "", "lowercase letters"),
+        (1, "Web", "lowercase letters"),
+        (1, "../x", "lowercase letters"),
+        (2, "0", "from 1 to 65535"),
+        (2, "http", "from 1 to 65535"),
+        (3, "1", "at least 16"),
+        (3, "much", "at least 16"),
+        (4, "web-9", "Choose a server"),
+        (4, "", "Choose a server"),
+    ] {
+        let mut fields = vec![("csrf", csrf.as_str())];
+        fields.extend(names.into_iter().zip(good));
+        fields[at + 1].1 = value;
+        let page = desk.visitor.post("/add-app", &fields);
+        assert_eq!(page.status, 422, "{value}");
+        assert!(page.text().contains(words), "{value}: {words}");
+    }
+    assert!(!desk.list_is_there());
+    // An extra field, as from another page, is no way in either.
+    let mut fields = vec![("csrf", csrf.as_str()), ("setting", "DB_PASSWORD=x1")];
+    fields.extend(names.into_iter().zip(good));
+    assert_eq!(desk.visitor.post("/add-app", &fields).status, 200);
+    let list = desk.world.people().changes("admin-ops", "app-1", "web");
+    let list = Changes::parse(&list.unwrap().unwrap()).unwrap();
+    assert_eq!((list.by.as_str(), list.approval), ("admin-ops", None));
+    assert_eq!(list.changes.len(), 3);
+    assert!(!format!("{:?}", list.changes).contains("PASSWORD"));
+    desk.sent_nothing();
+    assert!(common::next_question(&desk.world.layout, "app-1").is_none());
+
+    // A Viewer sees no way to it and has none.
+    let (package, passphrase) = package_for(&desk.world, "viewer-one", Role::Viewer);
+    with_password(&desk.world, "viewer-one");
+    let person = person_of(&package, &passphrase);
+    let mut viewer = Visitor::new(&desk.world, desk.web.address(), &person);
+    let csrf = viewer.signed_in();
+    assert!(!viewer.get("/apps").text().contains("/add-app"));
+    assert_eq!(viewer.get("/add-app").status, 403);
+    assert_eq!(viewer.post("/add-app", &[("csrf", &csrf)]).status, 403);
+    let go_on = viewer.post("/apps/app-1/web/changes", &[("csrf", &csrf)]);
+    assert_eq!(go_on.status, 403);
+}
+
+/// What the server found, what is changed before it signs that, and what the window says to it.
+type Case = (Result<Image, &'static str>, fn(&mut Facts), &'static str);
+
+/// What `sw` does not believe, and what it says before anybody touches a key. Nothing is ever signed here.
+#[test]
+fn a_new_app_that_cannot_be_checked() {
+    let mut desk = Desk::new("window-lies");
+    let mut server = Server::new(&desk);
+    // The identity is unlocked once.
+    let link = desk.adds("nginx", "web", "");
+    let nodes = desk.folder.sub("nodes").unwrap();
+    nodes.remove("app-1").unwrap();
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.press(&desk.unlock());
+    window.says("sw node pin app-1");
+    window.close();
+    // Another key than the pinned one signed the report.
+    server.pinned(&desk, TestKey::new(8).unwrap().software().unwrap());
+    let link = desk.adds("nginx", "web", "");
+    let window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("that app-1 did not sign");
+    window.close();
+    server.pinned(&desk, server.key.software().unwrap());
+
+    // What the server says about the image.
+    let folders = Image {
+        folders: vec!["/data".to_owned()],
+        ..nginx()
+    };
+    let other: fn(&mut Facts) = |facts| facts.source.path = "library/redis".to_owned();
+    let old: fn(&mut Facts) = |facts| facts.time -= 600;
+    let same: fn(&mut Facts) = |_| {};
+    let cases: [Case; 5] = [
+        (Ok(nginx()), other, "said about another image"),
+        (Ok(nginx()), old, "is not of now"),
+        (
+            Err("not_found"),
+            same,
+            "found no image docker.io/library/nginx:latest",
+        ),
+        (Err("unreachable"), same, "cannot reach docker.io"),
+        (Ok(folders), same, "keeps data in a folder"),
+    ];
+    for (found, change, words) in cases {
+        let link = desk.adds("nginx", "web", "");
+        let (mine, its) = (&desk, &server);
+        let window = std::thread::scope(|all| {
+            all.spawn(|| its.answers(mine, found, &change));
+            Pretend::open(&mine.folder, RELEASE, &link)
+        });
+        window.says(words);
+        assert!(!window.page.contains("value=\"approve\""), "{words}");
+        window.close();
+    }
+    // Without any question to the server: a registry that it does not allow, and a name that was taken meanwhile.
+    let link = desk.adds("ghcr.io/example/app", "web", "8080");
+    let window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("swn rules registry ghcr.io");
+    window.close();
+    let link = desk.adds("nginx", "web", "");
+    server.reports(&desk, &|report| report.apps[0].name = "web".to_owned());
+    let window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("has an app called web already");
+    window.close();
+    desk.sent_nothing();
 }

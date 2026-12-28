@@ -287,6 +287,7 @@ pub(crate) fn one(
         (top(scene, at, "Overview"))
         (trouble(scene, at))
         (scene.requested(&node.name, Some(&app.name)))
+        (super::adding::unfinished(scene, &node.name, &app.name))
         div class="split" {
             div {
                 @if measured { (usage(scene, at, range)) }

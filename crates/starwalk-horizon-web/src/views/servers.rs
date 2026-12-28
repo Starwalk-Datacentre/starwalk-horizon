@@ -343,7 +343,9 @@ pub(crate) fn one(scene: &Scene<'_>, s: &Shown<'_>, decided: &[Decided], range: 
             div {
                 @if let Some(report) = &node.report {
                     (usage(scene, node, report, range))
-                    (block("Apps", html! { @if !node.cut && !report.apps.is_empty() { (view_all(&format!("/apps?server={}", node.name), "apps")) } }, html! {
+                    (block("Apps", html! {
+                        @if !node.cut && scene.writer && !report.outdated && node.reporting(scene.now) { a class="more" href=(format!("/add-app?server={}", node.name)) { "Add app" } " " }
+                        @if !node.cut && !report.apps.is_empty() { (view_all(&format!("/apps?server={}", node.name), "apps")) } }, html! {
                         @if report.apps.is_empty() { p class="none" { "No app runs on " (node.name) " yet." } }
                         @else { (of_server(scene, on_server(node).collect())) }
                     }))

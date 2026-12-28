@@ -2456,6 +2456,7 @@ fn pages_keep_the_rules_of_the_design() {
         "/apps",
         "/servers",
         "/add-server",
+        "/add-app",
         "/users",
         "/users/admin-ops",
         "/invite-user",
@@ -2505,6 +2506,8 @@ fn pages_keep_the_rules_of_the_design() {
         paths.push(format!("/servers/{node}/activity"));
         paths.push(format!("/servers/{node}/policy"));
     }
+    paths.push("/add-app".to_owned());
+    paths.push("/add-app?server=app-1".to_owned());
     for node in ["app-1", "edge-1", "web-1"] {
         for app in ["blog", "import", "mail", "photos", "wiki"] {
             paths.push(format!("/apps/{node}/{app}"));

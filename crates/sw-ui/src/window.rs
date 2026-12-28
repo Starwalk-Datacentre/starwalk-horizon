@@ -117,6 +117,15 @@ pub struct Document {
     pub left_out: Vec<String>,
 }
 
+/// Something that a person can still choose before the signature. Each press shows the request anew.
+#[derive(Clone, Debug)]
+pub struct Choice {
+    /// What it is about.
+    pub label: &'static str,
+    /// Each way: what its button sends, its word, and whether it is chosen.
+    pub ways: Vec<(String, String, bool)>,
+}
+
 /// What a person is asked to approve.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -124,6 +133,10 @@ pub struct Request {
     pub title: String,
     /// What it does, in a sentence.
     pub says: String,
+    /// What is still to choose.
+    pub choices: Vec<Choice>,
+    /// What a person has to know that is in none of the documents.
+    pub notes: Vec<Sentence>,
     /// Facts beside it, each with its name.
     pub facts: Vec<(&'static str, String)>,
     /// Each approval, and the list when one signature is for all of them.
@@ -191,6 +204,36 @@ fn value(value: Option<&String>, missing: &str) -> Html {
     }
 }
 
+fn sentences(all: &[Sentence]) -> Html {
+    html! {
+        @if !all.is_empty() {
+            ul class="may" {
+                @for one in all {
+                    li class=[one.care.then_some("care")] {
+                        @if one.care { (icon(Icon::Warn)) } @else { i {} }
+                        span { @if one.care { b class="hid" { "Careful: " } } (marked(&one.text)) @if let Some(note) = &one.note { small { (marked(note)) } } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// While the key waits there is nothing to press, so then only what was chosen stands there.
+fn choice(choice: &Choice, open: bool) -> Html {
+    html! {
+        fieldset class="pick" {
+            legend { (choice.label) }
+            div {
+                @for (word, says, on) in &choice.ways {
+                    @if open { button type="submit" name="do" value=(word) aria-pressed=(on) { (says) } }
+                    @else if *on { span { (says) } }
+                }
+            }
+        }
+    }
+}
+
 /// What the approval says, before the document itself.
 fn says(document: &Document) -> Html {
     html! {
@@ -209,16 +252,7 @@ fn says(document: &Document) -> Html {
                 }
             }
         }
-        @if !document.sentences.is_empty() {
-            ul class="may" {
-                @for one in &document.sentences {
-                    li class=[one.care.then_some("care")] {
-                        @if one.care { (icon(Icon::Warn)) } @else { i {} }
-                        span { @if one.care { b class="hid" { "Careful: " } } (marked(&one.text)) @if let Some(note) = &one.note { small { (marked(note)) } } }
-                    }
-                }
-            }
-        }
+        (sentences(&document.sentences))
         @if !document.left_out.is_empty() {
             div class="out" {
                 b { "In the file, and not in this app" }
@@ -236,6 +270,8 @@ pub fn request(request: &Request, foot: Foot<'_>) -> String {
             h1 { (request.title) }
             p { (request.says) }
             @if let Foot::Approve(_, wrong) = foot { (trouble(wrong)) }
+            @for one in &request.choices { (choice(one, matches!(foot, Foot::Approve(..)))) }
+            (sentences(&request.notes))
             @for document in &request.documents {
                 @if request.documents.len() > 1 { h2 { (document.title) } }
                 (says(document))
@@ -292,8 +328,8 @@ pub fn stopped(number: u32, title: &str, says: &str, command: Option<&str>) -> S
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::{
-        Document, Foot, POLICY, Request, Row, Sentence, done, marked, request, secret, stopped,
-        waits,
+        Choice, Document, Foot, POLICY, Request, Row, Sentence, done, marked, request, secret,
+        stopped, waits,
     };
     use crate::window_asset;
 
@@ -305,6 +341,15 @@ mod tests {
         let asked = Request {
             title: HOSTILE.to_owned(),
             says: HOSTILE.to_owned(),
+            choices: vec![Choice {
+                label: "Environment",
+                ways: vec![(HOSTILE.to_owned(), HOSTILE.to_owned(), true)],
+            }],
+            notes: vec![Sentence {
+                text: HOSTILE.to_owned(),
+                note: Some(HOSTILE.to_owned()),
+                care: false,
+            }],
             facts: vec![("Signed by", HOSTILE.to_owned())],
             documents: vec![Document {
                 title: HOSTILE.to_owned(),
@@ -363,6 +408,14 @@ mod tests {
         let asked = Request {
             title: "Approval request from admin-dev".to_owned(),
             says: "Deploy photos to app-1.".to_owned(),
+            choices: vec![Choice {
+                label: "Who can open it",
+                ways: vec![
+                    ("open home".to_owned(), "In my network".to_owned(), true),
+                    ("open server".to_owned(), "Only here".to_owned(), false),
+                ],
+            }],
+            notes: Vec::new(),
             facts: Vec::new(),
             documents: vec![Document {
                 title: "deploy photos to app-1".to_owned(),
@@ -383,10 +436,13 @@ mod tests {
         assert_eq!(shown.replace("<span>", "").replace("</span>", ""), text);
         assert!(page.contains("ab12cd\u{2026}9f8e"));
         assert!(page.contains("action=\"/7\"") && page.contains("value=\"approve\""));
+        assert!(page.contains("value=\"open home\" aria-pressed=\"true\">In my network<"));
+        assert!(page.contains("value=\"open server\" aria-pressed=\"false\">Only here<"));
         // While the key waits there is nothing to press.
         let touch = request(&asked, Foot::Touch);
         assert!(!touch.contains("<form") && !touch.contains("<button"));
         assert!(touch.contains("Touch your security key to approve"));
+        assert!(touch.contains("In my network") && !touch.contains("Only here"));
     }
 
     /// C2 7: a letter outside `!` to `~` is shown, and marked. What has no look of its own is shown as it is written.

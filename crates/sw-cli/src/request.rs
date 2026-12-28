@@ -5,7 +5,8 @@ use sw_api::reply::Response;
 use sw_api::{PARTS, parts};
 use sw_docs::v2::allowed::Allowed;
 use sw_docs::v2::approval::{Approval, Ask, List};
-use sw_docs::v2::sending::Of;
+use sw_docs::v2::changes::Changes;
+use sw_docs::v2::sending::{Of, Sending};
 use sw_docs::v2::wire::Work;
 use sw_docs::{Proposal, Proposals};
 use sw_policy::says::{Base, Known, publishers};
@@ -154,6 +155,110 @@ impl Line<'_> {
     }
 }
 
+impl Held {
+    /// An approval that `sw` has just written, in the form that gets signed. It is read back as the server reads it, so
+    /// what is shown and signed is what the bytes say.
+    pub(crate) fn own(approval: Approval) -> Result<Held, Fail> {
+        let failed = |why| Fail::Failed(format!("Cannot write this approval ({why})."));
+        let text = approval.to_bytes().map_err(failed)?;
+        if Approval::parse(&text).map_err(failed)? != approval {
+            return Err(Fail::Failed(
+                "What sw wrote does not say what you chose. Nothing was signed.".to_owned(),
+            ));
+        }
+        Ok(Held {
+            approval,
+            text,
+            list: None,
+            signatures: Vec::new(),
+        })
+    }
+}
+
+impl Line<'_> {
+    /// What this person chose for an app on a page, with the SHA-256 of the list.
+    pub(crate) fn changes(&self, node: &str, app: &str) -> Result<(Changes, [u8; 32]), Fail> {
+        let response = self.get(&format!("/api/v1/nodes/{node}/apps/{app}/changes"))?;
+        match response.status {
+            200 => {}
+            404 => {
+                return Err(Fail::Refused(format!(
+                    "Horizon has no changes of yours for {app} any more. Choose them again there."
+                )));
+            }
+            _ => return Err(Fail::Failed(net::explain(&response))),
+        }
+        let list = Changes::parse(&response.body).map_err(|why| {
+            Fail::Refused(format!(
+                "sw cannot read the changes that Horizon keeps for you ({why}). Is sw the same version as Horizon?"
+            ))
+        })?;
+        if list.by != self.live.conf.person || list.node != node || list.app != app {
+            return Err(Fail::Refused(
+                "Horizon gave the changes of somebody else, or for another app. Nothing was signed. Tell whoever runs Horizon."
+                    .to_owned(),
+            ));
+        }
+        let digest = sha256(&response.body).map_err(|_| Fail::Failed("No hash.".to_owned()))?;
+        Ok((list, digest))
+    }
+
+    /// The approval in force, by the digest that the server's own report gives.
+    pub(crate) fn in_force(&self, digest: &[u8; 32]) -> Result<Approval, Fail> {
+        let text = self.approval(digest)?.ok_or_else(|| {
+            Fail::Refused(
+                "Horizon no longer has the approval that this app runs with, so nobody can say what a change would change. Add the app again instead."
+                    .to_owned(),
+            )
+        })?;
+        Approval::parse(&text).map_err(|_| crooked("the approval in force does not read"))
+    }
+
+    /// An approval by its digest, or nothing when Horizon does not have it.
+    fn approval(&self, digest: &[u8; 32]) -> Result<Option<Vec<u8>>, Fail> {
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let response = self.get(&format!("/api/v1/approvals/sha256:{hex}"))?;
+        match response.status {
+            200 if sha256(&response.body) == Ok(*digest) => Ok(Some(response.body)),
+            200 => Err(crooked("the approval before it is another one")),
+            404 => Ok(None),
+            _ => Err(Fail::Failed(net::explain(&response))),
+        }
+    }
+
+    /// Sends an approval of this person with its signature. `changes` is the list that it carries out, which Horizon
+    /// forgets then.
+    pub(crate) fn send_own(
+        &self,
+        own: &Held,
+        signature: &[u8],
+        changes: [u8; 32],
+    ) -> Result<(), Fail> {
+        let sending = Sending {
+            approvals: 1,
+            files: false,
+            signature: true,
+            draft: false,
+            changes: Some(changes),
+        };
+        let head = sending
+            .to_bytes()
+            .map_err(|why| Fail::Failed(format!("Cannot pack the approval ({why}).")))?;
+        let body = parts::write(&[&head, &own.text, signature])
+            .map_err(|why| Fail::Failed(format!("Cannot pack the approval: {why}.")))?;
+        let body = Some((PARTS, body.as_slice()));
+        let sent = call(self.folder, self.live, "POST", "/api/v1/proposals", body)?;
+        if sent.status == 200 {
+            return Ok(());
+        }
+        Err(Fail::Failed(match sent.refusal() {
+            sw_api::Fail::Forbidden => "Horizon does not know that key as yours, or your role may not do this. Add the key in Horizon, on the page of your account.".to_owned(),
+            sw_api::Fail::Busy => "Too many requests wait in Horizon already. Approve or let end some of them first.".to_owned(),
+            _ => net::explain(&sent),
+        }))
+    }
+}
+
 /// The publishers that this person allowed before (C8 3.1).
 const ALLOWED: &str = "allowed";
 
@@ -174,14 +279,7 @@ impl Besides {
                 Ask::Docker { .. } | Ask::Unlock(_) => None,
             };
             let Some(base) = base else { return Ok(None) };
-            let hex: String = base.iter().map(|b| format!("{b:02x}")).collect();
-            let response = line.get(&format!("/api/v1/approvals/sha256:{hex}"))?;
-            match response.status {
-                200 if sha256(&response.body) == Ok(base) => Ok(Some(response.body)),
-                200 => Err(crooked("the approval before it is another one")),
-                404 => Ok(None),
-                _ => Err(Fail::Failed(net::explain(&response))),
-            }
+            line.approval(&base)
         };
         let allowed = match line.folder.read(ALLOWED, 65_536)? {
             Some(bytes) => Allowed::parse(&bytes).map_err(|why| {

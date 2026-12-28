@@ -5,7 +5,7 @@ use sw_form::Form;
 use sw_text::Scalar;
 use sw_ui::chart::spark;
 use sw_ui::page::{Sign, choose, empty, head, many};
-use sw_ui::press::{Act, Look, go};
+use sw_ui::press::{Act, Look, adds, go};
 use sw_ui::{Html, Icon, html, icon};
 
 use super::scene::{Placed, Scene};
@@ -281,6 +281,7 @@ pub(crate) fn list(scene: &Scene<'_>, filter: &Filter) -> Html {
     };
     let add = html! {
         @if scene.nodes.is_empty() && scene.admin { (go("Add server", Some(Icon::Server), "/add-server", Look::Main)) }
+        @if !scene.nodes.is_empty() && scene.writer { (adds("Add app", "/add-app", Look::Main)) }
     };
     if all.is_empty() {
         return html! {

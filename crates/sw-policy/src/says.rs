@@ -319,6 +319,10 @@ fn differ(of: Option<&str>, before: &Parts, now: &Parts, out: &mut Vec<Row>) {
         let (mut before, mut after) = (shown(was), shown(is));
         if what == VERSION {
             (before, after) = brief(before, after);
+            // An approval that names no content leaves what runs (C2 3.3), so nothing is new. A sentence says it.
+            if after.is_none() {
+                continue;
+            }
         }
         out.push(Row {
             of: of.map(str::to_owned),

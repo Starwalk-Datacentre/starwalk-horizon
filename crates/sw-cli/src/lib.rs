@@ -16,12 +16,14 @@
 //! * [`window`]: `sw` behind StarWalk's window, and [`ask`]: how `ssh-keygen` asks there for a PIN.
 //! * [`tty`]: what a person types and reads.
 //! * [`update`]: `node update`.
+//! * [`write`]: an approval, made from what a person chose and what the server says of itself.
 
 pub mod ask;
 pub mod bundle;
 pub mod click;
 pub mod commands;
 pub mod conf;
+mod facts;
 pub mod folder;
 pub mod identity;
 pub mod journal;
@@ -34,6 +36,7 @@ pub mod ssh;
 pub mod tty;
 pub mod update;
 pub mod window;
+pub mod write;
 
 use std::fmt;
 

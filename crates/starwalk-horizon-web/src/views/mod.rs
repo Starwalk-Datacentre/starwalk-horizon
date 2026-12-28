@@ -1,6 +1,7 @@
 //! The pages, built from the parts of `sw-ui`. Their design is docs/ui-plan.md.
 
 pub(crate) mod activity;
+pub(crate) mod adding;
 pub(crate) mod app;
 pub(crate) mod apps;
 pub(crate) mod errors;

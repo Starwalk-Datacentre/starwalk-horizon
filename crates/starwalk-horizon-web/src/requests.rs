@@ -181,6 +181,23 @@ pub(crate) fn open(ctx: &Ctx<'_>, reference: &str) -> Reply {
         Err(why) => return ctx.failed(&format!("the proposals: {why}")),
     };
     let about = About::Approve(proposal.id.clone());
+    to_window(ctx, about, |scene, address| {
+        view::opens(
+            scene,
+            &short(&proposal.id),
+            &of_where(&proposal),
+            &scene.place(&proposal.node, proposal.app.as_deref()),
+            address,
+        )
+    })
+}
+
+/// A page that goes on to StarWalk's window by itself, with a new code for this person. `draw` gets the address.
+pub(crate) fn to_window(
+    ctx: &Ctx<'_>,
+    about: About,
+    draw: impl FnOnce(&Scene<'_>, &str) -> Reply,
+) -> Reply {
     let code = match links::make(ctx.app, &ctx.client.person, about) {
         Ok(code) => code,
         Err(why) => return ctx.failed(&format!("the code of a link: {why:?}")),
@@ -191,13 +208,7 @@ pub(crate) fn open(ctx: &Ctx<'_>, reference: &str) -> Reply {
     }
     .to_string();
     match Scene::of(ctx) {
-        Ok(scene) => view::opens(
-            &scene,
-            &short(&proposal.id),
-            &of_where(&proposal),
-            &scene.place(&proposal.node, proposal.app.as_deref()),
-            &address,
-        ),
+        Ok(scene) => draw(&scene, &address),
         Err(reply) => reply,
     }
 }

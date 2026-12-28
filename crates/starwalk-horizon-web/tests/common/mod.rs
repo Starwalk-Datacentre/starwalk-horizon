@@ -520,6 +520,16 @@ pub(crate) fn answer_click(layout: &Layout, node: &str, code: Option<&str>) -> v
     click
 }
 
+/// The question that waits for this server, which nobody else gets then.
+pub(crate) fn next_question(layout: &Layout, node: &str) -> Option<v2::wire::Read> {
+    let names = outbox::list(layout, node).unwrap();
+    let name = names.into_iter().find(|n| n.asks == outbox::Asks::Read)?;
+    let frame = outbox::read(layout, node, &name).ok()??;
+    let question = v2::wire::Read::parse(&frame.parts[0]).ok()?;
+    outbox::remove(layout, node, &name).unwrap();
+    Some(question)
+}
+
 /// What an updated server answers to a question about a log: the lines of this file that it asks for, read as the server
 /// reads them. `change` may change the question before, and the body after it was signed.
 pub(crate) fn answer_logs_2(

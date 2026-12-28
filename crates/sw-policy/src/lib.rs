@@ -11,6 +11,7 @@ mod code;
 pub mod files;
 pub mod intent;
 pub mod says;
+pub mod secret;
 mod signatures;
 pub mod state;
 pub mod stored;

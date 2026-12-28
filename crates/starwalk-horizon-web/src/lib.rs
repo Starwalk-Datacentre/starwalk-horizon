@@ -10,6 +10,7 @@
 #![deny(clippy::significant_drop_in_scrutinee)]
 
 mod activity;
+mod adding;
 mod api;
 mod apps;
 pub mod door;

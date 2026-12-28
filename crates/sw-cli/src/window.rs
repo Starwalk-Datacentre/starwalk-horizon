@@ -12,14 +12,16 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use sw_docs::v2::approval::Approval;
+use sw_docs::v2::facts::Image;
 use sw_docs::v2::open::{About, Address, Open, Window};
-use sw_docs::{SessionDoc, SwConf};
+use sw_docs::{SessionDoc, SwConf, SwNode};
 use sw_form::Form;
 use sw_frame::read_frame;
 use sw_frame::window::{FromWindow, Page, TO_SW};
 use sw_policy::says::{Known, says};
 use sw_policy::view::deed;
-use sw_sig::sha256;
+use sw_sig::{Namespace, new_id, sha256};
 use sw_text::Refusal;
 use sw_ui::window as pages;
 use zeroize::Zeroizing;
@@ -28,17 +30,24 @@ use crate::Fail;
 use crate::ask::{self, MOST_ANSWER};
 use crate::commands::{CONF, IDENTITY, Live, PACKAGE, from_file, key_file};
 use crate::conf;
+use crate::facts;
 use crate::folder::Folder;
 use crate::identity::{Identity, MOST_PACKAGE, MOST_PEM};
 use crate::keygen;
 use crate::net::{self, Target};
+use crate::node;
 use crate::request::{self, Besides, Held, Line, crooked};
 use crate::tty::{Ran, Tty};
+use crate::write::{Chosen, Place, Written};
 
 /// How long a question of the key, or its touch, may wait for the person (C8 5.2).
 const PATIENCE: Duration = Duration::from_secs(120);
 /// How often it is looked whether the key was touched.
 const LOOK: Duration = Duration::from_millis(50);
+/// A report older than this is said to be old (C2 7), in seconds.
+const FRESH: u64 = 120;
+/// With less time left than this, an approval is written anew before it is signed, in seconds.
+const LEFT: u64 = 600;
 /// The most that is kept of what a program said.
 const MOST_SAID: u64 = 4096;
 /// What the window gives, besides the pipe.
@@ -423,8 +432,9 @@ fn opened<W: Write>(setup: &Setup, glass: &mut Glass<W>, link: &[u8]) -> Result<
     };
     match about {
         About::Approve(id) => approve(setup, glass, &live, &id),
-        About::Ask { .. } | About::Change { .. } => Err(Fail::Refused(
-            "This version of the window cannot write a new approval yet.".to_owned(),
+        About::Change { node, app } => change(setup, glass, &live, &node, &app),
+        About::Ask { .. } => Err(Fail::Refused(
+            "This version of the window cannot do that yet.".to_owned(),
         )),
     }
 }
@@ -458,6 +468,14 @@ fn document(title: String, bytes: &[u8]) -> Result<pages::Document, Fail> {
     })
 }
 
+fn drawn(one: sw_policy::says::Sentence) -> pages::Sentence {
+    pages::Sentence {
+        text: one.text,
+        note: one.note,
+        care: one.care,
+    }
+}
+
 /// An approval, with what it says.
 fn approval(held: &Held, known: &Known<'_>) -> Result<pages::Document, Fail> {
     let said = says(&held.text, known).map_err(|why| {
@@ -471,15 +489,10 @@ fn approval(held: &Held, known: &Known<'_>) -> Result<pages::Document, Fail> {
         before: row.before,
         after: row.after,
     };
-    let sentence = |one: sw_policy::says::Sentence| pages::Sentence {
-        text: one.text,
-        note: one.note,
-        care: one.care,
-    };
     Ok(pages::Document {
         reason: held.approval.reason.clone(),
         changes: said.changes.into_iter().map(row).collect(),
-        sentences: said.sentences.into_iter().map(sentence).collect(),
+        sentences: said.sentences.into_iter().map(drawn).collect(),
         left_out: said.left_out,
         ..document(deed(&held.approval), &held.text)?
     })
@@ -520,6 +533,8 @@ fn shown(
     Ok(pages::Request {
         title: format!("Approval request from {}", asked.approval.proposer),
         says,
+        choices: Vec::new(),
+        notes: Vec::new(),
         facts: vec![
             (
                 "Signed by",
@@ -534,6 +549,24 @@ fn shown(
         documents,
         signer: signer.to_owned(),
     })
+}
+
+/// Has the key sign what stands on the page. Why it did not is for the page, so that the person can try again.
+fn signed<W: Write>(
+    glass: &mut Glass<W>,
+    (keygen, key): (&Path, &str),
+    view: &pages::Request,
+    namespace: Namespace,
+    message: &[u8],
+) -> Result<Result<Vec<u8>, String>, Fail> {
+    glass.touch = pages::request(view, pages::Foot::Touch);
+    let touch = glass.touch.clone();
+    glass.show(|_| touch)?;
+    match keygen::sign(keygen, key, namespace, message, glass) {
+        Ok(signature) => Ok(Ok(signature)),
+        Err(Fail::Failed(why)) => Ok(Err(why)),
+        Err(other) => Err(other),
+    }
 }
 
 /// A request that waits for this person: shown in full, signed after a press and a touch, and sent.
@@ -559,7 +592,6 @@ fn approve<W: Write>(
         &live.conf.person,
         line.now,
     )?;
-    glass.touch = pages::request(&view, pages::Foot::Touch);
     let asked = held.first().ok_or_else(|| crooked("it is gone"))?;
     let (message, namespace) = request::message(asked, list.as_deref());
     let mut wrong: Option<String> = None;
@@ -569,12 +601,9 @@ fn approve<W: Write>(
         if glass.form(None)?.get("do") != "approve" {
             return Ok(());
         }
-        let touch = glass.touch.clone();
-        glass.show(|_| touch)?;
-        match keygen::sign(&keygen, &key, namespace, message, glass) {
+        match signed(glass, (&keygen, &key), &view, namespace, message)? {
             Ok(signature) => break signature,
-            Err(Fail::Failed(why)) => wrong = Some(why),
-            Err(other) => return Err(other),
+            Err(why) => wrong = Some(why),
         }
     };
     glass.show(|_| pages::waits("Sending your signature"))?;
@@ -588,6 +617,213 @@ fn approve<W: Write>(
             "Approved",
             &format!("Horizon has your signature and sends it to {node}. What {node} does with it stands on the page of the request."),
         )
+    })
+}
+
+/// What an approval is written from, besides the list and the report.
+enum From {
+    /// A new app: what the server found out about its image.
+    Image(Box<Image>),
+    /// A change: the approval in force.
+    InForce(Box<Approval>),
+}
+
+/// What this person chose on a page, as an approval that `sw` writes (C8 5): a new app, or a change of one.
+fn change<W: Write>(
+    setup: &Setup,
+    glass: &mut Glass<W>,
+    live: &Live,
+    node: &str,
+    app: &str,
+) -> Result<(), Fail> {
+    let keygen = setup.keygen.clone().map_or_else(keygen::locate, Ok)?;
+    let key = key_file(None, Some(&live.conf))?;
+    let line = Line {
+        folder: &setup.folder,
+        live,
+        now: (setup.now)(),
+    };
+    let pin = pinned(&setup.folder, node)?;
+    glass.show(|_| pages::waits(&format!("Asking {node}")))?;
+    let (list, digest) = line.changes(node, app)?;
+    let report = facts::report(line, &pin)?;
+    let place = |now| Place {
+        report: &report,
+        person: &live.conf.person,
+        now,
+    };
+    let on_it = place(line.now).app(app);
+    let from = match (on_it, list.approval) {
+        (None, None) => {
+            let (_, typed) = place(line.now).wanted(&list)?;
+            let looking = format!("{node} is looking for {}", typed.source);
+            glass.show(|_| pages::waits(&looking))?;
+            From::Image(Box::new(facts::image(line, &pin, &typed, setup.now)?))
+        }
+        (Some(on_it), Some(_)) => {
+            let base = on_it.approval.ok_or_else(|| {
+                Fail::Refused(format!(
+                    "{app} is still from 0.1.0, and nobody approved it in the form of today. It cannot be changed here."
+                ))
+            })?;
+            From::InForce(Box::new(line.in_force(&base)?))
+        }
+        (Some(_), None) => {
+            return Err(Fail::Refused(format!(
+                "{node} has an app called {app} already. Choose another name in Horizon."
+            )));
+        }
+        (None, Some(_)) => {
+            return Err(Fail::Refused(format!(
+                "{app} is not on {node} any more, so there is nothing to change."
+            )));
+        }
+    };
+    let mut chosen = Chosen::default();
+    let mut wrong: Option<String> = None;
+    let mut last: Option<Chosen> = None;
+    let mut besides: Option<Besides> = None;
+    let (written, held, signature) = loop {
+        let now = (setup.now)();
+        let id = new_id().map_err(|_| Fail::Failed("No random numbers.".to_owned()))?;
+        let written = match &from {
+            From::Image(image) => place(now).new_app(&list, image, &chosen, id),
+            From::InForce(before) => place(now).change(&list, before, &chosen, id),
+        };
+        let written = match (written, last.take()) {
+            (Ok(written), _) => written,
+            // The rules say no to what was just chosen. What was there before it stays, and the page says why.
+            (Err(Fail::Refused(why)), Some(before)) => {
+                (chosen, wrong) = (before, Some(why));
+                continue;
+            }
+            (Err(other), _) => return Err(other),
+        };
+        let held = [Held::own(written.approval.clone())?];
+        // It is about the approval in force, and no choice here changes that.
+        let known = match &mut besides {
+            Some(known) => known,
+            none => none.insert(Besides::of(line, &held)?),
+        };
+        let [own] = &held;
+        let known = known.known(&held);
+        let known = known.first().ok_or_else(|| crooked("it is gone"))?;
+        let view = proposed(own, known, &written, report.time, now, &live.conf.person)?;
+        glass
+            .show(|number| pages::request(&view, pages::Foot::Approve(number, wrong.as_deref())))?;
+        wrong = None;
+        let form = glass.form(None)?;
+        match form.get("do") {
+            "approve" => {}
+            other => {
+                let before = chosen.clone();
+                if !chosen.take(other) {
+                    return Ok(());
+                }
+                last = Some(before);
+                continue;
+            }
+        }
+        // A server may take only short ones, so it is never more than half of its life.
+        let life = own.approval.expires.saturating_sub(own.approval.created);
+        let left = own.approval.expires.saturating_sub((setup.now)());
+        if left < LEFT.min(life / 2) {
+            wrong = Some("This stood here for a long time, so it was written anew. Look at it once more, then approve it.".to_owned());
+            continue;
+        }
+        match signed(glass, (&keygen, &key), &view, Namespace::Intent, &own.text)? {
+            Ok(signature) => break (written, held, signature),
+            Err(why) => wrong = Some(why),
+        }
+    };
+    glass.show(|_| pages::waits("Sending your approval"))?;
+    let [own] = &held;
+    line.send_own(own, &signature, digest)?;
+    if let Some(besides) = besides {
+        // Without this list the next warning comes once more, and nothing else.
+        let _ = besides.remember(&setup.folder, &held);
+    }
+    let more = written.signers.saturating_sub(1);
+    let says = match more {
+        0 => format!(
+            "Horizon has your approval and sends it to {node}. How it goes stands on the page of {app}."
+        ),
+        1 => format!(
+            "Horizon has your approval. One more person has to approve it before {node} takes it. They find it in Horizon."
+        ),
+        more => format!(
+            "Horizon has your approval. {more} more people have to approve it before {node} takes it. They find it in Horizon."
+        ),
+    };
+    glass.last(|number| pages::done(number, "Approved", &says))
+}
+
+/// The server's key that this computer pinned (C6 9). Without it nothing that Horizon shows of the server can be checked.
+fn pinned(folder: &Folder, node: &str) -> Result<SwNode, Fail> {
+    node::pinned_in(folder, node)?.ok_or_else(|| {
+        Fail::Refused(format!(
+            "This computer does not know the key of {node} yet, so it cannot check what Horizon says about it. Compare it once, in a terminal, and press the button in Horizon again:\nsw node pin {node}"
+        ))
+    })
+}
+
+/// The page of an approval that this person is about to make.
+fn proposed(
+    own: &Held,
+    known: &Known<'_>,
+    written: &Written,
+    reported: u64,
+    now: u64,
+    signer: &str,
+) -> Result<pages::Request, Fail> {
+    let it: &Approval = &own.approval;
+    let of = it.app().ok_or_else(|| crooked("it has no app"))?;
+    let (name, node, place) = (&of.name, &it.node, &of.environment);
+    let (title, says) = if of.base.is_some() {
+        (
+            format!("Change {name}"),
+            format!("On {node}, in the environment {place}."),
+        )
+    } else {
+        (
+            format!("Add {name} to {node}"),
+            format!("In the environment {place}."),
+        )
+    };
+    let mut notes: Vec<pages::Sentence> = Vec::new();
+    let old = now.saturating_sub(reported);
+    if old > FRESH {
+        notes.push(pages::Sentence {
+            text: format!("What Horizon has from {node} is {} minutes old.", old / 60),
+            note: Some(format!(
+                "Something may have changed there since. {node} refuses this when its app is not the one that you see."
+            )),
+            care: true,
+        });
+    }
+    notes.extend(written.notes.iter().cloned().map(drawn));
+    let mut facts = Vec::new();
+    if written.signers > 1 {
+        facts.push((
+            "Needs",
+            format!("{} people. You are the first.", written.signers),
+        ));
+    }
+    Ok(pages::Request {
+        title,
+        says,
+        choices: written
+            .choices
+            .iter()
+            .map(|one| pages::Choice {
+                label: one.label,
+                ways: one.ways.clone(),
+            })
+            .collect(),
+        notes,
+        facts,
+        documents: vec![approval(own, known)?],
+        signer: signer.to_owned(),
     })
 }
 

@@ -177,6 +177,15 @@ fn pages(scene: &Scene<'_>) -> Vec<Page> {
             "machines nodes policy rules",
         ));
     }
+    if scene.writer && !scene.nodes.is_empty() {
+        list.push(page(
+            "Add app",
+            "",
+            "/add-app",
+            Icon::Plus,
+            "new container image install deploy",
+        ));
+    }
     list.push(page(
         "Activity",
         "",
