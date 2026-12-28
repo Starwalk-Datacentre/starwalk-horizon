@@ -1,7 +1,7 @@
 //! `sw` against the real web process (C8 3.1, 4 and 5.2): the package unlocked once, a sign in with a key that
 //! `ssh-keygen` signs for, a proposal listed, shown in full and signed, and the files that `sw` keeps and when
 //! they go. The signing is real OpenSSH with a software key, which Horizon takes where its switch is on. Then
-//! `sw node add`, `pin` and `revoke` with the real issuer, and a server that is pretended.
+//! `sw node add`, `update`, `pin` and `revoke` with the real issuer, and a server that is pretended.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -28,6 +28,7 @@ use sw_cli::journal::LogsArgs;
 use sw_cli::node::{self, AddArgs, HostKey, Look, Root, Server, Wait};
 use sw_cli::release::Release;
 use sw_cli::tty::Tty;
+use sw_cli::update::{self, UpdateArgs};
 use sw_cli::{bundle, journal};
 use sw_docs::hcall::Direction;
 use sw_docs::policy::Star;
@@ -79,6 +80,10 @@ impl Tty for Typist {
 
     fn say(&mut self, line: &str) {
         self.said.push(line.to_owned());
+    }
+
+    fn alarm(&mut self, line: &str) {
+        self.said.push(format!("RED {line}"));
     }
 
     fn show(&mut self, text: &str) {
@@ -449,6 +454,9 @@ struct Pretend<'a> {
     /// What the server has in /etc/starwalk-node.
     policy: Option<Vec<u8>>,
     owner: bool,
+    horizon: bool,
+    /// What its agent sends to Horizon while and after root installs an update.
+    after: Option<&'a (dyn Fn() + Sync)>,
 }
 
 /// The host key of every pretended server.
@@ -468,6 +476,8 @@ impl<'a> Pretend<'a> {
             finished: Vec::new(),
             policy: None,
             owner: false,
+            horizon: false,
+            after: None,
         }
     }
 
@@ -491,9 +501,10 @@ impl Server for Pretend<'_> {
             arch: "aarch64".to_owned(),
             system: "Debian 13, rootless Podman 5.4, systemd 257".to_owned(),
             root: Some(Root::Sudo),
+            node: Some(self.node.clone()).filter(|node| !node.is_empty()),
             installed: self.installed,
             version: self.version.clone(),
-            horizon: false,
+            horizon: self.horizon,
             policy: self.policy.clone(),
             owner: self.owner,
         })
@@ -521,6 +532,14 @@ impl Server for Pretend<'_> {
         let signature = tls.sign_software(Namespace::Csr, &proof).unwrap();
         proof.extend(signature);
         Ok(proof)
+    }
+
+    fn update(&mut self, _root: Root, release: &Release) -> Result<(), Fail> {
+        self.calls.push(format!("update {}", release.name));
+        if let Some(after) = self.after {
+            after();
+        }
+        Ok(())
     }
 
     fn swn(&mut self, _root: Root, words: &[&str]) -> Result<String, Fail> {
@@ -609,11 +628,17 @@ impl sw_release::Tools for Offline {
 
 /// A release folder of made up files, as `cargo xtask package` lays one out.
 fn release_folder(work: &Path) -> PathBuf {
-    let folder = work.join("release");
+    release_of(work, "0.1.0")
+}
+
+/// The same of another version.
+fn release_of(work: &Path, version: &str) -> PathBuf {
+    let folder = work.join(format!("release-{version}"));
     std::fs::create_dir_all(&folder).unwrap();
     let mut sums = String::new();
+    let archive = format!("starwalk-{version}-aarch64.tar.gz");
     for (name, bytes) in [
-        ("starwalk-0.1.0-aarch64.tar.gz", b"an archive".as_slice()),
+        (archive.as_str(), b"an archive".as_slice()),
         ("node-install.sh", b"an installer"),
     ] {
         std::fs::write(folder.join(name), bytes).unwrap();
@@ -1373,55 +1398,94 @@ fn receipt_of(key: &TestKey, epoch: u32, rseq: u32, prev: [u8; 32]) -> (Vec<u8>,
 
 /// `sw receipts`, `sw logs` and `sw bundle submit` against the real web process, with a server that is
 /// pretended.
-#[test]
-fn sw_checks_receipts_and_logs_and_submits_bundles() {
-    let mut world = World::new("sw-journal");
-    world.serve_issuer();
-    let (package, passphrase) = package_for(&world, "admin-ops", Role::Admin);
-    let work = std::env::temp_dir().join(format!("sw-journal-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).unwrap();
-    let (key_file, key) = make_key(&work);
-    world
-        .people()
-        .add_key("admin-ops", &key.to_string(), now())
+/// Horizon, and an Admin who has signed in to it with `sw`.
+struct Desk {
+    web: starwalk_horizon_web::Handle,
+    world: World,
+    work: PathBuf,
+    folder: Folder,
+}
+
+impl Desk {
+    fn new(name: &str) -> (Desk, Typist) {
+        let mut world = World::new(name);
+        world.serve_issuer();
+        let (package, passphrase) = package_for(&world, "admin-ops", Role::Admin);
+        let work = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        let (key_file, key) = make_key(&work);
+        world
+            .people()
+            .add_key("admin-ops", &key.to_string(), now())
+            .unwrap();
+        let mut cfg = config();
+        cfg.software_keys = true;
+        let web = world.web_with(Timing::default(), Clock::default(), cfg);
+        let package_path = work.join("starwalk-access-admin-ops.p12");
+        std::fs::write(&package_path, &package).unwrap();
+        let folder = Folder::open(work.join("config").join("starwalk")).unwrap();
+        let mut typist = Typist {
+            passphrase,
+            asked: 0,
+            said: Vec::new(),
+            shown: String::new(),
+            answers: VecDeque::new(),
+        };
+        let desk = Desk {
+            web,
+            world,
+            work,
+            folder,
+        };
+        let login = LoginArgs {
+            horizon: Some(format!("127.0.0.1:{}", desk.web.address().port())),
+            package: Some(package_path),
+            key: Some(key_file),
+        };
+        desk.run(&mut typist, &mut |cx| {
+            commands::login(cx, &login).map(|_| ())
+        })
         .unwrap();
-    let mut cfg = config();
-    cfg.software_keys = true;
-    let web = world.web_with(Timing::default(), Clock::default(), cfg);
-    let package_path = work.join("starwalk-access-admin-ops.p12");
-    std::fs::write(&package_path, &package).unwrap();
-    let release = release_folder(&work);
-    let folder = Folder::open(work.join("config").join("starwalk")).unwrap();
-    let mut typist = Typist {
-        passphrase,
-        asked: 0,
-        said: Vec::new(),
-        shown: String::new(),
-        answers: VecDeque::new(),
-    };
-    let run = |typist: &mut Typist, act: &mut dyn FnMut(&mut Cx<'_>) -> Result<(), Fail>| {
+        (desk, typist)
+    }
+
+    /// One command of `sw`. What it said is kept for the test, without what the one before it said.
+    fn run(&self, typist: &mut Typist, act: Act<'_>) -> Result<(), Fail> {
         typist.said.clear();
         typist.shown.clear();
         act(&mut Cx {
-            folder: folder.clone(),
+            folder: self.folder.clone(),
             tty: typist,
             now: system_now,
             keygen: Some(ssh_keygen()),
         })
-    };
-    run(&mut typist, &mut |cx| {
-        commands::login(
-            cx,
-            &LoginArgs {
-                horizon: Some(format!("127.0.0.1:{}", web.address().port())),
-                package: Some(package_path.clone()),
-                key: Some(key_file.clone()),
-            },
-        )
-        .map(|_| ())
-    })
-    .unwrap();
+    }
+
+    /// Adds web-1, a server that is pretended. Its report key is the test key 71.
+    fn add<'a>(&'a self, typist: &mut Typist, wait: Wait) -> Pretend<'a> {
+        let args = AddArgs {
+            destination: "you@10.0.0.33".to_owned(),
+            node: "web-1".to_owned(),
+            release: Some(release_folder(&self.work)),
+            ..AddArgs::default()
+        };
+        let mut server = Pretend::new(&self.world, 70, false);
+        typist.answers.push_back("yes".to_owned());
+        self.run(typist, &mut |cx| {
+            node::add_on(cx, &mut server, &Offline, &args, wait)
+        })
+        .unwrap();
+        server.installed = true;
+        server
+    }
+}
+
+#[test]
+fn sw_checks_receipts_and_logs_and_submits_bundles() {
+    let (desk, mut typist) = Desk::new("sw-journal");
+    let (world, work, folder) = (&desk.world, &desk.work, &desk.folder);
+    let run = |typist: &mut Typist, act: Act<'_>| desk.run(typist, act);
     let soon = Wait {
         every: std::time::Duration::from_millis(20),
         most: std::time::Duration::from_millis(300),
@@ -1436,24 +1500,13 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
         "{unpinned:?}"
     );
 
-    let args = AddArgs {
-        destination: "you@10.0.0.33".to_owned(),
-        node: "web-1".to_owned(),
-        release: Some(release),
-        ..AddArgs::default()
-    };
-    let mut server = Pretend::new(&world, 70, false);
-    typist.answers.push_back("yes".to_owned());
-    run(&mut typist, &mut |cx| {
-        node::add_on(cx, &mut server, &Offline, &args, soon)
-    })
-    .unwrap();
+    let mut server = desk.add(&mut typist, soon);
     let signs = Signs {
-        world: &world,
+        world,
         key: TestKey::new(71).unwrap(),
     };
     let other = TestKey::new(99).unwrap();
-    let pin = || pin_of(&folder, "web-1").unwrap();
+    let pin = || pin_of(folder, "web-1").unwrap();
 
     // No receipt yet. The same report a second time says nothing new, and no newer one comes.
     receipts(&mut typist, false).unwrap();
@@ -1730,13 +1783,201 @@ fn sw_checks_receipts_and_logs_and_submits_bundles() {
         (Some(80), Some(2), Some(5))
     );
 
-    updated_logs(&world, &signs, &mut |typist_args| {
+    updated_logs(world, &signs, &mut |typist_args| {
         let result = run(&mut typist, &mut |cx| {
             journal::logs(cx, "web-1", "photos", typist_args)
         });
         (result, typist.said.join("\n"), typist.shown.clone())
     });
-    clicks(&world, &mut server, &mut typist, &run);
-    drop(web);
+    clicks(world, &mut server, &mut typist, &run);
+    drop(server);
+    let work = desk.work.clone();
+    drop(desk);
     let _ = std::fs::remove_dir_all(work);
+}
+
+/// `sw node update`: newer software on the enrolled server and nothing else, and only the server's own signed report
+/// says that it worked.
+#[test]
+fn sw_updates_a_server() {
+    let (desk, mut typist) = Desk::new("sw-update");
+    let soon = Wait {
+        every: std::time::Duration::from_millis(100),
+        most: std::time::Duration::from_millis(400),
+    };
+    let server = &mut desk.add(&mut typist, soon);
+    let (work, layout) = (desk.work.as_path(), &desk.world.layout);
+    let signs = Signs {
+        world: &desk.world,
+        key: TestKey::new(71).unwrap(),
+    };
+    let own = env!("CARGO_PKG_VERSION");
+    let new = Version::parse(own).unwrap().base().unwrap();
+    let old = (0, 1, 0);
+    let forger = TestKey::new(99).unwrap();
+    // The next report of the server, with the version that it has.
+    let seq = AtomicU64::new(0);
+    let report = |key: &TestKey, version| {
+        let seq = u32::try_from(seq.fetch_add(1, Ordering::Relaxed) + 1).unwrap();
+        let bytes = include_bytes!("../../../tests/vectors/report-2/valid-report.in");
+        let mut report = v2::report::Report::parse(bytes).unwrap();
+        report.node = "web-1".to_owned();
+        (report.epoch, report.seq, report.time) = (95, seq, now());
+        report.agent_version = version;
+        signs.put(key, 95, seq, &report.to_bytes().unwrap());
+    };
+    let right = UpdateArgs {
+        destination: "you@10.0.0.33".to_owned(),
+        node: "web-1".to_owned(),
+        release: Some(release_of(work, own)),
+        ..UpdateArgs::default()
+    };
+    let mut update = |args: &UpdateArgs,
+                      answers: &[&str],
+                      server: &mut Pretend<'_>,
+                      after: &(dyn Fn() + Sync)| {
+        server.calls.clear();
+        typist.answers = answers.iter().map(|a| (*a).to_owned()).collect();
+        let mut server = Pretend {
+            after: Some(after),
+            calls: Vec::new(),
+            finished: Vec::new(),
+            policy: server.policy.clone(),
+            version: server.version.clone(),
+            node: server.node.clone(),
+            ..*server
+        };
+        let result = desk.run(&mut typist, &mut |cx| {
+            update::update_on(cx, &mut server, &Offline, args, soon)
+        });
+        (result, server.calls.join(", "), typist.said.join("\n"))
+    };
+    let refused = |result: &Result<(), Fail>, says: &str| {
+        assert!(
+            matches!(result, Err(Fail::Refused(why)) if why.contains(says)),
+            "{says}: {result:?}"
+        );
+    };
+    let failed = |result: &Result<(), Fail>, says: &str| {
+        assert!(
+            matches!(result, Err(Fail::Failed(why)) if why.contains(says)),
+            "{says}: {result:?}"
+        );
+    };
+    let quiet = || {};
+    let all = format!("host_key, look, update starwalk-{own}-aarch64");
+    let enrolled = || std::fs::read(layout.registry().join("web-1")).unwrap();
+    let record = enrolled();
+
+    // The update works when a report of the pinned key names the new version, and changes nothing in Horizon.
+    server.version = Version::parse("0.1.0");
+    report(&signs.key, old);
+    let works = || report(&signs.key, new);
+    let (result, calls, said) = update(&right, &["yes"], server, &works);
+    result.unwrap();
+    assert_eq!(calls, all);
+    assert!(said.contains(&format!("web-1 runs {own}.")), "{said}");
+    assert!(!said.contains("--replace"), "{said}");
+    assert_eq!(enrolled(), record);
+    // A server that began with 0.1.0 keeps its old rules, and sw says what that means.
+    let policy = server.policy.clone();
+    server.policy = Some(include_bytes!("../../../docs/contracts/examples/policy").to_vec());
+    report(&signs.key, old);
+    let (result, _, said) = update(&right, &["yes"], server, &works);
+    result.unwrap();
+    assert!(said.contains("no click works there yet"), "{said}");
+    server.policy = policy;
+    // Software that does not say its version is older.
+    server.version = None;
+    report(&signs.key, old);
+    let (result, calls, _) = update(&right, &["yes"], server, &works);
+    result.unwrap();
+    assert_eq!(calls, all);
+
+    // The same version, newer software, and a release that is older than the server's or newer than this sw.
+    server.version = Version::parse(own);
+    let (result, calls, said) = update(&right, &["yes"], server, &quiet);
+    result.unwrap();
+    assert_eq!(calls, "host_key, look");
+    assert!(said.contains("Nothing to do"), "{said}");
+    server.version = Version::parse("99.0.0");
+    let (result, calls, _) = update(&right, &["yes"], server, &quiet);
+    refused(&result, "newer software");
+    assert_eq!(calls, "host_key, look");
+    server.version = Version::parse("0.1.1");
+    let with = |version: &str| UpdateArgs {
+        release: Some(release_of(work, version)),
+        ..right.clone()
+    };
+    let (result, calls, _) = update(&with("0.1.0"), &["yes"], server, &quiet);
+    refused(&result, "newer software than 0.1.0");
+    assert_eq!(calls, "host_key, look");
+    let (result, calls, _) = update(&with("99.0.0"), &["yes"], server, &quiet);
+    refused(&result, "Install the newer sw");
+    assert_eq!(calls, "");
+
+    // Not the server that was meant: nothing is sent.
+    let (result, calls, _) = update(&right, &["no"], server, &quiet);
+    assert!(matches!(result, Err(Fail::Ended(_))), "{result:?}");
+    assert_eq!(calls, "host_key");
+    let another = UpdateArgs {
+        fingerprint: Some("b".repeat(43)),
+        ..right.clone()
+    };
+    let (result, calls, _) = update(&another, &[], server, &quiet);
+    refused(&result, "not the one you gave");
+    assert_eq!(calls, "host_key");
+    let unpinned = UpdateArgs {
+        node: "web-2".to_owned(),
+        ..right.clone()
+    };
+    let (result, calls, _) = update(&unpinned, &["yes"], server, &quiet);
+    refused(&result, "sw node pin web-2");
+    assert_eq!(calls, "");
+    for (node, installed, horizon, says) in [
+        ("web-2", true, false, "is web-2, not web-1"),
+        ("", true, false, "is not enrolled"),
+        ("web-1", false, false, "is not enrolled"),
+        ("web-1", true, true, "runs Horizon"),
+    ] {
+        node.clone_into(&mut server.node);
+        (server.installed, server.horizon) = (installed, horizon);
+        let (result, calls, _) = update(&right, &["yes"], server, &works);
+        refused(&result, says);
+        assert_eq!(calls, "host_key, look", "{says}");
+    }
+    "web-1".clone_into(&mut server.node);
+    (server.installed, server.horizon) = (true, false);
+
+    // The server goes on reporting its old version, or another key signs the good news.
+    report(&signs.key, old);
+    let still = || report(&signs.key, old);
+    let (result, calls, _) = update(&right, &["yes"], server, &still);
+    failed(&result, "Horizon shows no report");
+    assert_eq!(calls, all);
+    let forged = || report(&forger, new);
+    let (result, calls, said) = update(&right, &["yes"], server, &forged);
+    failed(&result, "web-1: forged");
+    assert_eq!(calls, all);
+    assert!(said.contains("RED forged"), "{said}");
+    // And when it is so before the update, nothing is sent.
+    let (result, calls, said) = update(&right, &["yes"], server, &quiet);
+    failed(&result, "web-1: forged");
+    assert_eq!(calls, "");
+    assert!(said.contains("RED forged"), "{said}");
+
+    // From a release candidate. A report names no candidate, so one that was made before the end does not count.
+    server.version = Version::parse(&format!("{own}-rc.1"));
+    report(&signs.key, new);
+    let (result, _, _) = update(&right, &["yes"], server, &works);
+    failed(&result, "Horizon shows no report");
+    std::thread::scope(|scope| {
+        let (result, _, _) = update(&right, &["yes"], server, &|| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                works();
+            });
+        });
+        result.unwrap();
+    });
 }

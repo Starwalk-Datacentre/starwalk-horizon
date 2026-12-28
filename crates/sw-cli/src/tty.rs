@@ -27,6 +27,11 @@ pub trait Tty {
     /// program to read stays clean.
     fn say(&mut self, line: &str);
 
+    /// A line that says something may be wrong with a server or with Horizon. In red, on a terminal that has colors.
+    fn alarm(&mut self, line: &str) {
+        self.say(line);
+    }
+
     /// What `sw` prints for the person to read, such as an intent.
     fn show(&mut self, text: &str);
 
@@ -78,6 +83,18 @@ impl Tty for Terminal {
 
     fn say(&mut self, line: &str) {
         let _ = writeln!(io::stderr(), "{line}");
+    }
+
+    fn alarm(&mut self, line: &str) {
+        // https://no-color.org, and what a terminal without colors calls itself.
+        let plain = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
+            || std::env::var_os("TERM").is_none_or(|term| term == "dumb")
+            || !io::stderr().is_terminal();
+        if plain {
+            self.say(line);
+        } else {
+            self.say(&format!("\u{1b}[31m{line}\u{1b}[0m"));
+        }
     }
 
     fn show(&mut self, text: &str) {

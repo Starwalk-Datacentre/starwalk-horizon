@@ -11,9 +11,10 @@
 //! * [`journal`]: `receipts` and `logs`, checked against the pinned report key.
 //! * [`click`]: `start`, `stop`, `restart`, `lock` and `unlock`.
 //! * [`bundle`]: `bundle submit`.
-//! * [`release`]: the release files that `node add` sends, checked.
-//! * [`ssh`]: the person's own `ssh`, which `node add` works through.
+//! * [`release`]: the release files that `node add` and `node update` send, checked.
+//! * [`ssh`]: the person's own `ssh`, which `node add` and `node update` work through.
 //! * [`tty`]: what a person types and reads.
+//! * [`update`]: `node update`.
 
 pub mod bundle;
 pub mod click;
@@ -28,6 +29,7 @@ pub mod node;
 pub mod release;
 pub mod ssh;
 pub mod tty;
+pub mod update;
 
 use std::fmt;
 

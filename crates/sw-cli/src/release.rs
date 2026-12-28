@@ -1,4 +1,4 @@
-//! The release files that `sw node add` sends to a server (C9 3 and 4): the archive of the server's processor,
+//! The release files that `sw node add` and `sw node update` send to a server (C9 3 and 4): the archive of the server's processor,
 //! `node-install.sh` and `SHA256SUMS`, out of the folder given with `--release` or downloaded from the release
 //! of `sw`'s own version. Each file is checked against `SHA256SUMS` here, and again by root on the server. The
 //! list's signature is checked with `cosign` where it is installed.
@@ -47,13 +47,25 @@ pub fn check(folder: &Path, tools: &dyn Tools) -> Result<Signature, Fail> {
             folder.join(SUMS).display()
         )));
     }
-    let version = sw_release::version_of(&list).ok_or_else(|| {
+    sw_release::signature(folder, named(&list, folder)?, tools).map_err(refused)
+}
+
+/// The version of a release folder.
+///
+/// # Errors
+/// [`Fail::Refused`] for a folder whose list names no release, or several.
+pub fn version(folder: &Path) -> Result<String, Fail> {
+    let list = sw_release::list(folder).map_err(refused)?;
+    named(&list, folder).map(str::to_owned)
+}
+
+fn named<'a>(list: &'a sw_release::List, folder: &Path) -> Result<&'a str, Fail> {
+    sw_release::version_of(list).ok_or_else(|| {
         Fail::Refused(format!(
             "{} lists no release of one version.",
             folder.join(SUMS).display()
         ))
-    })?;
-    sw_release::signature(folder, version, tools).map_err(refused)
+    })
 }
 
 /// The release of the folder for one processor, `x86_64` or `aarch64`.

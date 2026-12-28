@@ -1,4 +1,4 @@
-//! The `ssh` that `sw node add` works through (C8 6): the person's own, with their settings. The server's host
+//! The `ssh` that `sw node add` and `sw node update` work through (C8 6): the person's own, with their settings. The server's host
 //! key is read before any login. Once the person has confirmed it, `sw` accepts that key and no other, over one
 //! connection for the whole command.
 //!
@@ -28,6 +28,8 @@ const LONGEST: Duration = Duration::from_secs(900);
 const ON_HORIZON: i32 = 71;
 /// The exit status of a server that has no [`SWN`].
 const NO_SWN: i32 = 72;
+/// The exit status of an update on a server that is not enrolled.
+const NOT_ENROLLED: i32 = 73;
 /// Root's command on a server since 0.2.0 (C10 4.6).
 const SWN: &str = "/usr/bin/swn";
 
@@ -72,6 +74,7 @@ sudo -n true >/dev/null 2>&1 && echo sudo=free
 command -v sudo >/dev/null 2>&1 && echo sudo=there
 systemctl is-enabled --quiet starwalk-node-priv-root.socket 2>/dev/null && echo node=installed
 echo "node_version=$(/usr/lib/starwalk-node/starwalk-node version 2>/dev/null)"
+sed -n 's/^node = /node_name=/p' /etc/starwalk-node/node.conf 2>/dev/null
 test -e /etc/starwalk/horizon.conf && echo horizon=here
 test -e /etc/starwalk-node/policy && echo policy=there
 test -e /etc/starwalk-node/owner && echo owner=there
@@ -217,26 +220,9 @@ struct Sent<'a> {
 /// The first command that root runs: the installation, when there is one, and the start of the enrolment.
 fn begin_script(token: &str, sent: Option<&Sent<'_>>, node: &str, replace: bool) -> String {
     let outbox = outbox(token);
-    let mut script = format!(
-        "set -eu\numask 022\ntest ! -e /etc/starwalk/horizon.conf || exit {ON_HORIZON}\nmkdir -m 0755 {outbox}\n"
-    );
+    let mut script = format!("{}mkdir -m 0755 {outbox}\n", first_lines());
     if let Some(sent) = sent {
-        let archive = quote(&format!("{}/release.tar.gz", sent.folder));
-        let installer = quote(&format!("{}/{INSTALLER}", sent.folder));
-        let name = &sent.release.name;
-        script.push_str(&format!(
-            "d=$(mktemp -d /var/lib/starwalk-install.XXXXXXXXXX)\n\
-             trap 'rm -rf \"$d\"' EXIT\n\
-             cp -- {archive} {installer} \"$d/\"\n\
-             cd \"$d\"\n\
-             echo '{}  release.tar.gz' | sha256sum -c --quiet -\n\
-             echo '{}  {INSTALLER}' | sha256sum -c --quiet -\n\
-             tar -xzf release.tar.gz --no-same-owner --strip-components=2 --wildcards '{name}/bin/starwalk-node*'\n\
-             sh {INSTALLER}\n\
-             cd /\n",
-            hex(&sent.release.archive_digest),
-            hex(&sent.release.installer_digest),
-        ));
+        script.push_str(&install_lines(sent));
     }
     let replace = if replace { " --replace" } else { "" };
     script.push_str(&format!(
@@ -246,6 +232,41 @@ fn begin_script(token: &str, sent: Option<&Sent<'_>>, node: &str, replace: bool)
          exit $s\n"
     ));
     script
+}
+
+/// What root checks first, on every server: Horizon's own machine is never changed from here.
+fn first_lines() -> String {
+    format!("set -eu\numask 022\ntest ! -e /etc/starwalk/horizon.conf || exit {ON_HORIZON}\n")
+}
+
+/// The installation of what was sent, copied and checked first. The installer replaces the software of a server that is
+/// enrolled and leaves its keys, its rules and its apps alone (C9 9).
+fn install_lines(sent: &Sent<'_>) -> String {
+    let archive = quote(&format!("{}/release.tar.gz", sent.folder));
+    let installer = quote(&format!("{}/{INSTALLER}", sent.folder));
+    let name = &sent.release.name;
+    format!(
+        "d=$(mktemp -d /var/lib/starwalk-install.XXXXXXXXXX)\n\
+             trap 'rm -rf \"$d\"' EXIT\n\
+             cp -- {archive} {installer} \"$d/\"\n\
+             cd \"$d\"\n\
+             echo '{}  release.tar.gz' | sha256sum -c --quiet -\n\
+             echo '{}  {INSTALLER}' | sha256sum -c --quiet -\n\
+             tar -xzf release.tar.gz --no-same-owner --strip-components=2 --wildcards '{name}/bin/starwalk-node*'\n\
+             sh {INSTALLER}\n\
+             cd /\n",
+        hex(&sent.release.archive_digest),
+        hex(&sent.release.installer_digest),
+    )
+}
+
+/// The one command that root runs for an update. An installation that is not enrolled is not one to update.
+fn update_script(sent: &Sent<'_>) -> String {
+    format!(
+        "{}test -e /etc/starwalk-node/node.conf || exit {NOT_ENROLLED}\n{}",
+        first_lines(),
+        install_lines(sent)
+    )
 }
 
 /// Root's command on the server, each word on its own.
@@ -323,6 +344,7 @@ fn read_look(text: &str) -> Look {
         },
         system,
         root,
+        node: Some(value("node_name")).filter(|name| !name.is_empty()),
         installed: has("node=installed"),
         version: value("node_version")
             .strip_prefix("starwalk-node ")
@@ -613,6 +635,31 @@ impl Server for Ssh {
         Ok(enrol.stdout)
     }
 
+    fn update(&mut self, root: Root, release: &Release) -> Result<(), Fail> {
+        self.send("release.tar.gz", &release.archive)?;
+        let folder = self.send(INSTALLER, &release.installer)?;
+        let sent = Sent {
+            folder: &folder,
+            release,
+        };
+        let ran = self.root(root, &update_script(&sent))?;
+        match ran.status {
+            Some(0) => Ok(()),
+            Some(ON_HORIZON) => Err(Fail::Refused(
+                "That server runs Horizon. Root updates it there, with the node installer of the new release. Nothing was changed."
+                    .to_owned(),
+            )),
+            Some(NOT_ENROLLED) => Err(Fail::Refused(
+                "That server is not enrolled. Nothing was changed.".to_owned(),
+            )),
+            _ => Err(Fail::Failed(
+                format!("The server did not take the update. {}", ran.said())
+                    .trim_end()
+                    .to_owned(),
+            )),
+        }
+    }
+
     fn finish(&mut self, root: Root, frame: &[u8]) -> Result<(), Fail> {
         let folder = self.send("finish", frame)?;
         let digest = sha256(frame).map_err(|_| Fail::Failed("No hash.".to_owned()))?;
@@ -664,7 +711,7 @@ mod tests {
 
     use super::{
         Sent, Version, begin_script, capture, destination, finish_script, quote, read_look,
-        swn_script,
+        swn_script, update_script,
     };
     use crate::node::Root;
     use crate::release::Release;
@@ -772,7 +819,8 @@ mod tests {
         let install = begin_script("t0k3n", Some(&sent), "app-3", false);
         let again = begin_script("t0k3n", None, "app-3", true);
         let finish = finish_script("t0k3n", "/tmp/tmp.abc", &[0xef; 32]);
-        for script in [&install, &again, &finish] {
+        let update = update_script(&sent);
+        for script in [&install, &again, &finish, &update] {
             let parsed = Command::new("/bin/sh")
                 .args(["-n", "-c", script])
                 .status()
@@ -802,6 +850,19 @@ mod tests {
         assert!(!install.contains("--replace"));
         assert!(again.contains("enrol-begin app-3 --replace >"));
         assert!(!again.contains("sha256sum") && !again.contains("node-install"));
+        // An update checks the same, and does nothing with the enrolment.
+        order(
+            &update,
+            &[
+                "horizon.conf || exit 71",
+                "node.conf || exit 73",
+                "cp -- '/tmp/tmp.abc/release.tar.gz' '/tmp/tmp.abc/node-install.sh'",
+                &format!("{}  release.tar.gz' | sha256sum -c", "ab".repeat(32)),
+                &format!("{}  node-install.sh' | sha256sum -c", "cd".repeat(32)),
+                "sh node-install.sh",
+            ],
+        );
+        assert!(!update.contains("enrol-"), "{update}");
         order(
             &finish,
             &[
@@ -825,12 +886,13 @@ mod tests {
         );
         assert!(!debian.installed && debian.version.is_none() && !debian.horizon && !debian.owner);
         let ubuntu = read_look(
-            "arch=x86_64\nuid=1000\nsudo=free\nsudo=there\nnode=installed\nnode_version=starwalk-node 0.2.0-rc.1\nhorizon=here\nid=ubuntu\n\
+            "arch=x86_64\nuid=1000\nsudo=free\nsudo=there\nnode=installed\nnode_version=starwalk-node 0.2.0-rc.1\nnode_name=app-2\nhorizon=here\nid=ubuntu\n\
              policy=there\nowner=there\nrelease=24.04\npodman=\nsystemd=\n",
         );
         assert_eq!(ubuntu.system, "Ubuntu 24.04, no Podman");
         assert_eq!(ubuntu.root, Some(Root::Sudo));
         assert!(ubuntu.installed && ubuntu.horizon && ubuntu.owner);
+        assert_eq!((debian.node, ubuntu.node.as_deref()), (None, Some("app-2")));
         assert_eq!(ubuntu.version, Version::parse("0.2.0-rc.1"));
         // The policy itself is read by a command of its own.
         assert_eq!(ubuntu.policy, None);

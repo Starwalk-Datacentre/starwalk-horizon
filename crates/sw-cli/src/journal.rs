@@ -391,7 +391,11 @@ fn not_receipts() -> Fail {
 }
 
 /// The newest report that Horizon holds, checked against the pinned key, with the bytes that were signed.
-fn newest_report(cx: &mut Cx<'_>, live: &Live, pin: &SwNode) -> Result<(Report, node::Held), Fail> {
+pub(crate) fn newest_report(
+    cx: &mut Cx<'_>,
+    live: &Live,
+    pin: &SwNode,
+) -> Result<(Report, node::Held), Fail> {
     let node = pin.node.as_str();
     let response = get(cx, live, &format!("/api/v1/nodes/{node}/report"))?;
     match response.status {
@@ -418,7 +422,7 @@ fn newest_report(cx: &mut Cx<'_>, live: &Live, pin: &SwNode) -> Result<(Report, 
         )));
     }
     let report = node::verified(&held, &pin.report_key, node).ok_or_else(|| {
-        cx.tty.say(&explain(Word::Forged, node));
+        cx.tty.alarm(&explain(Word::Forged, node));
         Fail::Failed(format!("{node}: forged"))
     })?;
     Ok((report, held))
@@ -629,7 +633,12 @@ fn read_chain(
             let receipt = match chain.receipt(document, signature) {
                 Ok(receipt) => receipt,
                 Err(word) => {
-                    cx.tty.say(&explain(word, node));
+                    let said = explain(word, node);
+                    if word == Word::Forged {
+                        cx.tty.alarm(&said);
+                    } else {
+                        cx.tty.say(&said);
+                    }
                     return Ok(vec![word]);
                 }
             };
@@ -637,7 +646,7 @@ fn read_chain(
             if held.is_some_and(|(rseq, digest)| {
                 rseq == receipt.rseq() && sha256(document).ok() != Some(digest)
             }) {
-                cx.tty.say(&explain(Word::Forged, node));
+                cx.tty.alarm(&explain(Word::Forged, node));
                 return Ok(vec![Word::Forged]);
             }
             if receipt.rseq() > after {
@@ -667,7 +676,7 @@ pub fn receipts(cx: &mut Cx<'_>, node: &str, all: bool, wait: Wait) -> Result<()
     let same = pin.epoch == Some(report.epoch);
     if let Some(epoch) = pin.epoch {
         if report.epoch < epoch {
-            cx.tty.say(&explain(Word::Forged, node));
+            cx.tty.alarm(&explain(Word::Forged, node));
             return Err(Fail::Failed(format!("{node}: forged")));
         }
         if report.epoch > epoch {

@@ -12,6 +12,7 @@ use sw_cli::folder::{self, Folder};
 use sw_cli::journal::LogsArgs;
 use sw_cli::node::{self, AddArgs};
 use sw_cli::tty::{Terminal, Tty as _};
+use sw_cli::update::{self, UpdateArgs};
 use sw_cli::{bundle, journal};
 use sw_docs::v2::Action;
 
@@ -22,6 +23,8 @@ const USAGE: &str = "usage: sw <command>
   approve <reference> [--key FILE]                              sign a proposal with your key
   node add USER@HOST --name NAME [--release FOLDER]             add a server over your own ssh
            [--host-key-fp FP] [--replace] [--key FILE] [--owner-key FILE]
+  node update USER@HOST --name NAME [--release FOLDER]          put newer software on a server
+           [--host-key-fp FP]
   node pin NAME                                                 pin a server that another Admin added
   node revoke NAME                                              cut a server off
   receipts NAME [--all]                                         check what a server decided
@@ -122,16 +125,16 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
             }
             ("logs", Long("failed")) => logs.failed = true,
             ("bundle submit", Value(given)) => files.push(PathBuf::from(given)),
-            ("node add", Value(given)) if add.destination.is_empty() => {
+            ("node add" | "node update", Value(given)) if add.destination.is_empty() => {
                 add.destination = given.string().map_err(wrong)?
             }
-            ("node add", Long("name")) if add.node.is_empty() => {
+            ("node add" | "node update", Long("name")) if add.node.is_empty() => {
                 add.node = parser.value().map_err(wrong)?.string().map_err(wrong)?
             }
-            ("node add", Long("release")) => {
+            ("node add" | "node update", Long("release")) => {
                 add.release = Some(PathBuf::from(parser.value().map_err(wrong)?))
             }
-            ("node add", Long("host-key-fp")) => {
+            ("node add" | "node update", Long("host-key-fp")) => {
                 add.fingerprint = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?)
             }
             ("node add", Long("replace")) => add.replace = true,
@@ -151,6 +154,15 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
         ("approve", Some(reference)) => Command::Approve(reference, login.key),
         ("node add", None) if !add.destination.is_empty() && !add.node.is_empty() => {
             Command::NodeAdd(Box::new(add))
+        }
+        ("node update", None) if !add.destination.is_empty() && !add.node.is_empty() => {
+            Command::NodeUpdate(UpdateArgs {
+                destination: add.destination,
+                node: add.node,
+                release: add.release,
+                fingerprint: add.fingerprint,
+                require_signature: false,
+            })
         }
         ("node pin", Some(node)) => Command::NodePin(node),
         ("node revoke", Some(node)) => Command::NodeRevoke(node),
@@ -180,6 +192,7 @@ enum Command {
     Proposals,
     Approve(String, Option<String>),
     NodeAdd(Box<AddArgs>),
+    NodeUpdate(UpdateArgs),
     NodePin(String),
     NodeRevoke(String),
     Receipts {
@@ -196,6 +209,11 @@ enum Command {
     /// The policy, then its signatures.
     Bundle(Vec<PathBuf>),
     Version,
+}
+
+/// `SW_REQUIRE_SIGNATURE=1` (C9 4).
+fn require_signature() -> bool {
+    std::env::var_os("SW_REQUIRE_SIGNATURE").is_some_and(|value| value == "1")
 }
 
 fn run() -> Result<(), Fail> {
@@ -217,9 +235,12 @@ fn run() -> Result<(), Fail> {
         Command::Proposals => commands::proposals(&mut cx),
         Command::Approve(reference, key) => commands::approve(&mut cx, &reference, key),
         Command::NodeAdd(mut args) => {
-            args.require_signature =
-                std::env::var_os("SW_REQUIRE_SIGNATURE").is_some_and(|value| value == "1");
+            args.require_signature = require_signature();
             node::add(&mut cx, &args)
+        }
+        Command::NodeUpdate(mut args) => {
+            args.require_signature = require_signature();
+            update::update(&mut cx, &args)
         }
         Command::NodePin(name) => node::pin(&mut cx, &name),
         Command::NodeRevoke(name) => node::revoke(&mut cx, &name),

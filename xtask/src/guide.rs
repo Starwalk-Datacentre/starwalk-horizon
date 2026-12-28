@@ -28,13 +28,14 @@ const BESIDE: [&str; 5] = [
 const NOT_REASONS: [&str; 1] = ["ok"];
 
 /// Commands and options of `sw` that no release has yet. The guide describes the newest release, and gets them with the next.
-const NOT_OUT_YET: [&str; 10] = [
+const NOT_OUT_YET: [&str; 11] = [
     "--before",
     "--container",
     "--failed",
     "--find",
     "--ssh",
     "lock",
+    "node update",
     "restart",
     "start",
     "stop",

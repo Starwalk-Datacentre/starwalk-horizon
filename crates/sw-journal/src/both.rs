@@ -101,6 +101,8 @@ pub struct Report {
     pub rdigest: [u8; 32],
     /// The policy in force, 0 if none.
     pub policy_version: u32,
+    /// The version of the node's software.
+    pub agent_version: (u16, u16, u16),
 }
 
 impl Report {
@@ -118,6 +120,7 @@ impl Report {
                 rseq: r.rseq,
                 rdigest: r.rdigest,
                 policy_version: r.policy_version,
+                agent_version: r.agent_version,
             });
         }
         v2::report::Report::parse(bytes).map(|r| Report {
@@ -128,6 +131,7 @@ impl Report {
             rseq: r.rseq,
             rdigest: r.rdigest,
             policy_version: r.policy_version,
+            agent_version: r.agent_version,
         })
     }
 }

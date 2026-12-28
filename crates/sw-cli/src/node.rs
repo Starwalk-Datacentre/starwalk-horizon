@@ -2,7 +2,7 @@
 //! machine over their own SSH: Horizon never connects to a server. What it does on the server is behind
 //! [`Server`], so that a test can stand in for one.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sw_api::{PARTS, parts};
@@ -58,6 +58,8 @@ pub struct Look {
     pub system: String,
     /// `None` when there is no way to be root.
     pub root: Option<Root>,
+    /// The name that it is enrolled with, when it is.
+    pub node: Option<String>,
     /// It has the node software, set to run.
     pub installed: bool,
     /// The version of that software. `None` when it does not say.
@@ -70,7 +72,7 @@ pub struct Look {
     pub owner: bool,
 }
 
-/// A server that `sw node add` works on. The real one is [`ssh::Ssh`].
+/// A server that `sw` works on over SSH. The real one is [`ssh::Ssh`].
 pub trait Server {
     /// The host key, read before any log in.
     ///
@@ -103,6 +105,12 @@ pub trait Server {
     /// A [`Fail`] that says what to do.
     fn finish(&mut self, root: Root, frame: &[u8]) -> Result<(), Fail>;
 
+    /// As root: installs `release` over the software that is there, and nothing else.
+    ///
+    /// # Errors
+    /// A [`Fail`] that says what to do.
+    fn update(&mut self, root: Root, release: &Release) -> Result<(), Fail>;
+
     /// Runs `swn`, root's command on a server (C10 4.6), with these words. What it said, or nothing when the person
     /// saw it already.
     ///
@@ -130,7 +138,7 @@ pub struct AddArgs {
     pub require_signature: bool,
 }
 
-/// How long `sw node add` waits for the server's first report.
+/// How long `sw` waits for a report of the server.
 #[derive(Clone, Copy, Debug)]
 pub struct Wait {
     pub every: Duration,
@@ -155,7 +163,7 @@ pub(crate) fn name(node: &str) -> Result<(), Fail> {
 }
 
 /// `SHA256:…` as the person gave it, with or without its first part.
-fn fingerprint_form(text: &str) -> Result<String, Fail> {
+pub(crate) fn fingerprint_form(text: &str) -> Result<String, Fail> {
     let digest = text.strip_prefix("SHA256:").unwrap_or(text);
     if digest.len() == 43
         && digest
@@ -170,12 +178,13 @@ fn fingerprint_form(text: &str) -> Result<String, Fail> {
     }
 }
 
-fn step(cx: &mut Cx<'_>, number: u8, label: &str, detail: &str) {
+/// One line for each step, such as `[2/6]  Checking the server`.
+pub(crate) fn step(cx: &mut Cx<'_>, number: u8, of: u8, label: &str, detail: &str) {
     cx.tty
-        .say(format!("[{number}/6]  {label:<26}{detail}").trim_end());
+        .say(format!("[{number}/{of}]  {label:<26}{detail}").trim_end());
 }
 
-fn note(cx: &mut Cx<'_>, line: &str) {
+pub(crate) fn note(cx: &mut Cx<'_>, line: &str) {
     cx.tty.say(&format!("      {line}"));
 }
 
@@ -310,8 +319,10 @@ pub fn add(cx: &mut Cx<'_>, args: &AddArgs) -> Result<(), Fail> {
     )
 }
 
+/// The steps of `sw node add` that a person sees.
+const STEPS: u8 = 6;
 /// The version of the server software that this `sw` downloads: its own.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// With `SW_REQUIRE_SIGNATURE=1`, only a signature that `cosign` verified is taken (C9 4).
 fn required(require: bool, signature: Signature) -> Result<Signature, Fail> {
@@ -393,7 +404,7 @@ fn proof(begun: &[u8], node: &str) -> Result<(Enrol, Vec<u8>, Vec<u8>), Fail> {
 }
 
 /// Whether a policy that reads is of version 1, from a server that began with 0.1.0.
-fn is_old(bytes: &[u8]) -> bool {
+pub(crate) fn is_old(bytes: &[u8]) -> bool {
     Policy::parse(bytes).is_err()
 }
 
@@ -476,6 +487,53 @@ pub(crate) fn confirm_host(
     Ok(())
 }
 
+/// The release folder that was given: its list and its signature, checked before anything is sent anywhere.
+pub(crate) fn given_release(
+    folder: Option<&Path>,
+    require: bool,
+    tools: &dyn sw_release::Tools,
+) -> Result<Option<Signature>, Fail> {
+    folder
+        .map(|folder| required(require, release::check(folder, tools)?))
+        .transpose()
+}
+
+/// The release for the server's processor, out of the folder that was given or downloaded, and checked.
+pub(crate) fn fetch(
+    cx: &mut Cx<'_>,
+    given: Option<(&Path, Signature)>,
+    require: bool,
+    arch: &str,
+    tools: &dyn sw_release::Tools,
+) -> Result<Release, Fail> {
+    let (release, signature) = if let Some((folder, signature)) = given {
+        (release::load(folder, arch)?, signature)
+    } else {
+        if require && !tools.cosign_present() {
+            required(true, Signature::NoCosign)?;
+        }
+        note(cx, &format!("Downloading v{VERSION} from GitHub."));
+        release::download(VERSION, arch, tools)?
+    };
+    required(require, signature)?;
+    note(cx, &release::checked(&release.name, signature));
+    Ok(release)
+}
+
+/// The way to be root on a server that StarWalk can run on.
+pub(crate) fn usable(look: &Look) -> Result<Root, Fail> {
+    if look.arch != "x86_64" && look.arch != "aarch64" {
+        return Err(Fail::Refused(
+            "StarWalk runs on x86_64 and aarch64 servers.".to_owned(),
+        ));
+    }
+    look.root.ok_or_else(|| {
+        Fail::Refused(
+            "sw needs root on the server. Log in as root, or give your user sudo.".to_owned(),
+        )
+    })
+}
+
 /// `sw node add` on a server.
 ///
 /// # Errors
@@ -495,13 +553,7 @@ pub fn add_on(
         .as_deref()
         .map(fingerprint_form)
         .transpose()?;
-    let given = match &args.release {
-        Some(folder) => Some(required(
-            args.require_signature,
-            release::check(folder, tools)?,
-        )?),
-        None => None,
-    };
+    let given = given_release(args.release.as_deref(), args.require_signature, tools)?;
     let live = ensure(cx, args.key.clone())?;
     let keys = keys(cx, &live, args)?;
     if !args.replace && report_of(cx, &live, node)?.is_some() {
@@ -510,27 +562,18 @@ pub fn add_on(
         )));
     }
 
-    step(cx, 1, "Connecting over SSH", &args.destination);
+    step(cx, 1, STEPS, "Connecting over SSH", &args.destination);
     confirm_host(cx, server, wanted.as_deref())?;
 
     let look = server.look()?;
-    step(cx, 2, "Checking the server", &look.system);
+    step(cx, 2, STEPS, "Checking the server", &look.system);
     if look.horizon {
         return Err(Fail::Refused(
             "That server runs Horizon. One machine for both is chosen at setup, not here."
                 .to_owned(),
         ));
     }
-    if look.arch != "x86_64" && look.arch != "aarch64" {
-        return Err(Fail::Refused(
-            "StarWalk runs on x86_64 and aarch64 servers.".to_owned(),
-        ));
-    }
-    let root = look.root.ok_or_else(|| {
-        Fail::Refused(
-            "sw needs root on the server. Log in as root, or give your user sudo.".to_owned(),
-        )
-    })?;
+    let root = usable(&look)?;
     // Software that does not say its version is taken for older, and replaced.
     let older = match (&look.version, Version::parse(VERSION)) {
         (Some(there), Some(here)) if *there > here => {
@@ -547,31 +590,33 @@ pub fn add_on(
         None => None,
     };
     let release = if look.installed && !older {
-        step(cx, 3, "Installing the agent", "it is up to date");
+        step(cx, 3, STEPS, "Installing the agent", "it is up to date");
         None
     } else {
         if look.installed {
-            step(cx, 3, "Updating the agent", "its rules and its apps stay");
+            step(
+                cx,
+                3,
+                STEPS,
+                "Updating the agent",
+                "its rules and its apps stay",
+            );
         } else {
             step(
                 cx,
                 3,
+                STEPS,
                 "Installing the agent",
                 "unprivileged, with its root helper",
             );
         }
-        let (release, signature) = if let (Some(folder), Some(signature)) = (&args.release, given) {
-            (release::load(folder, &look.arch)?, signature)
-        } else {
-            if args.require_signature && !tools.cosign_present() {
-                required(true, Signature::NoCosign)?;
-            }
-            note(cx, &format!("Downloading v{VERSION} from GitHub."));
-            release::download(VERSION, &look.arch, tools)?
-        };
-        required(args.require_signature, signature)?;
-        note(cx, &release::checked(&release.name, signature));
-        Some(release)
+        Some(fetch(
+            cx,
+            args.release.as_deref().zip(given),
+            args.require_signature,
+            &look.arch,
+            tools,
+        )?)
     };
     // Asked before the enrolment begins, so that whoever ends it here has changed nothing.
     let mut clicks = false;
@@ -609,6 +654,7 @@ pub fn add_on(
             step(
                 cx,
                 4,
+                STEPS,
                 if clicks {
                     "Changing its policy"
                 } else {
@@ -626,6 +672,7 @@ pub fn add_on(
             step(
                 cx,
                 4,
+                STEPS,
                 "Writing the first policy",
                 if keys.signer.is_some() {
                     "your signing key is the only signer"
@@ -652,7 +699,7 @@ pub fn add_on(
         .transpose()
         .map_err(|why| Fail::Failed(format!("Cannot write the owner file ({}).", why.code())))?;
 
-    step(cx, 5, "Enrolling", "its certificate is installed");
+    step(cx, 5, STEPS, "Enrolling", "its certificate is installed");
     let body = parts::write(&[&document, &signature])
         .map_err(|why| Fail::Failed(format!("Cannot pack the enrolment: {why}.")))?;
     let path = if args.replace {
@@ -708,6 +755,7 @@ pub fn add_on(
     step(
         cx,
         6,
+        STEPS,
         &format!("Waiting for {node}"),
         "it connects out to Horizon",
     );
