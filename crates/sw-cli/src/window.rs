@@ -12,9 +12,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sw_docs::v2::approval::Approval;
+use sw_docs::v2::Action;
+use sw_docs::v2::approval::{Approval, Ask, Change};
 use sw_docs::v2::facts::Image;
-use sw_docs::v2::open::{About, Address, Open, Window};
+use sw_docs::v2::open::{About, Address, For, Open, Window};
 use sw_docs::{SessionDoc, SwConf, SwNode};
 use sw_form::Form;
 use sw_frame::read_frame;
@@ -38,7 +39,7 @@ use crate::net::{self, Target};
 use crate::node;
 use crate::request::{self, Besides, Held, Line, crooked};
 use crate::tty::{Ran, Tty};
-use crate::write::{Chosen, Place, Written};
+use crate::write::{Chosen, Place, Written, never_ran};
 
 /// How long a question of the key, or its touch, may wait for the person (C8 5.2).
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -433,6 +434,11 @@ fn opened<W: Write>(setup: &Setup, glass: &mut Glass<W>, link: &[u8]) -> Result<
     match about {
         About::Approve(id) => approve(setup, glass, &live, &id),
         About::Change { node, app } => change(setup, glass, &live, &node, &app),
+        About::Ask {
+            action: Action::Remove,
+            node,
+            what: For::App(app),
+        } => remove(setup, glass, &live, &node, &app),
         About::Ask { .. } => Err(Fail::Refused(
             "This version of the window cannot do that yet.".to_owned(),
         )),
@@ -498,6 +504,15 @@ fn approval(held: &Held, known: &Known<'_>) -> Result<pages::Document, Fail> {
     })
 }
 
+/// What an approval takes away, by its own bytes.
+fn removes(approval: &Approval) -> pages::Removes {
+    match &approval.ask {
+        Ask::App(_, Change::Remove { delete: true }) => pages::Removes::Data,
+        Ask::App(_, Change::Remove { delete: false }) => pages::Removes::App,
+        _ => pages::Removes::Nothing,
+    }
+}
+
 /// What the page says, made from the bytes that get signed (C2 7).
 fn shown(
     held: &[Held],
@@ -548,6 +563,11 @@ fn shown(
         ],
         documents,
         signer: signer.to_owned(),
+        removes: held
+            .iter()
+            .map(|one| removes(&one.approval))
+            .max()
+            .unwrap_or_default(),
     })
 }
 
@@ -628,6 +648,20 @@ enum From {
     InForce(Box<Approval>),
 }
 
+/// The server's pinned key, which is compared now if this computer does not know it yet. `None` when the person does not
+/// want to do that now.
+fn pin<W: Write>(
+    setup: &Setup,
+    glass: &mut Glass<W>,
+    line: Line<'_>,
+    node: &str,
+) -> Result<Option<SwNode>, Fail> {
+    match node::pinned_in(&setup.folder, node)? {
+        Some(pin) => Ok(Some(pin)),
+        None => compared(setup, glass, line, node),
+    }
+}
+
 /// What this person chose on a page, as an approval that `sw` writes (C8 5): a new app, or a change of one.
 fn change<W: Write>(
     setup: &Setup,
@@ -636,19 +670,13 @@ fn change<W: Write>(
     node: &str,
     app: &str,
 ) -> Result<(), Fail> {
-    let keygen = setup.keygen.clone().map_or_else(keygen::locate, Ok)?;
-    let key = key_file(None, Some(&live.conf))?;
     let line = Line {
         folder: &setup.folder,
         live,
         now: (setup.now)(),
     };
-    let pin = match node::pinned_in(&setup.folder, node)? {
-        Some(pin) => pin,
-        None => match compared(setup, glass, line, node)? {
-            Some(pin) => pin,
-            None => return Ok(()),
-        },
+    let Some(pin) = pin(setup, glass, line, node)? else {
+        return Ok(());
     };
     glass.show(|_| pages::waits(&format!("Asking {node}")))?;
     let (list, digest) = line.changes(node, app)?;
@@ -658,7 +686,7 @@ fn change<W: Write>(
         person: &live.conf.person,
         now,
     };
-    let on_it = place(line.now).app(app);
+    let on_it = place(line.now).app(app).filter(|app| !never_ran(app));
     let from = match (on_it, list.approval) {
         (None, None) => {
             let (_, typed) = place(line.now).wanted(&list)?;
@@ -674,94 +702,166 @@ fn change<W: Write>(
             })?;
             From::InForce(Box::new(line.in_force(&base)?))
         }
-        (Some(_), None) => {
-            return Err(Fail::Refused(format!(
-                "{node} has an app called {app} already. Choose another name in Horizon."
-            )));
-        }
+        (Some(_), None) => return Err(place(line.now).has_it(app)),
         (None, Some(_)) => {
             return Err(Fail::Refused(format!(
                 "{app} is not on {node} any more, so there is nothing to change."
             )));
         }
     };
-    let mut chosen = Chosen::default();
-    let mut wrong: Option<String> = None;
-    let mut last: Option<Chosen> = None;
-    let mut besides: Option<Besides> = None;
-    let (written, held, signature) = loop {
-        let now = (setup.now)();
-        let id = new_id().map_err(|_| Fail::Failed("No random numbers.".to_owned()))?;
-        let written = match &from {
-            From::Image(image) => place(now).new_app(&list, image, &chosen, id),
-            From::InForce(before) => place(now).change(&list, before, &chosen, id),
-        };
-        let written = match (written, last.take()) {
-            (Ok(written), _) => written,
-            // The rules say no to what was just chosen. What was there before it stays, and the page says why.
-            (Err(Fail::Refused(why)), Some(before)) => {
-                (chosen, wrong) = (before, Some(why));
-                continue;
-            }
-            (Err(other), _) => return Err(other),
-        };
-        let held = [Held::own(written.approval.clone())?];
-        // It is about the approval in force, and no choice here changes that.
-        let known = match &mut besides {
-            Some(known) => known,
-            none => none.insert(Besides::of(line, &held)?),
-        };
-        let [own] = &held;
-        let known = known.known(&held);
-        let known = known.first().ok_or_else(|| crooked("it is gone"))?;
-        let view = proposed(own, known, &written, report.time, now, &live.conf.person)?;
-        glass
-            .show(|number| pages::request(&view, pages::Foot::Approve(number, wrong.as_deref())))?;
-        wrong = None;
-        let form = glass.form(None)?;
-        match form.get("do") {
-            "approve" => {}
-            other => {
-                let before = chosen.clone();
-                if !chosen.take(other) {
-                    return Ok(());
-                }
-                last = Some(before);
-                continue;
-            }
-        }
-        // A server may take only short ones, so it is never more than half of its life.
-        let life = own.approval.expires.saturating_sub(own.approval.created);
-        let left = own.approval.expires.saturating_sub((setup.now)());
-        if left < LEFT.min(life / 2) {
-            wrong = Some("This stood here for a long time, so it was written anew. Look at it once more, then approve it.".to_owned());
-            continue;
-        }
-        match signed(glass, (&keygen, &key), &view, Namespace::Intent, &own.text)? {
-            Ok(signature) => break (written, held, signature),
-            Err(why) => wrong = Some(why),
-        }
+    let write = |now, chosen: &Chosen, id| match &from {
+        From::Image(image) => place(now).new_app(&list, image, chosen, id),
+        From::InForce(before) => place(now).change(&list, before, chosen, id),
     };
-    glass.show(|_| pages::waits("Sending your approval"))?;
-    let [own] = &held;
-    line.send_own(own, &signature, digest)?;
-    if let Some(besides) = besides {
-        // Without this list the next warning comes once more, and nothing else.
-        let _ = besides.remember(&setup.folder, &held);
-    }
-    let more = written.signers.saturating_sub(1);
-    let says = match more {
-        0 => format!(
-            "Horizon has your approval and sends it to {node}. How it goes stands on the page of {app}."
-        ),
+    let own = Own {
+        reported: report.time,
+        changes: Some(digest),
+    };
+    let Some(signers) = own.agreed(setup, glass, line, &write)? else {
+        return Ok(());
+    };
+    let ends = format!("How it goes stands on the page of {app}.");
+    glass.last(|number| pages::done(number, "Approved", &sent(node, signers, &ends)))
+}
+
+/// The end of an app, asked for on its page (C8 4.1). Whether its data goes too is chosen here.
+fn remove<W: Write>(
+    setup: &Setup,
+    glass: &mut Glass<W>,
+    live: &Live,
+    node: &str,
+    app: &str,
+) -> Result<(), Fail> {
+    let line = Line {
+        folder: &setup.folder,
+        live,
+        now: (setup.now)(),
+    };
+    let Some(pin) = pin(setup, glass, line, node)? else {
+        return Ok(());
+    };
+    glass.show(|_| pages::waits(&format!("Asking {node}")))?;
+    let report = facts::report(line, &pin)?;
+    let place = |now| Place {
+        report: &report,
+        person: &live.conf.person,
+        now,
+    };
+    // Without its text the app can still be removed. Then only the report says whether it has data.
+    let base = place(line.now).app(app).and_then(|app| app.approval);
+    let before = match base {
+        Some(base) => line.had(&base)?,
+        None => None,
+    };
+    let write = |now, chosen: &Chosen, id| place(now).removal(app, before.as_ref(), chosen, id);
+    let own = Own {
+        reported: report.time,
+        changes: None,
+    };
+    let Some(signers) = own.agreed(setup, glass, line, &write)? else {
+        return Ok(());
+    };
+    let ends = "Its activity stays in Horizon.";
+    glass.last(|number| pages::done(number, "Approved", &sent(node, signers, ends)))
+}
+
+/// What happens to an approval that Horizon has now.
+fn sent(node: &str, signers: u32, ends: &str) -> String {
+    match signers.saturating_sub(1) {
+        0 => format!("Horizon has your approval and sends it to {node}. {ends}"),
         1 => format!(
             "Horizon has your approval. One more person has to approve it before {node} takes it. They find it in Horizon."
         ),
         more => format!(
             "Horizon has your approval. {more} more people have to approve it before {node} takes it. They find it in Horizon."
         ),
-    };
-    glass.last(|number| pages::done(number, "Approved", &says))
+    }
+}
+
+/// An approval that `sw` itself writes for the person in front of the window.
+struct Own {
+    /// When the server made the report that it is written from.
+    reported: u64,
+    /// The list of changes that it carries out.
+    changes: Option<[u8; 32]>,
+}
+
+impl Own {
+    /// Shows it, lets the person choose what is left to choose, has their key sign it, and sends it. How many people it
+    /// needs, or `None` when the person left it.
+    fn agreed<W: Write>(
+        &self,
+        setup: &Setup,
+        glass: &mut Glass<W>,
+        line: Line<'_>,
+        write: &dyn Fn(u64, &Chosen, String) -> Result<Written, Fail>,
+    ) -> Result<Option<u32>, Fail> {
+        let conf = &line.live.conf;
+        let keygen = setup.keygen.clone().map_or_else(keygen::locate, Ok)?;
+        let key = key_file(None, Some(conf))?;
+        let mut chosen = Chosen::default();
+        let mut wrong: Option<String> = None;
+        let mut last: Option<Chosen> = None;
+        let mut besides: Option<Besides> = None;
+        let (written, held, signature) = loop {
+            let now = (setup.now)();
+            let id = new_id().map_err(|_| Fail::Failed("No random numbers.".to_owned()))?;
+            let written = match (write(now, &chosen, id), last.take()) {
+                (Ok(written), _) => written,
+                // The rules say no to what was just chosen. What was there before it stays, and the page says why.
+                (Err(Fail::Refused(why)), Some(before)) => {
+                    (chosen, wrong) = (before, Some(why));
+                    continue;
+                }
+                (Err(other), _) => return Err(other),
+            };
+            let held = [Held::own(written.approval.clone())?];
+            // It is about the approval in force, and no choice here changes that.
+            let known = match &mut besides {
+                Some(known) => known,
+                none => none.insert(Besides::of(line, &held)?),
+            };
+            let [own] = &held;
+            let known = known.known(&held);
+            let known = known.first().ok_or_else(|| crooked("it is gone"))?;
+            let view = proposed(own, known, &written, self.reported, now, &conf.person)?;
+            glass.show(|number| {
+                pages::request(&view, pages::Foot::Approve(number, wrong.as_deref()))
+            })?;
+            wrong = None;
+            let form = glass.form(None)?;
+            match form.get("do") {
+                "approve" => {}
+                other => {
+                    let before = chosen.clone();
+                    if !chosen.take(other) {
+                        return Ok(None);
+                    }
+                    last = Some(before);
+                    continue;
+                }
+            }
+            // A server may take only short ones, so it is never more than half of its life.
+            let life = own.approval.expires.saturating_sub(own.approval.created);
+            let left = own.approval.expires.saturating_sub((setup.now)());
+            if left < LEFT.min(life / 2) {
+                wrong = Some("This stood here for a long time, so it was written anew. Look at it once more, then approve it.".to_owned());
+                continue;
+            }
+            match signed(glass, (&keygen, &key), &view, Namespace::Intent, &own.text)? {
+                Ok(signature) => break (written, held, signature),
+                Err(why) => wrong = Some(why),
+            }
+        };
+        glass.show(|_| pages::waits("Sending your approval"))?;
+        let [own] = &held;
+        line.send_own(own, &signature, self.changes)?;
+        if let Some(besides) = besides {
+            // Without this list the next warning comes once more, and nothing else.
+            let _ = besides.remember(&setup.folder, &held);
+        }
+        Ok(Some(written.signers))
+    }
 }
 
 /// Has the person compare a server's key with the server itself, and pins it (C6 9). Without it nothing that Horizon
@@ -807,7 +907,12 @@ fn proposed(
     let it: &Approval = &own.approval;
     let of = it.app().ok_or_else(|| crooked("it has no app"))?;
     let (name, node, place) = (&of.name, &it.node, &of.environment);
-    let (title, says) = if of.base.is_some() {
+    let (title, says) = if removes(it) != pages::Removes::Nothing {
+        (
+            format!("Remove {name} from {node}"),
+            format!("In the environment {place}."),
+        )
+    } else if of.base.is_some() {
         (
             format!("Change {name}"),
             format!("On {node}, in the environment {place}."),
@@ -852,6 +957,7 @@ fn proposed(
         facts,
         documents: vec![approval(own, known)?],
         signer: signer.to_owned(),
+        removes: removes(it),
     })
 }
 

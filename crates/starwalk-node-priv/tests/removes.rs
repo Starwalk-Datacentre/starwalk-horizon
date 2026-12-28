@@ -20,7 +20,7 @@ use sw_docs::v2::hcall::{Hcall, Verb};
 use sw_docs::v2::policy::{Environment, Set};
 use sw_docs::v2::receipt::Kind;
 use sw_docs::v2::wire::Lines;
-use sw_docs::v2::{Action, Step};
+use sw_docs::v2::{Action, State, Step};
 use sw_text::Source;
 
 const WEB: &str = "registry.example.com/team/web";
@@ -352,6 +352,16 @@ fn a_crash_in_a_deploy_over_kept_data() {
     change(&mut world, "wiki", app());
     let now = world.app("wiki");
     assert_eq!((now.removed, now.data_kept), (None, false));
+    // The report has it, without an approval and without containers. Added again, it goes on from that generation.
+    let reported = world.reported("wiki");
+    assert_eq!((reported.approval, reported.form), (None, 2));
+    assert_eq!(reported.generation, now.generation);
+    assert_eq!(reported.state, State::Failed);
+    assert!(reported.containers.is_empty());
+    world.ground.broken_beside.lock().unwrap().clear();
+    change(&mut world, "wiki", app());
+    let reported = world.reported("wiki");
+    assert!(reported.approval.is_some() && !reported.containers.is_empty());
 }
 
 /// The lines of a try that failed, by the names in the files: the container may be one that the app does not have, and

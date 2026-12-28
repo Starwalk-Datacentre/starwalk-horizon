@@ -96,6 +96,13 @@ footer small { display: block; line-height: 1.4; }
 .btn.main { border-color: #fff; background: #fff; color: #000; }
 .btn.main:hover { border-color: #d9d9d9; background: #d9d9d9; }
 .btn:active { transform: scale(.975); }
+/* What takes something away is red. Hatching means one thing: nobody can bring this back. */
+footer.bad { border-top-color: var(--red-line); }
+footer.bad .btn.main { border-color: #cf3a3a; background: #cf3a3a; color: #fff; }
+footer.bad .btn.main:hover { border-color: #b92f2f; background: #b92f2f; }
+footer.bad .tap { background: #cf3a3a; color: #fff; }
+footer.wipes { position: relative; background: var(--red-bg); }
+footer.wipes::before { content: ""; position: absolute; inset: -1px 0 auto; height: 5px; background: repeating-linear-gradient(135deg, #cf3a3a 0 7px, transparent 7px 14px); }
 .tap { position: relative; display: grid; place-items: center; width: 50px; height: 50px; margin: 0 5px; flex: none; border-radius: 50%; background: #fff; color: #000; }
 .tap .ic { width: 26px; height: 26px; }
 .tap::after { content: ""; position: absolute; inset: -5px; border: 1.5px solid #888; border-radius: 50%; animation: wait 2s ease-in-out infinite; }

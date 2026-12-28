@@ -465,6 +465,26 @@ fn a_change_says_what_was_and_what_is() {
     assert!(same.iter().any(|one| one.starts_with("Nothing is new.")));
 }
 
+/// An app without data loses none, so nothing is said to stay.
+#[test]
+fn a_removal_says_whether_data_stays() {
+    let bare = format!(
+        "format = starwalk-intent\nversion = 2\n{ID}\nnode = app-1\napp = photos\nenvironment = production\ngeneration = 1\ncreated = 1798106460\nexpires = 1798110060\nproposer = admin-lead\naction = deploy\nwait_days = 3\nupdates = show\n\n[container web]\nimage = docker.io/library/nginx\nline = 1.*.*\nversion = 1.29.4\ndigest = sha256:{DIGEST}\nrights = usual\nhealth = running\n"
+    );
+    let said = |before: &str, data: &str| {
+        let now = format!(
+            "{}action = remove\ndata = {data}\n",
+            bare.split_once("action = ").unwrap().0
+        );
+        let now = over(before, &now);
+        sentences(&say(&now, Base::Text(before.as_bytes()), &[]).unwrap()).join("\n")
+    };
+    let gone = "Removes the containers and the images of photos.";
+    assert_eq!(said(&bare, "keep"), gone);
+    assert!(said(&photos(), "keep").contains("Its data stays on app-1."));
+    assert!(said(&bare, "delete").starts_with("! Deletes photos with all its data"));
+}
+
 /// The approval before is the one that the bytes name, for the same app on the same server, or nothing is shown.
 #[test]
 fn the_approval_before_is_the_one_that_is_named() {

@@ -350,6 +350,10 @@ pub(crate) fn not_there(
         .first()
         .filter(|last| last.action == Some(Action::Deploy) && !last.done())
         .map(|last| events::why(&last.code));
+    let removed = decided
+        .iter()
+        .find(|one| one.done())
+        .is_some_and(|last| last.action == Some(Action::Remove));
     let wait = format!("Waiting for {node}");
     let (on, sign, state) = match coming.map(|request| &request.standing) {
         Some(Standing::Sent) if scene.answers(node) => ("On ", Sign::Busy, "Installing"),
@@ -357,6 +361,7 @@ pub(crate) fn not_there(
         Some(Standing::Unsigned | Standing::Refused(_)) => ("On ", Sign::Warn, "Not approved yet"),
         None if begun => ("On ", Sign::Busy, "Starting"),
         None if failed.is_some() => ("For ", Sign::Bad, "Did not start"),
+        None if removed => ("Was on ", Sign::Off, "Removed"),
         None => ("Was on ", Sign::Unknown, "Not reported"),
     };
     let line = html! { (on) a href=(format!("/servers/{node}")) { (node) } };
@@ -369,8 +374,9 @@ pub(crate) fn not_there(
         @else if begun { (note(Weight::Plain, &format!("{node} has started it"), html! { p { "This page shows it with the next report, in a few seconds." } }, html! {})) }
         @else if let Some(why) = failed {
             (note(Weight::Bad, &format!("{name} is not running"), html! { p { "It is not on " (node) @if !why.is_empty() { ": " (why) } "." } },
-                html! { @if scene.writer { (go("Add it again", None, "/add-app", Look::Outlined)) } }))
+                html! { @if scene.writer { (go("Add it again", None, &format!("/add-app?server={node}&name={name}"), Look::Outlined)) } }))
         }
+        @else if removed { (note(Weight::Plain, &format!("{name} was removed"), html! { p { "It is no longer on " (node) ". What happened to it stays here." } }, html! {})) }
         @else { (note(Weight::Plain, "This app is not there now", html! { p { (node) " does not report it. It was removed, or never ran." } }, html! {})) }
         @if decided.is_empty() { (empty("No activity yet", html! {})) }
         @else { (block("Activity", html! {}, events::list(decided, scene.now))) }

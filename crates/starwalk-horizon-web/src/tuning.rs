@@ -5,9 +5,10 @@
 //! The page compares what was typed with the approval that it was made from, so the draft holds only what is new.
 
 use hyper::StatusCode;
+use sw_docs::v2::Action;
 use sw_docs::v2::approval::{Approval, Ask, Change as Act, Deploy, Power};
 use sw_docs::v2::changes::{Asked, Change, Changes};
-use sw_docs::v2::open::About;
+use sw_docs::v2::open::{About, For};
 use sw_docs::v2::report::Updates;
 use sw_form::Form;
 use sw_policy::secret::looks_like_one;
@@ -545,5 +546,28 @@ fn choose_or(ctx: &Ctx<'_>, node: &str, app: &str, form: &Form) -> Result<Reply,
             &page,
             address,
         )
+    }))
+}
+
+/// `POST /apps/{node}/{app}/remove`: goes on to StarWalk's window, which asks whether the data goes too. Nothing is removed
+/// before the person's key signed it there.
+pub(crate) fn remove(ctx: &Ctx<'_>, node: &str, app: &str) -> Reply {
+    answer(remove_or(ctx, node, app))
+}
+
+fn remove_or(ctx: &Ctx<'_>, node: &str, app: &str) -> Result<Reply, Reply> {
+    let page = {
+        let scene = there(ctx, node, app)?;
+        let at = placed(&scene, node, app).ok_or_else(|| ctx.missing())?;
+        format!("{}/settings", at.address())
+    };
+    let about = About::Ask {
+        action: Action::Remove,
+        node: node.to_owned(),
+        what: For::App(app.to_owned()),
+    };
+    Ok(to_window(ctx, about, |scene, address| {
+        let what = format!("Remove {app} from {node}");
+        opens(scene, &what, node, &page, address)
     }))
 }

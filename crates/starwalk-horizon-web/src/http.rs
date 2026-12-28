@@ -335,6 +335,7 @@ async fn signed_in(
         (Some(_), ["apps", node, name, "changes"]) => adding::go_on(&ctx, node, name),
         (None, ["apps", node, name, "settings"]) => tuning::show(&ctx, node, name),
         (Some(form), ["apps", node, name, "settings"]) => tuning::choose(&ctx, node, name, &form),
+        (Some(_), ["apps", node, name, "remove"]) => tuning::remove(&ctx, node, name),
         (None, ["apps", node, name, "activity"]) => apps::activity(&ctx, node, name, query),
         // Each of the two asks a server, which a request for the headers alone does not.
         (None, ["apps", node, name, "logs"]) if *method == Method::GET => {

@@ -205,13 +205,20 @@ impl Line<'_> {
 
     /// The approval in force, by the digest that the server's own report gives.
     pub(crate) fn in_force(&self, digest: &[u8; 32]) -> Result<Approval, Fail> {
-        let text = self.approval(digest)?.ok_or_else(|| {
+        self.had(digest)?.ok_or_else(|| {
             Fail::Refused(
                 "Horizon no longer has the approval that this app runs with, so nobody can say what a change would change. Add the app again instead."
                     .to_owned(),
             )
-        })?;
-        Approval::parse(&text).map_err(|_| crooked("the approval in force does not read"))
+        })
+    }
+
+    /// The same, or nothing when Horizon no longer has it.
+    pub(crate) fn had(&self, digest: &[u8; 32]) -> Result<Option<Approval>, Fail> {
+        let read = |text: Vec<u8>| {
+            Approval::parse(&text).map_err(|_| crooked("the approval in force does not read"))
+        };
+        self.approval(digest)?.map(read).transpose()
     }
 
     /// An approval by its digest, or nothing when Horizon does not have it.
@@ -226,20 +233,20 @@ impl Line<'_> {
         }
     }
 
-    /// Sends an approval of this person with its signature. `changes` is the list that it carries out, which Horizon
-    /// forgets then.
+    /// Sends an approval of this person with its signature. `changes` is the list that it carries out, if it comes from
+    /// one. Horizon forgets that then.
     pub(crate) fn send_own(
         &self,
         own: &Held,
         signature: &[u8],
-        changes: [u8; 32],
+        changes: Option<[u8; 32]>,
     ) -> Result<(), Fail> {
         let sending = Sending {
             approvals: 1,
             files: false,
             signature: true,
             draft: false,
-            changes: Some(changes),
+            changes,
         };
         let head = sending
             .to_bytes()

@@ -23,7 +23,7 @@ use sw_docs::v2::policy::Policy;
 use sw_docs::v2::receipt::{self, Kind, Receipt};
 use sw_docs::v2::report::{Ability, App, Container, Docker, Doing, MAX_APPS, Report};
 use sw_docs::v2::wire::Parts as WorkParts;
-use sw_docs::v2::{Action, Published, Running, Step, Version};
+use sw_docs::v2::{Action, Published, Running, State, Step, Version};
 use sw_docs::wire::WorkKind;
 use sw_policy::files::{self, Form, InForce, PolicyFiles};
 use sw_policy::v2::approval::{Item, Signed};
@@ -2263,6 +2263,9 @@ impl Writer {
             .values()
             .filter(|app| app.removed.is_none())
             .filter_map(|app| {
+                if app.runs.is_empty() {
+                    return never_ran(app, now);
+                }
                 let seen = table.apps.get(&app.app)?;
                 report_app(app, seen, loads, now, self.today(app, clock), &table.walls)
             })
@@ -2444,6 +2447,39 @@ fn order_of(table: &Mutex<Table>) -> Order {
         .lock()
         .map(|table| table.order.clone())
         .unwrap_or_default()
+}
+
+/// An app whose first deploy failed, for the report (C6 6). It has no containers and no approval in force, and whoever
+/// adds it again has to go on from its generation (C2 6). While something is being done with it, it is not there yet.
+fn never_ran(app: &AppState, now: u64) -> Option<App> {
+    app.open.is_none().then(|| App {
+        name: app.app.clone(),
+        environment: app.environment.clone(),
+        generation: app.generation,
+        // Whatever tried it, nothing of 0.1.0 runs here.
+        form: 2,
+        approval: None,
+        // There is nothing that the rules could be against.
+        fits: true,
+        state: State::Failed,
+        since: now,
+        doing: None,
+        updates: None,
+        wait_days: None,
+        undo_until: None,
+        docker_until: None,
+        containers: Vec::new(),
+        ports: Vec::new(),
+        open: None,
+        ready: Vec::new(),
+        waiting: Vec::new(),
+        wants_more: Vec::new(),
+        next: Vec::new(),
+        not_again: app.not_again.clone(),
+        gone: Vec::new(),
+        data: Vec::new(),
+        copies: Vec::new(),
+    })
 }
 
 /// One app as the report says it (C6 6). One that has never run has no container, and is left out, as 0.1.0 did.

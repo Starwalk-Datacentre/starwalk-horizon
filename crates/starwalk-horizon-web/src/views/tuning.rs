@@ -5,7 +5,7 @@ use sw_docs::v2::changes::Asked;
 use sw_docs::v2::policy::{Click, Environment};
 use sw_docs::v2::report::Updates;
 use sw_ui::page::{Weight, choose_one, field, note};
-use sw_ui::press::{Act, Look, go, held, submits};
+use sw_ui::press::{Act, Look, go, held, press, submits};
 use sw_ui::{Html, Icon, html, icon};
 
 use super::app::top;
@@ -225,6 +225,37 @@ fn picture(scene: &Scene<'_>, at: Placed<'_>) -> Html {
     html! { div { (part("Icon", "Shown on these pages only. Needs no approval.", inner)) } }
 }
 
+/// The end of the app, the last part of the page and outside of its form.
+fn ends(scene: &Scene<'_>, at: Placed<'_>) -> Html {
+    let (app, node) = (&at.app.name, &at.node.name);
+    let count = at.app.containers.len();
+    let gone = if count == 1 {
+        "its container is deleted".to_owned()
+    } else {
+        format!("its {count} containers are deleted")
+    };
+    let data = match at.app.data_mb {
+        0 => String::new(),
+        mb => format!(" You choose whether {} of data is kept.", size(mb)),
+    };
+    let to = format!("{}/remove", at.address());
+    let button = if at.node.reporting(scene.now) {
+        press(Act::RemoveApp, Look::Outlined, &scene.form(&to, ""), app)
+    } else {
+        held(
+            Act::RemoveApp,
+            Look::Outlined,
+            app,
+            &format!("{node} is offline"),
+        )
+    };
+    part(
+        "Remove app",
+        &format!("{app} goes offline, and {gone}.{data}"),
+        button,
+    )
+}
+
 pub(crate) fn page(scene: &Scene<'_>, at: Placed<'_>, page: &Page<'_>) -> Html {
     let (app, node) = (&at.app.name, &at.node.name);
     let live = at.node.reporting(scene.now);
@@ -250,6 +281,7 @@ pub(crate) fn page(scene: &Scene<'_>, at: Placed<'_>, page: &Page<'_>) -> Html {
                 (head)
                 (note(Weight::Plain, &format!("The settings of {app} cannot be changed here"), html! { p { (words) } }, html! {}))
                 (picture(scene, at))
+                (ends(scene, at))
             };
         }
     };
@@ -285,5 +317,6 @@ pub(crate) fn page(scene: &Scene<'_>, at: Placed<'_>, page: &Page<'_>) -> Html {
                 }
             }
         }
+        (ends(scene, at))
     }
 }

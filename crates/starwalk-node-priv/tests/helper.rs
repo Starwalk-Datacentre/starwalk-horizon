@@ -930,8 +930,15 @@ fn a_real_state_is_moved_with_its_journal() {
     assert_eq!(last.prev, sha256(&all[3]).unwrap());
     let report = world.report();
     assert_eq!((report.rseq, report.state.as_str()), (5, "ok"));
-    // Neither ever ran, so there is no unit, and nothing to say about them (C10 6.1).
-    assert!(report.apps.is_empty());
+    // Neither ever ran, so there is no unit (C10 6.1). The report has them with their numbers, for whoever adds them again.
+    let apps = report.apps.iter();
+    let apps: Vec<_> = apps
+        .map(|app| (app.name.as_str(), app.generation, app.containers.len()))
+        .collect();
+    assert_eq!(
+        apps,
+        [("shop", 1, 0), ("wiki", world.app("wiki").generation, 0)]
+    );
     world.restart();
     assert_eq!(world.journal(), all);
 }

@@ -150,6 +150,44 @@ pub struct Choice {
     pub ways: Vec<(String, String, bool)>,
 }
 
+/// What an approval takes away. The button that approves it is red then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Removes {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// An app. What it wrote stays.
+    App,
+    /// Something that nobody can bring back.
+    Data,
+}
+
+impl Removes {
+    const fn word(self) -> &'static str {
+        match self {
+            Removes::Nothing => "Approve",
+            Removes::App => "Remove app",
+            Removes::Data => "Delete app and data",
+        }
+    }
+
+    const fn touch(self) -> &'static str {
+        match self {
+            Removes::Nothing => "Touch your security key to approve",
+            Removes::App => "Touch your security key to remove the app",
+            Removes::Data => "Touch your security key to delete the app and its data",
+        }
+    }
+
+    const fn class(self) -> Option<&'static str> {
+        match self {
+            Removes::Nothing => None,
+            Removes::App => Some("bad"),
+            Removes::Data => Some("bad wipes"),
+        }
+    }
+}
+
 /// What a person is asked to approve.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -167,6 +205,8 @@ pub struct Request {
     pub documents: Vec<Document>,
     /// The name of the person who is about to sign.
     pub signer: String,
+    /// What it takes away.
+    pub removes: Removes,
 }
 
 /// What stands at the bottom edge of a request.
@@ -311,14 +351,22 @@ pub fn request(request: &Request, foot: Foot<'_>) -> String {
         }
     };
     let signs = format!("You sign as {}.", request.signer);
+    let removes = request.removes;
     let body = match foot {
         Foot::Approve(number, _) => form(
             number,
-            html! { (main) footer { div { small { (signs) } } (button("close", "Not now", false)) (button("approve", "Approve", true)) } },
+            html! {
+                (main)
+                footer class=[removes.class()] {
+                    div { small { (signs) } }
+                    (button("close", "Not now", false))
+                    (button("approve", removes.word(), true))
+                }
+            },
         ),
         Foot::Touch => html! {
             (main)
-            footer role="status" { span class="tap" { (icon(Icon::Finger)) } div { b { "Touch your security key to approve" } small { (signs) } } }
+            footer role="status" class=[removes.class()] { span class="tap" { (icon(Icon::Finger)) } div { b { (removes.touch()) } small { (signs) } } }
         },
     };
     page(&request.title, body)
@@ -352,8 +400,8 @@ pub fn stopped(number: u32, title: &str, says: &str, command: Option<&str>) -> S
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::{
-        Choice, Document, Foot, POLICY, Request, Row, Sentence, compare, done, marked, request,
-        secret, stopped, waits,
+        Choice, Document, Foot, POLICY, Removes, Request, Row, Sentence, compare, done, marked,
+        request, secret, stopped, waits,
     };
     use crate::window_asset;
 
@@ -393,6 +441,7 @@ mod tests {
                 left_out: vec![HOSTILE.to_owned()],
             }],
             signer: HOSTILE.to_owned(),
+            removes: Removes::Data,
         };
         let pages = [
             waits(HOSTILE),
@@ -472,6 +521,7 @@ mod tests {
                 ..Document::default()
             }],
             signer: "admin-ops".to_owned(),
+            removes: Removes::Nothing,
         };
         let page = request(&asked, Foot::Approve(7, None));
         let shown = page
@@ -491,6 +541,42 @@ mod tests {
         assert!(!touch.contains("<form") && !touch.contains("<button"));
         assert!(touch.contains("Touch your security key to approve"));
         assert!(touch.contains("In my network") && !touch.contains("Only here"));
+    }
+
+    /// What takes something away is red and says so on the button, and what cannot come back looks like nothing else.
+    #[test]
+    fn a_removal_does_not_look_like_an_approval() {
+        let asked = |removes| Request {
+            title: "Remove shop from app-1".to_owned(),
+            says: String::new(),
+            choices: Vec::new(),
+            notes: Vec::new(),
+            facts: Vec::new(),
+            documents: Vec::new(),
+            signer: "admin-ops".to_owned(),
+            removes,
+        };
+        for (removes, class, word, touch) in [
+            (Removes::Nothing, "<footer>", ">Approve<", "to approve"),
+            (
+                Removes::App,
+                "<footer class=\"bad\">",
+                ">Remove app<",
+                "to remove the app",
+            ),
+            (
+                Removes::Data,
+                "<footer class=\"bad wipes\">",
+                ">Delete app and data<",
+                "to delete the app and its data",
+            ),
+        ] {
+            let page = request(&asked(removes), Foot::Approve(1, None));
+            assert!(page.contains(class) && page.contains(word), "{page}");
+            assert!(page.contains("value=\"approve\""));
+            let page = request(&asked(removes), Foot::Touch);
+            assert!(page.contains(touch), "{page}");
+        }
     }
 
     /// C2 7: a letter outside `!` to `~` is shown, and marked. What has no look of its own is shown as it is written.

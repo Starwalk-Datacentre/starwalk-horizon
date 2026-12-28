@@ -1202,9 +1202,10 @@ fn a_request_waits_where_it_belongs() {
 /// it starts, and one that never came says so.
 #[test]
 fn an_app_has_its_page_from_the_start() {
+    use sw_docs::v2::Action;
     use sw_docs::v2::click::Target;
     use sw_docs::v2::receipt::Receipt;
-    let (world, _web, mut admin, _, _) = horizon("coming");
+    let (world, _web, mut admin, csrf, _) = horizon("coming");
     enrolled(&world, &["app-1"]);
     let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
     reported(&mut view, "app-1", 1, now(), &|report| report.apps.clear());
@@ -1287,10 +1288,44 @@ fn an_app_has_its_page_from_the_start() {
         "Did not start",
         "It is not on app-1: it did not start.",
         " could not add ",
+        "href=\"/add-app?server=app-1&amp;name=notes\"",
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }
     assert!(!page.contains("It was removed"), "{page}");
+    let form = admin.get("/add-app?server=app-1&name=notes").text();
+    assert!(form.contains("value=\"notes\""), "{form}");
+
+    // Its name can be used again after a failure, and only a day after it was removed (C2 6).
+    let taken = |admin: &mut Visitor| {
+        let fields = [
+            ("csrf", csrf.as_str()),
+            ("image", "nginx"),
+            ("name", "notes"),
+            ("server", "app-1"),
+        ];
+        let page = admin.post("/add-app", &fields);
+        (page.status, page.text())
+    };
+    assert_eq!(taken(&mut admin).0, 200);
+    put(4, now() - 3600, &|receipt| {
+        receipt.action = Some(Action::Remove);
+    });
+    let page = admin.get("/apps/app-1/notes").text();
+    follows_the_rules("an app that was removed", &page, &mut looks);
+    for words in ["Removed", "notes was removed", " removed "] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    // Something that was refused since then changes nothing about that.
+    put(5, now(), &|receipt| {
+        (receipt.result, receipt.code) = ("refused".to_owned(), "old_generation".to_owned());
+    });
+    let (status, page) = taken(&mut admin);
+    assert_eq!(status, 422);
+    assert!(
+        page.contains("notes was removed from app-1 and its name is free again in 23 h"),
+        "{page}"
+    );
 }
 
 /// Only an app that is to be there comes, and only a server that answers is waited for.

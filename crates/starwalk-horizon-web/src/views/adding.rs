@@ -137,7 +137,7 @@ pub(crate) fn opens(
                 Weight::Plain,
                 "StarWalk opens on this computer",
                 html! {
-                    p { "It shows what the app is and may do, and you approve it there with your security key. The link works once, within 5 minutes." }
+                    p { "It shows everything that you approve, and you approve it there with your security key. The link works once, within 5 minutes." }
                     p { "StarWalk knows a server by its key. If it does not know " (server) " yet, compare the key once:" }
                     (command(&format!("sw node pin {server}")))
                 },

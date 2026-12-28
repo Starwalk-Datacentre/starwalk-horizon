@@ -693,6 +693,12 @@ pub fn says(bytes: &[u8], known: &Known<'_>) -> Result<Said, Code> {
                 }
             }
             let Change::Deploy(what) = change else {
+                let had = read.as_ref().map(|read| &read.ask);
+                let no_data = matches!(had, Some(Ask::App(_, Change::Deploy(was))) if was.data.is_empty());
+                if no_data && matches!(change, Change::Remove { delete: false }) {
+                    out.plain(format!("Removes the containers and the images of {}.", app.name));
+                    return Ok(out);
+                }
                 other(node, &app.name, change, known, &mut out);
                 return Ok(out);
             };

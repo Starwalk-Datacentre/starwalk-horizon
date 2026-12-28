@@ -638,6 +638,7 @@ section.day h2 span { color: var(--dim); font-weight: 400; }
 /* The settings of an app: a draft until somebody approves it. */
 .iconrow { display: flex; align-items: center; gap: 15px; }
 .settings .part:first-of-type { border-top: 1px solid var(--line); padding-top: 26px; }
+.settings + .part { margin-top: 36px; }
 .settings .field { margin: 0; }
 .settings .field input { width: 90px; }
 .settings .err { margin: 0; }

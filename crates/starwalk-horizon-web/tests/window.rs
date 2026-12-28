@@ -1462,6 +1462,95 @@ fn a_server_is_compared_once_in_the_window() {
     desk.sent_nothing();
 }
 
+/// docs/ui-plan.md section 5 and C8 4.1: an app is removed from its page. The button does nothing by itself. The window
+/// says what goes, and the key signs it there.
+#[test]
+fn an_app_is_removed_in_the_window() {
+    const REMOVE: &str = "/apps/app-1/web/remove";
+    let mut desk = Desk::new("window-removes");
+    let mut server = Server::new(&desk);
+    let base = holds(&desk, ID, &|_| {});
+    server.reports(&desk, &running(base));
+    let page = desk.visitor.get(SETTINGS).text();
+    assert!(page.contains(&format!("action=\"{REMOVE}\"")), "{page}");
+    assert!(page.contains("web goes offline, and its container is deleted."));
+
+    let link = desk.goes_on(REMOVE, &[]);
+    let waits = |desk: &Desk| desk.world.people().proposals(now(), 10).unwrap().len();
+    assert_eq!(waits(&desk), 1, "only the one that runs");
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.press(&desk.unlock());
+    for words in [
+        "Remove web from app-1",
+        "In the environment production.",
+        "web goes offline.",
+        "Removes the containers and the images of web.",
+        "<footer class=\"bad\">",
+        ">Remove app<",
+        "action = remove",
+    ] {
+        window.says(words);
+    }
+    // Not now: nothing is sent.
+    window.send(window.number, "do=close");
+    window.close();
+    assert_eq!(waits(&desk), 1);
+
+    let link = desk.goes_on(REMOVE, &[]);
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.press("do=approve");
+    window.says("Touch your security key to remove the app");
+    window.look();
+    window.says("Horizon has your approval and sends it to app-1.");
+    window.close();
+    let (approval, _) = desk.sent();
+    let Ask::App(of, Act::Remove { delete: false }) = &approval.ask else {
+        panic!("{approval:?}");
+    };
+    assert_eq!((of.generation, of.base), (5, Some(base)));
+
+    // Data goes only when somebody chooses that, and it looks different then.
+    server.reports(&desk, &|report| {
+        running(base)(report);
+        report.apps[0].data = vec![sw_docs::v2::report::DataFolder {
+            name: "files".to_owned(),
+            mb: 412,
+            counted: now(),
+        }];
+    });
+    let page = desk.visitor.get(SETTINGS).text();
+    assert!(page.contains("You choose whether 412 MB of data is kept."));
+    let link = desk.goes_on(REMOVE, &[]);
+    let mut window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("value=\"data keep\" aria-pressed=\"true\"");
+    window.says("<footer class=\"bad\">");
+    window.press("do=data+delete");
+    window.says("value=\"data delete\" aria-pressed=\"true\"");
+    window.says("<footer class=\"bad wipes\">");
+    window.says("This cannot be undone");
+    window.press("do=data+keep");
+    window.says("<footer class=\"bad\">");
+    window.close();
+
+    // Without the text of its approval it can still go. A server that is silent cannot be asked.
+    server.reports(&desk, &running([9; 32]));
+    let link = desk.goes_on(REMOVE, &[]);
+    let window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("Remove web from app-1");
+    window.close();
+    // Gone meanwhile.
+    let link = desk.goes_on(REMOVE, &[]);
+    server.reports(&desk, &|report| report.apps.clear());
+    let window = Pretend::open(&desk.folder, RELEASE, &link);
+    window.says("so there is nothing to remove");
+    window.close();
+    let csrf = desk.csrf.clone();
+    let mut post = |to: &str, csrf: &str| desk.visitor.post(to, &[("csrf", csrf)]).status;
+    assert_eq!(post(REMOVE, &csrf), 404);
+    assert_eq!(post("/apps/app-9/web/remove", &csrf), 404);
+    assert_eq!(post(REMOVE, "wrong"), 403);
+}
+
 /// What the server found, what is changed before it signs that, and what the window says to it.
 type Case = (Result<Image, &'static str>, fn(&mut Facts), &'static str);
 

@@ -584,6 +584,83 @@ fn what_cannot_be_changed() {
     assert!(why(change(&report, &photos, OLD, days())).contains("has files or folders"));
 }
 
+/// C2 6: the server keeps the number of an app that never started, and its environment. The next try goes on from there.
+#[test]
+fn an_app_that_never_started_can_be_added_again() {
+    let (mut there, _) = running();
+    there
+        .environments
+        .push(Environment::new("testing", Set::Normal));
+    let app = &mut there.apps[0];
+    app.environment = "testing".to_owned();
+    app.generation = 7;
+    app.approval = None;
+    app.containers.clear();
+    app.ports.clear();
+    let written = add(&there, vec![typed("nginx")], &nginx(), &Chosen::default());
+    let of = written.approval.app().unwrap();
+    assert_eq!((of.generation, of.base), (8, None));
+    assert_eq!(of.environment, "testing");
+    // It cannot have another environment, so there is none to choose.
+    let environment = |one: &sw_cli::write::Choice| one.label == "Environment";
+    assert!(!written.choices.iter().any(environment));
+    // One that runs keeps its name.
+    let (there, _) = running();
+    let list = list(None, vec![typed("nginx")]);
+    let taken = place(&there).new_app(&list, &nginx(), &Chosen::default(), ID.to_owned());
+    assert!(why(taken).contains("has an app called web already"));
+}
+
+/// C2 3.1: what ends an app, and the choice about its data only where it has some.
+#[test]
+fn an_app_is_removed() {
+    let (mut there, before) = running();
+    let (generation, base) = (there.apps[0].generation, there.apps[0].approval);
+    there.apps[0].data.clear();
+    there.apps[0].copies.clear();
+    let remove = |there: &Report, before: Option<&Approval>, chosen: &Chosen| {
+        place(there).removal("web", before, chosen, ID.to_owned())
+    };
+    let mut chosen = Chosen::default();
+    let written = remove(&there, Some(&before), &chosen).unwrap();
+    let of = written.approval.app().unwrap();
+    assert_eq!((of.generation, of.base), (generation + 1, base));
+    assert!(text(&written).ends_with("action = remove\ndata = keep\n"));
+    assert!(written.choices.is_empty());
+    assert!(
+        written.notes[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("none is lost")
+    );
+    // Without data there is nothing to delete, whatever was sent.
+    assert!(chosen.take("data delete"));
+    let written = remove(&there, Some(&before), &chosen).unwrap();
+    assert!(text(&written).ends_with("data = keep\n"));
+
+    // With some it says how much. It stays unless somebody chooses otherwise.
+    let folder = |mb| sw_docs::v2::report::DataFolder {
+        name: "files".to_owned(),
+        mb,
+        counted: NOW,
+    };
+    there.apps[0].data = vec![folder(412)];
+    let written = remove(&there, None, &Chosen::default()).unwrap();
+    assert!(text(&written).ends_with("data = keep\n"));
+    let ways = &written.choices[0].ways;
+    assert_eq!(ways[0].1, "Keep 412 MB of data on app-1");
+    assert_eq!(ways[1].1, "Delete 412 MB of data. This cannot be undone");
+    assert_eq!((ways[0].2, ways[1].2), (true, false));
+    let written = remove(&there, None, &chosen).unwrap();
+    assert!(text(&written).ends_with("data = delete\n"));
+    assert!(chosen.take("data keep") && !chosen.delete && !chosen.take("data"));
+
+    // One that is not there any more.
+    there.apps.clear();
+    assert!(why(remove(&there, None, &chosen)).contains("nothing to remove"));
+}
+
 /// What `sw` refuses for the server is what the server refuses: the same answer for each rule and each app.
 #[test]
 fn the_same_answer_as_the_server() {

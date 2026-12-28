@@ -92,6 +92,8 @@ pub struct Chosen {
     pub page: Option<u16>,
     /// Whether computers in the server's network can open the page.
     pub open_home: Option<bool>,
+    /// Whether the data of an app that is removed goes too.
+    pub delete: bool,
 }
 
 /// One such choice.
@@ -114,6 +116,8 @@ impl Chosen {
             },
             Some(("open", "home")) => self.open_home = Some(true),
             Some(("open", "server")) => self.open_home = Some(false),
+            Some(("data", "keep")) => self.delete = false,
+            Some(("data", "delete")) => self.delete = true,
             _ => return false,
         }
         true
@@ -166,6 +170,13 @@ fn days(count: u64) -> String {
         1 => "1 day".to_owned(),
         days => format!("{days} days"),
     }
+}
+
+/// Whether the server knows an app only from a first try that failed. Nothing of it runs, and nobody's approval is in
+/// force.
+#[must_use]
+pub fn never_ran(app: &App) -> bool {
+    app.form == 2 && app.approval.is_none() && app.containers.is_empty()
 }
 
 impl<'a> Place<'a> {
@@ -253,13 +264,19 @@ impl<'a> Place<'a> {
                 self.node()
             ))
         })?;
-        let environment = match &chosen.environment {
-            Some(name) => self.environment(name)?,
-            None => first,
+        // One that never started is still known there, with its environment and its number (C2 6).
+        let tried = self.app(&list.app);
+        if tried.is_some_and(|app| !never_ran(app)) {
+            return Err(self.has_it(&list.app));
+        }
+        let environment = match (tried, &chosen.environment) {
+            (Some(app), _) => self.environment(&app.environment)?,
+            (None, Some(name)) => self.environment(name)?,
+            (None, None) => first,
         };
         let mut notes = Vec::new();
         let mut choices = Vec::new();
-        if environments.len() > 1 {
+        if tried.is_none() && environments.len() > 1 {
             choices.push(Choice {
                 label: "Environment",
                 ways: environments
@@ -306,7 +323,7 @@ impl<'a> Place<'a> {
         let of = OfApp {
             name: list.app.clone(),
             environment: environment.name.clone(),
-            generation: 1,
+            generation: tried.map_or(1, |app| app.generation.saturating_add(1)),
             base: None,
         };
         let open = chosen.open_home.unwrap_or(true);
@@ -320,6 +337,15 @@ impl<'a> Place<'a> {
             open,
             id,
         )
+    }
+
+    /// Why no other app gets the name of one that runs there.
+    #[must_use]
+    pub fn has_it(&self, app: &str) -> Fail {
+        no(format!(
+            "{} has an app called {app} already. Choose another name in Horizon.",
+            self.node()
+        ))
     }
 
     /// Which version it begins with. The newest is not taken while it is younger than the time that a new version waits
@@ -457,6 +483,114 @@ impl<'a> Place<'a> {
         )
     }
 
+    /// The end of an app. `before` is the approval in force, if Horizon still has its text. It says whether the app has
+    /// data, also when the server has not counted that yet.
+    ///
+    /// # Errors
+    /// [`Fail::Refused`] when the server does not have this app, or no longer has its rules.
+    pub fn removal(
+        &self,
+        name: &str,
+        before: Option<&Approval>,
+        chosen: &Chosen,
+        id: String,
+    ) -> Result<Written, Fail> {
+        let node = self.node();
+        let app = self.app(name).ok_or_else(|| {
+            no(format!(
+                "{name} is not on {node} any more, so there is nothing to remove."
+            ))
+        })?;
+        let keeps = match before.map(|before| &before.ask) {
+            Some(Ask::App(_, Act::Deploy(deploy))) => !deploy.data.is_empty(),
+            _ => false,
+        };
+        let has_data = keeps || !app.data.is_empty() || !app.copies.is_empty();
+        let mut choices = Vec::new();
+        if has_data {
+            let size = app
+                .data
+                .iter()
+                .fold(0_u32, |sum, one| sum.saturating_add(one.mb));
+            let size = match size {
+                0 => String::new(),
+                mb => format!("{mb} MB of "),
+            };
+            let and = match app.copies.len() {
+                0 => String::new(),
+                1 => " and 1 backup".to_owned(),
+                count => format!(" and {count} backups"),
+            };
+            choices.push(Choice {
+                label: "Its data",
+                ways: vec![
+                    (
+                        "data keep".to_owned(),
+                        format!("Keep {size}data on {node}"),
+                        !chosen.delete,
+                    ),
+                    (
+                        "data delete".to_owned(),
+                        format!("Delete {size}data{and}. This cannot be undone"),
+                        chosen.delete,
+                    ),
+                ],
+            });
+        }
+        let gone = if app.containers.is_empty() {
+            "It never started, so nothing goes offline.".to_owned()
+        } else {
+            format!("{name} goes offline.")
+        };
+        let notes = vec![Sentence {
+            text: gone,
+            note: (!has_data).then(|| "It has no folders with data, so none is lost.".to_owned()),
+            care: false,
+        }];
+        let of = OfApp {
+            name: name.to_owned(),
+            environment: app.environment.clone(),
+            generation: app.generation.saturating_add(1),
+            base: app.approval,
+        };
+        let environment = self.environment(&of.environment)?;
+        let act = Act::Remove {
+            delete: has_data && chosen.delete,
+        };
+        Ok(self.written(environment, Ask::App(of, act), notes, choices, id))
+    }
+
+    /// An approval of today, with the life that this environment needs.
+    fn written(
+        &self,
+        environment: &Environment,
+        ask: Ask,
+        notes: Vec<Sentence>,
+        choices: Vec<Choice>,
+        id: String,
+    ) -> Written {
+        let most = self.report.max_validity.map_or(LIFE, u64::from);
+        let life = if environment.signers > 1 {
+            most.min(MAX_LIFE)
+        } else {
+            most.min(LIFE)
+        };
+        Written {
+            approval: Approval {
+                id,
+                node: self.node().to_owned(),
+                created: self.now,
+                expires: self.now.saturating_add(life),
+                proposer: self.person.to_owned(),
+                reason: None,
+                ask,
+            },
+            notes,
+            choices,
+            signers: environment.signers,
+        }
+    }
+
     /// The choice of who can open the page, the server's rules, and the approval itself.
     fn finish(&self, mut draft: Draft, open: bool, id: String) -> Result<Written, Fail> {
         let environment = self.environment(&draft.of.environment)?;
@@ -489,26 +623,8 @@ impl<'a> Place<'a> {
                 self.node()
             )));
         }
-        let most = self.report.max_validity.map_or(LIFE, u64::from);
-        let life = if environment.signers > 1 {
-            most.min(MAX_LIFE)
-        } else {
-            most.min(LIFE)
-        };
-        Ok(Written {
-            approval: Approval {
-                id,
-                node: self.node().to_owned(),
-                created: self.now,
-                expires: self.now.saturating_add(life),
-                proposer: self.person.to_owned(),
-                reason: None,
-                ask: Ask::App(draft.of, Act::Deploy(Box::new(draft.deploy))),
-            },
-            notes: draft.notes,
-            choices: draft.choices,
-            signers: environment.signers,
-        })
+        let ask = Ask::App(draft.of, Act::Deploy(Box::new(draft.deploy)));
+        Ok(self.written(environment, ask, draft.notes, draft.choices, id))
     }
 
     /// Why the server would say no, as far as its report says what its rules are. The server decides.

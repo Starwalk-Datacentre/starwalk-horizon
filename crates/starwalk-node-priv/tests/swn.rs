@@ -359,6 +359,11 @@ fn an_app_that_never_ran() {
         let said = fails(&world, &format!("{verb} {app}"));
         assert!(said.contains("or it never ran"), "{verb}: {said}");
     }
+    // The report has it with its generation, so that somebody can add it again (C2 6).
+    let reported = world.reported(app);
+    assert_eq!(reported.generation, state.generation);
+    assert_eq!((reported.approval, reported.fits), (None, true));
+    assert!(reported.containers.is_empty() && reported.ports.is_empty());
 }
 
 #[test]

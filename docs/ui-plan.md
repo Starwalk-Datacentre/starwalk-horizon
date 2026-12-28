@@ -208,7 +208,7 @@ The menu has Overview, Apps, Servers and Activity, and below them Users and Sett
 | Versions | The major version, what is waiting and until when, what is available, what is current, what ran before. Each with what one can do about it, and why one failed. The update policy |
 | Backups | The backups on the server, what is in them and what is not, and **Restore** |
 | Domains | Its route, below. Its domains, who has access, and the local address |
-| Settings | Icon, environment variables, secrets, memory limit, updates, volumes, permissions, health check. Changes are a draft until you approve them. Updates move to Versions once that tab is there |
+| Settings | Icon, environment variables, secrets, memory limit, updates, volumes, permissions, health check, and last the button that removes the app. Changes are a draft until you approve them. Updates move to Versions once that tab is there |
 | Activity | What happened to it, and who did it |
 
 Beside the tabs there is one page more: **the approval,** the signed text word for word, with the command that shows the same text on the server without Horizon.
@@ -252,6 +252,10 @@ The second step stands there whenever the file has any value. What cannot be rea
 **StarWalk's window** stands on your computer and not in the browser. It says in sentences what you approve. For a change it shows only what is new, the old value beside the new one. The whole text is one press further. Then you touch your security key.
 
 **A server's key is checked once, in the window.** The first time a computer has to do with a server, the window shows a command. You run it on the server and paste what it prints. The window compares that with the key that Horizon has. It goes on only when the two are the same, and it does not show the other one. There is no button that says "they match", because one can press that without looking.
+
+**To remove an app** you press the red button at the foot of its settings. Nothing happens yet. The window says what goes offline, and asks about the data only when there is some. The data stays unless you choose otherwise. When you choose to delete it, the foot of the window gets a hatched edge, which means that nobody can bring this back. The last button names what it does: **Remove app**, or **Delete app and data**.
+
+**An app that did not start** keeps its page, with the reason and the button **Add it again**. The name can be used again at once. The name of an app that was removed stays taken for a day, so that an old approval cannot bring the app back. The page says until when.
 
 **On a phone** everything can be looked at, and every daily action works. Nothing can be approved there, because the signature is made on your computer (C8). The phone says so, and what you chose waits for you.
 

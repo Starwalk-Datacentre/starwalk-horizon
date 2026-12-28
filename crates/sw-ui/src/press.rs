@@ -48,6 +48,8 @@ pub enum Act {
     /// Of such a draft.
     Discard,
     AddVariable,
+    /// Of an app, in StarWalk's window. The question stands there.
+    RemoveApp,
     SignOut,
 }
 
@@ -75,6 +77,7 @@ impl Act {
             Act::Draft => "Save draft",
             Act::Discard => "Discard",
             Act::AddVariable => "Add",
+            Act::RemoveApp => "Remove app",
             Act::SignOut => "Sign out",
         }
     }
@@ -102,6 +105,7 @@ impl Act {
             Act::Continue => "continue",
             Act::Draft | Act::AddVariable => "save",
             Act::Discard => "discard",
+            Act::RemoveApp => "remove",
             Act::SignOut => "sign-out",
         }
     }
@@ -119,7 +123,7 @@ impl Act {
             Act::Reset => Icon::Refresh,
             Act::Revoke => Icon::Ban,
             Act::AddKey => Icon::Key,
-            Act::RemoveKey => Icon::Trash,
+            Act::RemoveKey | Act::RemoveApp => Icon::Trash,
             Act::Save | Act::Apply | Act::Draft => Icon::Check,
             Act::Discard => Icon::Cross,
             Act::AddVariable => Icon::Plus,
@@ -147,7 +151,9 @@ impl Act {
             | Act::Discard
             | Act::AddVariable => Risk::None,
             Act::Restart | Act::Lock | Act::Reset => Risk::Interrupts,
-            Act::Stop | Act::Disconnect | Act::Revoke | Act::RemoveKey => Risk::Removes,
+            Act::Stop | Act::Disconnect | Act::Revoke | Act::RemoveKey | Act::RemoveApp => {
+                Risk::Removes
+            }
         }
     }
 

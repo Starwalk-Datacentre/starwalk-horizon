@@ -136,6 +136,8 @@ pub(super) fn why(code: &str) -> String {
         "source_gone" => "the image is no longer there".to_owned(),
         "locked" => "the server is locked".to_owned(),
         "expired" => "it came too late".to_owned(),
+        "old_generation" => "the server has already seen a newer approval of it".to_owned(),
+        "base_changed" => "somebody else had changed it first".to_owned(),
         "not_enough_signers" => "not enough people approved it".to_owned(),
         "policy_denied" | "scope_denied" => "the policy of the server does not allow it".to_owned(),
         "internal" => "the server had an internal error".to_owned(),

@@ -110,6 +110,7 @@ pub(crate) struct Report {
     pub disk_percent: u32,
     /// What only version 2 says of the server.
     pub more: More,
+    /// Without those whose first start failed. Nothing of them runs, and their receipts say why.
     pub apps: Vec<App>,
 }
 
@@ -315,9 +316,11 @@ pub(crate) fn report(document: &[u8]) -> Option<Report> {
                 },
             }),
         };
+        let ran = |app: &v2::report::App| app.approval.is_some() || !app.containers.is_empty();
         let apps = report
             .apps
             .into_iter()
+            .filter(ran)
             .map(|app| app_2(app, &rules))
             .collect();
         Some(common!(report, false, more, apps))
