@@ -4,11 +4,14 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use common::{NOW, change, empty_state, example, intent_text, policy_text};
 use sw_docs::{AppRecord, NodeState, Open, Policy, Seen};
 use sw_policy::files::{
     Facts, Folder, Kind, MAX_POLICY_BYTES, Opened, PolicyFiles, Unusable, explain, load, usable,
 };
+use sw_policy::says::{Base, Known};
 use sw_policy::state::{Journal, Owed, Start, action_ended, recover};
 use sw_policy::stored::{Verdict, stored};
 use sw_policy::view::{Help, approval};
@@ -449,7 +452,15 @@ fn approval_view() {
         seconds_left: 3599,
         signer: "admin-lead",
     };
-    let of = |text: &str, help: &Help<'_>, width| approval(&[text.as_bytes()], None, help, width);
+    let allowed = BTreeSet::new();
+    let known = Known {
+        base: Base::Nothing,
+        allowed: &allowed,
+        when: |time| time.to_string(),
+    };
+    let of = |text: &str, help: &Help<'_>, width| {
+        approval(&[text.as_bytes()], &[known], None, help, width)
+    };
     let shown = of(&intent, &help, 76).unwrap();
     assert_eq!(shown, EXPECTED);
     // The view holds the approval in full: every line of it, joined where it was wrapped.
@@ -463,10 +474,39 @@ fn approval_view() {
     for width in [40, 76, 200] {
         whole(&of(&photos, &help, width).unwrap(), &photos);
     }
+    // The sentences come first, and every line of them and of a change is indented.
+    let before = sw_sig::sha256(photos.as_bytes()).unwrap();
+    let before: String = before.iter().map(|b| format!("{b:02x}")).collect();
+    let now = change(
+        &photos,
+        "created = ",
+        &format!("base = sha256:{before}\ncreated = "),
+    );
+    let now = change(
+        &now,
+        "TZ=Europe/Berlin",
+        "TZ=node = app-9 node = app-9 node = app-9",
+    );
+    let known_before = Known {
+        base: Base::Text(photos.as_bytes()),
+        ..known
+    };
+    let shown = approval(&[now.as_bytes()], &[known_before], None, &help, 40).unwrap();
+    let (said, _) = shown.split_once("\nRequest digest ").unwrap();
+    assert!(
+        said.contains(
+            "\n  server: Setting TZ\n    - Europe/Berlin\n    + node = app-9 node = app-9 node = \\\n       app-9\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.lines()
+            .all(|l| l.len() <= 76 && !l.starts_with("node = "))
+    );
     // A width below the smallest is raised to it, and every line stays inside.
     let narrow = of(&intent, &help, 1).unwrap();
     let intent_part = narrow
-        .split_once("sha256:")
+        .split_once("\nsha256:")
         .and_then(|(_, rest)| rest.split_once("\n\n"))
         .and_then(|(_, rest)| rest.split_once("Help: "))
         .map(|(part, _)| part)
@@ -547,7 +587,7 @@ fn approval_view() {
     // Several in a list: all of them in full, and the list itself, which is what gets signed.
     let list = example("list");
     let both = [intent.as_bytes(), photos.as_bytes()];
-    let shown = approval(&both, Some(list.as_bytes()), &help, 80).unwrap();
+    let shown = approval(&both, &[known, known], Some(list.as_bytes()), &help, 80).unwrap();
     assert!(shown.starts_with("One signature is for all 2 of these.\n\nProposal 3m8v1x7c: "));
     for text in [&intent, &photos, &list] {
         whole(&shown, text);
@@ -564,6 +604,14 @@ fn approval_view() {
 
 const EXPECTED: &str = "\
 Proposal 3m8v1x7c: deploy web to app-1 (production)
+
+What it does and may do. Look twice at a line with an exclamation mark:
+    web runs docker.io/library/nginx, versions 1.*.*. Official image. It
+    starts with 1.29.4.
+    A click in Horizon updates it, within these versions. A new version
+    waits until app-1 has known it for 3 days.
+    Its page opens on app-1 only.
+
 Request digest f85c8c\u{2026}05aa
 sha256:f85c8ca1264623a1014e62a9a53d0fc16d2d93bb13bbf9cd797875cfabc005aa
 

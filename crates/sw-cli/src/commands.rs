@@ -18,7 +18,7 @@ use crate::folder::Folder;
 use crate::identity::{Identity, MOST_PACKAGE, MOST_PEM};
 use crate::keygen;
 use crate::net::{self, Target};
-use crate::request::{self, Line};
+use crate::request::{self, Besides, Line};
 use crate::tty::Tty;
 
 pub(crate) const CONF: &str = "sw.conf";
@@ -462,10 +462,12 @@ pub fn approve(cx: &mut Cx<'_>, reference: &str, key: Option<String>) -> Result<
     let asked = held.first().ok_or_else(|| request::crooked("it is gone"))?;
     let signed = request::signed_by(asked);
     let signed_refs: Vec<&str> = signed.iter().map(String::as_str).collect();
+    let besides = Besides::of(line, &held)?;
     let texts: Vec<&[u8]> = held.iter().map(|one| one.text.as_slice()).collect();
     let soonest = held.iter().map(|one| one.approval.expires).min();
     let view = approval(
         &texts,
+        &besides.known(&held),
         list.as_deref(),
         &Help {
             policy_version: None,
@@ -485,6 +487,9 @@ pub fn approve(cx: &mut Cx<'_>, reference: &str, key: Option<String>) -> Result<
         ..line
     };
     let count = request::send(line, &entry.id, &signature)?;
+    if let Err(Fail::Refused(why) | Fail::Failed(why)) = besides.remember(line.folder, &held) {
+        cx.tty.say(&why);
+    }
     cx.tty.say(&match count {
         Some(n) => format!(
             "Signed. Horizon holds {n} {} for {reference}, and sends them to {}.",

@@ -1,0 +1,4 @@
+format = starwalk-allowed
+version = 1
+publisher = zz.example.com/example
+publisher = registry.example.com/photos

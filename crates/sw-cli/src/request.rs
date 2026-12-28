@@ -3,16 +3,19 @@
 
 use sw_api::reply::Response;
 use sw_api::{PARTS, parts};
+use sw_docs::v2::allowed::Allowed;
 use sw_docs::v2::approval::{Approval, Ask, List};
 use sw_docs::v2::sending::Of;
 use sw_docs::v2::wire::Work;
 use sw_docs::{Proposal, Proposals};
+use sw_policy::says::{Base, Known, publishers};
 use sw_policy::v2::approval::files_match;
 use sw_sig::{Namespace, claimed_key, sha256};
 
 use crate::Fail;
 use crate::commands::{Live, call, printed};
 use crate::folder::Folder;
+use crate::journal::utc;
 use crate::net;
 
 /// A request as Horizon gave it, after its parts were checked against each other.
@@ -148,6 +151,82 @@ impl Line<'_> {
         }
         all_of(&held, &read)?;
         Ok((held, Some(list)))
+    }
+}
+
+/// The publishers that this person allowed before (C8 3.1).
+const ALLOWED: &str = "allowed";
+
+/// What is known besides the requests themselves: the approvals that they take the place of, and whose images this
+/// person allowed before.
+pub(crate) struct Besides {
+    before: Vec<Option<Vec<u8>>>,
+    allowed: Allowed,
+}
+
+impl Besides {
+    /// Asks Horizon for each approval that one of these names. Its digest is in the bytes that get signed, so a text that
+    /// has another one is refused.
+    pub(crate) fn of(line: Line<'_>, held: &[Held]) -> Result<Besides, Fail> {
+        let one = |held: &Held| {
+            let base = match &held.approval.ask {
+                Ask::App(app, _) => app.base,
+                Ask::Docker { .. } | Ask::Unlock(_) => None,
+            };
+            let Some(base) = base else { return Ok(None) };
+            let hex: String = base.iter().map(|b| format!("{b:02x}")).collect();
+            let response = line.get(&format!("/api/v1/approvals/sha256:{hex}"))?;
+            match response.status {
+                200 if sha256(&response.body) == Ok(base) => Ok(Some(response.body)),
+                200 => Err(crooked("the approval before it is another one")),
+                404 => Ok(None),
+                _ => Err(Fail::Failed(net::explain(&response))),
+            }
+        };
+        let allowed = match line.folder.read(ALLOWED, 65_536)? {
+            Some(bytes) => Allowed::parse(&bytes).map_err(|why| {
+                Fail::Refused(format!(
+                    "Cannot read {} ({why}). It holds the publishers whose images you allowed before. Remove it to begin a new one.",
+                    line.folder.path().join(ALLOWED).display()
+                ))
+            })?,
+            None => Allowed::default(),
+        };
+        Ok(Besides {
+            before: held.iter().map(one).collect::<Result<_, _>>()?,
+            allowed,
+        })
+    }
+
+    /// For each request, in the same order.
+    pub(crate) fn known<'a>(&'a self, held: &[Held]) -> Vec<Known<'a>> {
+        let one = |(held, before): (&Held, &'a Option<Vec<u8>>)| Known {
+            base: match (before, &held.approval.ask) {
+                (Some(text), _) => Base::Text(text),
+                (None, Ask::App(app, _)) if app.base.is_some() => Base::Gone,
+                _ => Base::Nothing,
+            },
+            allowed: &self.allowed.publishers,
+            when: utc,
+        };
+        held.iter().zip(&self.before).map(one).collect()
+    }
+
+    /// After the person signed these: nobody warns of their publishers again.
+    pub(crate) fn remember(mut self, folder: &Folder, held: &[Held]) -> Result<(), Fail> {
+        let had = self.allowed.publishers.len();
+        let new = publishers(held.iter().map(|one| &one.approval));
+        self.allowed.publishers.extend(new);
+        if self.allowed.publishers.len() == had {
+            return Ok(());
+        }
+        let bytes = self.allowed.to_bytes();
+        let bytes = bytes.map_err(|why| {
+            Fail::Failed(format!(
+                "Cannot keep the publishers that you allowed ({why})."
+            ))
+        })?;
+        folder.write(ALLOWED, &bytes)
     }
 }
 

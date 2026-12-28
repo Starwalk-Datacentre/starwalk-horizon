@@ -234,6 +234,9 @@ fn a_request_is_approved_in_the_window() {
     for words in [
         "Approval request from admin-dev",
         "Deploy shop to app-1, in the environment production.",
+        "You never allowed images of registry.example.com/shop before.",
+        "web runs registry.example.com/shop, ",
+        "<b>Reason: </b>Ship the fix",
         "Nobody yet",
         "<dt>Ends</dt><dd>In ",
         &format!("sha256:{digest}"),
@@ -469,4 +472,114 @@ fn a_key_that_waits_ends_with_the_window() {
     assert!(closed.elapsed() < Duration::from_secs(5));
     assert!(!runs());
     assert!(desk.world.people().signatures(ID).unwrap().is_empty());
+}
+
+/// C2 7: what the window says is made from the bytes that get signed. What is new stands beside the approval that they
+/// name by its digest, and Horizon can hold that text back but not put another one in its place.
+#[test]
+fn window_says_what_the_bytes_say() {
+    const BEFORE: [&str; 2] = ["2aaaaaaaaaaaaaaaaaaaaaaaaa", "2bbbbbbbbbbbbbbbbbbbbbbbbb"];
+    const SECOND: &str = "4ddddddddddddddddddddddddd";
+    const LATER: &str = "3ccccccccccccccccccccccccc";
+    let mut desk = Desk::new("window-says");
+    let hold = |world: &World, id: &str, text: &[u8], digest: &[u8; 32]| {
+        let new = sw_store::NewProposal {
+            id,
+            node: "app-1",
+            app: Some("shop"),
+            docker: None,
+            environment: Some("production"),
+            action: "deploy",
+            proposer: "admin-dev",
+            created: now(),
+            expires: now() + 3000,
+            intent: text,
+            digest,
+            generation: 3,
+            files: None,
+        };
+        let mut people = world.people();
+        people
+            .add_proposals(&[new], &sw_store::Beside::default(), now())
+            .unwrap();
+    };
+    let before = BEFORE.map(|id| wanted(id, "shop").text());
+    // The next one, for more, with a letter that looks like another one.
+    let next = |id: &str, before: &[u8]| {
+        let hex: String = sha256(before).iter().map(|b| format!("{b:02x}")).collect();
+        let text = String::from_utf8(wanted(id, "shop").text()).unwrap();
+        let text = text
+            .replace(
+                "\ncreated = ",
+                &format!("\nbase = sha256:{hex}\ncreated = "),
+            )
+            .replace("updates = show", "updates = self")
+            .replace("rights = usual\n", "rights = usual\naccess = all-rights\n")
+            .replace(
+                "health = tcp 8080\n",
+                "health = tcp 8080\nsetting = HOST=\\u{430}pp.example.com\n",
+            );
+        text.into_bytes()
+    };
+    let text = next(ID, &before[0]);
+    hold(&desk.world, ID, &text, &sha256(&text));
+
+    // Horizon does not say what was there before.
+    let mut window = desk.pressed("7k2f9qxm");
+    window.press(&desk.unlock());
+    window.says("What is new cannot be shown.");
+    assert!(!window.page.contains("<table"));
+    window.close();
+
+    // It says something else.
+    let lie = String::from_utf8(before[0].clone())
+        .unwrap()
+        .replace("updates = show", "updates = self");
+    hold(&desk.world, BEFORE[0], lie.as_bytes(), &sha256(&before[0]));
+    let window = desk.pressed("7k2f9qxm");
+    window.says("the approval before it is another one. Do not sign it");
+    assert!(!window.page.contains("value=\"approve\""));
+    window.close();
+    assert!(desk.world.people().signatures(ID).unwrap().is_empty());
+
+    // It gives the text.
+    hold(&desk.world, BEFORE[1], &before[1], &sha256(&before[1]));
+    let text = next(SECOND, &before[1]);
+    hold(&desk.world, SECOND, &text, &sha256(&text));
+    let mut window = desk.pressed(&SECOND[..8]);
+    for words in [
+        "<th scope=\"row\">Updates</th><td><span>by a click</span></td><td><span>by itself, at night</span></td>",
+        "<th scope=\"row\">web: Access all-rights</th><td><i>none</i></td><td><span>yes</span></td>",
+        "<th scope=\"row\">web: Setting HOST</th><td><i>none</i></td><td><span><mark>\u{430}</mark>pp.example.com</span></td>",
+        "Careful: </b>web has all rights inside its container.",
+        "It updates by itself at night, within these versions.",
+        "Careful: </b>You never allowed images of registry.example.com/shop before.",
+        "<summary>Signed document<small>",
+    ] {
+        window.says(words);
+    }
+    // Nothing is kept about a request that was only looked at.
+    let allowed = desk.folder.path().join("allowed");
+    assert!(!allowed.exists());
+    window.press("do=approve");
+    window.look();
+    window.says("Horizon has your signature");
+    window.close();
+    let kept = std::fs::read_to_string(&allowed).unwrap();
+    assert!(kept.ends_with("\npublisher = registry.example.com/shop\n"));
+
+    // The same publisher is no news any more, and its new image is.
+    let later = String::from_utf8(next(LATER, &before[1])).unwrap();
+    let later = later.replace("version = 1.2.3", "version = 1.2.4");
+    hold(
+        &desk.world,
+        LATER,
+        later.as_bytes(),
+        &sha256(later.as_bytes()),
+    );
+    let window = desk.pressed(&LATER[..8]);
+    window.says("web: Version");
+    window.says("<span>1.2.4, sha256:");
+    assert!(!window.page.contains("You never allowed"));
+    window.close();
 }

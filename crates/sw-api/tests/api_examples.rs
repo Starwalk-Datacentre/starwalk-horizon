@@ -11,6 +11,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use sw_docs::v2::allowed::Allowed;
 use sw_docs::v2::changes::Changes;
 use sw_docs::v2::click::{Answer, Ask};
 use sw_docs::v2::open::Open;
@@ -80,6 +81,11 @@ fn api_examples() {
     assert_eq!(SessionDoc::parse(&bytes).unwrap().about, None);
     let bytes = file("open");
     assert_eq!(Open::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
+    // The publishers that a person allowed before.
+    let bytes = file("allowed");
+    let allowed = Allowed::parse(&bytes).unwrap();
+    assert_eq!(allowed.publishers.len(), 2);
+    assert_eq!(allowed.to_bytes().unwrap(), bytes);
     let bytes = file("session-link");
     let link = SessionDoc::parse(&bytes).unwrap();
     assert_eq!(

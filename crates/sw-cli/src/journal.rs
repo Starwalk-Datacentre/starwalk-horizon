@@ -50,7 +50,7 @@ pub fn age(text: &str) -> Option<u64> {
 }
 
 /// A time in UTC, such as `22 Dec 2026 14:03 UTC`.
-fn utc(time: u64) -> String {
+pub(crate) fn utc(time: u64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];

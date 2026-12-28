@@ -373,6 +373,15 @@ pub static OPEN: Schema = schema(
     &[],
 );
 
+/// C8 3.1: the publishers that a person allowed before.
+pub static ALLOWED: Schema = schema(
+    "starwalk-allowed",
+    &[1],
+    (65_536, 1024),
+    &[many("publisher", Ty::Source, Sorted, 1022)],
+    &[],
+);
+
 /// C10 3.4: what the window on a person's computer says first.
 pub static WINDOW: Schema = schema(
     "starwalk-window",
@@ -1320,7 +1329,7 @@ pub(crate) fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
 }
 
 /// The groups of cases, each with its schema. The cases of `hcall-2` and `hcall-2-answer` name a verb.
-pub static GROUPS: [(&str, &Schema); 27] = [
+pub static GROUPS: [(&str, &Schema); 28] = [
     ("policy-2", &POLICY),
     ("click", &CLICK),
     ("ask", &ASK),
@@ -1328,6 +1337,7 @@ pub static GROUPS: [(&str, &Schema); 27] = [
     ("session", &SESSION),
     ("open", &OPEN),
     ("window", &WINDOW),
+    ("allowed", &ALLOWED),
     ("sending", &SENDING),
     ("proposals", &PROPOSALS),
     ("held", &HELD),
@@ -1382,6 +1392,13 @@ pub fn check(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Doc, Refuse>
         "policy-2" => policy_rules(&doc),
         "click" | "ask" => click_rules(&doc),
         "session" => session_rules(&doc),
+        "allowed" => must(
+            doc.has("publisher")
+                && doc
+                    .all("publisher")
+                    .all(|one| one.matches('/').count() == 1),
+            "at least one publisher, each a registry and the first part of a path",
+        ),
         "sending" => sending_rules(&doc),
         "proposals" => proposals_rules(&doc),
         "held" => held_rules(&doc),

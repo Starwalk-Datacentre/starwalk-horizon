@@ -11,6 +11,7 @@
 //!
 //! The rules here are those that the bytes of one document decide, as everywhere in this crate.
 
+pub mod allowed;
 pub mod approval;
 pub mod appstate;
 pub mod changes;

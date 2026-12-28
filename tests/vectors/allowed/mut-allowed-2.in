@@ -1,0 +1,5 @@
+form
+t = starwalk-allowed
+version = 1
+publisher = docker.io/example
+publisher = registry.example.com/photos

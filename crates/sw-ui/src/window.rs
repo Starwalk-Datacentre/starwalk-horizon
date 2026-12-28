@@ -75,8 +75,31 @@ pub fn secret(
     page(title, form(number, body))
 }
 
-/// A document in full, as it is signed.
+/// A sentence about what an approval does or allows.
 #[derive(Clone, Debug)]
+pub struct Sentence {
+    /// The sentence.
+    pub text: String,
+    /// More about it, in smaller letters.
+    pub note: Option<String>,
+    /// Whether a person should stop at it.
+    pub care: bool,
+}
+
+/// What is new, beside what holds now.
+#[derive(Clone, Debug)]
+pub struct Row {
+    /// What it is.
+    pub what: String,
+    /// What holds now. Nothing when it was not there.
+    pub before: Option<String>,
+    /// What will hold. Nothing when it is gone.
+    pub after: Option<String>,
+}
+
+/// A document in full, as it is signed, and what it says. The sentences and the values are ASCII, and any other character
+/// in them stands in its written form (C1 3.4.1).
+#[derive(Clone, Debug, Default)]
 pub struct Document {
     /// What it is.
     pub title: String,
@@ -84,6 +107,14 @@ pub struct Document {
     pub digest: String,
     /// Its text.
     pub text: String,
+    /// Why, in the words of the person who asks.
+    pub reason: Option<String>,
+    /// What is new, for a change.
+    pub changes: Vec<Row>,
+    /// What it does, and everything that gives power.
+    pub sentences: Vec<Sentence>,
+    /// What the person's file says and the app does not get.
+    pub left_out: Vec<String>,
 }
 
 /// What a person is asked to approve.
@@ -119,7 +150,85 @@ fn short(digest: &str) -> String {
     format!("{start}\u{2026}{end}")
 }
 
-/// A request, in full.
+/// A text in its written form, with everything marked that is not a character from `!` to `~` or a space. A letter
+/// beyond English is shown as itself, so that a person can read it, and marked, because it can look like another one.
+/// Anything else that has no look of its own stays as it is written.
+fn marked(written: &str) -> Html {
+    let mut parts: Vec<(String, bool)> = Vec::new();
+    let mut rest = written;
+    while let Some(at) = rest.find('\\') {
+        let (plain, special) = rest.split_at(at);
+        let end = if special.starts_with("\\u{") {
+            special.find('}').map_or(special.len(), |at| at + 1)
+        } else {
+            2
+        };
+        let (one, after) = special.split_at_checked(end).unwrap_or((special, ""));
+        parts.push((plain.to_owned(), false));
+        parts.push((
+            letter(one).map_or_else(|| one.to_owned(), String::from),
+            true,
+        ));
+        rest = after;
+    }
+    parts.push((rest.to_owned(), false));
+    html! { @for (part, mark) in &parts { @if *mark { mark { (part) } } @else { (part) } } }
+}
+
+/// The letter that `\u{h}` stands for, if it is a letter or a digit.
+fn letter(written: &str) -> Option<char> {
+    let number = written.strip_prefix("\\u{")?.strip_suffix('}')?;
+    let letter = char::from_u32(u32::from_str_radix(number, 16).ok()?)?;
+    letter.is_alphanumeric().then_some(letter)
+}
+
+fn value(value: Option<&String>, missing: &str) -> Html {
+    html! {
+        @match value {
+            Some(value) => { @for line in value.lines() { span { (marked(line)) } } }
+            None => { i { (missing) } }
+        }
+    }
+}
+
+/// What the approval says, before the document itself.
+fn says(document: &Document) -> Html {
+    html! {
+        @if let Some(reason) = &document.reason { p class="why" { b { "Reason: " } (reason) } }
+        @if !document.changes.is_empty() {
+            table class="diff" {
+                thead { tr { th scope="col" { "What is new" } th scope="col" { "Now" } th scope="col" { "Then" } } }
+                tbody {
+                    @for row in &document.changes {
+                        tr {
+                            th scope="row" { (marked(&row.what)) }
+                            td { (value(row.before.as_ref(), "none")) }
+                            td { (value(row.after.as_ref(), "removed")) }
+                        }
+                    }
+                }
+            }
+        }
+        @if !document.sentences.is_empty() {
+            ul class="may" {
+                @for one in &document.sentences {
+                    li class=[one.care.then_some("care")] {
+                        @if one.care { (icon(Icon::Warn)) } @else { i {} }
+                        span { @if one.care { b class="hid" { "Careful: " } } (marked(&one.text)) @if let Some(note) = &one.note { small { (marked(note)) } } }
+                    }
+                }
+            }
+        }
+        @if !document.left_out.is_empty() {
+            div class="out" {
+                b { "In the file, and not in this app" }
+                ul { @for one in &document.left_out { li { (one) } } }
+            }
+        }
+    }
+}
+
+/// A request: what it says, and each document in full behind one press.
 #[must_use]
 pub fn request(request: &Request, foot: Foot<'_>) -> String {
     let main = html! {
@@ -127,16 +236,17 @@ pub fn request(request: &Request, foot: Foot<'_>) -> String {
             h1 { (request.title) }
             p { (request.says) }
             @if let Foot::Approve(_, wrong) = foot { (trouble(wrong)) }
-            dl class="facts" {
-                @for (name, value) in &request.facts { div { dt { (name) } dd { (value) } } }
-            }
             @for document in &request.documents {
-                h2 { (document.title) }
-                div class="doc" {
-                    small { "Request digest " (short(&document.digest)) }
+                @if request.documents.len() > 1 { h2 { (document.title) } }
+                (says(document))
+                details class="doc" {
+                    summary { "Signed document" small { (short(&document.digest)) ", " (document.text.lines().count()) " lines" } }
                     small { "sha256:" (document.digest) }
                     pre { @for line in document.text.lines() { span { (line) "\n" } } }
                 }
+            }
+            dl class="facts" {
+                @for (name, value) in &request.facts { div { dt { (name) } dd { (value) } } }
             }
         }
     };
@@ -181,7 +291,10 @@ pub fn stopped(number: u32, title: &str, says: &str, command: Option<&str>) -> S
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{Document, Foot, POLICY, Request, done, request, secret, stopped, waits};
+    use super::{
+        Document, Foot, POLICY, Request, Row, Sentence, done, marked, request, secret, stopped,
+        waits,
+    };
     use crate::window_asset;
 
     const HOSTILE: &str = "</pre><script>x</script><img src=\"https://example.com/a\"> & 'x'";
@@ -197,6 +310,18 @@ mod tests {
                 title: HOSTILE.to_owned(),
                 digest: "0123456789abcdef".repeat(4),
                 text: format!("one = 1\n\n{HOSTILE}\n"),
+                reason: Some(HOSTILE.to_owned()),
+                changes: vec![Row {
+                    what: HOSTILE.to_owned(),
+                    before: Some(HOSTILE.to_owned()),
+                    after: Some(HOSTILE.to_owned()),
+                }],
+                sentences: vec![Sentence {
+                    text: HOSTILE.to_owned(),
+                    note: Some(HOSTILE.to_owned()),
+                    care: true,
+                }],
+                left_out: vec![HOSTILE.to_owned()],
             }],
             signer: HOSTILE.to_owned(),
         };
@@ -243,6 +368,7 @@ mod tests {
                 title: "deploy photos to app-1".to_owned(),
                 digest: format!("{}{}", "ab12cd", "0".repeat(54) + "9f8e"),
                 text: text.to_owned(),
+                ..Document::default()
             }],
             signer: "admin-ops".to_owned(),
         };
@@ -261,5 +387,28 @@ mod tests {
         let touch = request(&asked, Foot::Touch);
         assert!(!touch.contains("<form") && !touch.contains("<button"));
         assert!(touch.contains("Touch your security key to approve"));
+    }
+
+    /// C2 7: a letter outside `!` to `~` is shown, and marked. What has no look of its own is shown as it is written.
+    #[test]
+    fn a_letter_beyond_english_is_marked() {
+        for (written, shown) in [
+            ("Europe/Berlin", "Europe/Berlin"),
+            (r"Sch\u{f6}ne Fotos", "Sch<mark>\u{f6}</mark>ne Fotos"),
+            (r"\u{430}pp", "<mark>\u{430}</mark>pp"),
+            (
+                r"a\u{202e}b\u{200b}",
+                r"a<mark>\u{202e}</mark>b<mark>\u{200b}</mark>",
+            ),
+            (
+                r"one\ntwo\\\s",
+                r"one<mark>\n</mark>two<mark>\\</mark><mark>\s</mark>",
+            ),
+            (r"\e", r"<mark>\e</mark>"),
+            (r"\", r"<mark>\</mark>"),
+            (r"\u{", r"<mark>\u{</mark>"),
+        ] {
+            assert_eq!(marked(written).into_string(), shown);
+        }
     }
 }

@@ -489,6 +489,7 @@ fn bases(built: &Built) -> Vec<Base> {
         out.push((group, None, name, fill(text)));
     }
     out.push(("window", None, "window", file("internal/window")));
+    out.push(("allowed", None, "allowed", file("api/allowed")));
     out
 }
 
@@ -1126,6 +1127,19 @@ const CASES: &[Case] = &[
         "window window",
         "with-a-link",
         &[("release = 0.2.0", "link = x\nrelease = 0.2.0")],
+        Bad,
+    ),
+    // C8 3.1: whose images a person allowed before
+    (
+        "allowed allowed",
+        "with-a-whole-image",
+        &[("photos", "photos/server")],
+        Bad,
+    ),
+    (
+        "allowed allowed",
+        "in-another-order",
+        &[("docker.io", "zz.example.com")],
         Bad,
     ),
     // C8 5: what sw asks for, and what it hears

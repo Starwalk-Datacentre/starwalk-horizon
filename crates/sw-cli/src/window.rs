@@ -17,6 +17,7 @@ use sw_docs::{SessionDoc, SwConf};
 use sw_form::Form;
 use sw_frame::read_frame;
 use sw_frame::window::{FromWindow, Page, TO_SW};
+use sw_policy::says::{Known, says};
 use sw_policy::view::deed;
 use sw_sig::sha256;
 use sw_text::Refusal;
@@ -31,7 +32,7 @@ use crate::folder::Folder;
 use crate::identity::{Identity, MOST_PACKAGE, MOST_PEM};
 use crate::keygen;
 use crate::net::{self, Target};
-use crate::request::{self, Held, Line, crooked};
+use crate::request::{self, Besides, Held, Line, crooked};
 use crate::tty::{Ran, Tty};
 
 /// How long a question of the key, or its touch, may wait for the person (C8 5.2).
@@ -453,12 +454,41 @@ fn document(title: String, bytes: &[u8]) -> Result<pages::Document, Fail> {
         text: std::str::from_utf8(bytes)
             .map_err(|_| crooked("it is not text"))?
             .to_owned(),
+        ..pages::Document::default()
+    })
+}
+
+/// An approval, with what it says.
+fn approval(held: &Held, known: &Known<'_>) -> Result<pages::Document, Fail> {
+    let said = says(&held.text, known).map_err(|why| {
+        Fail::Refused(format!("Cannot show the approval ({why}). Do not sign it."))
+    })?;
+    let row = |row: sw_policy::says::Row| pages::Row {
+        what: match row.of {
+            Some(of) => format!("{of}: {}", row.what),
+            None => row.what,
+        },
+        before: row.before,
+        after: row.after,
+    };
+    let sentence = |one: sw_policy::says::Sentence| pages::Sentence {
+        text: one.text,
+        note: one.note,
+        care: one.care,
+    };
+    Ok(pages::Document {
+        reason: held.approval.reason.clone(),
+        changes: said.changes.into_iter().map(row).collect(),
+        sentences: said.sentences.into_iter().map(sentence).collect(),
+        left_out: said.left_out,
+        ..document(deed(&held.approval), &held.text)?
     })
 }
 
 /// What the page says, made from the bytes that get signed (C2 7).
 fn shown(
     held: &[Held],
+    known: &[Known<'_>],
     list: Option<&[u8]>,
     signer: &str,
     now: u64,
@@ -478,8 +508,8 @@ fn shown(
     let signed = request::signed_by(asked);
     let soonest = held.iter().map(|one| one.approval.expires).min();
     let mut documents = Vec::new();
-    for one in held {
-        documents.push(document(deed(&one.approval), &one.text)?);
+    for (one, known) in held.iter().zip(known) {
+        documents.push(approval(one, known)?);
     }
     if let Some(list) = list {
         documents.push(document(
@@ -521,7 +551,14 @@ fn approve<W: Write>(
     let keygen = setup.keygen.clone().map_or_else(keygen::locate, Ok)?;
     let key = key_file(None, Some(&live.conf))?;
     let (held, list) = line.of_link(id)?;
-    let view = shown(&held, list.as_deref(), &live.conf.person, line.now)?;
+    let besides = Besides::of(line, &held)?;
+    let view = shown(
+        &held,
+        &besides.known(&held),
+        list.as_deref(),
+        &live.conf.person,
+        line.now,
+    )?;
     glass.touch = pages::request(&view, pages::Foot::Touch);
     let asked = held.first().ok_or_else(|| crooked("it is gone"))?;
     let (message, namespace) = request::message(asked, list.as_deref());
@@ -542,6 +579,8 @@ fn approve<W: Write>(
     };
     glass.show(|_| pages::waits("Sending your signature"))?;
     request::send(line, id, &signature)?;
+    // It is signed and sent. Without this list the next warning comes once more, and nothing else.
+    let _ = besides.remember(&setup.folder, &held);
     let node = &asked.approval.node;
     glass.last(|number| {
         pages::done(

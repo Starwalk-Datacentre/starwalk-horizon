@@ -8,7 +8,7 @@
   --bg: #1b1b1b; --foot: #212121; --in: #101010; --deep: #0d0d0d;
   --line: #303030; --line2: #4a4a4a;
   --fg: #ededed; --mut: #b4b4b4; --dim: #a2a2a2;
-  --green: #3ecf8e; --red-in: #ff9b98; --red-bg: #2b1212; --red-line: #5a2626;
+  --green: #3ecf8e; --yellow: #f5b83d; --yellow-in: #f6d58a; --red-in: #ff9b98; --red-bg: #2b1212; --red-line: #5a2626;
   --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, Menlo, monospace;
 }
@@ -30,18 +30,44 @@ small { font-size: 12.5px; color: var(--dim); }
 .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* The text moves, and what one presses stays at the bottom edge. */
-main { flex: 1; min-height: 0; overflow: auto; padding: 24px 24px 20px; }
+main { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 24px 24px 20px; }
 main > p { margin-top: 6px; color: var(--mut); overflow-wrap: anywhere; }
 main > p b { font-weight: 500; color: var(--fg); }
 .say { margin-top: 16px; padding: 10px 14px; border: 1px solid var(--red-line); border-radius: 9px; background: var(--red-bg); color: var(--red-in); overflow-wrap: anywhere; white-space: pre-line; }
 .cmd { display: block; margin-top: 14px; padding: 12px 14px; border-radius: 8px; background: var(--deep); font-size: 13px; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
 
-.facts { margin-top: 15px; font-size: 13.5px; }
+.facts { margin-top: 0; font-size: 13.5px; }
 .facts div { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .facts dt { color: var(--mut); }
 .facts dd { overflow-wrap: anywhere; }
 .facts code { font-size: 12.5px; }
-.doc { margin-top: 10px; }
+/* What an approval says. A line to stop at is yellow and has a sign, and a screen reader hears it. */
+.why { margin-top: 12px; }
+.may { list-style: none; margin: 14px 0 0; padding: 0; }
+.may li { display: flex; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); line-height: 1.4; }
+.may span { min-width: 0; overflow-wrap: anywhere; }
+.may i { width: 5px; height: 5px; margin: 7px 5.5px 0; flex: none; border-radius: 50%; background: #7a7a7a; }
+.may .ic { margin-top: 2px; color: var(--yellow); }
+.may small { display: block; line-height: 1.4; }
+.may .care { color: var(--yellow-in); }
+.diff { width: 100%; margin-top: 14px; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; }
+.diff th, .diff td { padding: 9px 14px 9px 0; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
+.diff th { font-weight: 400; color: var(--mut); }
+.diff thead th { padding-top: 0; font-size: 12.5px; color: var(--dim); }
+.diff tbody tr { border-top: 1px solid var(--line); }
+.diff td { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; }
+.diff td span { display: block; }
+.diff td + td { color: #fff; }
+.diff i { font-family: var(--sans); font-style: normal; color: var(--dim); }
+.out { margin-top: 14px; padding-top: 11px; border-top: 1px solid var(--line); font-size: 13.5px; }
+.out b { font-weight: 500; }
+.out ul { margin: 5px 0 0; padding-left: 18px; color: var(--mut); overflow-wrap: anywhere; }
+mark { padding: 0 2px; border-radius: 3px; background: #4d3c0c; color: var(--yellow-in); unicode-bidi: isolate; }
+.hid { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.doc { margin-top: 14px; border-top: 1px solid var(--line); }
+.doc summary { padding: 11px 0; font-weight: 500; cursor: pointer; }
+.doc summary small { display: inline; margin-left: 9px; font-weight: 400; }
 .doc small { display: block; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .doc pre { margin-top: 8px; padding: 12px 14px; border-radius: 8px; background: var(--deep); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A line that goes on stands further in, so that no piece of it can be read as a line of its own (C2 7). */

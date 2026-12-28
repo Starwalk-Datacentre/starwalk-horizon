@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use sw_docs::v2::Version;
+use sw_docs::v2::allowed::publisher;
 use sw_docs::v2::approval::Deploy;
 use sw_docs::v2::appstate::AppState;
 use sw_docs::v2::lookup::{MAX_SEEN, Sighting, Versions};
@@ -407,11 +408,8 @@ fn members<'a>(app: &'a AppState, deploy: &'a Deploy, policy: &Policy) -> Vec<Me
 /// Containers of one publisher that run one version move together: the same registry and the same first part of the
 /// path. The official images of Docker Hub are not one publisher.
 fn together(a: &Member<'_>, b: &Member<'_>) -> bool {
-    let official = a.source.registry == "docker.io" && a.source.path.starts_with("library/");
-    !official
-        && a.source.registry == b.source.registry
-        && a.source.path.split('/').next() == b.source.path.split('/').next()
-        && a.tag == b.tag
+    let of = publisher(a.source);
+    of.is_some() && of == publisher(b.source) && a.tag == b.tag
 }
 
 /// How far a version is for one container.
