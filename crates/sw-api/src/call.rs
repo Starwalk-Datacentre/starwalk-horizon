@@ -16,6 +16,8 @@ pub enum Call<'a> {
     Login,
     /// `POST /api/v1/login/answer`
     LoginAnswer,
+    /// `POST /api/v1/open`: the code of a link, for its session (C8 4.1).
+    Open,
     /// `PUT /api/v1/keys`
     PutKeys,
     /// `GET /api/v1/proposals`
@@ -73,7 +75,7 @@ impl Call<'_> {
             | Call::Report(_)
             | Call::Receipts { .. }
             | Call::Revoke(_) => Body::None,
-            Call::PutKeys | Call::Logs(_) | Call::Click(_) => Body::Text,
+            Call::Open | Call::PutKeys | Call::Logs(_) | Call::Click(_) => Body::Text,
             Call::LoginAnswer | Call::Signature(_) | Call::Enrol { .. } | Call::Bundle => {
                 Body::Parts
             }
@@ -90,10 +92,10 @@ impl Call<'_> {
         }
     }
 
-    /// Whether the call needs a token. Signing in is how a person gets one, so those two do not.
+    /// Whether the call needs a token. Signing in and the code of a link are how a person gets one, so those do not.
     #[must_use]
     pub const fn needs_token(&self) -> bool {
-        !matches!(self, Call::Login | Call::LoginAnswer)
+        !matches!(self, Call::Login | Call::LoginAnswer | Call::Open)
     }
 }
 
@@ -154,6 +156,7 @@ pub fn route<'a>(method: &str, target: &'a str) -> Result<Call<'a>, Fail> {
     let call = match (method, parts.as_slice()) {
         ("POST", ["login"]) => Call::Login,
         ("POST", ["login", "answer"]) => Call::LoginAnswer,
+        ("POST", ["open"]) => Call::Open,
         ("PUT", ["keys"]) => Call::PutKeys,
         ("GET", ["proposals"]) => Call::Proposals,
         ("GET", ["proposals", given]) => Call::Proposal(id(given)?),
@@ -207,6 +210,7 @@ mod tests {
         }
         assert_eq!(post("/api/v1/login"), Ok(Call::Login));
         assert_eq!(post("/api/v1/login/answer"), Ok(Call::LoginAnswer));
+        assert_eq!(post("/api/v1/open"), Ok(Call::Open));
         assert_eq!(route("PUT", "/api/v1/keys"), Ok(Call::PutKeys));
         assert_eq!(get("/api/v1/proposals"), Ok(Call::Proposals));
         let one = format!("/api/v1/proposals/{ID}");
@@ -241,6 +245,9 @@ mod tests {
         // Another method, another prefix, a name that is not one, a trailing slash.
         assert_eq!(route("GET", "/api/v1/login"), Err(Fail::NotFound));
         assert_eq!(route("DELETE", "/api/v1/keys"), Err(Fail::NotFound));
+        assert_eq!(route("GET", "/api/v1/open"), Err(Fail::NotFound));
+        // The code stands in the body and never in an address.
+        assert_eq!(route("POST", "/api/v1/open?code=a"), Err(Fail::BadFormat));
         assert_eq!(route("GET", "/api/v2/proposals"), Err(Fail::NotFound));
         assert_eq!(route("GET", "/proposals"), Err(Fail::NotFound));
         assert_eq!(route("GET", "/api/v1/proposals/"), Err(Fail::NotFound));

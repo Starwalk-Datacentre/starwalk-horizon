@@ -410,17 +410,6 @@ pub static CHALLENGE: Schema = flat(
     ],
 );
 
-/// C8 4: `starwalk-session`.
-pub static SESSION: Schema = flat(
-    "starwalk-session",
-    MAX_DOC_BYTES,
-    &[
-        req("person", Ty::Name),
-        req("token", Ty::Id),
-        req("expires", Ty::Time),
-    ],
-);
-
 const PROPOSAL: &[Key] = &[
     req("id", Ty::Id),
     req("node", Ty::Name),
@@ -668,7 +657,7 @@ pub struct Named {
 }
 
 /// Every document format, in the order of the contracts.
-pub static ALL: [Named; 32] = [
+pub static ALL: [Named; 31] = [
     Named {
         name: "intent",
         contract: "C2",
@@ -748,11 +737,6 @@ pub static ALL: [Named; 32] = [
         name: "challenge",
         contract: "C8",
         schema: &CHALLENGE,
-    },
-    Named {
-        name: "session",
-        contract: "C8",
-        schema: &SESSION,
     },
     Named {
         name: "proposals",

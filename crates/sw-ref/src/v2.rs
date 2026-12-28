@@ -348,6 +348,52 @@ pub static ASK: Schema = schema(
     &[],
 );
 
+/// C8 4: what signing in with a key gives, or the code of a link.
+pub static SESSION: Schema = schema(
+    "starwalk-session",
+    &[2],
+    (65_536, text::MAX_LINES),
+    &[
+        req("person", Ty::Name),
+        req("token", Ty::Id),
+        req("expires", Ty::Time),
+        opt("about", Ty::Text),
+    ],
+    &[],
+);
+
+/// C8 4.1: the code of a link.
+pub static OPEN: Schema = schema(
+    "starwalk-open",
+    &[1],
+    (65_536, text::MAX_LINES),
+    &[req("code", Ty::Id)],
+    &[],
+);
+
+/// C8 4.1: the table of `about`, row by row. The last part of an action is an app or a container in Docker, and the
+/// two have no text in common.
+fn session_rules(doc: &Doc) -> Result<(), &'static str> {
+    let Some(about) = doc.get("about") else {
+        return Ok(());
+    };
+    let is = crate::types::check;
+    let (what, rest) = about.split_once(' ').unwrap_or((about, ""));
+    let good = match (what, rest.split_once(' ')) {
+        ("approve", None) => is(Ty::Id, rest),
+        ("change", Some((node, app))) => is(Ty::Name, node) && is(Ty::Name, app),
+        ("deploy" | "unlock", None) => is(Ty::Name, rest),
+        (_, Some((node, container))) if is(Ty::Dockerid, container) => {
+            is(Ty::Name, node) && ["deploy", "start", "stop", "restart"].contains(&what)
+        }
+        (_, Some((node, app))) => {
+            is(Ty::Name, node) && is(Ty::Name, app) && what != "unlock" && ACTIONS.contains(&what)
+        }
+        _ => false,
+    };
+    must(good, "about in none of its forms")
+}
+
 /// C8 5: what the server said to the click. The codes are the table of C2 9.3, row by row.
 pub static ANSWER: Schema = schema(
     "starwalk-answer",
@@ -1164,11 +1210,13 @@ pub(crate) fn must(holds: bool, why: &'static str) -> Result<(), &'static str> {
 }
 
 /// The groups of cases, each with its schema. The cases of `hcall-2` and `hcall-2-answer` name a verb.
-pub static GROUPS: [(&str, &Schema); 19] = [
+pub static GROUPS: [(&str, &Schema); 21] = [
     ("policy-2", &POLICY),
     ("click", &CLICK),
     ("ask", &ASK),
     ("answer", &ANSWER),
+    ("session", &SESSION),
+    ("open", &OPEN),
     ("work-2", &WORK),
     ("workack-2", &WORKACK),
     ("read-2", &READ),
@@ -1217,6 +1265,7 @@ pub fn check(group: &str, raw: &[u8], verb: Option<&str>) -> Result<Doc, Refuse>
     match group {
         "policy-2" => policy_rules(&doc),
         "click" | "ask" => click_rules(&doc),
+        "session" => session_rules(&doc),
         "work-2" => work_rules(&doc),
         "workack-2" | "answer" => must(
             (doc.get("status") == Some("refused")) == doc.has("code"),

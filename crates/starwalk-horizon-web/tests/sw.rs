@@ -411,6 +411,15 @@ fn sw_signs_in_lists_shows_and_signs() {
     assert!(!folder.path().join("session").exists());
     commands::proposals(&mut make_with(&folder, &mut typist)).unwrap();
     assert_eq!(typist.asked, 2);
+    // A session that an earlier `sw` wrote is no session, and no reason to stop.
+    let held = std::fs::read_to_string(folder.path().join("session")).unwrap();
+    let old = held.replace("version = 2", "version = 1");
+    assert_ne!(held, old);
+    std::fs::write(folder.path().join("session"), old).unwrap();
+    commands::proposals(&mut make_with(&folder, &mut typist)).unwrap();
+    assert_eq!(typist.asked, 2, "the key alone signs in again");
+    let held = std::fs::read(folder.path().join("session")).unwrap();
+    assert!(SessionDoc::parse(&held).is_ok());
     // A package that is given is opened with its passphrase, also while signed in.
     commands::login(&mut make_with(&folder, &mut typist), &args).unwrap();
     assert_eq!(typist.asked, 3);

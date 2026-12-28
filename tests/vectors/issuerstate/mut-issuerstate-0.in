@@ -1,4 +1,6 @@
-format = starwalk-issuerstatekversion = 1
+format = star
+walk-issuerstate
+version = 1
 org = example-org
 address = 10.0.0.5
 created = 1797603000

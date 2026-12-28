@@ -4,17 +4,19 @@
 
 use std::sync::Arc;
 
+use sw_docs::v2::open::{About, Address};
 use sw_docs::{Action, Intent};
 use sw_store::Proposal;
 use sw_ui::page::Told;
 
+use crate::api::links;
 use crate::api::relay::{self, Progress};
 use crate::http::{Reply, redirect};
 use crate::members::Ctx;
 use crate::pressed::tell;
 use crate::session::hex;
 use crate::state::App;
-use crate::views::requests::{Request, Standing};
+use crate::views::requests::{self as view, Request, Standing};
 use crate::views::scene::Scene;
 
 /// The most requests that are looked at.
@@ -104,6 +106,38 @@ pub(crate) fn moved(ctx: &Ctx<'_>, reference: &str) -> Reply {
     };
     match Scene::of(ctx) {
         Ok(scene) => redirect(&scene.place(&proposal.node, &proposal.app)),
+        Err(reply) => reply,
+    }
+}
+
+/// `POST /requests/<reference>/open`: a page that goes on to StarWalk's window with a code for this request (C8 4.1). It
+/// approves nothing. The window shows the request, and the person's key signs it there.
+pub(crate) fn open(ctx: &Ctx<'_>, reference: &str) -> Reply {
+    if let Err(denied) = ctx.writer() {
+        return denied;
+    }
+    let proposal = match find(ctx.app, reference) {
+        Ok(Some(proposal)) if proposal.expires > ctx.app.now() => proposal,
+        Ok(_) => return ctx.missing(),
+        Err(why) => return ctx.failed(&format!("the proposals: {why}")),
+    };
+    let about = About::Approve(proposal.id.clone());
+    let code = match links::make(ctx.app, &ctx.client.person, about) {
+        Ok(code) => code,
+        Err(why) => return ctx.failed(&format!("the code of a link: {why:?}")),
+    };
+    let address = Address {
+        host: ctx.app.config.address.clone(),
+        code,
+    }
+    .to_string();
+    match Scene::of(ctx) {
+        Ok(scene) => view::opens(
+            &scene,
+            &short(&proposal.id),
+            (&proposal.node, &proposal.app),
+            &address,
+        ),
         Err(reply) => reply,
     }
 }

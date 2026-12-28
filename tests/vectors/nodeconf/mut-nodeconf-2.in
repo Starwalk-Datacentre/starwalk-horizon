@@ -1,4 +1,4 @@
-format= starwalk-nodeconf
+format = starwalk-nodecof
 version = 1
 node = app-3
 horizon = 10.0.0.5

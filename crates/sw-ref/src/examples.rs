@@ -226,7 +226,7 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 74] = [
+pub const GENERATED: [&str; 76] = [
     "allowed_signers_intent",
     "allowed_signers_list",
     "allowed_signers_owner",
@@ -238,8 +238,10 @@ pub const GENERATED: [&str; 74] = [
     "api/error",
     "api/keys",
     "api/nodeconf",
+    "api/open",
     "api/proposals",
     "api/session",
+    "api/session-link",
     "api/sw.conf",
     "api/swnode",
     "install/config",
@@ -321,6 +323,8 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         "click" => return Some("click"),
         "ask" => return Some("ask"),
         "answer" => return Some("answer"),
+        "open" => return Some("open"),
+        "session" | "session-link" => return Some("session"),
         "hello-2" => "hello",
         "workack-2" => return Some("workack-2"),
         "policy-2" => return Some("policy-2"),
@@ -544,6 +548,21 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
             "api/answer",
             "format = starwalk-answer\nversion = 1\nid = 7a4c2e9g1j5m8p3r6t0v4x7z2b\nstatus = received\n",
             "answer",
+        ),
+        (
+            "api/session",
+            "format = starwalk-session\nversion = 2\nperson = admin-ops\ntoken = 2m9x4k7c1v8b3n6q0r5s9t2w4y\nexpires = 1797607400\n",
+            "session",
+        ),
+        (
+            "api/open",
+            "format = starwalk-open\nversion = 1\ncode = 4c7n0w3z6r9t2y5b8d1f4h7k0m\n",
+            "open",
+        ),
+        (
+            "api/session-link",
+            "format = starwalk-session\nversion = 2\nperson = admin-ops\ntoken = 6t9y2b5d8f1h4k7n0q3s6v9x2z\nexpires = 1797604700\nabout = deploy app-1 photos\n",
+            "session",
         ),
         ("wire/receipt-click", receipt.as_str(), "receipt-2"),
         ("wire/workack-2", workack, "workack-2"),
@@ -898,17 +917,6 @@ pub fn build(fixed: &Fixed) -> Result<Built, BuildError> {
             format!("cert = {person_digest}"),
         ]),
         &schemas::CHALLENGE,
-    )?;
-    out.doc(
-        "api/session",
-        lines(&[
-            "format = starwalk-session",
-            "version = 1",
-            "person = admin-ops",
-            "token = 2m9x4k7c1v8b3n6q0r5s9t2w4y",
-            "expires = 1797607400",
-        ]),
-        &schemas::SESSION,
     )?;
     out.doc(
         "api/proposals",

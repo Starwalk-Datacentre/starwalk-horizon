@@ -16,8 +16,8 @@ removed = 1797600100
 [app shop]
 environment = production
 generation = 43
-pot = 20000
-user = swa-8d9001d32c6a703d
+port = 20000
+user = swa-8d9001	32c6a703d
 open_id = 4m3k5p7r9t2v4x6z1a3c5e7g9j
 open_digest = sha256:643184c976c10b64bcfc7cf0314c113d6c20f2b89a83f9cd58f8ef0608bba0fa
 open_action = deploy

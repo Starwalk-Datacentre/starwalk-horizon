@@ -1119,6 +1119,12 @@ fn the_first_person_is_taken_in_from_setup() {
 
 /// A person of another role, with a password and a certificate, signed in.
 fn visitor_of(world: &World, address: SocketAddr, name: &str, role: Role) -> (Visitor, String) {
+    let (_, visitor, csrf) = member(world, address, name, role);
+    (visitor, csrf)
+}
+
+/// Somebody with a certificate, who is signed in.
+fn member(world: &World, address: SocketAddr, name: &str, role: Role) -> (Person, Visitor, String) {
     let person = world.person(name, false);
     {
         let mut people = world.people();
@@ -1136,7 +1142,7 @@ fn visitor_of(world: &World, address: SocketAddr, name: &str, role: Role) -> (Vi
     with_password(world, name);
     let mut visitor = Visitor::new(world, address, &person);
     let csrf = visitor.signed_in();
-    (visitor, csrf)
+    (person, visitor, csrf)
 }
 
 /// A request to deploy an app, as `sw` leaves it with Horizon.
@@ -1224,6 +1230,42 @@ fn a_request_waits_where_it_belongs() {
     assert!(!server.contains("sw approve 11111111"), "{server}");
     assert!(!admin.get("/servers/web-1").text().contains("sw approve"));
 
+    // The button opens StarWalk's window. The page after it goes on by itself, and says what to do without a window.
+    for page in [&app, &server] {
+        assert!(page.contains("/open\""), "{page}");
+    }
+    let open = "/requests/11111111/open";
+    assert!(app.contains(&format!("action=\"{open}\"")), "{app}");
+    let opens = admin.post(open, &[("csrf", &csrf)]);
+    assert_eq!(opens.status, 200, "an answer that leads away is blocked");
+    let page = opens.text();
+    follows_the_rules("the page that opens the window", &page, &mut looks);
+    let address = {
+        let rest = page.split("content=\"0;url=").nth(1).unwrap();
+        rest.split('"').next().unwrap().to_owned()
+    };
+    let read = sw_docs::v2::open::Address::parse(&address).unwrap();
+    assert_eq!(read.host, common::config().address);
+    assert!(page.contains(&format!("href=\"{address}\"")), "{page}");
+    assert!(page.contains("sw approve 11111111<"), "{page}");
+    assert!(
+        !page.contains("Needs attention: 0"),
+        "it still waits: {page}"
+    );
+    assert!(page.contains("href=\"/apps/app-1/shop\""), "{page}");
+    assert_eq!(page.matches("http-equiv=\"refresh\"").count(), 1, "{page}");
+    // Each press makes another code, and only a press does.
+    let second = admin.post(open, &[("csrf", &csrf)]).text();
+    assert!(!second.contains(&read.code), "{second}");
+    assert_eq!(admin.get(open).status, 404);
+    assert_eq!(admin.post(open, &[("csrf", "wrong")]).status, 403);
+    assert_eq!(
+        admin
+            .post("/requests/0aaaaaaa/open", &[("csrf", &csrf)])
+            .status,
+        404
+    );
+
     // Its old addresses lead to where it is now. Nothing on a page makes one.
     for (from, to) in [
         ("/proposals", "/"),
@@ -1252,6 +1294,8 @@ fn a_request_waits_where_it_belongs() {
     assert!(!viewer.get("/").text().contains("waiting for approval"));
     let send = "/requests/11111111/send";
     assert_eq!(viewer.post(send, &[("csrf", &viewer_csrf)]).status, 403);
+    assert!(!seen.contains("/open\""), "{seen}");
+    assert_eq!(viewer.post(open, &[("csrf", &viewer_csrf)]).status, 403);
     let (mut auditor, _) = visitor_of(&world, web.address(), "auditor-one", Role::Auditor);
     assert_eq!(auditor.get("/proposals/11111111").status, 403);
     assert!(!auditor.get("/").text().contains("waiting for approval"));
@@ -1279,6 +1323,7 @@ fn a_request_waits_where_it_belongs() {
         assert!(app.contains(words), "{words}: {app}");
     }
     follows_the_rules("the app with a signature", &app, &mut looks);
+    assert!(!app.contains("/open\""), "{app}");
     assert!(!admin.get("/").text().contains("Deploy of shop"));
     let box_of = || {
         sw_horizon::outbox::list(&world.layout, "app-1")
@@ -1308,6 +1353,234 @@ fn a_request_waits_where_it_belongs() {
             .post("/requests/0aaaaaaa/send", &[("csrf", &csrf)])
             .status,
         404
+    );
+}
+
+/// What StarWalk's window does: calls of the API on one person's certificate.
+struct Window {
+    address: SocketAddr,
+    config: Arc<ClientConfig>,
+    token: Option<String>,
+}
+
+impl Window {
+    fn of(world: &World, address: SocketAddr, person: &Person) -> Window {
+        Window {
+            address,
+            config: world.client(Some(person), TLS13),
+            token: None,
+        }
+    }
+
+    fn call(&self, method: &str, target: &str, body: Option<(&str, &[u8])>) -> (u16, Vec<u8>) {
+        use sw_api::reply;
+        let mut connection = Browser::connect(self.address, self.config.clone()).unwrap();
+        let token = self.token.as_deref();
+        let request = reply::request(method, target, "127.0.0.1", token, body).unwrap();
+        let got = connection.ask_bytes(&request).unwrap();
+        let answer = reply::read(&mut got.as_slice()).unwrap();
+        (answer.status, answer.body)
+    }
+
+    /// The status, and the word of a refusal.
+    fn word(&self, method: &str, target: &str, body: Option<(&str, &[u8])>) -> (u16, String) {
+        let (status, body) = self.call(method, target, body);
+        let text = String::from_utf8_lossy(&body).into_owned();
+        let code = text
+            .lines()
+            .find_map(|line| line.strip_prefix("code = "))
+            .unwrap_or("")
+            .to_owned();
+        (status, code)
+    }
+
+    fn show(&self, code: &str) -> Result<sw_docs::SessionDoc, (u16, String)> {
+        let body = sw_docs::v2::open::Open {
+            code: code.to_owned(),
+        }
+        .to_bytes()
+        .unwrap();
+        let sent = Some((sw_api::TEXT, body.as_slice()));
+        let (status, answer) = self.call("POST", "/api/v1/open", sent);
+        if status == 200 {
+            return Ok(sw_docs::SessionDoc::parse(&answer).unwrap());
+        }
+        let text = String::from_utf8(answer).unwrap();
+        let code = text.split("code = ").nth(1).unwrap();
+        Err((status, code.lines().next().unwrap().to_owned()))
+    }
+
+    fn sign(&self, id: &str, signature: &[u8]) -> (u16, String) {
+        let body = sw_api::parts::write(&[signature]).unwrap();
+        let target = format!("/api/v1/proposals/{id}/signature");
+        self.word("POST", &target, Some((sw_api::PARTS, &body)))
+    }
+}
+
+/// Presses the button of a request, and takes the code out of the page.
+fn pressed_open(visitor: &mut Visitor, csrf: &str, short: &str) -> String {
+    let page = visitor.post(&format!("/requests/{short}/open"), &[("csrf", csrf)]);
+    assert_eq!(page.status, 200);
+    let page = page.text();
+    let address = page.split("content=\"0;url=").nth(1).unwrap();
+    let address = address.split('"').next().unwrap();
+    sw_docs::v2::open::Address::parse(address).unwrap().code
+}
+
+/// C8 4.1: a code opens one session, for the person who pressed the button, within 5 minutes.
+#[test]
+fn code_works_once_for_one_person() {
+    use sw_docs::v2::open::About;
+    let (world, web, _, _, offset) = horizon("codes");
+    enrolled(&world, &["app-1"]);
+    let id = "11111111aaaaaaaaaaaaaaaaaa";
+    asked(&world, id, "app-1", "shop", 3000);
+    asked(&world, "33333333cccccccccccccccccc", "app-1", "blog", 200);
+    let at = web.address();
+    let (person, mut admin, csrf) = member(&world, at, "admin-dev", Role::Admin);
+    let (other, mut second, second_csrf) = member(&world, at, "deploy-one", Role::Operator);
+    let mine = Window::of(&world, at, &person);
+    let theirs = Window::of(&world, at, &other);
+    let refused = || Err((404, "not_found".to_owned()));
+
+    let code = pressed_open(&mut admin, &csrf, "11111111");
+    let before = now();
+    let session = mine.show(&code).unwrap();
+    assert_eq!(session.person, "admin-dev");
+    assert_eq!(session.about, Some(About::Approve(id.to_owned())));
+    assert!((before + 900..=now() + 900).contains(&session.expires));
+    // A second time.
+    assert_eq!(mine.show(&code), refused());
+    // Somebody else. The code is gone with that, because it is no secret any more.
+    let code = pressed_open(&mut admin, &csrf, "11111111");
+    assert_eq!(theirs.show(&code), refused());
+    assert_eq!(mine.show(&code), refused());
+    // One that was never made, and what is no code.
+    assert_eq!(mine.show(id), refused());
+    let bad = |body: &[u8]| mine.word("POST", "/api/v1/open", Some((sw_api::TEXT, body)));
+    let two = format!("format = starwalk-open\nversion = 2\ncode = {id}\n");
+    assert_eq!(bad(b"code"), (400, "bad_format".to_owned()));
+    assert_eq!(bad(two.as_bytes()), (400, "bad_version".to_owned()));
+
+    // Another computer of the same person, with a certificate of its own.
+    let laptop = world.person("admin-dev", false);
+    let digest = sha256(&laptop.certificate);
+    world
+        .people()
+        .record(&laptop.serial, &digest, "admin-dev", None, now())
+        .unwrap();
+    let on_laptop = Window::of(&world, at, &laptop);
+    let code = pressed_open(&mut admin, &csrf, "11111111");
+    let session = on_laptop.show(&code).unwrap();
+    // The session stays with the certificate that it was opened on.
+    let stolen = Window {
+        token: Some(session.token),
+        ..Window::of(&world, at, &person)
+    };
+    let report = "/api/v1/nodes/app-1/report";
+    assert_eq!(
+        stolen.word("GET", report, None),
+        (401, "unauthorized".to_owned())
+    );
+
+    // Eight at once for one person, and the oldest goes. Another person's stay.
+    let kept = pressed_open(&mut second, &second_csrf, "11111111");
+    let codes: Vec<String> = (0..9)
+        .map(|_| pressed_open(&mut admin, &csrf, "11111111"))
+        .collect();
+    assert_eq!(mine.show(&codes[0]), refused());
+    assert!(mine.show(&codes[1]).is_ok());
+    assert!(theirs.show(&kept).is_ok());
+
+    // 5 minutes. The clock of the test also runs by itself, so there are some seconds between the two.
+    let (young, old) = (
+        pressed_open(&mut admin, &csrf, "11111111"),
+        pressed_open(&mut admin, &csrf, "11111111"),
+    );
+    offset.fetch_add(280, Ordering::SeqCst);
+    assert!(mine.show(&young).is_ok());
+    offset.fetch_add(20, Ordering::SeqCst);
+    assert_eq!(mine.show(&old), refused());
+    // A request whose time ran out opens nothing.
+    let over = admin.post("/requests/33333333/open", &[("csrf", &csrf)]);
+    assert_eq!(over.status, 404);
+}
+
+/// C8 4.1: with the session of a link somebody reads its request and reports, and sends one approval. Every other call
+/// is refused, for an Admin too, who may make each of them after signing in with a key.
+#[test]
+fn session_of_a_link_cannot_click() {
+    use sw_api::{PARTS, TEXT};
+    use sw_sig::Namespace;
+    use sw_testkit::TestKey;
+    let (world, web, _, _, offset) = horizon("link-session");
+    enrolled(&world, &["app-1"]);
+    let mut view = sw_store::View::open(&world.layout.view_db()).unwrap();
+    reported(&mut view, "app-1", 1, now(), &|_| {});
+    let (id, another) = ("11111111aaaaaaaaaaaaaaaaaa", "22222222bbbbbbbbbbbbbbbbbb");
+    asked(&world, id, "app-1", "shop", 3000);
+    asked(&world, another, "app-1", "notes", 3000);
+    let at = web.address();
+    let (person, mut admin, csrf) = member(&world, at, "admin-dev", Role::Admin);
+    let keys = [TestKey::new(61).unwrap(), TestKey::new(62).unwrap()];
+    for key in &keys {
+        let line = key.hardware().unwrap().to_string();
+        world.people().add_key("admin-dev", &line, now()).unwrap();
+    }
+    let mut window = Window::of(&world, at, &person);
+    let code = pressed_open(&mut admin, &csrf, "11111111");
+    window.token = Some(window.show(&code).unwrap().token);
+    let forbidden = || (403, "forbidden".to_owned());
+
+    let one = |id: &str| format!("/api/v1/proposals/{id}");
+    assert_eq!(window.call("GET", &one(id), None).0, 200);
+    assert_eq!(
+        window.call("GET", "/api/v1/nodes/app-1/report", None).0,
+        200
+    );
+    let list = sw_api::parts::write(&[b"part".as_slice()]).unwrap();
+    let (text, parts) = (Some((TEXT, b"a = b\n".as_slice())), Some((PARTS, &*list)));
+    for (method, target, body) in [
+        ("POST", "/api/v1/nodes/app-1/clicks", text),
+        ("POST", "/api/v1/nodes/app-1/logs", text),
+        ("PUT", "/api/v1/keys", text),
+        ("POST", "/api/v1/nodes", parts),
+        ("POST", "/api/v1/nodes?replace=1", parts),
+        ("POST", "/api/v1/nodes/app-1/revoke", None),
+        ("POST", "/api/v1/bundles", parts),
+        ("GET", "/api/v1/proposals", None),
+        ("GET", "/api/v1/nodes/app-1/receipts?epoch=1&after=0", None),
+        ("GET", &*one(another), None),
+    ] {
+        assert_eq!(window.word(method, target, body), forbidden(), "{target}");
+    }
+
+    let intent = |id: &str| world.people().proposal(id).unwrap().unwrap().intent;
+    let signed = |key: &TestKey, id: &str| {
+        key.sign_hardware(Namespace::Intent, &intent(id), 0x01, 1)
+            .unwrap()
+    };
+    assert_eq!(
+        window.sign(another, &signed(&keys[0], another)),
+        forbidden()
+    );
+    // A signature that is none takes nothing away.
+    assert_eq!(
+        window.sign(id, b"no signature"),
+        (400, "bad_signature".to_owned())
+    );
+    assert_eq!(window.sign(id, &signed(&keys[0], id)).0, 200);
+    // One approval, and no second one with their other key.
+    assert_eq!(window.sign(id, &signed(&keys[1], id)), forbidden());
+    assert_eq!(world.people().signatures(id).unwrap().len(), 1);
+    assert_eq!(world.people().signatures(another).unwrap().len(), 0);
+    // It still reads, until its 15 minutes are over.
+    offset.fetch_add(880, Ordering::SeqCst);
+    assert_eq!(window.call("GET", &one(id), None).0, 200);
+    offset.fetch_add(20, Ordering::SeqCst);
+    assert_eq!(
+        window.word("GET", &one(id), None),
+        (401, "unauthorized".to_owned())
     );
 }
 

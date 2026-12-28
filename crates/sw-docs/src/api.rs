@@ -1,7 +1,7 @@
 //! The documents of C8: `starwalk-enrol`, the proof that a node holds its new TLS key;
 //! `starwalk-nodeconf`, where a node's agent connects; `starwalk-error`, the one form of a refusal on
-//! the API and on the local sockets (C10 3.1); the four of the people's side, `starwalk-challenge`
-//! and `starwalk-session` (signing in with a key), `starwalk-keys` (registering signing keys) and
+//! the API and on the local sockets (C10 3.1); three of the people's side, `starwalk-challenge`
+//! (signing in with a key), `starwalk-keys` (registering signing keys) and
 //! `starwalk-proposals` (the list of what waits); and `starwalk-swconf` and `starwalk-swnode`, what
 //! `sw` keeps (C8 3.1).
 
@@ -244,54 +244,6 @@ impl Challenge {
         doc.set("time", Value::Time(self.time));
         doc.set("cert", Value::Digest(self.cert));
         sw_text::write(&doc, &CHALLENGE_SCHEMA)
-    }
-}
-
-/// `starwalk-session`: what signing in gives (C8 4). The token is sent as `Authorization: Bearer` on a
-/// connection with the same certificate.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionDoc {
-    /// The person.
-    pub person: String,
-    /// 128 random bits.
-    pub token: String,
-    /// An hour after it was made.
-    pub expires: u64,
-}
-
-const SESSION: [Field<'static>; 3] = [
-    Field::required("person", Type::NAME),
-    Field::required("token", Type::ID),
-    Field::required("expires", Type::TIME),
-];
-
-/// The format of a session.
-pub const SESSION_SCHEMA: Schema<'static> = Schema::new("starwalk-session", 1, &SESSION, &[]);
-
-impl SessionDoc {
-    /// Reads a session.
-    ///
-    /// # Errors
-    /// `too_large`, `bad_version` and `bad_format`.
-    pub fn parse(bytes: &[u8]) -> Result<SessionDoc, Refusal> {
-        let doc = sw_text::parse(bytes, &SESSION_SCHEMA)?;
-        Ok(SessionDoc {
-            person: text(&doc, "person")?,
-            token: text(&doc, "token")?,
-            expires: time(&doc, "expires")?,
-        })
-    }
-
-    /// Writes the session.
-    ///
-    /// # Errors
-    /// `bad_format` if a value is not the canonical form of its type.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, Refusal> {
-        let mut doc = Document::new();
-        doc.set("person", Value::Name(self.person.clone()));
-        doc.set("token", Value::Id(self.token.clone()));
-        doc.set("expires", Value::Time(self.expires));
-        sw_text::write(&doc, &SESSION_SCHEMA)
     }
 }
 
@@ -627,9 +579,7 @@ impl SwNode {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposal, Proposals, SessionDoc, SwNode,
-    };
+    use super::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposal, Proposals, SwNode};
     use sw_text::Refusal;
 
     fn example(name: &str) -> Vec<u8> {
@@ -657,10 +607,6 @@ mod tests {
         let challenge = Challenge::parse(&bytes).expect("a challenge");
         assert_eq!(challenge.person, "admin-ops");
         assert_eq!(challenge.to_bytes(), Ok(bytes));
-        let bytes = example("session");
-        let session = SessionDoc::parse(&bytes).expect("a session");
-        assert_eq!(session.expires, 1_797_607_400);
-        assert_eq!(session.to_bytes(), Ok(bytes));
         let bytes = example("keys");
         let keys = Keys::parse(&bytes).expect("keys");
         assert_eq!(keys.keys.len(), 1);

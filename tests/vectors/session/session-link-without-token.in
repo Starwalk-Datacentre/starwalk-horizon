@@ -1,0 +1,6 @@
+format = starwalk-session
+version = 2
+person = admin-ops
+expires = 1797604700
+about = deploy app-1 photos
+

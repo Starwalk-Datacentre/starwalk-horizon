@@ -475,6 +475,9 @@ fn bases(built: &Built) -> Vec<Base> {
     for (group, name, text) in approval_cases::BASES.iter().chain(lookup_cases::BASES) {
         out.push((group, None, name, fill(text)));
     }
+    out.push(("session", None, "session", file("api/session")));
+    out.push(("session", None, "session-link", file("api/session-link")));
+    out.push(("open", None, "open", file("api/open")));
     out
 }
 
@@ -1108,6 +1111,160 @@ const CASES: &[Case] = &[
         Bad,
     ),
     // C8 5: what sw asks for, and what it hears
+    (
+        "session session-link",
+        "about-new-app",
+        &[("deploy app-1 photos", "deploy app-1")],
+        Good,
+    ),
+    (
+        "session session-link",
+        "about-unlock",
+        &[("deploy app-1 photos", "unlock app-1")],
+        Good,
+    ),
+    (
+        "session session-link",
+        "about-move-back",
+        &[("deploy app-1 photos", "move-back app-1 photos")],
+        Good,
+    ),
+    (
+        "session session-link",
+        "about-move",
+        &[(
+            "deploy app-1 photos",
+            "deploy app-1 abababababababababababababababababababababababababababababababab",
+        )],
+        Good,
+    ),
+    (
+        "session session-link",
+        "about-stop-docker",
+        &[(
+            "deploy app-1 photos",
+            "stop app-1 abababababababababababababababababababababababababababababababab",
+        )],
+        Good,
+    ),
+    (
+        "session session-link",
+        "about-approve",
+        &[("deploy app-1 photos", "approve 7k2f9qxm4a8b6c3d5e1g0h2j4n")],
+        Good,
+    ),
+    (
+        "session session-link",
+        "about-change",
+        &[("deploy app-1 photos", "change app-1 photos")],
+        Good,
+    ),
+    (
+        "session session-link",
+        "about-start-nothing",
+        &[("deploy app-1 photos", "start app-1")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-unlock-an-app",
+        &[("deploy app-1 photos", "unlock app-1 photos")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-lock",
+        &[("deploy app-1 photos", "lock app-1")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-self-off",
+        &[("deploy app-1 photos", "self-off app-1 photos")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-remove-docker",
+        &[(
+            "deploy app-1 photos",
+            "remove app-1 abababababababababababababababababababababababababababababababab",
+        )],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-approve-a-name",
+        &[("deploy app-1 photos", "approve photos")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-approve-and-more",
+        &[(
+            "deploy app-1 photos",
+            "approve 7k2f9qxm4a8b6c3d5e1g0h2j4n photos",
+        )],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-change-nothing",
+        &[("deploy app-1 photos", "change app-1")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-change-docker",
+        &[(
+            "deploy app-1 photos",
+            "change app-1 abababababababababababababababababababababababababababababababab",
+        )],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-a-word-alone",
+        &[("deploy app-1 photos", "deploy")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-two-spaces",
+        &[("deploy app-1 photos", "deploy app-1  photos")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-one-part-more",
+        &[("deploy app-1 photos", "deploy app-1 photos web")],
+        Bad,
+    ),
+    (
+        "session session-link",
+        "about-no-action",
+        &[("deploy app-1 photos", "build app-1 photos")],
+        Bad,
+    ),
+    (
+        "session session",
+        "version-1",
+        &[("version = 2", "version = 1")],
+        Bad,
+    ),
+    (
+        "session session",
+        "without-a-token",
+        &[("token = 2m9x4k7c1v8b3n6q0r5s9t2w4y\n", "")],
+        Bad,
+    ),
+    (
+        "open open",
+        "a-token-in-place",
+        &[("code = ", "token = ")],
+        Bad,
+    ),
+    ("open open", "short", &[("4c7n0w3z", "4c7n0w3")], Bad),
     (
         "ask ask",
         "update",

@@ -1,11 +1,12 @@
 //! A request that waits for people, as its app, its server and the overview show it.
 
-use sw_ui::page::{Need, Weight, command, note, tile};
+use sw_ui::page::{Need, Weight, command, head, note, tile};
 use sw_ui::press::{Act, Look, go, submit};
 use sw_ui::{Html, Icon, html};
 
-use super::scene::Scene;
+use super::scene::{Scene, Sheet};
 use super::short_digest;
+use crate::http::Reply;
 use crate::time::span;
 
 /// Where a request stands.
@@ -105,12 +106,18 @@ impl Request {
                 @if !signed.is_empty() { p { "Approved by " (signed) "." @if self.standing == Standing::Sent { " The server has not answered yet." } } }
                 @if let Standing::Refused(code) = &self.standing { p { (why(code)) " " code { (code) } } }
                 @if scene.writer && self.standing != Standing::Sent {
-                    p { "To approve it with your security key, run this on your own computer. It shows the whole request first." }
+                    p { "You approve it with your security key, in StarWalk on your own computer. It shows the whole request first. Without the window, run this:" }
                     (command(&format!("sw approve {}", self.short)))
                     p { "Digest: " code { (short_digest(&self.digest)) } }
                 }
             },
             html! {
+                @if scene.writer && self.standing != Standing::Sent {
+                    form method="post" action=(format!("/requests/{}/open", self.short)) {
+                        input type="hidden" name="csrf" value=(scene.csrf());
+                        (submit(Act::Review, Look::Outlined))
+                    }
+                }
                 @if scene.writer && self.again {
                     form method="post" action=(format!("/requests/{}/send", self.short)) {
                         input type="hidden" name="csrf" value=(scene.csrf());
@@ -120,4 +127,33 @@ impl Request {
             },
         )
     }
+}
+
+/// The page after the button. It goes on to the window by itself, and stays for whoever has none.
+pub(crate) fn opens(scene: &Scene<'_>, short: &str, of: (&str, &str), address: &str) -> Reply {
+    let (node, app) = of;
+    let title = "Review in StarWalk";
+    scene.page_to(
+        &Sheet {
+            live: false,
+            ..Sheet::live(title, "overview", &[("Overview", "/"), (title, "")])
+        },
+        html! {
+            (head(title, html! { "The request for " (app) " on " (node) }, html! {}))
+            (note(
+                Weight::Plain,
+                "StarWalk opens on this computer",
+                html! {
+                    p { "It shows the whole request, and you approve it there with your security key. The link works once, within 5 minutes." }
+                    p { "If no window opens, run this instead:" }
+                    (command(&format!("sw approve {short}")))
+                },
+                html! {
+                    (go("Open StarWalk", Some(Icon::Open), address, Look::Outlined))
+                    (go("Back", None, &scene.place(node, app), Look::Plain))
+                },
+            ))
+        },
+        address,
+    )
 }

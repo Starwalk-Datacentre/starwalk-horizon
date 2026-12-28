@@ -1,12 +1,12 @@
 format = starwalk-proposals
 version = 1
-time = 1797603450
+time = 179760450
 
 [proposal 7k2f9qxm]
 id = 7k2f9qxm4a8b6c3d5e1g0h2j4n
 node = app-1
 app = shop
-environment= production
+environment = production
 action = deploy
 proposer = admin-dev
 created = 1797603410

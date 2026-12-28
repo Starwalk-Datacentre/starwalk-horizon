@@ -10,7 +10,7 @@ created = 1797599000
 [app blog]
 environment = staging
 generation = 9
-user = sPa-def53e95f1fc7a2a
+use = swa-def53e95f1fc7a2a
 removed = 1797600100
 
 [app shop]

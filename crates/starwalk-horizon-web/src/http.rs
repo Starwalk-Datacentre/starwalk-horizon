@@ -317,6 +317,7 @@ async fn signed_in(
         (None, ["sign-in" | "activate"]) => redirect("/"),
         (Some(_), ["sign-out"]) => login::sign_out(app, signed),
         (Some(_), ["requests", short, "send"]) => requests::send_again(&ctx, short).await,
+        (Some(_), ["requests", short, "open"]) => requests::open(&ctx, short),
         // Where they were in 0.1.0.
         (None, ["proposals"]) => redirect("/"),
         (None, ["proposals", short]) => requests::moved(&ctx, short),

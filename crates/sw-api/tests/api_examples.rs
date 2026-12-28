@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use sw_docs::v2::click::{Answer, Ask};
+use sw_docs::v2::open::Open;
 use sw_docs::{Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SessionDoc, SwConf};
 use sw_sig::{Namespace, Require, verify};
 use sw_text::PublicKey;
@@ -73,6 +74,17 @@ fn api_examples() {
         SessionDoc::parse(&bytes).unwrap().to_bytes().unwrap(),
         bytes
     );
+    // The code of a link, and the session that it gives. Only that one says what it is about.
+    assert_eq!(SessionDoc::parse(&bytes).unwrap().about, None);
+    let bytes = file("open");
+    assert_eq!(Open::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
+    let bytes = file("session-link");
+    let link = SessionDoc::parse(&bytes).unwrap();
+    assert_eq!(
+        link.about.as_ref().unwrap().to_string(),
+        "deploy app-1 photos"
+    );
+    assert_eq!(link.to_bytes().unwrap(), bytes);
     let bytes = file("keys");
     assert_eq!(Keys::parse(&bytes).unwrap().to_bytes().unwrap(), bytes);
     let bytes = file("proposals");

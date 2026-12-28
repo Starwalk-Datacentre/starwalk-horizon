@@ -9,7 +9,7 @@ use sw_horizon::Layout;
 use sw_store::People;
 
 use crate::Clock;
-use crate::api::Issued;
+use crate::api::{Issued, Link};
 use crate::door::Door;
 use crate::limits::{Downloads, Limits};
 use crate::pressed::Pressed;
@@ -32,6 +32,8 @@ pub(crate) struct App {
     pub trouble: Mutex<Trouble>,
     /// The challenges that `sw` was given and has not answered (C8 4).
     pub challenges: Mutex<Vec<Issued>>,
+    /// The codes of the links that open StarWalk's window, not yet used (C8 4.1).
+    pub links: Mutex<Vec<Link>>,
     /// One sign in or activation at a time, so that every try is counted before the next is looked at. It also
     /// keeps the password hashing to one at a time (C7 7.2 allows two).
     pub signing_in: tokio::sync::Mutex<()>,

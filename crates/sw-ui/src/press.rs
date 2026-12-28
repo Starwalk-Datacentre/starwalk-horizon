@@ -39,6 +39,8 @@ pub enum Act {
     Automatic,
     /// Of an approval that a server refused for now.
     SendAgain,
+    /// Of a request, in StarWalk's own window on this computer. The sign of a key stands on what needs a security key.
+    Review,
     SignOut,
 }
 
@@ -61,6 +63,7 @@ impl Act {
             Act::Apply => "Apply",
             Act::Automatic => "Reset to automatic",
             Act::SendAgain => "Send again",
+            Act::Review => "Review",
             Act::SignOut => "Sign out",
         }
     }
@@ -84,6 +87,7 @@ impl Act {
             Act::Apply => "apply",
             Act::Automatic => "automatic",
             Act::SendAgain => "send-again",
+            Act::Review => "review",
             Act::SignOut => "sign-out",
         }
     }
@@ -104,6 +108,7 @@ impl Act {
             Act::RemoveKey => Icon::Trash,
             Act::Save | Act::Apply => Icon::Check,
             Act::Automatic | Act::SendAgain => Icon::Refresh,
+            Act::Review => Icon::Key,
             Act::SignOut => Icon::Out,
         }
     }
@@ -119,7 +124,8 @@ impl Act {
             | Act::Save
             | Act::Apply
             | Act::Automatic
-            | Act::SendAgain => Risk::None,
+            | Act::SendAgain
+            | Act::Review => Risk::None,
             Act::Restart | Act::Lock | Act::Reset => Risk::Interrupts,
             Act::Stop | Act::Disconnect | Act::Revoke | Act::RemoveKey => Risk::Removes,
         }

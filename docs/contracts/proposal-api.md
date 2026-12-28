@@ -414,7 +414,7 @@ Limits: 120 calls a minute for one person, and 10 login attempts a minute for on
 
 ## 8. Worked example
 
-Files are in `examples/api/`. The session and the list of proposals there are of version 1, as 0.1.0 writes them. Those of version 2 come with the code. The login challenge for `admin-ops`, whose certificate is `examples/access/person.pem`:
+Files are in `examples/api/`. The list of proposals there is of version 1, as 0.1.0 writes it. The one of version 2 comes with the code. The login challenge for `admin-ops`, whose certificate is `examples/access/person.pem`:
 
 ```
 format = starwalk-challenge
@@ -437,7 +437,7 @@ The session, the list of proposals with `examples/intent` and one signature so f
 
 ```
 format = starwalk-session
-version = 1
+version = 2
 person = admin-ops
 token = 2m9x4k7c1v8b3n6q0r5s9t2w4y
 expires = 1797607400
@@ -491,6 +491,23 @@ The proof is checked against the key in the document, from `examples/api/`:
 
 ```
 ssh-keygen -Y verify -f allowed_signers_enrol -I app-3 -n starwalk-csr -s enrol.sig < enrol
+```
+
+The code of a link (4.1), in `open`, and the session that it gives, in `session-link`:
+
+```
+format = starwalk-open
+version = 1
+code = 4c7n0w3z6r9t2y5b8d1f4h7k0m
+```
+
+```
+format = starwalk-session
+version = 2
+person = admin-ops
+token = 6t9y2b5d8f1h4k7n0q3s6v9x2z
+expires = 1797604700
+about = deploy app-1 photos
 ```
 
 And the registration of a signing key:

@@ -8,7 +8,7 @@ use sw_api::{PARTS, parts};
 use sw_docs::{Intent, Proposals, SessionDoc, SwConf};
 use sw_policy::view::{Help, approval};
 use sw_sig::{Namespace, claimed_key, fingerprint, sha256};
-use sw_text::{Scalar, Type};
+use sw_text::{Refusal, Scalar, Type};
 use zeroize::Zeroizing;
 
 use crate::Fail;
@@ -115,9 +115,19 @@ fn load(cx: &Cx<'_>) -> Result<Option<Live>, Fail> {
     let Some(session) = cx.folder.read(SESSION, MOST_SESSION)? else {
         return Ok(None);
     };
-    let session = SessionDoc::parse(&session).map_err(|_| {
-        Fail::Refused("The session file is not what sw wrote. Run: sw logout".to_owned())
-    })?;
+    let session = match SessionDoc::parse(&session) {
+        Ok(session) => session,
+        // An earlier `sw` wrote it. The key signs in again.
+        Err(Refusal::BadVersion) => {
+            cx.folder.remove(SESSION)?;
+            return Ok(None);
+        }
+        Err(_) => {
+            return Err(Fail::Refused(
+                "The session file is not what sw wrote. Run: sw logout".to_owned(),
+            ));
+        }
+    };
     if session.expires <= (cx.now)() {
         cx.folder.remove(SESSION)?;
         return Ok(None);

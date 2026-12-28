@@ -178,6 +178,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
         pressed: Mutex::new(crate::pressed::Pressed::default()),
         trouble: Mutex::new(trouble::Trouble::default()),
         challenges: Mutex::new(Vec::new()),
+        links: Mutex::new(Vec::new()),
         signing_in: tokio::sync::Mutex::new(()),
         changing: tokio::sync::Mutex::new(()),
         body_wait: timing.head,
@@ -275,7 +276,8 @@ async fn serve(
     tasks.shutdown().await;
 }
 
-/// Removes sessions that are over, wrong passwords too old to count, and packages no longer offered.
+/// Removes sessions that are over, wrong passwords too old to count, packages no longer offered, and codes too old to
+/// open a window.
 fn forget_old(app: &App) {
     let now = app.now();
     let purged = app.people().purge(now, now.saturating_sub(12 * 60 * 60));
@@ -287,6 +289,7 @@ fn forget_old(app: &App) {
         (app.log)(&format!("the people: {why}"));
     }
     lock(&app.downloads).purge(now);
+    api::links::forget_old(app);
 }
 
 /// Takes answered and ended files out of the outbox, once `view.db` is there.

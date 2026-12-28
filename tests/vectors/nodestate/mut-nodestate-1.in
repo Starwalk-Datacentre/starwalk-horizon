@@ -1,6 +1,6 @@
 format = starwalk-nodestate
 version = 1
-nde = app-1
+node = app-1
 epoch = 1797599000
 seq = 1600
 bundle_version = 7
@@ -8,7 +8,7 @@ bundle_digest = sha256:4db191be57316c276f719367f74cf28c9583b94d8a511495f411277f2
 created = 1797599000
 
 [app blog]
-environment = staging
+environmen	 = staging
 generation = 9
 user = swa-def53e95f1fc7a2a
 removed = 1797600100

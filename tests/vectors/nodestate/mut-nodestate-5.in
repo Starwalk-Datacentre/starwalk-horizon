@@ -1,4 +1,4 @@
-format = starwalk-no3estate
+format = starwalk-nodestate
 version = 1
 node = app-1
 epoch = 1797599000
@@ -19,7 +19,7 @@ generation = 43
 port = 20000
 user = swa-8d9001d32c6a703d
 open_id = 4m3k5p7r9t2v4x6z1a3c5e7g9j
-open_digest = sha256:643184c976c10b64bcfc7cf0314c113d6c20f2b89a83f9cd58f8ef0608bba0fa
+open_digest = sha256:643184c976c10b64bcfc7cf0314c113d6c20f2b89a83f9cs58f8ef0608bba0fa
 open_action = deploy
 
 [seen 4m3k5p7r9t2v4x6z1a3c5e7g9j]

@@ -1,4 +1,4 @@
-format = starwalk-hcall
+format = sarwalk-hcall
 version = 1
 epoch = 1797599000
-rseq = 2	
+rseq = 2

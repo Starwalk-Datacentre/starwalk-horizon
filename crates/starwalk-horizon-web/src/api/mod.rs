@@ -2,12 +2,14 @@
 //!
 //! Every call comes in on a certificate that the door has let in, and all but signing in carry a token that
 //! was opened on that same certificate. A call is checked in this order, and stops at the first refusal: the
-//! shape of the request (`sw-api`), the limits, the body, the token, the role, and then what it asks for.
+//! shape of the request (`sw-api`), the limits, the body, the token, the role, and then what it asks for. A token that
+//! the link of StarWalk's window gave may make only a few of the calls (C8 4.1).
 
 mod bundles;
 pub(crate) mod clicks;
 pub(crate) mod journal;
 mod keys;
+pub(crate) mod links;
 mod login;
 pub(crate) mod nodes;
 mod proposals;
@@ -21,6 +23,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{HeaderValue, RETRY_AFTER};
 use hyper::http::request::Parts;
 use sw_api::{Body, Call, Fail, PARTS, TEXT};
+use sw_docs::v2::open::About;
 use sw_store::Role;
 use sw_text::Refusal;
 
@@ -29,6 +32,7 @@ use crate::http::{Reply, respond};
 use crate::session::sha256;
 use crate::state::{App, lock};
 
+pub(crate) use links::Link;
 pub(crate) use login::Issued;
 
 type Answer = Result<Reply, Fail>;
@@ -62,26 +66,52 @@ async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> A
         }
     }
     let bytes = read(app, body, request.length, request.call.takes()).await?;
-    if request.call.needs_token() {
-        authorise(app, client, request.token)?;
-    }
+    let link = if request.call.needs_token() {
+        authorise(app, client, request.token)?
+    } else {
+        None
+    };
     if !role_may(&request.call, client.role) {
         return Err(Fail::Forbidden);
     }
-    match request.call {
+    let Some(link) = link else {
+        return dispatch(app, client, request.call, &bytes).await;
+    };
+    if !links::may(&link.about, &request.call) {
+        return Err(Fail::Forbidden);
+    }
+    if !links::sends(&request.call) {
+        return dispatch(app, client, request.call, &bytes).await;
+    }
+    // Taken before it is used, so that two at the same moment do not both send. What was refused can be sent again.
+    let first = app.people().use_link_session(&link.token);
+    if !first.map_err(|why| internal(app, &why))? {
+        return Err(Fail::Forbidden);
+    }
+    let answer = dispatch(app, client, request.call, &bytes).await;
+    if answer.is_err() {
+        let given_back = app.people().unuse_link_session(&link.token);
+        given_back.map_err(|why| internal(app, &why))?;
+    }
+    answer
+}
+
+async fn dispatch(app: &Arc<App>, client: &Client, call: Call<'_>, bytes: &[u8]) -> Answer {
+    match call {
         Call::Login => login::challenge(app, client),
-        Call::LoginAnswer => login::answer(app, client, &bytes),
-        Call::PutKeys => keys::put(app, client, &bytes).await,
+        Call::LoginAnswer => login::answer(app, client, bytes),
+        Call::Open => links::open(app, client, bytes),
+        Call::PutKeys => keys::put(app, client, bytes).await,
         Call::Proposals => proposals::list(app),
         Call::Proposal(id) => proposals::one(app, id),
-        Call::Signature(id) => proposals::sign(app, client, id, &bytes).await,
+        Call::Signature(id) => proposals::sign(app, client, id, bytes).await,
         Call::Report(node) => nodes::report(app, node),
-        Call::Enrol { replace } => nodes::enrol(app, client, &bytes, replace).await,
+        Call::Enrol { replace } => nodes::enrol(app, client, bytes, replace).await,
         Call::Revoke(node) => nodes::revoke(app, client, node).await,
         Call::Receipts { node, epoch, after } => journal::receipts(app, node, epoch, after),
-        Call::Logs(node) => journal::logs(app, client, node, &bytes).await,
-        Call::Click(node) => clicks::click(app, client, node, &bytes).await,
-        Call::Bundle => bundles::submit(app, client, &bytes).await,
+        Call::Logs(node) => journal::logs(app, client, node, bytes).await,
+        Call::Click(node) => clicks::click(app, client, node, bytes).await,
+        Call::Bundle => bundles::submit(app, client, bytes).await,
     }
 }
 
@@ -105,10 +135,18 @@ async fn read(app: &App, body: Incoming, length: usize, takes: Body) -> Result<V
     Ok(bytes.to_vec())
 }
 
-/// The token is one that was opened on this certificate, by this person, and has not ended (C8 4).
-fn authorise(app: &App, client: &Client, token: Option<&str>) -> Result<(), Fail> {
-    let token = token.ok_or(Fail::Unauthorized)?;
-    let found = app.people().api_session(&sha256(token.as_bytes()));
+/// The session of a link.
+struct OfLink {
+    /// The SHA-256 of its token.
+    token: [u8; 32],
+    about: About,
+}
+
+/// The token is one that was opened on this certificate, by this person, and has not ended (C8 4). For the session of a
+/// link it says what that is about.
+fn authorise(app: &App, client: &Client, token: Option<&str>) -> Result<Option<OfLink>, Fail> {
+    let token = sha256(token.ok_or(Fail::Unauthorized)?.as_bytes());
+    let found = app.people().api_session(&token);
     let session = found
         .map_err(|why| internal(app, &why))?
         .ok_or(Fail::Unauthorized)?;
@@ -118,7 +156,12 @@ fn authorise(app: &App, client: &Client, token: Option<&str>) -> Result<(), Fail
     {
         return Err(Fail::Unauthorized);
     }
-    Ok(())
+    let Some(about) = session.about else {
+        return Ok(None);
+    };
+    // What does not read opens nothing. It never becomes a session that may do more.
+    let about = About::parse(&about).map_err(|why| internal(app, &why))?;
+    Ok(Some(OfLink { token, about }))
 }
 
 /// What each role may call (C8 5, and C7 8 for the roles).
@@ -126,7 +169,7 @@ fn role_may(call: &Call<'_>, role: Role) -> bool {
     let writer = matches!(role, Role::Admin | Role::Operator);
     match call {
         // Any person with a registered key signs in and registers their own keys.
-        Call::Login | Call::LoginAnswer | Call::PutKeys => true,
+        Call::Login | Call::LoginAnswer | Call::Open | Call::PutKeys => true,
         Call::Proposals | Call::Proposal(_) => writer || role == Role::Viewer,
         Call::Signature(_) | Call::Logs(_) | Call::Click(_) => writer,
         // A report and the receipts are the audit log's, which an Auditor reads (C7 8).

@@ -145,6 +145,7 @@ pub(super) fn answer(app: &App, client: &Client, body: &[u8]) -> Answer {
         person: client.person.clone(),
         token,
         expires,
+        about: None,
     };
     Ok(text(session.to_bytes().map_err(from_refusal)?))
 }

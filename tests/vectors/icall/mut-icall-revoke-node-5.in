@@ -1,5 +1,5 @@
-format = starwalk-ica¦l
+format = starwalk-icall
 version = 1
-kind = node
+kind  = node
 who = app-2
 reason = revoked

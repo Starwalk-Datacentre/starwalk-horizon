@@ -10,7 +10,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use crate::{Error, harden, open_to_write, resolved, signed, unsigned};
 
 /// The version of `app.db` that this program writes. It takes one from version 2 on up to it.
-pub const PEOPLE_VERSION: i64 = 7;
+pub const PEOPLE_VERSION: i64 = 8;
 const VERSION: i64 = PEOPLE_VERSION;
 /// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
 macro_rules! version_4 {
@@ -94,6 +94,17 @@ CREATE TABLE icon (
     };
 }
 const TO_VERSION_7: &str = version_7!();
+/// What version 8 adds to version 7: what the session of a link is about, and whether it has sent what it sends once
+/// (C8 4.1). A session that signing in gave has neither.
+macro_rules! version_8 {
+    () => {
+        "
+ALTER TABLE api_session ADD COLUMN about TEXT;
+ALTER TABLE api_session ADD COLUMN used INTEGER NOT NULL DEFAULT 0;
+"
+    };
+}
+const TO_VERSION_8: &str = version_8!();
 const SCHEMA: &str = concat!(
     "
 CREATE TABLE person (
@@ -164,7 +175,8 @@ CREATE TABLE proposal_signature (
     version_4!(),
     version_5!(),
     version_6!(),
-    version_7!()
+    version_7!(),
+    version_8!()
 );
 
 /// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
@@ -357,6 +369,8 @@ pub struct ApiSession {
     pub digest: [u8; 32],
     pub created: u64,
     pub expires: u64,
+    /// The request that the session of a link is about (C8 4.1). `None` for one that signing in gave.
+    pub about: Option<String>,
 }
 
 /// A proposal to store: the intent as Horizon made it, and what the lists show.
@@ -769,6 +783,7 @@ impl People {
                     (4, TO_VERSION_5),
                     (5, TO_VERSION_6),
                     (6, TO_VERSION_7),
+                    (7, TO_VERSION_8),
                 ],
             )?,
         })
@@ -1574,26 +1589,79 @@ impl People {
         Ok(())
     }
 
+    /// Opens the session of a link (C8 4.1). `about` is the request that it is for.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn open_link_session(
+        &mut self,
+        token: &[u8; 32],
+        person: &str,
+        certificate: &[u8; 32],
+        about: &str,
+        created: u64,
+        expires: u64,
+    ) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT INTO api_session (token, person, digest, created, expires, about)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                token.as_slice(),
+                person,
+                certificate.as_slice(),
+                signed(created)?,
+                signed(expires)?,
+                about
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Takes the one thing that the session of a link sends. Says whether it was still there to take.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn use_link_session(&mut self, token: &[u8; 32]) -> Result<bool, Error> {
+        let changed = self.connection.execute(
+            "UPDATE api_session SET used = 1 WHERE token = ?1 AND about IS NOT NULL AND used = 0",
+            [token.as_slice()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Gives it back, because nothing was sent.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn unuse_link_session(&mut self, token: &[u8; 32]) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE api_session SET used = 0 WHERE token = ?1",
+            [token.as_slice()],
+        )?;
+        Ok(())
+    }
+
     /// The session of a token of `sw`.
     ///
     /// # Errors
     /// [`Error`].
     pub fn api_session(&self, token: &[u8; 32]) -> Result<Option<ApiSession>, Error> {
-        type Found = (String, Vec<u8>, i64, i64);
+        type Found = (String, Vec<u8>, i64, i64, Option<String>);
         let row: Option<Found> = self
             .connection
             .query_row(
-                "SELECT person, digest, created, expires FROM api_session WHERE token = ?1",
+                "SELECT person, digest, created, expires, about FROM api_session WHERE token = ?1",
                 [token.as_slice()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        row.map(|(person, d, created, expires)| {
+        row.map(|(person, d, created, expires, about)| {
             Ok(ApiSession {
                 person,
                 digest: digest(d)?,
                 created: unsigned(created)?,
                 expires: unsigned(expires)?,
+                about,
             })
         })
         .transpose()
@@ -1940,7 +2008,19 @@ mod tests {
         people
             .open_api_session(&[5; 32], "admin-ops", &[6; 32], 10, 3610)
             .unwrap();
-        assert_eq!(people.api_session(&[5; 32]).unwrap().unwrap().expires, 3610);
+        let held = people.api_session(&[5; 32]).unwrap().unwrap();
+        assert_eq!((held.expires, held.about), (3610, None));
+        // Version 8: the session of a link sends one thing, and one that signing in gave is never taken for one.
+        people
+            .open_link_session(&[7; 32], "admin-ops", &[6; 32], "deploy app-1", 10, 910)
+            .unwrap();
+        let link = people.api_session(&[7; 32]).unwrap().unwrap();
+        assert_eq!(link.about.as_deref(), Some("deploy app-1"));
+        assert!(people.use_link_session(&[7; 32]).unwrap());
+        assert!(!people.use_link_session(&[7; 32]).unwrap());
+        people.unuse_link_session(&[7; 32]).unwrap();
+        assert!(people.use_link_session(&[7; 32]).unwrap());
+        assert!(!people.use_link_session(&[5; 32]).unwrap());
         drop(people);
         for version in [1, super::PEOPLE_VERSION + 1] {
             let other = rusqlite::Connection::open(&path).unwrap();
@@ -2386,7 +2466,7 @@ mod tests {
         let (dir, old) = open("from-3");
         old.connection
             .execute_batch(
-                "DROP TABLE icon; DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
+                "ALTER TABLE api_session DROP COLUMN used; ALTER TABLE api_session DROP COLUMN about; DROP TABLE icon; DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",
             )
             .unwrap();
         drop(old);

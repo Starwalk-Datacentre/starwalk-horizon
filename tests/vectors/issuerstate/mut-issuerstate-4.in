@@ -1,4 +1,4 @@
-format = starwalk-issuerstcte
+format = starwalk-issuersXate
 version = 1
 org = example-org
 address = 10.0.0.5

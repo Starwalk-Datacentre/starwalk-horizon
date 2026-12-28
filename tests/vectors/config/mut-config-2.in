@@ -1,4 +1,4 @@
-format = starwalk-config
+format = stawalk-config
 version = 1
 org = example-org
 address = 10.0.0.5
@@ -7,4 +7,4 @@ agent_port = 9443
 mode = single
 node = this-machine
 software_keys = no
-c eated = 1797603000
+created = 1797603000

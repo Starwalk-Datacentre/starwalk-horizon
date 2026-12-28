@@ -245,6 +245,25 @@ pub struct Switch {
     pub all: Option<(&'static str, &'static str)>,
 }
 
+/// Where a page goes by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next<'a> {
+    /// The same page again, after these seconds.
+    Again(u32),
+    /// On to this address, at once. An answer to a form cannot lead out of Horizon by itself, because a page here may
+    /// send its forms only to Horizon.
+    To(&'a str),
+}
+
+impl Next<'_> {
+    fn content(self) -> String {
+        match self {
+            Next::Again(seconds) => seconds.to_string(),
+            Next::To(address) => format!("0;url={address}"),
+        }
+    }
+}
+
 /// A page.
 #[derive(Debug)]
 pub struct Frame<'a> {
@@ -263,8 +282,8 @@ pub struct Frame<'a> {
     pub needs: &'a [Need],
     pub csrf: &'a str,
     pub told: Option<&'a Told>,
-    /// Seconds after which the page is loaded again. Never on a page where something is typed.
-    pub again: Option<u32>,
+    /// Where the page goes by itself. Never on a page where something is typed.
+    pub next: Option<Next<'a>>,
     /// The end of the page comes later, because it is kept open. So nothing that matters stands after the body.
     pub open: bool,
     /// Horizon and its only server share one machine, and every page says so (docs/design.md 14.5).
@@ -477,7 +496,7 @@ impl Frame<'_> {
                 head {
                     meta charset="utf-8";
                     meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                    @if let Some(seconds) = self.again { meta http-equiv="refresh" content=(seconds); }
+                    @if let Some(next) = self.next { meta http-equiv="refresh" content=(next.content()); }
                     title { (self.title) " · Horizon" }
                     link rel="stylesheet" href=(stylesheet());
                 }

@@ -10,8 +10,8 @@ use sw_docs::v2::Action;
 use sw_store::{Role, View};
 use sw_ui::library::{self, Library, Picture};
 use sw_ui::page::{
-    Account, Choice, Entry, Frame, Need, Search, Sign, Switch, Typed, change, face, many, picture,
-    state, state_pill, tile,
+    Account, Choice, Entry, Frame, Need, Next, Search, Sign, Switch, Typed, change, face, many,
+    picture, state, state_pill, tile,
 };
 use sw_ui::press::{Act, Ask, Form, Look, asks, go, held, press};
 use sw_ui::{Html, Icon, html};
@@ -832,6 +832,15 @@ impl<'a> Scene<'a> {
 
     /// A whole page. `live` is false for one where something is typed.
     pub(crate) fn page(&self, sheet: &Sheet<'_>, needs: &[Need], body: Html) -> Reply {
+        self.whole(sheet, needs, body, None)
+    }
+
+    /// The same, for a page that goes on to an address by itself.
+    pub(crate) fn page_to(&self, sheet: &Sheet<'_>, body: Html, to: &str) -> Reply {
+        self.whole(sheet, &self.needs(), body, Some(to))
+    }
+
+    fn whole(&self, sheet: &Sheet<'_>, needs: &[Need], body: Html, to: Option<&str>) -> Reply {
         let body = body.into_string();
         let open = body.contains(CUT);
         // A page is loaded again after 30 seconds, and after 3 while something is being done. One with lines that open
@@ -935,7 +944,7 @@ impl<'a> Scene<'a> {
             needs,
             csrf: &self.csrf,
             told: told.as_ref(),
-            again,
+            next: to.map(Next::To).or(again.map(Next::Again)),
             open,
             single: app.config.mode == Mode::Single,
         };

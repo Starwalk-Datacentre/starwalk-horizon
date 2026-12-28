@@ -13,9 +13,7 @@
 
 use sw_text::Refusal;
 
-use crate::api::{
-    self, Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SessionDoc, SwConf, SwNode,
-};
+use crate::api::{self, Challenge, Enrol, ErrorDoc, Keys, NodeConf, Proposals, SwConf, SwNode};
 use crate::config::{self, Config};
 use crate::denylist::{self, Denylist};
 use crate::hcall::{self, Direction, Hcall, Verb};
@@ -456,10 +454,10 @@ pub fn api_docs(data: &[u8]) -> Result<(), Fault> {
     )?;
     both(
         data,
-        "format = starwalk-session\nversion = 1\n",
-        api::SESSION_SCHEMA.max_bytes,
-        SessionDoc::parse,
-        SessionDoc::to_bytes,
+        "format = starwalk-session\nversion = 2\n",
+        v2::open::SESSION_SCHEMA.max_bytes,
+        v2::open::SessionDoc::parse,
+        v2::open::SessionDoc::to_bytes,
     )?;
     both(
         data,
@@ -517,6 +515,34 @@ pub fn person_parse(data: &[u8]) -> Result<(), Fault> {
         person::SCHEMA.max_bytes,
         Person::parse,
         Person::to_bytes,
+    )
+}
+
+/// The fuzz target `link`: arbitrary bytes into the readers of the address that opens the window (C8 4.1), of the document
+/// with its code, and of the session that the code gives.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn link(data: &[u8]) -> Result<(), Fault> {
+    if let Ok(text) = std::str::from_utf8(data)
+        && let Ok(address) = v2::open::Address::parse(text)
+        && address.to_string() != text
+    {
+        return Err(Fault::WriteDiffers);
+    }
+    both(
+        data,
+        "format = starwalk-open\nversion = 1\n",
+        v2::open::OPEN_SCHEMA.max_bytes,
+        v2::open::Open::parse,
+        v2::open::Open::to_bytes,
+    )?;
+    both(
+        data,
+        "format = starwalk-session\nversion = 2\n",
+        v2::open::SESSION_SCHEMA.max_bytes,
+        v2::open::SessionDoc::parse,
+        v2::open::SessionDoc::to_bytes,
     )
 }
 

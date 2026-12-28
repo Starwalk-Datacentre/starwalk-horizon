@@ -699,7 +699,6 @@ fn batch_c(r: &mut Report, built: &Built, fixed: &Fixed) {
         "install/denylist",
         "install/config",
         "api/challenge",
-        "api/session",
         "api/proposals",
         "api/error",
         "api/nodeconf",

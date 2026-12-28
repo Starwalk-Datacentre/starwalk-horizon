@@ -1,4 +1,4 @@
-foTmat = starwalk-nodestate
+format = starwalk-nodestate
 version = 1
 node = app-1
 epoch = 1797599000
@@ -22,7 +22,7 @@ open_id = 4m3k5p7r9t2v4x6z1a3c5e7g9j
 open_digest = sha256:643184c976c10b64bcfc7cf0314c113d6c20f2b89a83f9cd58f8ef0608bba0fa
 open_action = deploy
 
-[seen 4m3k5p7r9t2v4x6z1a3c5e7g9j]
+[seen 4mk5p7r9t2v4x6z1a3c5e7g9j]
 expires = 1797607900
 
 [seen 7k2f9qxm4a8b6c3d5e1g0h2j4n]

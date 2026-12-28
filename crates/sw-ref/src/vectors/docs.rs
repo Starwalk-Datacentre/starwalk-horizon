@@ -76,7 +76,6 @@ pub(super) const EXAMPLES: &[Example] = &[
     ("logs", "wire/logs", None),
     ("denylist", "install/denylist", None),
     ("challenge", "api/challenge", None),
-    ("session", "api/session", None),
     ("proposals", "api/proposals", None),
     ("error", "api/error", None),
     ("enrol", "api/enrol", None),
@@ -931,7 +930,7 @@ fn type_cases(set: &mut Set, ex: &Examples) -> Result<(), String> {
 
 /// The group names as `'static` strings.
 pub(super) fn group_name(name: &str) -> Result<&'static str, String> {
-    const NAMES: [&str; 33] = [
+    const NAMES: [&str; 32] = [
         "intent",
         "policy",
         "owner",
@@ -948,7 +947,6 @@ pub(super) fn group_name(name: &str) -> Result<&'static str, String> {
         "logs",
         "denylist",
         "challenge",
-        "session",
         "proposals",
         "error",
         "enrol",
