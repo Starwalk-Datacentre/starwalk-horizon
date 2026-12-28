@@ -11,6 +11,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use sw_docs::v2::changes::Changes;
 use sw_docs::v2::click::{Answer, Ask};
 use sw_docs::v2::open::Open;
 use sw_docs::v2::wire::Work;
@@ -95,6 +96,11 @@ fn api_examples() {
     let sending = Sending::parse(&bytes).unwrap();
     assert_eq!((sending.approvals, sending.parts()), (2, 5));
     assert_eq!(sending.to_bytes().unwrap(), bytes);
+    // What a person chose for the second of the two on a page.
+    let bytes = file("changes");
+    let changes = Changes::parse(&bytes).unwrap();
+    assert_eq!((changes.app.as_str(), changes.changes.len()), ("photos", 5));
+    assert_eq!(changes.to_bytes().unwrap(), bytes);
     let bytes = file("held");
     let held = Work::parse_held(&bytes).unwrap();
     assert_eq!(held.to_held_bytes().unwrap(), bytes);

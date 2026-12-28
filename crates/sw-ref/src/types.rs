@@ -151,6 +151,8 @@ pub enum Ty {
     Choice(&'static [(&'static str, &'static [Part])]),
     /// Parts with one space between them. Only the last one may be a path, which can hold a space.
     Row(&'static [Part]),
+    /// One change of `starwalk-changes` (C8 5).
+    Chosen,
 }
 
 /// Does `value` have the type `ty`?
@@ -193,6 +195,7 @@ pub fn over_a_limit(ty: Ty, value: &str) -> Option<&'static str> {
     let (plain, text) = match ty {
         Ty::Str => ("", value),
         Ty::Assigned | Ty::Labelled => value.split_once('=').unwrap_or((value, "")),
+        Ty::Chosen => crate::changes::measured(value),
         _ => (value, ""),
     };
     let listed = matches!(ty, Ty::List(..) | Ty::Set(_) | Ty::Words(_) | Ty::Codes(_));
@@ -314,6 +317,7 @@ fn check_type(ty: Ty, value: &str) -> bool {
             .split_once('=')
             .is_some_and(|(name, text)| is_setting(name) && is_string(text, false)),
         Ty::Row(parts) => row(parts, value, check_type),
+        Ty::Chosen => crate::changes::is_change(value),
         Ty::Choice(words) => one_of_these(words, value, check_type),
         Ty::Codes(words) => {
             is_set(Item::Code, value)

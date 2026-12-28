@@ -1,0 +1,12 @@
+format = starwalk-changes
+version = 1
+node = app-1
+app = blog
+by = admin-ops
+time = 1799006460
+change = set web image nginx
+change = drop web port 80
+change = set web port 80/udp
+change = set web data /var/www
+change = set web setting GREETING=
+change = set - cpu_millis 500

@@ -11,6 +11,7 @@
 pub mod approval;
 pub mod b64;
 pub mod caps;
+pub mod changes;
 pub mod checks;
 pub mod examples;
 pub mod facts;

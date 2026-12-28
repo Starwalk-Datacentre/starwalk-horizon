@@ -1,7 +1,8 @@
 //! The link that opens StarWalk's window (C8 4.1). A button on a page makes a code for one person and one request. The
 //! window gives the code back once, on a connection with that person's certificate, and gets a session of 15 minutes
-//! that can read this request, read reports, ask a server for facts, and send one approval. No key is touched for it, so it can do nothing
-//! that a key would have to be touched for: what it sends is signed, and the server checks that.
+//! that can read this request or this list of changes, read reports, ask a server for facts, and send one approval. No
+//! key is touched for it, so it can do nothing that a key would have to be touched for: what it sends is signed, and
+//! the server checks that.
 
 use sw_api::{Call, Fail};
 use sw_docs::SessionDoc;
@@ -100,6 +101,10 @@ pub(super) fn may(app: &App, about: &About, call: &Call<'_>) -> Result<bool, Fai
         // It came to agree to one request, or to write one.
         (Call::Signature(id), About::Approve(one)) => id == one,
         (Call::Send, About::Ask { .. } | About::Change { .. }) => true,
+        // The list that the link is about, and no other.
+        (Call::Changes { node, app }, About::Change { node: of, app: one }) => {
+            node == of && app == one
+        }
         // Whoever signs a list has to see all of it.
         (Call::Proposal(id), About::Approve(one)) => id == one || in_one_list(app, id, one)?,
         _ => false,

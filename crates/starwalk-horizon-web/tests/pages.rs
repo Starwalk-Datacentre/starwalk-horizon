@@ -1677,6 +1677,61 @@ fn session_of_a_link_cannot_click() {
     );
 }
 
+/// C8 4.1: a link about what somebody chose for an app reads that list, and no other one. A link about something else
+/// reads none, not even the one of its own app.
+#[test]
+fn session_of_a_link_reads_the_changes_it_is_about() {
+    let (world, web, _, _, _) = horizon("link-changes");
+    enrolled(&world, &["app-1"]);
+    let at = web.address();
+    let (person, _, _) = member(&world, at, "admin-dev", Role::Admin);
+    for (app, list) in [("photos", b"of photos"), ("shop", b"of a shop")] {
+        let new = sw_store::NewChanges {
+            person: "admin-dev",
+            node: "app-1",
+            app,
+            list,
+            digest: &sha256(list),
+        };
+        assert!(world.people().put_changes(&new, now()).unwrap());
+    }
+    let window = |token: &str, about: &str| {
+        world
+            .people()
+            .open_link_session(
+                &sha256(token.as_bytes()),
+                "admin-dev",
+                &sha256(&person.certificate),
+                about,
+                now(),
+                now() + 900,
+            )
+            .unwrap();
+        Window {
+            token: Some(token.to_owned()),
+            ..Window::of(&world, at, &person)
+        }
+    };
+    let changes = |node: &str, app: &str| format!("/api/v1/nodes/{node}/apps/{app}/changes");
+    let forbidden = || (403, "forbidden".to_owned());
+    let change = window("4c7n0w3z6r9t2y5b8d1f4h7k0m", "change app-1 photos");
+    let (status, body) = change.call("GET", &changes("app-1", "photos"), None);
+    assert_eq!((status, body.as_slice()), (200, &b"of photos"[..]));
+    let deploy = window("6t9y2b5d8f1h4k7n0q3s6v9x2z", "deploy app-1 photos");
+    for (window, target) in [
+        (&change, changes("app-1", "shop")),
+        (&change, changes("app-2", "photos")),
+        (&change, "/api/v1/nodes/app-1/apps/photos/draft".to_owned()),
+        (&deploy, changes("app-1", "photos")),
+    ] {
+        assert_eq!(window.word("GET", &target, None), forbidden(), "{target}");
+    }
+    let draft = sw_api::parts::write(&[b"services: {}".as_slice()]).unwrap();
+    let put = Some((sw_api::PARTS, &*draft));
+    let target = "/api/v1/nodes/app-1/apps/photos/draft";
+    assert_eq!(change.word("PUT", target, put), forbidden());
+}
+
 /// C8 4.1: a window that was opened to write an approval sends one, and no second one. It signs nothing that others asked
 /// for.
 #[test]

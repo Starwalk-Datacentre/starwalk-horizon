@@ -448,6 +448,9 @@ fn gen_cell(r: &mut Rng, cell: Cell) -> Value {
         }
         Cell::Tight(Scalar::Device) => Value::Device(format!("/dev{}", gen_path(r, &[' ']))),
         Cell::Tight(_) => Value::Inside(gen_path(r, &[' ', ':', ','])),
+        Cell::Word("-") => Value::Dash,
+        Cell::Word(word) => Value::Code(word.to_owned()),
+        Cell::Named(name) => gen_value(r, Type::Named(name)),
     }
 }
 
@@ -469,6 +472,10 @@ fn gen_value(r: &mut Rng, ty: Type) -> Value {
             Value::Named(name, gen_any_text(r))
         }
         Type::Row(cells) => Value::Row(cells.iter().map(|cell| gen_cell(r, *cell)).collect()),
+        Type::Forms(forms) => {
+            let cells = *r.pick(forms);
+            Value::Row(cells.iter().map(|cell| gen_cell(r, *cell)).collect())
+        }
         Type::Choice(words) => {
             let (word, cells) = *r.pick(words);
             let mut parts = vec![Value::Name(word.to_owned())];
@@ -492,6 +499,22 @@ const CHOICE: Type = Type::Choice(&[
 const PLACES: Type = Type::Choice(&[
     ("one", &[Cell::Is(Scalar::Name), Cell::Is(Scalar::Inside)]),
     ("other", &[Cell::Is(Scalar::Uint), Cell::Is(Scalar::Folder)]),
+]);
+
+/// Forms that words tell apart. What a person types can hold the words, spaces and equals signs too.
+const FORMS: Type = Type::Forms(&[
+    &[
+        Cell::Word("set"),
+        Cell::Word("-"),
+        Cell::OrDash(Scalar::Uint),
+    ],
+    &[
+        Cell::Word("set"),
+        Cell::Word("web"),
+        Cell::Is(Scalar::Name),
+        Cell::Named(Scalar::Setting),
+    ],
+    &[Cell::Word("drop"), Cell::Is(Scalar::Text)],
 ]);
 
 /// The values of one key, in the order in which they stand.
@@ -901,6 +924,7 @@ fn text_roundtrip() {
     fields.extend([
         Field::optional("named", Type::Named(Scalar::Setting)).repeated(Order::SortedBy(0), 5),
         Field::optional("labels", Type::Named(Scalar::Label)).repeated(Order::SortedBy(0), 5),
+        Field::optional("forms", FORMS).repeated(Order::Given, 5),
         Field::optional("choice", CHOICE).repeated(Order::Sorted, 5),
         Field::optional("places", PLACES).repeated(Order::SortedBy(2), 5),
         Field::optional("words", Type::STRING).repeated(Order::Given, 5),

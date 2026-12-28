@@ -53,8 +53,23 @@ const ROW: Type = Type::Row(&[
     Cell::Is(Scalar::Time),
 ]);
 const PATH_ROW: Type = Type::Row(&[Cell::Is(Scalar::Code), Cell::Is(Scalar::Inside)]);
+/// Forms that words tell apart, one of them with a string at its end.
+const FORMS: Type = Type::Forms(&[
+    &[Cell::Word("set"), Cell::Word("-"), Cell::Is(Scalar::Uint)],
+    &[
+        Cell::Word("set"),
+        Cell::Word("wait_days"),
+        Cell::OrDash(Scalar::Tag),
+        Cell::Named(Scalar::Setting),
+    ],
+    &[
+        Cell::Word("drop"),
+        Cell::Is(Scalar::Name),
+        Cell::Is(Scalar::Text),
+    ],
+]);
 
-const EVERY_TYPE: [Field<'static>; 41] = [
+const EVERY_TYPE: [Field<'static>; 42] = [
     Field::required("t_name", Type::NAME),
     Field::optional("t_id", Type::ID),
     Field::optional("t_digest", Type::DIGEST),
@@ -96,6 +111,7 @@ const EVERY_TYPE: [Field<'static>; 41] = [
     Field::optional("r_row", ROW).repeated(Order::Sorted, 3),
     Field::optional("r_path", PATH_ROW).repeated(Order::SortedBy(1), 3),
     Field::optional("r_setting", Type::Named(Scalar::Setting)).repeated(Order::SortedBy(0), 3),
+    Field::optional("r_forms", FORMS).repeated(Order::Given, 3),
 ];
 
 const ITEM: [Field<'static>; 2] = [
@@ -157,7 +173,7 @@ fn check_types(data: &[u8]) -> Result<(), Fault> {
     let Ok(text) = std::str::from_utf8(data) else {
         return Ok(());
     };
-    let shapes = [ROW, PATH_ROW, Type::Named(Scalar::Setting)];
+    let shapes = [ROW, PATH_ROW, Type::Named(Scalar::Setting), FORMS];
     let types = Scalar::ALL.into_iter().flat_map(|scalar| {
         let list = [Type::Scalar(scalar), Type::List(scalar)];
         list.into_iter()

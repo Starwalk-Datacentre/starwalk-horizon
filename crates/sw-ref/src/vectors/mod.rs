@@ -14,6 +14,7 @@ use crate::prim::{hex, sha256};
 use crate::text::Refuse;
 
 mod approval_cases;
+mod changes_cases;
 pub mod docs;
 pub mod ecdsa_cases;
 pub mod evaluate;

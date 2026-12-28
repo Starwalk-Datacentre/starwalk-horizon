@@ -48,6 +48,27 @@ pub enum Call<'a> {
     Facts(&'a str),
     /// `POST /api/v1/nodes/<name>/clicks`
     Click(&'a str),
+    /// `GET /api/v1/nodes/<name>/apps/<app>/changes`: what the caller chose for this app on a page.
+    Changes {
+        /// The node.
+        node: &'a str,
+        /// The app.
+        app: &'a str,
+    },
+    /// `GET /api/v1/nodes/<name>/apps/<app>/draft`
+    Draft {
+        /// The node.
+        node: &'a str,
+        /// The app.
+        app: &'a str,
+    },
+    /// `PUT /api/v1/nodes/<name>/apps/<app>/draft`
+    PutDraft {
+        /// The node.
+        node: &'a str,
+        /// The app.
+        app: &'a str,
+    },
     /// `POST /api/v1/nodes/<name>/revoke`
     Revoke(&'a str),
     /// `POST /api/v1/nodes`, with `?replace=1` to enrol a name again.
@@ -81,6 +102,8 @@ impl Call<'_> {
             | Call::Approval(_)
             | Call::Report(_)
             | Call::Receipts { .. }
+            | Call::Changes { .. }
+            | Call::Draft { .. }
             | Call::Revoke(_) => Body::None,
             Call::Open | Call::PutKeys | Call::Logs(_) | Call::Facts(_) | Call::Click(_) => {
                 Body::Text
@@ -88,6 +111,7 @@ impl Call<'_> {
             Call::LoginAnswer
             | Call::Send
             | Call::Signature(_)
+            | Call::PutDraft { .. }
             | Call::Enrol { .. }
             | Call::Bundle => Body::Parts,
         }
@@ -110,8 +134,10 @@ impl Call<'_> {
             | Call::Proposal(_)
             | Call::Approval(_)
             | Call::Report(_)
-            | Call::Receipts { .. } => "GET",
-            Call::PutKeys => "PUT",
+            | Call::Receipts { .. }
+            | Call::Changes { .. }
+            | Call::Draft { .. } => "GET",
+            Call::PutKeys | Call::PutDraft { .. } => "PUT",
             _ => "POST",
         }
     }
@@ -205,6 +231,18 @@ pub fn route<'a>(method: &str, target: &'a str) -> Result<Call<'a>, Fail> {
         ("POST", ["nodes", node, "logs"]) => Call::Logs(name(node)?),
         ("POST", ["nodes", node, "facts"]) => Call::Facts(name(node)?),
         ("POST", ["nodes", node, "clicks"]) => Call::Click(name(node)?),
+        ("GET", ["nodes", node, "apps", app, "changes"]) => Call::Changes {
+            node: name(node)?,
+            app: name(app)?,
+        },
+        ("GET", ["nodes", node, "apps", app, "draft"]) => Call::Draft {
+            node: name(node)?,
+            app: name(app)?,
+        },
+        ("PUT", ["nodes", node, "apps", app, "draft"]) => Call::PutDraft {
+            node: name(node)?,
+            app: name(app)?,
+        },
         ("POST", ["nodes", node, "revoke"]) => Call::Revoke(name(node)?),
         ("POST", ["nodes"]) => {
             let pairs = query(search, &["replace"])?;
@@ -267,6 +305,14 @@ mod tests {
         assert_eq!(
             post("/api/v1/nodes/app-1/revoke"),
             Ok(Call::Revoke("app-1"))
+        );
+        let (node, app) = ("app-1", "photos");
+        let draft = "/api/v1/nodes/app-1/apps/photos/draft";
+        assert_eq!(get(draft), Ok(Call::Draft { node, app }));
+        assert_eq!(route("PUT", draft), Ok(Call::PutDraft { node, app }));
+        assert_eq!(
+            get("/api/v1/nodes/app-1/apps/photos/changes"),
+            Ok(Call::Changes { node, app })
         );
         assert_eq!(post("/api/v1/nodes"), Ok(Call::Enrol { replace: false }));
         assert_eq!(
@@ -340,6 +386,22 @@ mod tests {
             route("GET", "/api/v1/nodes/n/apps/a/logs"),
             Err(Fail::NotFound)
         );
+        // A list of changes comes from a page and never from outside. A name is a name.
+        for (method, target) in [
+            ("PUT", "/api/v1/nodes/n/apps/a/changes"),
+            ("POST", "/api/v1/nodes/n/apps/a/changes"),
+            ("DELETE", "/api/v1/nodes/n/apps/a/changes"),
+            ("POST", "/api/v1/nodes/n/apps/a/draft"),
+            ("GET", "/api/v1/nodes/n/apps/A/changes"),
+            ("GET", "/api/v1/nodes/N/apps/a/changes"),
+            ("GET", "/api/v1/nodes/n/apps/A/draft"),
+            ("PUT", "/api/v1/nodes/N/apps/a/draft"),
+            ("GET", "/api/v1/nodes/n/apps//changes"),
+        ] {
+            assert_eq!(route(method, target), Err(Fail::NotFound), "{target}");
+        }
+        let of_whom = "/api/v1/nodes/n/apps/a/changes?by=admin-ops";
+        assert_eq!(route("GET", of_whom), Err(Fail::BadFormat));
         assert_eq!(
             route("POST", "/api/v1/nodes?replace=2"),
             Err(Fail::BadFormat)

@@ -1419,3 +1419,98 @@ fn a_word_and_its_parts() {
         assert_eq!(schema.check(), Err(Refusal::Internal));
     }
 }
+
+/// A change that somebody picks on a page (C8 5) has forms that words tell apart, and one of them ends in a string.
+#[test]
+fn a_text_has_one_form() {
+    const FORMS: Type = Type::Forms(&[
+        &[
+            Cell::Word("set"),
+            Cell::Word("-"),
+            Cell::Word("wait_days"),
+            Cell::Is(Scalar::Uint),
+        ],
+        &[
+            Cell::Word("set"),
+            Cell::Is(Scalar::Name),
+            Cell::Word("setting"),
+            Cell::Named(Scalar::Setting),
+        ],
+        &[
+            Cell::Word("set"),
+            Cell::Is(Scalar::Name),
+            Cell::Word("image"),
+            Cell::Is(Scalar::Text),
+        ],
+        &[Cell::Word("drop"), Cell::Is(Scalar::Name)],
+    ]);
+    let days = FORMS.parse("set - wait_days 3").unwrap();
+    assert_eq!(
+        days,
+        Value::Row(vec![
+            Value::Code("set".to_owned()),
+            Value::Dash,
+            Value::Code("wait_days".to_owned()),
+            Value::Uint(3),
+        ])
+    );
+    let setting = FORMS
+        .parse(r"set web setting GREETING=one two=three\nfour\s")
+        .unwrap();
+    assert_eq!(
+        setting.as_row().unwrap().last(),
+        Some(&Value::Named(
+            "GREETING".to_owned(),
+            "one two=three\nfour ".to_owned()
+        ))
+    );
+    for good in [
+        "set - wait_days 0",
+        "set web setting EMPTY=",
+        "set web image nginx and more",
+        "drop web",
+        "drop set",
+    ] {
+        assert_eq!(FORMS.parse(good).unwrap().to_string(), good);
+    }
+    for bad in [
+        "",
+        "set",
+        "drop",
+        "drop web ",
+        "drop web web",
+        "drop -",
+        "Set - wait_days 3",
+        "set - wait_days",
+        "set - wait_days ",
+        "set - wait_days 3 4",
+        "set  - wait_days 3",
+        "set web wait_days 3",
+        "set web setting GREETING",
+        "set web setting =one",
+        "set web setting GREETING= one",
+        "set web image nginx ",
+        "set web other nginx",
+        "set - setting A=b",
+    ] {
+        assert_eq!(FORMS.parse(bad), Err(Refusal::BadFormat), "{bad}");
+    }
+
+    // The string counts for itself, and so does what stands before it. Every other form counts as one value.
+    let setting = |before: usize, text: usize| {
+        let name = "A".repeat(before - "set web setting ".len());
+        format!("set web setting {name}={}", "a".repeat(text))
+    };
+    assert!(FORMS.parse(&setting(20, 16384)).is_ok());
+    assert_eq!(FORMS.parse(&setting(20, 16385)), Err(Refusal::TooLarge));
+    assert_eq!(FORMS.parse(&setting(1024, 1)), Err(Refusal::BadFormat));
+    assert_eq!(FORMS.parse(&setting(1025, 1)), Err(Refusal::TooLarge));
+    for start in ["set web image ", "set web setting ", "set web other ", ""] {
+        let line = |len: usize| format!("{start}{}", "a".repeat(len - start.len()));
+        assert_eq!(FORMS.parse(&line(1024)), Err(Refusal::BadFormat), "{start}");
+        assert_eq!(FORMS.parse(&line(1025)), Err(Refusal::TooLarge), "{start}");
+    }
+    // An equals sign in another form is a character like any other, and the whole value counts, not its last part.
+    let equals = format!("set web image a={}", "a".repeat(1010));
+    assert_eq!(FORMS.parse(&equals), Err(Refusal::TooLarge));
+}

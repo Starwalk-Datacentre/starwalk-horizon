@@ -23,9 +23,9 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
 pub use people::{
-    ApiSession, Beside, Bundle, Certificate, Change, ChosenIcon, First, HeldKey, How, NewProposal,
-    PEOPLE_VERSION, People, Person, PersonEvent, Proposal, Role, Session, SessionRule, SignIn,
-    State, StoredSignature, revoked_people, settle_restored,
+    ApiSession, Beside, Bundle, Certificate, Change, ChosenIcon, First, HeldKey, How, NewChanges,
+    NewDraft, NewProposal, PEOPLE_VERSION, People, Person, PersonEvent, Proposal, Role, Session,
+    SessionRule, SignIn, State, StoredSignature, revoked_people, settle_restored,
 };
 pub use view::{
     Answered, FACTS_KEPT, Health, HeldFacts, HeldLogs, HeldReceipt, LOGS_KEPT, Point, Put, Reading,

@@ -47,7 +47,7 @@ pub struct Timing {
     pub identity: Duration,
     /// How often the outbox is cleaned (C10 9.2).
     pub clean: Duration,
-    /// How often Horizon looks which approvals the servers still need (C8 5).
+    /// How often Horizon looks which approvals the servers still need, and which changes nobody touches any more (C8 5).
     pub approvals: Duration,
     /// How often setup's hand over is looked for, until setup has finished.
     pub handover: Duration,

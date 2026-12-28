@@ -561,6 +561,15 @@ fn roles() {
             if writes { 404 } else { 403 },
             "{name} asks for facts"
         );
+        // No server is enrolled, nobody chose anything, and there is no draft.
+        for (method, what) in [("GET", "changes"), ("GET", "draft"), ("PUT", "draft")] {
+            let body = sw_api::parts::write(&[b"services: {}"]).unwrap();
+            let body = (method == "PUT").then_some((PARTS, body.as_slice()));
+            let target = format!("/api/v1/nodes/app-1/apps/photos/{what}");
+            let answer = api.call(method, &target, body).unwrap();
+            let wanted = if writes { 404 } else { 403 };
+            assert_eq!(answer.status, wanted, "{name}: {method} {what}");
+        }
         let click = ask_click(&api, "stop", "app = photos\n");
         assert_eq!(
             click.status,
@@ -733,6 +742,7 @@ struct Sent {
     list: Option<Vec<u8>>,
     signature: Option<Vec<u8>>,
     draft: Option<Vec<u8>>,
+    changes: Option<[u8; 32]>,
 }
 
 impl Sent {
@@ -751,6 +761,7 @@ impl Sent {
             list,
             signature: None,
             draft: None,
+            changes: None,
         }
     }
 
@@ -772,7 +783,7 @@ impl Sent {
             files: self.files.is_some(),
             signature: self.signature.is_some(),
             draft: self.draft.is_some(),
-            changes: None,
+            changes: self.changes,
         }
         .to_bytes()
         .unwrap();
@@ -2275,6 +2286,183 @@ fn a_server_is_asked_about_thirty_images_a_minute() {
         let refused = answers.iter().filter(|a| is_rate(a)).count();
         assert_eq!((late, refused), (30, 1));
     });
+}
+
+/// What `person` chose for an app, as a page would keep it. Says its SHA-256.
+fn chose(horizon: &Horizon, person: &str, app: &str, days: u32) -> (Vec<u8>, [u8; 32]) {
+    let list = v2::changes::Changes {
+        node: "app-1".to_owned(),
+        app: app.to_owned(),
+        approval: Some([7; 32]),
+        by: person.to_owned(),
+        time: horizon.now.load(Ordering::SeqCst),
+        changes: vec![v2::changes::Change::WaitDays(days)],
+    };
+    let list = list.to_bytes().unwrap();
+    let digest = sha256(&list);
+    let new = sw_store::NewChanges {
+        person,
+        node: "app-1",
+        app,
+        list: &list,
+        digest: &digest,
+    };
+    let now = horizon.now.load(Ordering::SeqCst);
+    assert!(horizon.world.people().put_changes(&new, now).unwrap());
+    (list, digest)
+}
+
+/// C8 5: what somebody chose on a page is for them alone, also for an Admin, who is told that there is nothing. It goes
+/// with the approval that carries it out, when it is still the same, and after 30 days that nobody touched it.
+#[test]
+fn changes_belong_to_one_person() {
+    const CHANGES: &str = "/api/v1/nodes/app-1/apps/shop/changes";
+    let (horizon, api, key) = with_sender("changes");
+    let admin = signed_in(&horizon, "admin-ops", Role::Admin, 52);
+    let read = |api: &Api| api.call("GET", CHANGES, None).unwrap();
+    let (list, old) = chose(&horizon, "admin-dev", "shop", 3);
+    let answer = read(&api);
+    assert_eq!((answer.status, &answer.body), (200, &list));
+    expect(&read(&admin), 404, Fail::NotFound);
+    let (theirs, _) = chose(&horizon, "admin-ops", "shop", 9);
+    assert_eq!(read(&admin).body, theirs);
+    assert_eq!(read(&api).body, list);
+    for other in [
+        "/api/v1/nodes/app-1/apps/blog/changes",
+        "/api/v1/nodes/app-2/apps/shop/changes",
+    ] {
+        let answer = api.call("GET", other, None).unwrap();
+        expect(&answer, 404, Fail::NotFound);
+    }
+
+    // They chose something else while the window was open: what it sends takes the old list, and this one stays.
+    let (newer, digest) = chose(&horizon, "admin-dev", "shop", 5);
+    let sending = |id, changes| {
+        let created = horizon.now.load(Ordering::SeqCst);
+        let wanted = Wanted {
+            id,
+            created,
+            ..SHOP
+        };
+        let mut sent = Sent::of(&[wanted]).by(&key);
+        sent.changes = changes;
+        sent
+    };
+    assert_eq!(send(&api, &sending(ID, Some(old))).status, 200);
+    assert_eq!(read(&api).body, newer);
+    // What is refused takes nothing with it.
+    let mut broken = sending(TWO, Some(digest));
+    broken.signature = Some(b"no signature".to_vec());
+    expect(&send(&api, &broken), 400, Fail::BadSignature);
+    assert_eq!(read(&api).body, newer);
+    assert_eq!(send(&api, &sending(TWO, Some(digest))).status, 200);
+    expect(&read(&api), 404, Fail::NotFound);
+    assert_eq!(read(&admin).body, theirs);
+
+    // Horizon looks at them once an hour, and more often in a test.
+    let held = || {
+        let people = horizon.world.people();
+        people.changes("admin-ops", "app-1", "shop").unwrap()
+    };
+    horizon.later(29 * 86_400);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(held().is_some());
+    horizon.later(86_400);
+    wait_for("the list to go", || held().is_none());
+}
+
+/// C8 5: the draft of an app is a text that Horizon never reads. An Operator and an Admin change it, and it may be of an
+/// app that no server knows yet.
+#[test]
+fn a_draft_is_kept_as_it_is() {
+    const DRAFT: &str = "/api/v1/nodes/app-1/apps/photos/draft";
+    let (horizon, api, _) = with_sender("draft");
+    let admin = signed_in(&horizon, "admin-ops", Role::Admin, 52);
+    let put = |api: &Api, target: &str, parts: &[&[u8]]| {
+        let body = sw_api::parts::write(parts).unwrap();
+        api.call("PUT", target, Some((PARTS, &body))).unwrap()
+    };
+    let read = |api: &Api| api.call("GET", DRAFT, None).unwrap();
+    expect(&read(&api), 404, Fail::NotFound);
+    // Horizon does not say what is wrong with it. It is not a compose file at all.
+    let text = "services:\r\n\tgr\u{fc}n: [\u{202e}\n";
+    let answer = put(&api, DRAFT, &[text.as_bytes()]);
+    assert_eq!((answer.status, answer.body.len()), (200, 0));
+    let got = read(&admin);
+    assert_eq!(got.status, 200);
+    assert_eq!(sw_api::parts::parse(&got.body).unwrap(), [text.as_bytes()]);
+    // The longest one, from somebody else.
+    let longest = vec![b'a'; 262_144];
+    assert_eq!(put(&admin, DRAFT, &[&longest]).status, 200);
+    assert_eq!(
+        sw_api::parts::parse(&read(&api).body).unwrap(),
+        [longest.as_slice()]
+    );
+    for (why, parts, status, fail) in [
+        (
+            "too long",
+            &[vec![b'a'; 262_145]] as &[Vec<u8>],
+            413,
+            Fail::TooLarge,
+        ),
+        ("no text", &[vec![0xff, 0xfe]], 400, Fail::BadFormat),
+        ("a zero", &[b"a\0b".to_vec()], 400, Fail::BadFormat),
+        (
+            "two parts",
+            &[b"a".to_vec(), b"b".to_vec()],
+            400,
+            Fail::BadFormat,
+        ),
+    ] {
+        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        let answer = put(&api, DRAFT, &parts);
+        assert_eq!(answer.status, status, "{why}");
+        assert_eq!(refusal(&answer), Some(fail), "{why}");
+    }
+    assert_eq!(
+        horizon.world.people().bytes_of("admin-ops").unwrap(),
+        262_144
+    );
+
+    // For a server that is there.
+    let elsewhere = "/api/v1/nodes/app-2/apps/photos/draft";
+    let small: &[&[u8]] = &[b"services: {}"];
+    expect(&put(&api, elsewhere, small), 404, Fail::NotFound);
+    enrolled(&horizon, "app-1", RecordState::Revoked);
+    expect(&put(&api, DRAFT, small), 404, Fail::NotFound);
+}
+
+/// C8 5: drafts take room on the disk like approvals and files do, and one person has only so much of it.
+#[test]
+fn drafts_do_not_fill_the_disk() {
+    let (horizon, api, key) = with_sender("draft-room");
+    let full = "a".repeat(262_144);
+    {
+        let mut people = horizon.world.people();
+        for n in 0..1023 {
+            let draft = sw_store::NewDraft {
+                node: "app-1",
+                app: &format!("app-{n}"),
+                draft: &full,
+                person: "admin-dev",
+            };
+            people.put_draft(&draft, 100).unwrap();
+        }
+    }
+    let put = |app: &str, len: usize| {
+        let body = sw_api::parts::write(&[&full.as_bytes()[..len]]).unwrap();
+        let target = format!("/api/v1/nodes/app-1/apps/{app}/draft");
+        api.call("PUT", &target, Some((PARTS, &body))).unwrap()
+    };
+    // 10000 bytes are left. The approval alone has room, and with its draft it has not.
+    assert_eq!(put("one", 252_144).status, 200);
+    let created = horizon.now.load(Ordering::SeqCst);
+    let mut sent = Sent::of(&[Wanted { created, ..SHOP }]).by(&key);
+    sent.draft = Some(vec![b'a'; 10_000]);
+    expect(&send(&api, &sent), 503, Fail::Busy);
+    expect(&put("two", 10_001), 503, Fail::Busy);
+    assert_eq!(put("two", 10_000).status, 200);
+    expect(&put("three", 1), 503, Fail::Busy);
 }
 
 fn read_approval(api: &Api, digest: &[u8; 32]) -> Response {

@@ -226,7 +226,7 @@ impl Built {
 }
 
 /// The paths of all the files that are made, in the order of the folder.
-pub const GENERATED: [&str; 78] = [
+pub const GENERATED: [&str; 79] = [
     "allowed_signers_intent",
     "allowed_signers_list",
     "allowed_signers_owner",
@@ -235,6 +235,7 @@ pub const GENERATED: [&str; 78] = [
     "api/ask",
     "api/challenge",
     "api/challenge.sig",
+    "api/changes",
     "api/error",
     "api/held",
     "api/keys",
@@ -327,6 +328,7 @@ pub fn schema_of(path: &str) -> Option<&'static str> {
         "answer" => return Some("answer"),
         "open" => return Some("open"),
         "sending" => return Some("sending"),
+        "changes" => return Some("changes"),
         "proposals" => return Some("proposals"),
         "held" => return Some("held"),
         "session" | "session-link" => return Some("session"),
@@ -558,6 +560,13 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
         "format = starwalk-work\nversion = 2\nkind = intent\nid = 5q2w8r4t6y1p9a3s7d0f5g2h4j\ndigest = {photos}\n\
          files = 10\nlist = {list}\nsignatures = 0\nlist_signatures = 1\n"
     );
+    // C8 5: what a person chose for the second of them on a page.
+    let changes = format!(
+        "format = starwalk-changes\nversion = 1\nnode = app-1\napp = photos\napproval = {photos}\nby = admin-lead\n\
+         time = 1798107000\nchange = set - updates self\nchange = set - memory_mb 2048\n\
+         change = set server setting LOG_LEVEL=only errors\nchange = drop server setting TZ\n\
+         change = set server access home\n"
+    );
     let workack = "format = starwalk-workack\nversion = 2\nid = 7a4c2e9g1j5m8p3r6t0v4x7z2b\nstatus = received\n";
     out.doc(
         "wire/hello-2",
@@ -608,6 +617,7 @@ fn version_2(out: &mut Built, k: &Keys) -> Result<(), BuildError> {
             "sending",
         ),
         ("api/proposals", proposals.as_str(), "proposals"),
+        ("api/changes", changes.as_str(), "changes"),
         ("api/held", held.as_str(), "held"),
         ("wire/receipt-click", receipt.as_str(), "receipt-2"),
         ("wire/workack-2", workack, "workack-2"),

@@ -13,6 +13,7 @@ use sw_horizon::registry::{self, Lookup};
 use sw_sig::{Namespace, sha256};
 use sw_store::{Beside, NewProposal, StoredSignature};
 
+use super::chosen::draft_text;
 use super::journal::view;
 use super::proposals::{answer, key_of, waiting};
 use super::{Answer, from_refusal, internal, relay};
@@ -26,12 +27,10 @@ const MOST_WAITING: usize = 100;
 const MOST_OF_ONE: usize = 50;
 /// The most approvals that have not ended, decided or not.
 const MOST_OPEN: u64 = 500;
-/// The most bytes that one person's approvals and files take, with those of the last 30 days.
-const MOST_KEPT: u64 = 256 * 1024 * 1024;
+/// The most bytes that one person's approvals, files and drafts take, with those of the last 30 days.
+pub(super) const MOST_KEPT: u64 = 256 * 1024 * 1024;
 /// A server takes no approval that was made further ahead than this (C2 5, step 5).
 const AHEAD: u64 = 60;
-/// The longest draft.
-const MOST_DRAFT: usize = 262_144;
 
 /// One approval that came, read.
 struct Came<'a> {
@@ -48,6 +47,8 @@ struct Parts<'a> {
     list: Option<&'a [u8]>,
     signature: Option<&'a [u8]>,
     draft: Option<&'a [u8]>,
+    /// The list of changes that this carries out, by its SHA-256.
+    changes: Option<[u8; 32]>,
 }
 
 fn parts<'a>(all: &[&'a [u8]]) -> Result<Parts<'a>, Fail> {
@@ -66,6 +67,7 @@ fn parts<'a>(all: &[&'a [u8]]) -> Result<Parts<'a>, Fail> {
         list: next(says.list()),
         signature: next(says.signature),
         draft: next(says.draft),
+        changes: says.changes,
     })
 }
 
@@ -146,12 +148,13 @@ fn may_come(app: &App, client: &Client, approval: &Approval) -> Result<(), Fail>
 }
 
 /// Whether Horizon has room for these. A person who sends without end fills neither the list nor the disk.
-fn room(app: &App, person: &str, all: &[Came<'_>]) -> Result<(), Fail> {
+fn room(app: &App, person: &str, all: &[Came<'_>], draft: Option<&str>) -> Result<(), Fail> {
     let count = u64::try_from(all.len()).map_err(|_| Fail::Internal)?;
     let new: usize = all
         .iter()
         .map(|one| one.text.len() + one.files.map_or(0, <[u8]>::len))
         .sum();
+    let new = new.saturating_add(draft.map_or(0, str::len));
     let new = u64::try_from(new).map_err(|_| Fail::Internal)?;
     let (open, kept) = {
         let people = app.people();
@@ -194,11 +197,8 @@ fn draft_of<'a>(draft: Option<&'a [u8]>, all: &[Came<'_>]) -> Result<Option<&'a 
     let Some(draft) = draft else {
         return Ok(None);
     };
-    if draft.len() > MOST_DRAFT {
-        return Err(Fail::TooLarge);
-    }
-    let text = std::str::from_utf8(draft).map_err(|_| Fail::BadFormat)?;
-    if text.contains('\0') || all.iter().any(|one| one.approval.app().is_none()) {
+    let text = draft_text(draft)?;
+    if all.iter().any(|one| one.approval.app().is_none()) {
         return Err(Fail::BadFormat);
     }
     Ok(Some(text))
@@ -261,13 +261,13 @@ pub(super) async fn send(app: &Arc<App>, client: &Client, body: &[u8]) -> Answer
         _ => None,
     };
     fresh(app, &all)?;
-    room(app, &client.person, &all)?;
-    // `changes` names a list of changes of this person, which goes with this. There are none before that call is built.
+    room(app, &client.person, &all, draft)?;
     let new: Vec<NewProposal<'_>> = all.iter().map(new).collect();
     let beside = Beside {
         list: list.as_ref().map(|(digest, list)| (digest, *list)),
         signature: signature.as_ref(),
         draft,
+        changes: came.changes.as_ref(),
     };
     let added = app.people().add_proposals(&new, &beside, now);
     added.map_err(|why| {

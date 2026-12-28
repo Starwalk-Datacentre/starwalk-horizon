@@ -6,6 +6,7 @@
 //! the link of StarWalk's window gave may make only a few of the calls (C8 4.1).
 
 mod bundles;
+mod chosen;
 pub(crate) mod clicks;
 mod facts;
 pub(crate) mod journal;
@@ -116,6 +117,11 @@ async fn dispatch(app: &Arc<App>, client: &Client, call: Call<'_>, bytes: &[u8])
         Call::Logs(node) => journal::logs(app, client, node, bytes).await,
         Call::Facts(node) => facts::ask(app, client, node, bytes).await,
         Call::Click(node) => clicks::click(app, client, node, bytes).await,
+        Call::Changes { node, app: name } => chosen::changes(app, client, node, name),
+        Call::Draft { node, app: name } => chosen::draft(app, node, name),
+        Call::PutDraft { node, app: name } => {
+            chosen::put_draft(app, client, node, name, bytes).await
+        }
         Call::Bundle => bundles::submit(app, client, bytes).await,
     }
 }
@@ -182,6 +188,7 @@ fn role_may(call: &Call<'_>, role: Role) -> bool {
         Call::Login | Call::LoginAnswer | Call::Open | Call::PutKeys => true,
         Call::Proposals | Call::Proposal(_) | Call::Approval(_) => writer || role == Role::Viewer,
         Call::Send | Call::Signature(_) | Call::Logs(_) | Call::Facts(_) | Call::Click(_) => writer,
+        Call::Changes { .. } | Call::Draft { .. } | Call::PutDraft { .. } => writer,
         // A report and the receipts are the audit log's, which an Auditor reads (C7 8).
         Call::Report(_) | Call::Receipts { .. } => true,
         Call::Revoke(_) | Call::Enrol { .. } | Call::Bundle => role == Role::Admin,

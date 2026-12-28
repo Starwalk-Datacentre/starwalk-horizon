@@ -11,7 +11,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use crate::{Error, harden, open_to_write, resolved, signed, unsigned};
 
 /// The version of `app.db` that this program writes. It takes one from version 2 on up to it.
-pub const PEOPLE_VERSION: i64 = 10;
+pub const PEOPLE_VERSION: i64 = 11;
 const VERSION: i64 = PEOPLE_VERSION;
 /// What version 4 adds to version 3: the sign ins, and the owner bundles that were sent (C8 5).
 macro_rules! version_4 {
@@ -148,6 +148,24 @@ CREATE INDEX proposal_digest ON proposal (digest);
     };
 }
 const TO_VERSION_10: &str = version_10!();
+/// What version 11 adds to version 10: what a person chose for an app on a page, until an approval carries it out
+/// (C8 5). It is about the person, the server and the app, and only that person ever gets it.
+macro_rules! version_11 {
+    () => {
+        "
+CREATE TABLE changes (
+    person TEXT NOT NULL,
+    node TEXT NOT NULL,
+    app TEXT NOT NULL,
+    list BLOB NOT NULL,
+    digest BLOB NOT NULL,
+    changed INTEGER NOT NULL,
+    PRIMARY KEY (person, node, app)
+) STRICT;
+"
+    };
+}
+const TO_VERSION_11: &str = version_11!();
 const SCHEMA: &str = concat!(
     "
 CREATE TABLE person (
@@ -221,7 +239,8 @@ CREATE TABLE proposal_signature (
     version_7!(),
     version_8!(),
     version_9!(),
-    version_10!()
+    version_10!(),
+    version_11!()
 );
 
 /// What version 3 adds to version 2: the tokens of `sw` and the proposals with their signatures (C8).
@@ -444,6 +463,9 @@ pub struct NewProposal<'a> {
     pub files: Option<&'a [u8]>,
 }
 
+/// The most lists of changes that one person has (C8 5).
+const MOST_CHANGES: i64 = 100;
+
 /// What comes with new proposals.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Beside<'a> {
@@ -453,6 +475,31 @@ pub struct Beside<'a> {
     pub signature: Option<&'a StoredSignature>,
     /// The draft of the app of the one proposal.
     pub draft: Option<&'a str>,
+    /// The proposer's list of changes that the one proposal carries out, by its SHA-256.
+    pub changes: Option<&'a [u8; 32]>,
+}
+
+/// A draft to keep.
+#[derive(Clone, Copy, Debug)]
+pub struct NewDraft<'a> {
+    pub node: &'a str,
+    pub app: &'a str,
+    /// The person's compose file. Nothing here reads it.
+    pub draft: &'a str,
+    /// Who changed it.
+    pub person: &'a str,
+}
+
+/// What a person chose for an app on a page, to keep.
+#[derive(Clone, Copy, Debug)]
+pub struct NewChanges<'a> {
+    pub person: &'a str,
+    pub node: &'a str,
+    pub app: &'a str,
+    /// The bytes of `starwalk-changes`.
+    pub list: &'a [u8],
+    /// Their SHA-256.
+    pub digest: &'a [u8; 32],
 }
 
 /// A stored proposal.
@@ -741,6 +788,14 @@ fn proposal_of(row: ProposalRow) -> Result<Proposal, Error> {
 
 const PERSON: &str = "SELECT name, role, state, hash, code, code_until, code_tries, last_sign_in, first, changed FROM person";
 
+fn insert_draft(connection: &Connection, new: &NewDraft<'_>, now: u64) -> Result<(), Error> {
+    connection.execute(
+        "INSERT OR REPLACE INTO draft (node, app, draft, person, changed) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![new.node, new.app, new.draft, new.person, signed(now)?],
+    )?;
+    Ok(())
+}
+
 fn insert_signature(
     connection: &Connection,
     proposal: &str,
@@ -858,6 +913,7 @@ impl People {
                     (7, TO_VERSION_8),
                     (8, TO_VERSION_9),
                     (9, TO_VERSION_10),
+                    (10, TO_VERSION_11),
                 ],
             )?,
         })
@@ -879,7 +935,7 @@ impl People {
         let transaction = self.connection.transaction()?;
         transaction.execute_batch(
             "DELETE FROM session; DELETE FROM certificate; DELETE FROM signing_key; DELETE FROM failure;
-             DELETE FROM person;",
+             DELETE FROM changes; DELETE FROM person;",
         )?;
         transaction.execute(
             "INSERT INTO person (name, role, state, changed, hash, first) VALUES (?1, ?2, 'active', ?3, ?4, 1)",
@@ -1906,9 +1962,19 @@ impl People {
                 insert_signature(&transaction, one.id, signature)?;
             }
             if let (Some(app), Some(draft)) = (one.app, beside.draft) {
+                let draft = NewDraft {
+                    node: one.node,
+                    app,
+                    draft,
+                    person: one.proposer,
+                };
+                insert_draft(&transaction, &draft, now)?;
+            }
+            // A list that the person changed since is another one, and stays.
+            if let (Some(app), Some(digest)) = (one.app, beside.changes) {
                 transaction.execute(
-                    "INSERT OR REPLACE INTO draft (node, app, draft, person, changed) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![one.node, app, draft, one.proposer, signed(now)?],
+                    "DELETE FROM changes WHERE person = ?1 AND node = ?2 AND app = ?3 AND digest = ?4",
+                    params![one.proposer, one.node, app, digest.as_slice()],
                 )?;
             }
         }
@@ -1929,6 +1995,83 @@ impl People {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// Keeps a draft in place of the one that the app has.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn put_draft(&mut self, new: &NewDraft<'_>, now: u64) -> Result<(), Error> {
+        insert_draft(&self.connection, new, now)
+    }
+
+    /// What this person chose for this app, as the bytes of `starwalk-changes`.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn changes(&self, person: &str, node: &str, app: &str) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT list FROM changes WHERE person = ?1 AND node = ?2 AND app = ?3",
+                [person, node, app],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Keeps what a person chose for an app, in place of what they chose before. Says no, and keeps nothing, when they
+    /// have a hundred of other apps.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn put_changes(&mut self, new: &NewChanges<'_>, now: u64) -> Result<bool, Error> {
+        let transaction = self.connection.transaction()?;
+        let others: i64 = transaction.query_row(
+            "SELECT count(*) FROM changes WHERE person = ?1 AND NOT (node = ?2 AND app = ?3)",
+            [new.person, new.node, new.app],
+            |r| r.get(0),
+        )?;
+        if others >= MOST_CHANGES {
+            return Ok(false);
+        }
+        transaction.execute(
+            "INSERT OR REPLACE INTO changes (person, node, app, list, digest, changed) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                new.person,
+                new.node,
+                new.app,
+                new.list,
+                new.digest.as_slice(),
+                signed(now)?
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    /// Forgets what a person chose for an app.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn drop_changes(&mut self, person: &str, node: &str, app: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "DELETE FROM changes WHERE person = ?1 AND node = ?2 AND app = ?3",
+            [person, node, app],
+        )?;
+        Ok(())
+    }
+
+    /// Removes the lists of changes that nobody touched for 30 days (C8 5).
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn purge_changes(&mut self, now: u64) -> Result<(), Error> {
+        self.connection.execute(
+            "DELETE FROM changes WHERE changed <= ?1",
+            [signed(now.saturating_sub(30 * 86_400))?],
+        )?;
+        Ok(())
     }
 
     /// What is in the files of a proposal, one after the other. `None` when it has none.
@@ -1973,13 +2116,15 @@ impl People {
         rows.map(|row| proposal_of(row?)).collect()
     }
 
-    /// How many bytes the approvals and files take that this person sent and that are still kept.
+    /// How many bytes the approvals and files take that this person sent and that are still kept, and the drafts that
+    /// they changed last.
     ///
     /// # Errors
     /// [`Error`].
     pub fn bytes_of(&self, person: &str) -> Result<u64, Error> {
         let n: i64 = self.connection.query_row(
             "SELECT coalesce(sum(length(intent) + coalesce((SELECT length(files) FROM proposal_files WHERE proposal = id), 0)), 0)
+             + (SELECT coalesce(sum(length(CAST(draft AS BLOB))), 0) FROM draft WHERE person = ?1)
              FROM proposal WHERE proposer = ?1",
             [person],
             |r| r.get(0),
@@ -2132,8 +2277,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{
-        Beside, Bundle, Change, First, How, NewProposal, People, PersonEvent, Role, Session,
-        SessionRule, State, StoredSignature,
+        Beside, Bundle, Change, First, How, NewChanges, NewDraft, NewProposal, People, PersonEvent,
+        Role, Session, SessionRule, State, StoredSignature,
     };
 
     fn open(name: &str) -> (std::path::PathBuf, People) {
@@ -2488,6 +2633,14 @@ mod tests {
         people
             .add("admin-kim", Role::Viewer, State::Pending, 110)
             .unwrap();
+        let chosen = NewChanges {
+            person: "admin-ops",
+            node: "app-1",
+            app: "web",
+            list: b"list",
+            digest: &[3; 32],
+        };
+        assert!(people.put_changes(&chosen, 120).unwrap());
         // Setup went back: a new name, a new certificate and no key.
         let again = First {
             name: "admin-lead",
@@ -2505,6 +2658,7 @@ mod tests {
         );
         assert_eq!(people.certificate("aa").unwrap(), None);
         assert!(people.keys().unwrap().is_empty());
+        assert_eq!(people.changes("admin-ops", "app-1", "web").unwrap(), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2693,7 +2847,7 @@ mod tests {
         let beside = Beside {
             list: Some((&[9; 32], b"the list")),
             signature: Some(&signature),
-            draft: None,
+            ..Beside::default()
         };
         // One that cannot be stored takes the others with it.
         let twice = people.add_proposals(&[app, docker, app], &beside, 200);
@@ -2753,7 +2907,8 @@ mod tests {
             people.add_proposals(&[next], &beside, 200).unwrap();
             assert_eq!(people.draft("app-1", "web").unwrap().as_deref(), Some(text));
         }
-        assert_eq!(people.bytes_of("admin-ops").unwrap(), 5 * 12 + 12);
+        // The five approvals, one with files, and the draft.
+        assert_eq!(people.bytes_of("admin-ops").unwrap(), 5 * 12 + 12 + 19);
         assert_eq!(people.bytes_of("admin-dev").unwrap(), 0);
         // The list stays for as long as one of its proposals does.
         let month = 30 * 86_400;
@@ -2763,7 +2918,111 @@ mod tests {
         forget(&mut people, 3800 + month + 1);
         assert_eq!(people.proposal_list(&[9; 32]).unwrap(), None);
         assert_eq!(people.proposal_files(WEB).unwrap(), None);
-        assert_eq!(people.bytes_of("admin-ops").unwrap(), 0);
+        assert_eq!(people.bytes_of("admin-ops").unwrap(), 19);
+        // It counts for whoever changed it last, in bytes and not in letters.
+        let draft = NewDraft {
+            node: "app-1",
+            app: "web",
+            draft: "gr\u{fc}n",
+            person: "admin-dev",
+        };
+        people.put_draft(&draft, 300).unwrap();
+        assert_eq!(
+            people.draft("app-1", "web").unwrap().as_deref(),
+            Some("gr\u{fc}n")
+        );
+        let bytes = ["admin-ops", "admin-dev"].map(|name| people.bytes_of(name).unwrap());
+        assert_eq!(bytes, [0, 5]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// C8 5: one list for each person and app, a hundred for a person, gone 30 days after its last change or when an
+    /// approval carries it out.
+    #[test]
+    fn a_person_has_one_list_of_changes_for_an_app() {
+        const DAY: u64 = 86_400;
+        let (dir, mut people) = open("changes");
+        let new = |person, app, list: &'static [u8], digest| NewChanges {
+            person,
+            node: "app-1",
+            app,
+            list,
+            digest,
+        };
+        let held = |people: &People, person: &str, app: &str| {
+            people.changes(person, "app-1", app).unwrap()
+        };
+        let one = new("admin-ops", "web", b"one", &[1; 32]);
+        assert!(people.put_changes(&one, 0).unwrap());
+        let theirs = new("admin-dev", "web", b"theirs", &[1; 32]);
+        assert!(people.put_changes(&theirs, 20 * DAY).unwrap());
+        assert_eq!(held(&people, "admin-ops", "web").unwrap(), b"one");
+        assert_eq!(held(&people, "admin-dev", "web").unwrap(), b"theirs");
+        assert_eq!(held(&people, "admin-ops", "db"), None);
+        assert_eq!(people.changes("admin-ops", "app-2", "web").unwrap(), None);
+
+        // A change makes the 30 days start again.
+        let two = new("admin-ops", "web", b"two", &[2; 32]);
+        assert!(people.put_changes(&two, 10 * DAY).unwrap());
+        people.purge_changes(40 * DAY - 1).unwrap();
+        assert_eq!(held(&people, "admin-ops", "web").unwrap(), b"two");
+        people.purge_changes(40 * DAY).unwrap();
+        assert_eq!(held(&people, "admin-ops", "web"), None);
+        assert!(held(&people, "admin-dev", "web").is_some());
+
+        // A hundred, and no more. One that is there can still change, and another person has a hundred of their own.
+        let names: Vec<String> = (0..101).map(|n| format!("app-{n}")).collect();
+        for name in &names[..100] {
+            let next = new("admin-ops", name, b"one", &[1; 32]);
+            assert!(people.put_changes(&next, 200).unwrap());
+        }
+        let last = new("admin-ops", &names[100], b"one", &[1; 32]);
+        assert!(!people.put_changes(&last, 200).unwrap());
+        assert_eq!(held(&people, "admin-ops", &names[100]), None);
+        let again = new("admin-ops", &names[7], b"two", &[2; 32]);
+        assert!(people.put_changes(&again, 200).unwrap());
+        let theirs = new("admin-dev", &names[100], b"one", &[1; 32]);
+        assert!(people.put_changes(&theirs, 200).unwrap());
+        people
+            .drop_changes("admin-ops", "app-1", &names[7])
+            .unwrap();
+        assert!(people.put_changes(&last, 200).unwrap());
+
+        // An approval takes with it what its proposer chose for this app, when that is still the same.
+        let sent = |id, digest| {
+            let approval = NewProposal {
+                id,
+                node: "app-1",
+                app: Some("app-5"),
+                docker: None,
+                environment: Some("production"),
+                action: "deploy",
+                proposer: "admin-ops",
+                created: 200,
+                expires: 900,
+                intent: b"approval",
+                digest: &[9; 32],
+                generation: 1,
+                files: None,
+            };
+            let beside = Beside {
+                changes: Some(digest),
+                ..Beside::default()
+            };
+            (approval, beside)
+        };
+        let theirs = new("admin-dev", "app-5", b"one", &[1; 32]);
+        assert!(people.put_changes(&theirs, 200).unwrap());
+        for (id, digest, stays) in &[
+            ("0aaaaaaaaaaaaaaaaaaaaaaaaa", [2; 32], true),
+            ("0bbbbbbbbbbbbbbbbbbbbbbbbb", [1; 32], false),
+        ] {
+            let (approval, beside) = sent(id, digest);
+            people.add_proposals(&[approval], &beside, 200).unwrap();
+            assert_eq!(held(&people, "admin-ops", "app-5").is_some(), *stays);
+        }
+        assert!(held(&people, "admin-ops", "app-6").is_some());
+        assert!(held(&people, "admin-dev", "app-5").is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2784,7 +3043,7 @@ mod tests {
         let (dir, old) = open("from-3");
         old.connection
             .execute_batch(
-                "DROP INDEX proposal_digest; ALTER TABLE proposal DROP COLUMN named; DROP TABLE draft; DROP TABLE proposal_list; DROP TABLE proposal_files; ALTER TABLE proposal_signature DROP COLUMN over_list; DROP INDEX proposal_list_of; ALTER TABLE proposal DROP COLUMN list; ALTER TABLE proposal DROP COLUMN docker;
+                "DROP TABLE changes; DROP INDEX proposal_digest; ALTER TABLE proposal DROP COLUMN named; DROP TABLE draft; DROP TABLE proposal_list; DROP TABLE proposal_files; ALTER TABLE proposal_signature DROP COLUMN over_list; DROP INDEX proposal_list_of; ALTER TABLE proposal DROP COLUMN list; ALTER TABLE proposal DROP COLUMN docker;
                  INSERT INTO proposal (id, node, app, environment, action, proposer, created, expires, intent, digest, generation)
                  VALUES ('7k2f9qxm4a8b6c3d5e1g0h2j4n', 'app-1', 'shop', 'production', 'deploy', 'admin-dev', 200, 3800, x'00', zeroblob(32), 4);
                  ALTER TABLE api_session DROP COLUMN used; ALTER TABLE api_session DROP COLUMN about; DROP TABLE icon; DROP TABLE key_name; DROP TABLE person_event; DROP TABLE session_rule; DROP TABLE bundle_node; DROP TABLE bundle; DROP TABLE sign_in; PRAGMA user_version = 3;",

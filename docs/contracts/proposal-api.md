@@ -555,6 +555,23 @@ expires = 1797604700
 about = deploy app-1 photos
 ```
 
+What a person chose for `photos` on a page, in `changes`:
+
+```
+format = starwalk-changes
+version = 1
+node = app-1
+app = photos
+approval = sha256:208f5f1a44efd85c97c93f0f152c7b4883766c9b73183adfa9edcb9087bd9d80
+by = admin-lead
+time = 1798107000
+change = set - updates self
+change = set - memory_mb 2048
+change = set server setting LOG_LEVEL=only errors
+change = drop server setting TZ
+change = set server access home
+```
+
 And the registration of a signing key:
 
 ```

@@ -757,6 +757,21 @@ pub fn facts(data: &[u8]) -> Result<(), Fault> {
     )
 }
 
+/// The fuzz target `changes`: arbitrary bytes into the reader of what a person chose for an app on a page.
+///
+/// # Errors
+/// A [`Fault`] if an invariant broke.
+pub fn changes(data: &[u8]) -> Result<(), Fault> {
+    use v2::changes::{Changes, SCHEMA};
+    both(
+        data,
+        "format = starwalk-changes\nversion = 1\n",
+        SCHEMA.max_bytes,
+        Changes::parse,
+        Changes::to_bytes,
+    )
+}
+
 /// The fuzz target `versions`: arbitrary bytes into the readers of a question to the lookup, of its answer, and of what
 /// a server saw.
 ///

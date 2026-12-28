@@ -214,6 +214,7 @@ fn is_covered(group: &str) -> bool {
             | "keys"
             | "proposals"
             | "sending"
+            | "changes"
             | "held"
             | "frame"
             | "lframe"
@@ -569,6 +570,7 @@ fn canonical(group: &str, input: &[u8], verb: &str) -> Result<Vec<u8>, Refusal> 
         "keys" => Keys::parse(input)?.to_bytes(),
         "proposals" => Proposals::parse(input)?.to_bytes(),
         "sending" => Sending::parse(input)?.to_bytes(),
+        "changes" => v2::changes::Changes::parse(input)?.to_bytes(),
         "held" => v2::wire::Work::parse_held(input)?.to_held_bytes(),
         "hcall" | "hcall-answer" => {
             let direction = if group == "hcall" {

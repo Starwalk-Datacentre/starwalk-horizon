@@ -4,6 +4,8 @@
 //!
 //! What a server says can keep only what was sent to that server. And what Horizon does not know, it does not take for a
 //! no: while the report of a server is missing, does not read or is too old to name an approval, that one stays.
+//!
+//! What a person chose on a page and never allowed goes 30 days after they touched it last.
 
 use std::collections::BTreeSet;
 
@@ -20,10 +22,14 @@ struct Needs {
     at: u64,
 }
 
-/// Goes over the requests of every server once.
+/// Goes over the requests of every server once, and over what people chose.
 pub(crate) fn pass(app: &App) {
     if let Err(why) = each(app) {
         (app.log)(&format!("the approvals: {why}"));
+    }
+    let purged = app.people().purge_changes(app.now());
+    if let Err(why) = purged {
+        (app.log)(&format!("the changes: {why}"));
     }
 }
 

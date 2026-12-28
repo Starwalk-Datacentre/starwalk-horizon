@@ -280,6 +280,10 @@ pub enum Cell {
     Either(Scalar, Scalar),
     /// A path that holds no space, so that something can stand after it.
     Tight(Scalar),
+    /// This word and no other: a `code`, or `-`. Only in a [`Type::Forms`].
+    Word(&'static str),
+    /// `<name>=<string>`, as the last part of one of [`Type::Forms`].
+    Named(Scalar),
 }
 
 impl Cell {
@@ -291,6 +295,10 @@ impl Cell {
             Cell::Either(first, second) => first.parse(text).or_else(|_| second.parse(text)),
             Cell::Tight(_) if text.contains(' ') => Err(Refusal::BadFormat),
             Cell::Tight(scalar) => scalar.parse(text),
+            Cell::Word(word) if text != word => Err(Refusal::BadFormat),
+            Cell::Word("-") => Ok(Value::Dash),
+            Cell::Word(word) => Ok(Value::Code(word.to_owned())),
+            Cell::Named(name) => parse_named(name, text),
         }
     }
 
@@ -299,7 +307,8 @@ impl Cell {
         match self {
             Cell::Is(scalar) | Cell::OrDash(scalar) => scalar.holds_spaces(),
             Cell::Either(first, second) => first.holds_spaces() || second.holds_spaces(),
-            Cell::Tight(_) => false,
+            Cell::Tight(_) | Cell::Word(_) => false,
+            Cell::Named(_) => true,
         }
     }
 
@@ -318,6 +327,8 @@ impl fmt::Display for Cell {
             Cell::Is(s) | Cell::Tight(s) => write!(f, "{s}"),
             Cell::OrDash(s) => write!(f, "{s} or -"),
             Cell::Either(a, b) => write!(f, "{a} or {b}"),
+            Cell::Word(word) => f.write_str(word),
+            Cell::Named(s) => write!(f, "{s}=string"),
         }
     }
 }
@@ -345,6 +356,9 @@ pub enum Type {
     /// One of these words, and after it the parts that this word takes, such as `tcp <port>` or `image`. It is read
     /// as a row, with the word as its first part.
     Choice(&'static [(&'static str, &'static [Cell])]),
+    /// One of these forms, each read as a row. Any two of them have different words in the same place, so a text is
+    /// never of two forms. The last part of a form may hold spaces, because nothing stands after it.
+    Forms(&'static [&'static [Cell]]),
 }
 
 impl Type {
@@ -430,6 +444,7 @@ impl Type {
             Type::Named(name) => parse_named(name, text),
             Type::Row(cells) => parse_row(cells, text),
             Type::Choice(words) => parse_choice(words, text),
+            Type::Forms(forms) => parse_forms(forms, text),
             _ if text.len() > MAX_VALUE_CHARS => Err(Refusal::TooLarge),
             Type::Star(_) if text == "*" => Ok(Value::All),
             Type::Set(_) if text == "none" => Ok(Value::Set(Vec::new())),
@@ -462,15 +477,16 @@ impl Type {
     /// Whether a format may use this type, because each text has one meaning in it: a row has at least two parts and
     /// one way to be split, a name can hold no equals sign, and `*` is no value of its own where it means everything.
     pub(crate) fn is_sound(self) -> bool {
+        let dash = |cell: &Cell| match cell {
+            Cell::OrDash(scalar) => scalar.parse("-").is_err(),
+            _ => true,
+        };
         let fit = |cells: &[Cell]| {
-            let dash = |cell: &Cell| match cell {
-                Cell::OrDash(scalar) => scalar.parse("-").is_err(),
-                _ => true,
-            };
             cells.split_last().is_none_or(|(last, before)| {
                 !before.iter().any(|cell| cell.holds_spaces())
                     && (last.is_path() || !last.holds_spaces())
             }) && cells.iter().all(dash)
+                && !cells.iter().any(|cell| matches!(cell, Cell::Word(_)))
         };
         match self {
             Type::Star(item) => item.parse("*").is_err(),
@@ -480,6 +496,17 @@ impl Type {
                 rules::is_name(word)
                     && fit(cells)
                     && !words.iter().take(i).any(|(other, _)| other == word)
+            }),
+            Type::Forms(forms) => forms.iter().enumerate().all(|(i, cells)| {
+                let good = |cell: &Cell| match cell {
+                    Cell::Word(word) => *word == "-" || rules::is_code(word),
+                    Cell::Named(name) => matches!(name, Scalar::Setting | Scalar::Label),
+                    _ => dash(cell),
+                };
+                cells.len() > 1
+                    && cells.iter().all(good)
+                    && !cells.iter().rev().skip(1).any(|cell| cell.holds_spaces())
+                    && forms.iter().take(i).all(|other| differ(cells, other))
             }),
             _ => true,
         }
@@ -512,9 +539,11 @@ impl fmt::Display for Type {
             Type::Star(s) => write!(f, "star({s})"),
             Type::Set(s) => write!(f, "set({s})"),
             Type::Named(s) => write!(f, "{s}=string"),
-            Type::Row(cells) => {
-                for (i, cell) in cells.iter().enumerate() {
-                    write!(f, "{}<{cell}>", if i > 0 { " " } else { "" })?;
+            Type::Row(cells) => show_cells(f, cells),
+            Type::Forms(forms) => {
+                for (i, cells) in forms.iter().enumerate() {
+                    f.write_str(if i > 0 { " or " } else { "" })?;
+                    show_cells(f, cells)?;
                 }
                 Ok(())
             }
@@ -529,6 +558,13 @@ impl fmt::Display for Type {
             }
         }
     }
+}
+
+fn show_cells(f: &mut fmt::Formatter<'_>, cells: &[Cell]) -> fmt::Result {
+    for (i, cell) in cells.iter().enumerate() {
+        write!(f, "{}<{cell}>", if i > 0 { " " } else { "" })?;
+    }
+    Ok(())
 }
 
 /// Reads the items of a list: each item is checked by its type, and the items must be sorted by
@@ -602,6 +638,36 @@ fn parse_row(cells: &[Cell], text: &str) -> Result<Value, Refusal> {
     if text.len() > MAX_VALUE_CHARS {
         return Err(Refusal::TooLarge);
     }
+    parse_parts(cells, text).map(Value::Row)
+}
+
+/// Whether two forms have different words in the same place.
+fn differ(one: &[Cell], other: &[Cell]) -> bool {
+    one.iter().zip(other).any(|pair| match pair {
+        (Cell::Word(a), Cell::Word(b)) => a != b,
+        _ => false,
+    })
+}
+
+/// Reads a row that has one of these forms. The limit comes first, as for every value. A string counts for itself, and
+/// what stands before its equals sign is a value like any other.
+fn parse_forms(forms: &[&[Cell]], text: &str) -> Result<Value, Refusal> {
+    let form = forms.iter().find(|cells| {
+        let mut parts = text.splitn(cells.len(), ' ');
+        cells.iter().all(|cell| match (cell, parts.next()) {
+            (Cell::Word(word), Some(part)) => part == *word,
+            (_, part) => part.is_some(),
+        })
+    });
+    let ends_in_a_string = matches!(form.and_then(|cells| cells.last()), Some(Cell::Named(_)));
+    let plain = match text.split_once('=') {
+        Some((before, _)) if ends_in_a_string => before,
+        _ => text,
+    };
+    if plain.len() > MAX_VALUE_CHARS {
+        return Err(Refusal::TooLarge);
+    }
+    let cells = form.ok_or(Refusal::BadFormat)?;
     parse_parts(cells, text).map(Value::Row)
 }
 

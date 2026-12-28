@@ -308,6 +308,44 @@ mod tests {
     }
 
     #[test]
+    fn forms_differ_in_a_word() {
+        const NAME: Cell = Cell::Is(Scalar::Name);
+        const SETTING: Cell = Cell::Named(Scalar::Setting);
+        const SET: Cell = Cell::Word("set");
+        const DROP: Cell = Cell::Word("drop");
+        const GOOD: Type = Type::Forms(&[
+            &[SET, Cell::Word("-"), Cell::Is(Scalar::Text)],
+            &[SET, Cell::Word("wait_days"), SETTING],
+            &[DROP, NAME],
+        ]);
+        let broken = [
+            // One is the start of the other, or the words stand in different places.
+            Type::Forms(&[&[SET, NAME], &[SET, NAME, NAME]]),
+            Type::Forms(&[&[SET, NAME], &[NAME, DROP]]),
+            // One part alone, something after a part with spaces, a word that is none, a name that holds the sign.
+            Type::Forms(&[&[SET]]),
+            Type::Forms(&[&[SET, SETTING, NAME]]),
+            Type::Forms(&[&[SET, Cell::Is(Scalar::Text), NAME]]),
+            Type::Forms(&[&[Cell::Word("two words"), NAME]]),
+            Type::Forms(&[&[SET, Cell::Named(Scalar::Text)]]),
+            Type::Forms(&[&[SET, Cell::OrDash(Scalar::Text)]]),
+            // Neither belongs in a row.
+            Type::Row(&[SET, NAME]),
+            Type::Row(&[NAME, SETTING]),
+        ];
+        let check = |ty, order| {
+            let field = Field::required("a", ty).repeated(order, 3);
+            Schema::new("starwalk-test", 1, &[field], &[]).check()
+        };
+        assert_eq!(check(GOOD, Order::Given), Ok(()));
+        assert_eq!(check(GOOD, Order::Sorted), Ok(()));
+        assert_eq!(check(GOOD, Order::SortedBy(0)), Err(Refusal::Internal));
+        for ty in broken {
+            assert_eq!(check(ty, Order::Given), Err(Refusal::Internal), "{ty}");
+        }
+    }
+
+    #[test]
     fn a_broken_schema_is_an_internal_fault() {
         let bad_kind = [SectionKind::new("Item", 3, &[])];
         let zero_max = [SectionKind::new("item", 0, &[])];
