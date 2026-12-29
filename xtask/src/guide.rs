@@ -27,7 +27,8 @@ const BESIDE: [&str; 5] = [
 /// Codes that a receipt or an answer has and that no person can meet as a reason for a refused change.
 const NOT_REASONS: [&str; 3] = ["ok", "journal_reset", "policy_changed"];
 
-/// Commands and options of `sw` that no release has yet. The guide describes the newest release, and gets them with the next.
+/// Commands and options of `sw` that no full release has yet. The guide describes the newest full release, and gets them
+/// with the next. An alpha or a beta has its own part on the page of changes.
 const NOT_OUT_YET: [&str; 20] = [
     "--before",
     "--container",
@@ -123,8 +124,12 @@ fn problems() -> Result<(usize, Vec<String>), String> {
     for path in BESIDE {
         texts.push((path.to_owned(), read(path)?));
     }
+    let changes = read(&format!("{GUIDE}/changes.md"))?;
+    let full = described(&changes, &version).ok_or("changes.md names no full release")?;
     for (path, text) in &texts {
-        found.extend(version_problems(path, text, &version));
+        // The page of changes also has the commands of the alpha or the beta itself.
+        let own = path.ends_with("/changes.md").then_some(version.as_str());
+        found.extend(version_problems(path, text, full, own));
         for link in links(text) {
             if let Some(why) = link_problem(path, &link) {
                 found.push(format!("{path}: {link}: {why}"));
@@ -390,9 +395,22 @@ fn version_of(manifest: &str) -> Option<String> {
     line.split('"').nth(1).map(str::to_owned)
 }
 
-/// A release named in a command of these pages must be the one in `Cargo.toml`: `0.1.0-rc.2`. The page about
+/// The release that the guide is about: the one in `Cargo.toml`, and for an alpha, a beta or a candidate the newest
+/// full release on the page of changes, because that is what the usual address installs.
+fn described<'a>(changes: &'a str, version: &'a str) -> Option<&'a str> {
+    if !version.contains('-') {
+        return Some(version);
+    }
+    changes
+        .lines()
+        .filter_map(|line| line.strip_prefix("## ")?.split_once(','))
+        .map(|(release, _)| release)
+        .find(|release| !release.contains('-'))
+}
+
+/// A release named in a command of these pages must be `version`, or `own` where there is one. The page about
 /// upgrades names an old release in its text, and texts are not looked at.
-fn version_problems(path: &str, text: &str, version: &str) -> Vec<String> {
+fn version_problems(path: &str, text: &str, version: &str, own: Option<&str>) -> Vec<String> {
     let mut fenced = false;
     let mut found = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -413,7 +431,9 @@ fn version_problems(path: &str, text: &str, version: &str) -> Vec<String> {
                 .collect();
             let numbers = word.split('-').next().unwrap_or("");
             let is_version = numbers.split('.').count() == 3 && !before(line, at).ends_with(':');
-            if is_version && word.trim_end_matches('.') != version && !word.starts_with("0.0.0") {
+            let word = word.trim_end_matches('.');
+            let known = word == version || Some(word) == own || word.starts_with("0.0.0");
+            if is_version && !known {
                 found.push(format!(
                     "{path}:{}: names {word}, and this is {version}",
                     n + 1
@@ -623,6 +643,23 @@ mod tests {
     fn an_old_version_in_a_command_is_found() {
         let text =
             "0.1.0-rc.1\n```sh\nget 0.1.0-rc.1\nget 0.1.0-rc.2\nssh 127.0.0.1 10.0.0.5\n```\n";
-        assert_eq!(version_problems("p", text, "0.1.0-rc.2").len(), 1);
+        assert_eq!(version_problems("p", text, "0.1.0-rc.2", None).len(), 1);
+        assert_eq!(
+            version_problems("p", text, "0.1.0-rc.2", Some("0.1.0-rc.1")).len(),
+            0
+        );
+        assert_eq!(
+            version_problems("p", text, "0.1.0", Some("0.1.0-rc.2")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_guide_is_about_the_newest_full_release() {
+        let changes =
+            "# What changed\n\n## 0.2.0-beta.1, today\n\n## 0.1.2, before\n\n## 0.1.1, long ago\n";
+        assert_eq!(described(changes, "0.2.0-beta.1"), Some("0.1.2"));
+        assert_eq!(described(changes, "0.2.0"), Some("0.2.0"));
+        assert_eq!(described("## 0.2.0-beta.1, today\n", "0.2.0-beta.1"), None);
     }
 }

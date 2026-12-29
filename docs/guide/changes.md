@@ -2,6 +2,95 @@
 
 What is new in each release, for the people who use it. The newest is first.
 
+## 0.2.0-alpha.1, 30 December 2026
+
+**This is an alpha: early and unfinished.** It shows the first two parts of 0.2.0: the daily buttons, and adding an app by its name. Try it on a test machine. For anything you rely on, stay on [0.1.2](#012-27-december-2026).
+
+New:
+
+- **Add an app by its name.** Press **Add app** and type `nginx`, or run `sw app add app-1 nginx`. You read what it may do, touch your key once, and it runs. No digest to look up, and no proposal to write.
+- **StarWalk's window.** A button in Horizon opens it on your own computer. It shows what you approve in sentences, and your key signs it there. It comes with `sw`, on a Mac and on Linux with a desktop.
+- **Start, stop, restart, update and undo with one press.** No signature, because you allowed the app once. The same with `sw start`, `sw stop` and `sw restart`, and on the server with `sudo swn`.
+- **The server looks for new versions itself.** It holds a new one back for three days, tells you, and takes it when you press **Update**. If the new version does not come up, the old one stays.
+- **Change and remove an app on its page.** Memory, ports, settings and updates. Removing keeps the data unless you say otherwise.
+- **Lock a server.** It then takes no press from Horizon until you unlock it on the server.
+- **New pages.** An overview that starts with what needs attention, apps and servers with their load, a search, logs with times, all activity, people and settings.
+
+Not in it yet:
+
+- **Compose files, apps that keep data, and passwords for an app.** They come in the next parts. The window says so when an image needs one.
+- **Domains and HTTPS** from Horizon itself. [Your own proxy](domain-and-https.md) works as before.
+
+Not tried by us yet:
+
+- Signing with a physical security key. We used software keys.
+- Servers with an ARM processor.
+- The update on anything but Debian 13. A new install was tried on Debian 13 and Ubuntu 24.04.
+
+**The daily buttons are off on a server that comes from 0.1.x** until root allows them there. **On the server:**
+
+```sh
+sudo swn rules set production normal
+```
+
+`production` is the environment of your apps. If you called it `staging`, write that.
+
+What you give up with that: somebody who takes over Horizon can then start, stop, restart, update and undo the apps of that server. They cannot run anything on it that you have not allowed.
+
+**Start new with the alpha.** The usual address installs 0.1.2, and so does `sudo swh upgrade`. So take the installer of this release. **On the server:**
+
+```sh
+curl -fsSL https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.2.0-alpha.1/get.sh | sudo bash
+```
+
+**On your own computer:**
+
+```sh
+curl -fsSL https://github.com/Starwalk-Datacentre/starwalk-horizon/releases/download/v0.2.0-alpha.1/get.sh | sh -s -- sw
+```
+
+**Come from 0.1.2**, in this order: [make a backup](backup.md), then Horizon, then `sw` as above, then your servers. **On Horizon's machine:**
+
+```sh
+sudo swh upgrade 0.2.0-alpha.1
+```
+
+**On Horizon's machine**, if it also runs your apps:
+
+```sh
+sudo /opt/starwalk/current/bin/starwalk-node-priv install /opt/starwalk/current/bin
+```
+
+**On your own computer**, for each other server:
+
+```sh
+sw login
+sw node update you@10.0.0.7 --name app-2
+```
+
+A proposal that still waits ends with the update.
+
+**Go back to 0.1.2.** Remove the apps that you added with the alpha first. Then Horizon. **On Horizon's machine**:
+
+```sh
+sudo swh upgrade --rollback
+```
+
+What was added or changed in Horizon since the update is lost. Your apps keep running. Then install the older `sw` again, and run `sw logout` once.
+
+A server that has the new software is put back by hand. Do it once, in this order, and not in part. Take [release 0.1.2](../verifying-releases.md#download) to the server and unpack it. **On the server**, as root, in that folder:
+
+```sh
+systemctl stop starwalk-node.service starwalk-node-priv.service starwalk-node-priv.socket starwalk-node-priv-root.socket starwalk-node-lookup.socket
+cp -p /var/lib/starwalk-node/state.0.1.0 /var/lib/starwalk-node/state
+mv /var/lib/starwalk-node/apps /var/lib/starwalk-node/apps.alpha
+mv /var/lib/starwalk-node/policy.last-good /var/lib/starwalk-node/policy.alpha
+bin/starwalk-node-priv install "$PWD/bin"
+systemctl start starwalk-node-priv.socket starwalk-node-priv-root.socket starwalk-node.service
+```
+
+If you changed the server's rules since the update, put your copy of `/etc/starwalk-node/policy` back before the `install` line.
+
 ## 0.1.2, 27 December 2026
 
 Eight fixes, one of them for security. **Update Horizon first, and soon. If one of your servers runs Debian 12, update that soon too.**

@@ -3,7 +3,7 @@
 # Its own workspace, so that the libraries for windows stay out of everything that runs on a server or holds a key.
 [package]
 name = "starwalk-window"
-version = "0.1.2"
+version = "0.2.0-alpha.1"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
