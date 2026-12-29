@@ -99,17 +99,24 @@ jobs:
         uses: ./.github/actions/window
         with:
           auditable: "0.7.8"
-      - name: the archive of sw, on Linux
+      - name: the release files, on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y -q musl-tools cmake
           rustup target add x86_64-unknown-linux-musl
-          cargo xtask package --sw --window target/window/release/starwalk-window
+          cargo xtask package --window target/window/release/starwalk-window
       - name: the archive of sw, on a Mac
         if: runner.os == 'macOS'
         run: cargo xtask package --sw
       - name: get.sh installs both
         run: SW_REAL_ARCHIVE="$(echo "$PWD"/target/package/sw-*.tar.gz)" cargo test --locked -p sw-testkit --test get_sh -- --ignored
+      # The quick start on a machine with nothing of ours on it, and how long it takes (C9 13).
+      - name: from nothing to a first app
+        if: runner.os == 'Linux'
+        run: SW_REAL_RELEASE="$PWD/target/package" cargo test --locked -p sw-testkit --test first_run -- --ignored --nocapture
+      - name: what that machine said
+        if: failure() && runner.os == 'Linux'
+        run: sudo journalctl -q --no-pager -n 300 -u 'starwalk-*'
 
   static:
     # static musl binaries, built natively on each architecture, inside their size budgets

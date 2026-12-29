@@ -18,7 +18,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use common::{
-    NODE, START, World, enrol_parts, lead, old_policy, owner_key, policy, says, until, user,
+    Meanwhile, NODE, START, World, enrol_parts, lead, old_policy, owner_key, policy, says, until,
+    user,
 };
 use starwalk_node_priv::client::{AGENT_SOCKET, ROOT_SOCKET};
 use starwalk_node_priv::load::Reading;
@@ -222,6 +223,29 @@ fn enrol_finish_again_after_a_crash() {
     assert_eq!(identity.matches("BEGIN CERTIFICATE").count(), 1);
     assert!(!new.exists());
     assert_eq!(world.report().state, "ok");
+}
+
+/// Rules that root changes while the enrolment ends are not lost: the next look takes them (C10 5 rule 5). Whoever
+/// comes first after setup, such as `swh software-keys on`, is told that they are in force.
+#[test]
+fn rules_changed_while_the_enrolment_ends() {
+    let mut world = World::empty();
+    world.start();
+    world.enrol_begin(false).unwrap();
+    let parts = enrol_parts(rules(1));
+    let file = world.layout.etc_dir.join("policy");
+    *world.system.meanwhile.lock().unwrap() = Some(Meanwhile {
+        file: file.clone(),
+        holds: parts[4].clone(),
+        new: rules(2),
+    });
+    world.enrol_finish(parts).unwrap();
+    assert!(world.system.meanwhile.lock().unwrap().is_none());
+    assert_eq!(fs::read(&file).unwrap(), rules(2));
+    world
+        .root(Verb::Reload, &Hcall::default(), Vec::new())
+        .unwrap();
+    assert_eq!(world.report().policy_version, 2);
 }
 
 /// Every receipt the helper writes has `epoch` and `rseq` at lines 4 and 5, whatever it is about.

@@ -56,6 +56,13 @@ pub const START: u64 = 1_800_000_000;
 /// The apps that 0.1.0 leaves, with their ports.
 pub const APPS: [&str; 3] = ["blog", "shop", "wiki"];
 
+/// Written over a file the next time the clock is asked and the file holds this.
+pub struct Meanwhile {
+    pub file: PathBuf,
+    pub holds: Vec<u8>,
+    pub new: Vec<u8>,
+}
+
 pub struct TestSystem {
     pub now: AtomicU64,
     pub synced: AtomicBool,
@@ -64,10 +71,19 @@ pub struct TestSystem {
     /// The user that every caller has.
     pub peer: AtomicU32,
     pub agent_starts: AtomicUsize,
+    /// What somebody does to a file while the helper works.
+    pub meanwhile: Mutex<Option<Meanwhile>>,
 }
 
 impl System for TestSystem {
     fn now(&self) -> u64 {
+        let mut meanwhile = self.meanwhile.lock().unwrap();
+        if let Some(change) = &*meanwhile
+            && fs::read(&change.file).is_ok_and(|bytes| bytes == change.holds)
+        {
+            fs::write(&change.file, &change.new).unwrap();
+            *meanwhile = None;
+        }
         self.now.load(Ordering::SeqCst)
     }
 
@@ -727,6 +743,7 @@ impl World {
                 hour: AtomicU32::new(12),
                 peer: AtomicU32::new(me.uid),
                 agent_starts: AtomicUsize::new(0),
+                meanwhile: Mutex::new(None),
             }),
             ground: Arc::default(),
             shelf: Arc::default(),

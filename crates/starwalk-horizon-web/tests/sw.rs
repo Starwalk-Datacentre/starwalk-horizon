@@ -2039,7 +2039,8 @@ fn sw_updates_a_server() {
     assert!(said.contains("RED forged"), "{said}");
 
     // From a release candidate. A report names no candidate, so one that was made before the end does not count.
-    server.version = Version::parse(&format!("{own}-rc.1"));
+    let base = own.split('-').next().unwrap();
+    server.version = Version::parse(&format!("{base}-alpha.0"));
     report(&signs.key, new);
     let (result, _, _) = update(&right, &["yes"], server, &works);
     failed(&result, "Horizon shows no report");

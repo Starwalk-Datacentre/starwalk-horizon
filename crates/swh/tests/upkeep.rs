@@ -475,6 +475,8 @@ fn a_single_machine_moves() {
 }
 
 const HERE: &str = env!("CARGO_PKG_VERSION");
+/// A release that is newer than this one, whatever this one is called.
+const NEWER: &str = "99.0.0";
 
 /// A made up GitHub with releases of these versions, the last the newest, and a `cosign` that knows them.
 struct GitHub {
@@ -582,7 +584,7 @@ fn upgrade() {
     }
     fs::write(paths.units.join("starwalk-horizon-old.service"), "[Unit]\n").unwrap();
     let github = GitHub {
-        versions: &["0.0.9", "0.2.0"],
+        versions: &["0.0.9", NEWER],
         cosign: true,
     };
 
@@ -598,10 +600,10 @@ fn upgrade() {
         &machine,
         "systemctl stop starwalk-horizon-web.service"
     ));
-    assert!(!paths.opt.join("releases/0.2.0").exists());
+    assert!(!paths.opt.join("releases").join(NEWER).exists());
     // Without cosign the signature is not checked, which SW_REQUIRE_SIGNATURE=1 refuses.
     let unsigned = GitHub {
-        versions: &["0.2.0"],
+        versions: &[NEWER],
         cosign: false,
     };
     machine
@@ -618,7 +620,7 @@ fn upgrade() {
         .remove("SW_REQUIRE_SIGNATURE");
 
     // A release that does not come up: the one before is back, and today's data with it.
-    machine.state.borrow_mut().broken.insert("0.2.0".to_owned());
+    machine.state.borrow_mut().broken.insert(NEWER.to_owned());
     type_in(&machine, &["yes"]);
     let (failed, said) = upgrade_to(&machine, &github, HERE, None);
     assert!(why(failed).contains("runs again"), "{said}");
@@ -634,16 +636,12 @@ fn upgrade() {
             .active
             .contains("starwalk-horizon-web.service")
     );
-    assert!(!paths.opt.join("releases/0.2.0").exists());
+    assert!(!paths.opt.join("releases").join(NEWER).exists());
 
     // One that changed the database and did not come up: the data of before is back.
-    machine
-        .state
-        .borrow_mut()
-        .migrates
-        .insert("0.2.0".to_owned());
+    machine.state.borrow_mut().migrates.insert(NEWER.to_owned());
     type_in(&machine, &["yes"]);
-    let (failed, said) = upgrade_to(&machine, &github, HERE, Some("0.2.0"));
+    let (failed, said) = upgrade_to(&machine, &github, HERE, Some(NEWER));
     assert!(why(failed).contains("runs again"), "{said}");
     assert_eq!(i64::from(schema(&paths)), PEOPLE_VERSION);
     assert!(people(&paths).person("admin-ops").unwrap().is_some());
@@ -651,7 +649,7 @@ fn upgrade() {
     // One whose doctor finds something that was not wrong before.
     machine.state.borrow_mut().broken.clear();
     machine.state.borrow_mut().migrates.clear();
-    machine.state.borrow_mut().sick.insert("0.2.0".to_owned());
+    machine.state.borrow_mut().sick.insert(NEWER.to_owned());
     type_in(&machine, &["yes"]);
     let (failed, said) = upgrade_to(&machine, &github, HERE, None);
     assert!(why(failed).contains("runs again"), "{said}");
@@ -660,18 +658,14 @@ fn upgrade() {
     machine.state.borrow_mut().sick.clear();
 
     // One that works. It is in use, the obsolete unit is gone, and only it and the one before are kept.
-    machine
-        .state
-        .borrow_mut()
-        .migrates
-        .insert("0.2.0".to_owned());
+    machine.state.borrow_mut().migrates.insert(NEWER.to_owned());
     type_in(&machine, &["yes"]);
     machine.clear();
     let (done, said) = upgrade_to(&machine, &github, HERE, None);
     done.unwrap_or_else(|e| panic!("{e}\n{said}"));
-    assert!(said.contains("Upgraded to v0.2.0"), "{said}");
-    assert_eq!(in_use(&paths), "0.2.0");
-    assert_eq!(releases(&paths), [HERE.to_owned(), "0.2.0".to_owned()]);
+    assert!(said.contains(&format!("Upgraded to v{NEWER}")), "{said}");
+    assert_eq!(in_use(&paths), NEWER);
+    assert_eq!(releases(&paths), [HERE.to_owned(), NEWER.to_owned()]);
     assert!(!paths.units.join("starwalk-horizon-old.service").exists());
     assert!(!paths.layout.bootstrap().exists() && !paths.layout.setup().exists());
     assert!(fs::read_dir(&paths.opt).unwrap().all(|e| {
@@ -688,7 +682,7 @@ fn upgrade() {
         .unwrap();
     let serial = denylist(&paths).entries[0].serial.clone();
     type_in(&machine, &["yes"]);
-    let (back, said) = rollback_to(&machine, "0.2.0");
+    let (back, said) = rollback_to(&machine, NEWER);
     back.unwrap_or_else(|e| panic!("{e}\n{said}"));
     assert!(said.contains("cannot read today's data"), "{said}");
     assert_eq!(in_use(&paths), HERE);
@@ -698,7 +692,7 @@ fn upgrade() {
         Lookup::Revoked(_)
     ));
     assert!(denylist(&paths).contains(&serial));
-    assert!(releases(&paths).contains(&"0.2.0".to_owned()));
+    assert!(releases(&paths).contains(&NEWER.to_owned()));
     // Nothing is older than the first release here.
     assert!(why(rollback_to(&machine, HERE).0).contains("no earlier release"));
 
@@ -711,7 +705,7 @@ fn upgrade() {
         .add("ops-three", Role::Viewer, State::Active, now())
         .unwrap();
     type_in(&machine, &["yes"]);
-    let (back, said) = rollback_to(&machine, "0.2.0");
+    let (back, said) = rollback_to(&machine, NEWER);
     back.unwrap_or_else(|e| panic!("{e}\n{said}"));
     assert!(said.contains("Today's data is kept."), "{said}");
     assert!(people(&paths).person("ops-three").unwrap().is_some());

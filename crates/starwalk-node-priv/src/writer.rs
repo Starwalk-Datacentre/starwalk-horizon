@@ -577,10 +577,11 @@ impl Writer {
             return false;
         };
         let before = self.files().last_good();
+        // Before it is read: a change that comes in between is then seen at the next look, and not taken for this one.
+        self.seen_file = Some(self.files().digest());
         let loaded = files::load(&node, &self.files());
         self.invalid = loaded.invalid;
         self.policy = loaded.in_force;
-        self.seen_file = Some(self.files().digest());
         let mut edited = false;
         if loaded.keep_as_last_good
             && let Some(in_force) = &self.policy
@@ -2403,7 +2404,8 @@ impl Writer {
             bytes: read.policy,
         });
         self.invalid = false;
-        self.seen_file = Some(self.files().digest());
+        // Not looked at since it was written. Root may have changed it already, and the next look finds that out.
+        self.seen_file = None;
         let digest = self.policy_digest().unwrap_or_default();
         self.write_receipt(Draft::new(Kind::Local, digest, "changed", "policy_changed"))?;
         std::fs::remove_file(layout.report_key_new())
