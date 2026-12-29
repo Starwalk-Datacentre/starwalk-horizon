@@ -143,7 +143,7 @@ The keys at the top, in this order:
 | `looked` | `time` | no | When it last looked for versions |
 | `registry` | `<registry> <code>`, repeated, sorted | no | One that gives trouble: `registry_limit`, `source_gone`, `timeout` |
 | `registries`, `devices`, `device` | as in the policy | no | What the policy in force says (C3 3.1) |
-| `removed` | `<app> <environment> <generation> <time>`, repeated, sorted, up to 200 | no | An app that was removed less than 86460 seconds ago: its environment, the highest generation accepted for it, and when it was removed. A new app with that name goes on from there (C2 6). An app that has a section `[app <name>]` is not in it. Added in revision 37 |
+| `removed` | `<app> <environment> <generation> <time>`, repeated, sorted, up to 200 | no | An app that was removed and that the server still knows (C10 6.1), so for 86460 seconds, and for as long as its data is kept: its environment, the highest generation accepted for it, and when it was removed. A new app with that name goes on from there (C2 6). An app that has a section `[app <name>]` is not in it. Added in revision 37, and for kept data in revision 38 |
 | `docker` | `none`, `found` or `shown` | yes | `found`: it is there, and the policy does not show it |
 | `docker_environment` | `name` | no | The environment that the policy's `docker` names |
 | `docker_left_out` | `uint` | no | How many of Docker's containers did not fit |
@@ -495,7 +495,7 @@ With revision 24, in the same way:
 
 `largest_report_fits` and `cut_report_says_so` hold the new lines and the new order.
 
-With revision 37, in the same way: `a_removed_app_is_reported_for_a_day`, `a_removed_app_can_be_added_again`. `largest_report_fits` holds 200 removed apps too.
+With revision 37, in the same way: `a_removed_app_is_reported_for_a_day`, `a_removed_app_can_be_added_again`. `largest_report_fits` holds 200 removed apps too. With revision 38: `a_removed_app_is_reported_while_its_data_stays`.
 
 ## 13. What an attacker gets
 

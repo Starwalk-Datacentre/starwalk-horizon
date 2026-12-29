@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use lexopt::prelude::*;
 use sw_cli::Fail;
+use sw_cli::app::{self, AddApp, RemoveApp};
 use sw_cli::click::{self, Order};
 use sw_cli::commands::{self, Cx, LoginArgs, system_now};
 use sw_cli::folder::{self, Folder};
@@ -21,6 +22,9 @@ const USAGE: &str = "usage: sw <command>
   logout                                                        forget the unlocked key
   proposals                                                     what waits for signatures
   approve <reference> [--key FILE]                              sign a proposal with your key
+  app add NODE IMAGE [--name NAME] [--port PORT] [--memory MB]  add an app
+          [--environment NAME] [--page PORT] [--only-server] [--key FILE]
+  app remove NODE/APP [--delete-data] [--key FILE]              remove an app
   node add USER@HOST --name NAME [--release FOLDER]             add a server over your own ssh
            [--host-key-fp FP] [--replace] [--key FILE] [--owner-key FILE]
   node update USER@HOST --name NAME [--release FOLDER]          put newer software on a server
@@ -51,8 +55,8 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
         _ => return Err(usage()),
     };
     let wrong = |e: lexopt::Error| Fail::Usage(format!("{e}\n{USAGE}"));
-    // `node` and `bundle` have commands of their own.
-    let word = if word == "node" || word == "bundle" {
+    // `app`, `node` and `bundle` have commands of their own.
+    let word = if matches!(word.as_str(), "app" | "node" | "bundle") {
         match parser.next().map_err(wrong)? {
             Some(Value(sub)) => format!("{word} {}", sub.string().map_err(wrong)?),
             _ => return Err(usage()),
@@ -64,6 +68,8 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
     let mut login = LoginArgs::default();
     let mut reference: Option<String> = None;
     let mut app: Option<String> = None;
+    let mut new = AddApp::default();
+    let mut delete_data = false;
     let mut logs = LogsArgs::default();
     let mut over: Option<String> = None;
     let mut files: Vec<PathBuf> = Vec::new();
@@ -76,11 +82,12 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
             ("login", Long("package")) => {
                 login.package = Some(PathBuf::from(parser.value().map_err(wrong)?))
             }
-            ("login" | "approve", Long("key")) => {
+            ("login" | "approve" | "app add" | "app remove", Long("key")) => {
                 login.key = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?)
             }
             (
-                "approve" | "node pin" | "node revoke" | "receipts" | "logs" | "open",
+                "approve" | "app add" | "app remove" | "node pin" | "node revoke" | "receipts"
+                | "logs" | "open",
                 Value(given),
             ) if reference.is_none() => reference = Some(given.string().map_err(wrong)?),
             ("start" | "stop" | "restart" | "lock" | "unlock", Value(given))
@@ -91,6 +98,28 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
             ("start" | "stop" | "restart" | "lock" | "unlock", Long("ssh")) => {
                 over = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?)
             }
+            ("app add", Value(given)) if new.image.is_empty() => {
+                new.image = given.string().map_err(wrong)?
+            }
+            // Somebody left the quotes out around a line of Docker.
+            ("app add", Value(_)) => {
+                return Err(Fail::Usage(format!(
+                    "sw app add takes a server and the name of one image, such as: sw app add app-1 nginx\n{USAGE}"
+                )));
+            }
+            ("app add", Long(which @ ("name" | "port" | "memory" | "environment" | "page"))) => {
+                let which = which.to_owned();
+                let text = Some(parser.value().map_err(wrong)?.string().map_err(wrong)?);
+                match which.as_str() {
+                    "name" => new.name = text,
+                    "port" => new.port = text,
+                    "memory" => new.memory = text,
+                    "environment" => new.environment = text,
+                    _ => new.page = text,
+                }
+            }
+            ("app add", Long("only-server")) => new.only_server = true,
+            ("app remove", Long("delete-data")) => delete_data = true,
             ("receipts", Long("all")) => all = true,
             ("logs", Value(given)) if app.is_none() => app = Some(given.string().map_err(wrong)?),
             ("logs", Long("container")) => {
@@ -152,6 +181,15 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Command, Fail> {
         ("logout", None) => Command::Logout,
         ("proposals", None) => Command::Proposals,
         ("approve", Some(reference)) => Command::Approve(reference, login.key),
+        ("app add", Some(node)) if !new.image.is_empty() => Command::AppAdd(Box::new(AddApp {
+            node,
+            key: login.key,
+            ..new
+        })),
+        ("app remove", Some(what)) => Command::AppRemove(RemoveApp {
+            delete_data,
+            ..RemoveApp::new(&what, login.key)?
+        }),
         ("node add", None) if !add.destination.is_empty() && !add.node.is_empty() => {
             Command::NodeAdd(Box::new(add))
         }
@@ -193,6 +231,8 @@ enum Command {
     Logout,
     Proposals,
     Approve(String, Option<String>),
+    AppAdd(Box<AddApp>),
+    AppRemove(RemoveApp),
     NodeAdd(Box<AddArgs>),
     NodeUpdate(UpdateArgs),
     NodePin(String),
@@ -254,6 +294,8 @@ fn run() -> Result<(), Fail> {
         Command::Logout => commands::logout(&mut cx),
         Command::Proposals => commands::proposals(&mut cx),
         Command::Approve(reference, key) => commands::approve(&mut cx, &reference, key),
+        Command::AppAdd(args) => app::add(&mut cx, &args),
+        Command::AppRemove(args) => app::remove(&mut cx, &args),
         Command::NodeAdd(mut args) => {
             args.require_signature = require_signature();
             node::add(&mut cx, &args)

@@ -37,7 +37,7 @@ use crate::identity::{Identity, MOST_PACKAGE, MOST_PEM};
 use crate::keygen;
 use crate::net::{self, Target};
 use crate::node;
-use crate::request::{self, Besides, Held, Line, crooked};
+use crate::request::{self, Besides, Held, Line, crooked, old, sent};
 use crate::tty::{Ran, Tty};
 use crate::write::{Chosen, Place, Written, never_ran};
 
@@ -45,8 +45,6 @@ use crate::write::{Chosen, Place, Written, never_ran};
 const PATIENCE: Duration = Duration::from_secs(120);
 /// How often it is looked whether the key was touched.
 const LOOK: Duration = Duration::from_millis(50);
-/// A report older than this is said to be old (C2 7), in seconds.
-const FRESH: u64 = 120;
 /// With less time left than this, an approval is written anew before it is signed, in seconds.
 const LEFT: u64 = 600;
 /// The most that is kept of what a program said.
@@ -765,19 +763,6 @@ fn remove<W: Write>(
     glass.last(|number| pages::done(number, "Approved", &sent(node, signers, ends)))
 }
 
-/// What happens to an approval that Horizon has now.
-fn sent(node: &str, signers: u32, ends: &str) -> String {
-    match signers.saturating_sub(1) {
-        0 => format!("Horizon has your approval and sends it to {node}. {ends}"),
-        1 => format!(
-            "Horizon has your approval. One more person has to approve it before {node} takes it. They find it in Horizon."
-        ),
-        more => format!(
-            "Horizon has your approval. {more} more people have to approve it before {node} takes it. They find it in Horizon."
-        ),
-    }
-}
-
 /// An approval that `sw` itself writes for the person in front of the window.
 struct Own {
     /// When the server made the report that it is written from.
@@ -924,16 +909,7 @@ fn proposed(
         )
     };
     let mut notes: Vec<pages::Sentence> = Vec::new();
-    let old = now.saturating_sub(reported);
-    if old > FRESH {
-        notes.push(pages::Sentence {
-            text: format!("What Horizon has from {node} is {} minutes old.", old / 60),
-            note: Some(format!(
-                "Something may have changed there since. {node} refuses this when its app is not the one that you see."
-            )),
-            care: true,
-        });
-    }
+    notes.extend(old(node, reported, now).map(drawn));
     notes.extend(written.notes.iter().cloned().map(drawn));
     let mut facts = Vec::new();
     if written.signers > 1 {

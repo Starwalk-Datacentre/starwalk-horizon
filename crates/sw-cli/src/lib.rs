@@ -18,6 +18,7 @@
 //! * [`update`]: `node update`.
 //! * [`write`]: an approval, made from what a person chose and what the server says of itself.
 
+pub mod app;
 pub mod ask;
 pub mod bundle;
 pub mod click;

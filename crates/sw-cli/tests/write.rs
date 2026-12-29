@@ -611,7 +611,7 @@ fn an_app_that_never_started_can_be_added_again() {
     assert!(why(taken).contains("has an app called web already"));
 }
 
-/// C6 6: a removed app is known for a day, with its environment and its number. One of another name is not touched by it.
+/// C6 6: a removed app is still known, with its environment and its number. One of another name is not touched by it.
 #[test]
 fn a_removed_app_can_be_added_again() {
     let (mut there, _) = running();

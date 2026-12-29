@@ -50,6 +50,8 @@ Rohan approved it on 24 Dec 2026, and it is listed in `conventions.md` section 1
 
 **Revision 37** (29 Dec 2026) lets the name of an app that was removed, or that never started, be used again at once.
 
+**Revision 38** (29 Dec 2026) extends that to an app that was removed longer ago and whose data was kept.
+
 ## How a contract is laid out
 
 Purpose, who writes it and who reads it, the format with an example, limits, order of checks, what is refused, versions, worked examples, open points, the tests and fuzz targets that must exist (names only), and last, **what an attacker gets** as a table.

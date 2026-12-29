@@ -6,7 +6,6 @@ use sw_api::{Fail as Api, TEXT};
 use sw_docs::v2::Action;
 use sw_docs::v2::click::{Answer, Ask, Target};
 use sw_docs::v2::policy::Policy;
-use sw_text::Scalar;
 
 use crate::Fail;
 use crate::commands::{Cx, call, ensure};
@@ -44,19 +43,11 @@ impl Order {
                 app: None,
             });
         }
-        let (server, app) = what.split_once('/').ok_or_else(|| {
-            Fail::Refused(format!(
-                "Name the server and the app, such as: sw {word} app-1/shop"
-            ))
-        })?;
-        node::name(server)?;
-        if Scalar::Name.parse(app).is_err() {
-            return Err(Fail::Refused(format!("{app} is not an app's name.")));
-        }
+        let (node, app) = node::and_app(word, what)?;
         Ok(Order {
             verb,
-            node: server.to_owned(),
-            app: Some(app.to_owned()),
+            node,
+            app: Some(app),
         })
     }
 

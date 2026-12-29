@@ -164,6 +164,20 @@ pub(crate) fn name(node: &str) -> Result<(), Fail> {
     })
 }
 
+/// `<node>/<app>`, as `command` takes it.
+pub(crate) fn and_app(command: &str, what: &str) -> Result<(String, String), Fail> {
+    let (node, app) = what.split_once('/').ok_or_else(|| {
+        Fail::Refused(format!(
+            "Name the server and the app, such as: sw {command} app-1/shop"
+        ))
+    })?;
+    name(node)?;
+    if Scalar::Name.parse(app).is_err() {
+        return Err(Fail::Refused(format!("{app} is not an app's name.")));
+    }
+    Ok((node.to_owned(), app.to_owned()))
+}
+
 /// `SHA256:…` as the person gave it, with or without its first part.
 pub(crate) fn fingerprint_form(text: &str) -> Result<String, Fail> {
     let digest = text.strip_prefix("SHA256:").unwrap_or(text);

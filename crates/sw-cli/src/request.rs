@@ -9,7 +9,7 @@ use sw_docs::v2::changes::Changes;
 use sw_docs::v2::sending::{Of, Sending};
 use sw_docs::v2::wire::Work;
 use sw_docs::{Proposal, Proposals};
-use sw_policy::says::{Base, Known, publishers};
+use sw_policy::says::{Base, Known, Sentence, publishers};
 use sw_policy::v2::approval::files_match;
 use sw_sig::{Namespace, claimed_key, sha256};
 
@@ -18,6 +18,9 @@ use crate::commands::{Live, call, printed};
 use crate::folder::Folder;
 use crate::journal::utc;
 use crate::net;
+
+/// A report older than this is said to be old (C2 7), in seconds.
+const FRESH: u64 = 120;
 
 /// A request as Horizon gave it, after its parts were checked against each other.
 pub(crate) struct Held {
@@ -469,6 +472,31 @@ pub(crate) fn send(line: Line<'_>, id: &str, signature: &[u8]) -> Result<Option<
     Ok(Proposals::parse(&sent.body)
         .ok()
         .and_then(|p| p.items.first().map(|i| i.signatures)))
+}
+
+/// What happens to an approval that Horizon has now.
+pub(crate) fn sent(node: &str, signers: u32, ends: &str) -> String {
+    match signers.saturating_sub(1) {
+        0 => format!("Horizon has your approval and sends it to {node}. {ends}"),
+        1 => format!(
+            "Horizon has your approval. One more person has to approve it before {node} takes it. They find it in Horizon."
+        ),
+        more => format!(
+            "Horizon has your approval. {more} more people have to approve it before {node} takes it. They find it in Horizon."
+        ),
+    }
+}
+
+/// What stands beside an approval that is written from an old report (C2 7).
+pub(crate) fn old(node: &str, reported: u64, now: u64) -> Option<Sentence> {
+    let age = now.saturating_sub(reported);
+    (age > FRESH).then(|| Sentence {
+        text: format!("What Horizon has from {node} is {} minutes old.", age / 60),
+        note: Some(format!(
+            "Something may have changed there since. {node} refuses this when its app is not the one that you see."
+        )),
+        care: true,
+    })
 }
 
 #[cfg(test)]

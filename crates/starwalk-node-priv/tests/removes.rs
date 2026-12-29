@@ -222,6 +222,27 @@ fn a_removed_app_is_reported_for_a_day() {
     assert!(report.apps.iter().any(|app| app.name == "web"));
 }
 
+/// C6 6: while its data is there the server knows a removed app for longer than a day, and so does the report.
+#[test]
+fn a_removed_app_is_reported_while_its_data_stays() {
+    let mut world = server();
+    has_data(&world, true);
+    change(&mut world, "web", KEEP);
+    let was = world.app("web");
+    let week = was.removed.unwrap() + 7 * 86_400;
+    world.system.now.store(week, Ordering::SeqCst);
+    let gone = world.report().removed;
+    assert_eq!(gone.len(), 1);
+    assert_eq!(
+        (gone[0].generation, Some(gone[0].time)),
+        (was.generation, was.removed)
+    );
+    // It comes back under its name, and its data with it.
+    change(&mut world, "web", app());
+    assert!(world.report().removed.is_empty());
+    assert!(world.ground.is_up("web.web"));
+}
+
 /// With `keep` the state says that data is there, until a `delete` takes that too.
 #[test]
 fn data_stays_until_it_is_deleted() {

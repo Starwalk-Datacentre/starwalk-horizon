@@ -12,12 +12,11 @@
 mod common;
 
 use std::collections::VecDeque;
-use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use common::desk::{make_key, package_for, ssh_keygen};
+use common::desk::{Typist, make_key, package_for, ssh_keygen};
 use common::{Wanted, World, answer_click, answer_logs_2, answer_read, config, now, sha256};
 use starwalk_horizon_web::{Clock, Timing};
 use sw_cli::Fail;
@@ -27,7 +26,6 @@ use sw_cli::folder::Folder;
 use sw_cli::journal::LogsArgs;
 use sw_cli::node::{self, AddArgs, HostKey, Look, Root, Server, Wait};
 use sw_cli::release::Release;
-use sw_cli::tty::Tty;
 use sw_cli::update::{self, UpdateArgs};
 use sw_cli::{bundle, journal};
 use sw_docs::hcall::Direction;
@@ -46,7 +44,6 @@ use sw_sig::{Namespace, Require, verify};
 use sw_store::Role;
 use sw_testkit::TestKey;
 use sw_text::{Image, PublicKey};
-use zeroize::Zeroizing;
 
 const ID: &str = "7k2f9qxm4a8b6c3d5e1g0h2j4n";
 
@@ -55,44 +52,6 @@ static LATER: AtomicU64 = AtomicU64::new(0);
 
 fn moved() -> u64 {
     system_now() + LATER.load(Ordering::SeqCst)
-}
-
-/// A person at a terminal who knows the passphrase and says it, and keeps what `sw` said and showed.
-struct Typist {
-    passphrase: String,
-    asked: usize,
-    said: Vec<String>,
-    shown: String,
-    /// What the person types when asked for a line, in order.
-    answers: VecDeque<String>,
-}
-
-impl Tty for Typist {
-    fn passphrase(&mut self, _prompt: &str) -> io::Result<Zeroizing<String>> {
-        self.asked += 1;
-        Ok(Zeroizing::new(self.passphrase.clone()))
-    }
-
-    fn line(&mut self, prompt: &str) -> io::Result<String> {
-        self.said.push(prompt.to_owned());
-        Ok(self.answers.pop_front().unwrap_or_default())
-    }
-
-    fn say(&mut self, line: &str) {
-        self.said.push(line.to_owned());
-    }
-
-    fn alarm(&mut self, line: &str) {
-        self.said.push(format!("RED {line}"));
-    }
-
-    fn show(&mut self, text: &str) {
-        self.shown.push_str(text);
-    }
-
-    fn width(&self) -> usize {
-        100
-    }
 }
 
 fn wanted(id: &str, lasts: u64) -> Wanted<'_> {

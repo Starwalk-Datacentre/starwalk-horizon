@@ -117,7 +117,7 @@ impl Row for RegistryTrouble {
     }
 }
 
-/// `removed`: an app that was removed in the last day. Whoever adds one of that name goes on from its generation (C2 6).
+/// `removed`: an app that was removed and that the server still knows. Whoever adds one of that name goes on from its generation (C2 6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemovedApp {
     /// Its name.
@@ -495,7 +495,7 @@ pub struct Report {
     pub devices: Option<Vec<DeviceKind>>,
     /// `device` of the policy in force.
     pub more_devices: Vec<Device>,
-    /// The apps that were removed in the last day.
+    /// The apps that were removed and that the server still knows.
     pub removed: Vec<RemovedApp>,
     /// Whether Docker is there.
     pub docker: Docker,

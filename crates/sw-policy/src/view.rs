@@ -6,7 +6,7 @@ use sw_docs::v2::approval::{Approval, Ask};
 use sw_sig::sha256;
 
 use crate::Code;
-use crate::says::{Known, Said, says};
+use crate::says::{Known, Said, Sentence, says};
 
 /// The narrowest width that a line is wrapped to.
 pub const MIN_WIDTH: usize = 40;
@@ -114,6 +114,29 @@ fn flow(first: &str, text: &str, width: usize, out: &mut Vec<String>) {
     out.push(line);
 }
 
+fn listed(sentences: &[Sentence], width: usize, out: &mut Vec<String>) {
+    for one in sentences {
+        let note = one.note.as_ref().map(|note| format!(" {note}"));
+        let mark = if one.care { "  ! " } else { "    " };
+        let text = format!("{}{}", one.text, note.unwrap_or_default());
+        flow(mark, &text, width, out);
+    }
+}
+
+/// What stands before an approval that `sw` wrote for this person: what they have to know that is not in it, and what they
+/// can still choose. Empty with nothing to say.
+#[must_use]
+pub fn beside(sentences: &[Sentence], width: usize) -> String {
+    if sentences.is_empty() {
+        return String::new();
+    }
+    let mut out = vec!["Before you sign:".to_owned()];
+    listed(sentences, width.max(MIN_WIDTH), &mut out);
+    out.push(String::new());
+    out.push(String::new());
+    out.join("\n")
+}
+
 /// What the approval says, before the document itself.
 fn in_sentences(said: &Said, width: usize, out: &mut Vec<String>) {
     if !said.changes.is_empty() {
@@ -135,12 +158,7 @@ fn in_sentences(said: &Said, width: usize, out: &mut Vec<String>) {
         out.push(String::new());
     }
     out.push("What it does and may do. Look twice at a line with an exclamation mark:".to_owned());
-    for one in &said.sentences {
-        let note = one.note.as_ref().map(|note| format!(" {note}"));
-        let mark = if one.care { "  ! " } else { "    " };
-        let text = format!("{}{}", one.text, note.unwrap_or_default());
-        flow(mark, &text, width, out);
-    }
+    listed(&said.sentences, width, out);
     if !said.left_out.is_empty() {
         out.push(String::new());
         out.push("In the file, and not in this app:".to_owned());

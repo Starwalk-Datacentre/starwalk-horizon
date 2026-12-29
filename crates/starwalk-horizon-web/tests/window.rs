@@ -17,12 +17,13 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use common::desk::{make_key, package_for, ssh_keygen};
+use common::desk::{Typist, make_key, package_for, ssh_keygen};
 use common::visitor::{Visitor, person_of, pressed_open, with_password};
 use common::{Wanted, World, config, now, sha256};
 use starwalk_horizon_web::{Clock, Handle, Timing};
 use sw_cli::Fail;
-use sw_cli::commands::system_now;
+use sw_cli::app::{self, AddApp, RemoveApp};
+use sw_cli::commands::{Cx, system_now};
 use sw_cli::folder::Folder;
 use sw_cli::window::{Setup, run};
 use sw_docs::v2::approval::{Approval, Ask, Change as Act, Data, Deploy, List, Mount, Power, What};
@@ -1609,4 +1610,278 @@ fn a_new_app_that_cannot_be_checked() {
     window.says("has an app called web already");
     window.close();
     desk.sent_nothing();
+}
+
+/// What `sw` said and showed in a terminal, and how the command ended.
+struct Ended {
+    how: Result<(), Fail>,
+    said: String,
+    shown: String,
+}
+
+impl Ended {
+    fn refused(&self, words: &str) {
+        let why = self.how.as_ref().unwrap_err().to_string();
+        assert!(why.contains(words), "{words}\n{why}");
+    }
+}
+
+impl Desk {
+    /// The same person at a terminal of the same computer.
+    fn types(
+        &self,
+        answers: &[&str],
+        command: impl FnOnce(&mut Cx<'_>) -> Result<(), Fail>,
+    ) -> Ended {
+        let mut typist = Typist {
+            passphrase: self.passphrase.clone(),
+            asked: 0,
+            said: Vec::new(),
+            shown: String::new(),
+            answers: answers.iter().map(|&answer| answer.to_owned()).collect(),
+        };
+        let how = command(&mut Cx {
+            folder: self.folder.clone(),
+            tty: &mut typist,
+            now: system_now,
+            keygen: Some(ssh_keygen()),
+        });
+        Ended {
+            how,
+            said: typist.said.join("\n"),
+            shown: typist.shown,
+        }
+    }
+}
+
+fn web() -> AddApp {
+    AddApp {
+        node: "app-1".to_owned(),
+        image: "nginx".to_owned(),
+        name: Some("web".to_owned()),
+        ..AddApp::default()
+    }
+}
+
+/// C8 5.3: an app is added in a terminal, with the sentences of the window, and its buttons as options.
+#[test]
+fn an_app_is_added_in_a_terminal() {
+    let desk = Desk::new("terminal-add");
+    let mut server = Server::new(&desk);
+    let added = |server: &Server, args: &AddApp| {
+        std::thread::scope(|all| {
+            all.spawn(|| server.answers(&desk, Ok(nginx()), &|_| {}));
+            desk.types(&[], |cx| app::add(cx, args))
+        })
+    };
+    let ended = added(&server, &web());
+    assert_eq!(ended.how, Ok(()), "{}", ended.said);
+    for words in [
+        "Before you sign:",
+        "Environment: production. Or with --environment strict: strict.",
+        "Who can open it: In my network, at 10.0.0.5. Or with --only-server: Only on this server.",
+        "deploy web to app-1 (production)",
+        "Official image. It starts with 1.29.4.",
+        "image = docker.io/library/nginx",
+        "open = home",
+        "which asks for 1 signer in production.",
+        "Touch your key to sign as admin-ops",
+    ] {
+        let text = ended.shown.replace("\n    ", " ");
+        assert!(text.contains(words), "{words}\n{}", ended.shown);
+    }
+    assert!(
+        ended
+            .said
+            .contains("app-1 is looking for docker.io/library/nginx.")
+    );
+    assert!(
+        ended
+            .said
+            .contains("Horizon has your approval and sends it to app-1.")
+    );
+    assert!(
+        ended
+            .said
+            .contains("How it goes stands on the page of web in Horizon.")
+    );
+    let (approval, _) = desk.sent();
+    let Ask::App(of, Act::Deploy(deploy)) = &approval.ask else {
+        panic!("{approval:?}");
+    };
+    assert_eq!((of.generation, of.base), (1, None));
+    assert_eq!(deploy.containers[0].digest, Some([1; 32]));
+    assert_eq!(
+        (&deploy.page, deploy.open_home),
+        (&Some(("web".to_owned(), 80)), true)
+    );
+
+    // Each option does what the button does. One of this name was removed, so its number goes on.
+    server.reports(&desk, &|report| {
+        report.removed = vec![sw_docs::v2::report::RemovedApp {
+            app: "web".to_owned(),
+            environment: "production".to_owned(),
+            generation: 6,
+            time: now(),
+        }];
+    });
+    let options = AddApp {
+        port: Some("8080".to_owned()),
+        page: Some("8080".to_owned()),
+        memory: Some("256".to_owned()),
+        only_server: true,
+        ..web()
+    };
+    let ended = added(&server, &options);
+    assert_eq!(ended.how, Ok(()), "{}", ended.said);
+    let (approval, _) = desk.sent();
+    let Ask::App(of, Act::Deploy(deploy)) = &approval.ask else {
+        panic!("{approval:?}");
+    };
+    assert_eq!((of.generation, deploy.memory_mb), (7, Some(256)));
+    assert_eq!(
+        (&deploy.page, deploy.open_home),
+        (&Some(("web".to_owned(), 8080)), false)
+    );
+
+    // An option that would change nothing is said, and nothing more is signed.
+    let held = || desk.world.people().proposals(now(), 10).unwrap().len();
+    let before = held();
+    let strict = Some("strict".to_owned());
+    let elsewhere = AddApp {
+        environment: strict.clone(),
+        ..web()
+    };
+    added(&server, &elsewhere).refused("in the environment production, and there it stays");
+    let nowhere = AddApp {
+        page: Some("9000".to_owned()),
+        ..web()
+    };
+    added(&server, &nowhere).refused("add: --port 9000");
+    // The rules of an environment say no, as in the window.
+    let other = AddApp {
+        environment: strict,
+        name: Some("other".to_owned()),
+        ..web()
+    };
+    added(&server, &other).refused("In strict ");
+    // Without any question to the server.
+    let alone = |args: AddApp| desk.types(&[], |cx| app::add(cx, &args));
+    alone(AddApp {
+        environment: Some("test".to_owned()),
+        ..web()
+    })
+    .refused("app-1 has no environment test. It has production, strict.");
+    alone(AddApp {
+        image: "ghcr.io/example/app".to_owned(),
+        ..web()
+    })
+    .refused("swn rules registry ghcr.io");
+    alone(AddApp {
+        page: Some("0".to_owned()),
+        ..web()
+    })
+    .refused("--page is a port");
+    alone(AddApp {
+        image: "compose.yml".to_owned(),
+        ..web()
+    })
+    .refused("Compose files");
+    server.reports(&desk, &|report| report.apps[0].name = "web".to_owned());
+    alone(web())
+        .refused("such as: --name web-2. If you just removed it, try again in half a minute.");
+    assert!(common::next_question(&desk.world.layout, "app-1").is_none());
+    assert_eq!(held(), before);
+}
+
+/// C8 5.3 and C6 9: an app is removed in a terminal, on a server that this computer did not know before. Its data goes
+/// only with the option for it.
+#[test]
+fn an_app_is_removed_in_a_terminal() {
+    let desk = Desk::new("terminal-removes");
+    let mut server = Server::new(&desk);
+    let base = holds(&desk, ID, &|_| {});
+    let data = |report: &mut Report| {
+        running(base)(report);
+        report.apps[0].data = vec![sw_docs::v2::report::DataFolder {
+            name: "files".to_owned(),
+            mb: 412,
+            counted: now(),
+        }];
+    };
+    server.reports(&desk, &data);
+    let waits = || desk.world.people().proposals(now(), 10).unwrap().len();
+    let removes = |answers: &[&str], delete_data: bool| {
+        desk.types(answers, |cx| {
+            let args = RemoveApp {
+                delete_data,
+                ..RemoveApp::new("app-1/web", None)?
+            };
+            app::remove(cx, &args)
+        })
+    };
+    // A server that nobody compared here. Without a yes nothing goes on.
+    let nodes = desk.folder.sub("nodes").unwrap();
+    nodes.remove("app-1").unwrap();
+    let ended = removes(&["no"], false);
+    ended.refused("Nothing was pinned.");
+    assert!(ended.said.contains("so compare its key once"));
+    assert_eq!((ended.shown.as_str(), waits()), ("", 1));
+
+    let ended = removes(&["yes"], false);
+    assert_eq!(ended.how, Ok(()), "{}", ended.said);
+    for words in [
+        "web goes offline.",
+        "Its data: Keep 412 MB of data on app-1. Or with --delete-data: Delete 412 MB of data and 2 backups. This cannot be undone.",
+        "remove web from app-1 (production)",
+        "action = remove",
+    ] {
+        let text = ended.shown.replace("\n    ", " ");
+        assert!(text.contains(words), "{words}\n{}", ended.shown);
+    }
+    let (approval, _) = desk.sent();
+    let Ask::App(of, Act::Remove { delete: false }) = &approval.ask else {
+        panic!("{approval:?}");
+    };
+    assert_eq!((of.generation, of.base), (5, Some(base)));
+
+    server.reports(&desk, &|report| {
+        data(report);
+        report.apps[0].generation = 5;
+    });
+    let ended = removes(&[], true);
+    assert_eq!(ended.how, Ok(()), "{}", ended.said);
+    let text = ended.shown.replace("\n    ", " ");
+    assert!(text.contains("Or without --delete-data: Keep 412 MB of data on app-1."));
+    let (approval, _) = desk.sent();
+    assert!(matches!(
+        &approval.ask,
+        Ask::App(_, Act::Remove { delete: true })
+    ));
+
+    // An old report is said to be old.
+    server.reports(&desk, &|report| {
+        data(report);
+        report.time -= 600;
+    });
+    let ended = removes(&[], false);
+    assert!(
+        ended
+            .shown
+            .contains("  ! What Horizon has from app-1 is 10 minutes old.")
+    );
+
+    // Gone meanwhile, a report that another key signed, and what is no name of an app.
+    server.reports(&desk, &|report| report.apps.clear());
+    removes(&[], false).refused("There is no app web on app-1");
+    server.pinned(&desk, TestKey::new(8).unwrap().software().unwrap());
+    removes(&[], false).refused("that app-1 did not sign");
+    assert_eq!(waits(), 4);
+    for (what, words) in [
+        ("web", "sw app remove app-1/shop"),
+        ("app-1/Web", "not an app's name"),
+    ] {
+        let why = RemoveApp::new(what, None).unwrap_err().to_string();
+        assert!(why.contains(words), "{why}");
+    }
 }

@@ -2484,11 +2484,11 @@ fn never_ran(app: &AppState, now: u64) -> Option<App> {
     })
 }
 
-/// An app that was removed in the last day, for the report (C6 6). Its generation is still kept, and whoever adds one of
-/// that name has to go on from it (C2 6).
+/// An app that was removed and that this server still knows, for the report (C6 6): for a day, and for as long as its
+/// data is kept (C10 6.1). Whoever adds one of that name has to go on from its generation (C2 6).
 fn gone(app: &AppState, now: u64) -> Option<RemovedApp> {
     let time = app.removed?;
-    (now.saturating_sub(time) < REMOVED_KEPT_SECONDS).then(|| RemovedApp {
+    (app.data_kept || now.saturating_sub(time) < REMOVED_KEPT_SECONDS).then(|| RemovedApp {
         app: app.app.clone(),
         environment: app.environment.clone(),
         generation: app.generation,
