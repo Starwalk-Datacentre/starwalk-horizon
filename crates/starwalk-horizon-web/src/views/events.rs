@@ -122,27 +122,63 @@ const fn verbs(action: Action) -> (&'static str, &'static str) {
     }
 }
 
-/// Why something was not done, or did not last. The code itself, when there are no better words.
+/// Why something was not done, or did not last. The code itself, when it is one of a newer server.
 pub(super) fn why(code: &str) -> String {
-    match code {
-        "ok" => String::new(),
-        "health_failed" => "the health check failed".to_owned(),
-        "start_failed" => "it did not start".to_owned(),
-        "pull_failed" => "the image could not be pulled".to_owned(),
-        "digest_mismatch" => "the image was not the one that was named".to_owned(),
-        "interrupted" => "the server stopped in the middle".to_owned(),
-        "no_space" => "the disk is full".to_owned(),
-        "registry_limit" => "the registry allows no more downloads for now".to_owned(),
-        "source_gone" => "the image is no longer there".to_owned(),
-        "locked" => "the server is locked".to_owned(),
-        "expired" => "it came too late".to_owned(),
-        "old_generation" => "the server has already seen a newer approval of it".to_owned(),
-        "base_changed" => "somebody else had changed it first".to_owned(),
-        "not_enough_signers" => "not enough people approved it".to_owned(),
-        "policy_denied" | "scope_denied" => "the policy of the server does not allow it".to_owned(),
-        "internal" => "the server had an internal error".to_owned(),
-        other => other.replace('_', " "),
-    }
+    let words = match code {
+        // The last two come with a change that worked, and the sentence itself says it.
+        "ok" | "journal_reset" | "policy_changed" => "",
+        "health_failed" => "the health check failed",
+        "start_failed" => "it did not start",
+        "pull_failed" => "the image could not be pulled",
+        "digest_mismatch" => "the image was not the one that was named",
+        "interrupted" => "the server stopped in the middle",
+        "no_space" => "the disk is full",
+        "no_port" => "no port is free",
+        "no_value" => "a value that it should take over is not there",
+        "no_filter" => "the server cannot filter the app's network",
+        "device_missing" => "a device that it needs is not there",
+        "address_taken" => "another program uses that address",
+        "cannot_lend" | "loan_failed" => "a folder could not be lent to it",
+        "registry_limit" => "the registry allows no more downloads for now",
+        "source_gone" => "the image is no longer there",
+        "source_changed" => "Docker has something else there now",
+        "copy_gone" => "that copy is no longer there",
+        "copies_full" => "there are too many copies already",
+        "nothing_ready" => "no update is ready",
+        "nothing_to_undo" => "there is no version to go back to",
+        "nothing_to_do" => "there was nothing to do",
+        "locked" => "the server is locked",
+        "busy" => "the server was busy with something else",
+        "rate" => "too many actions came in a short time",
+        "expired" => "it came too late",
+        "replayed" => "the server has done it before",
+        "clock" | "not_yet" => "the clocks of the server and of Horizon do not agree",
+        "old_generation" => "the server has already seen a newer approval of it",
+        "generation_gap" => "its version number jumped too far",
+        "base_changed" => "somebody else had changed it first",
+        "state_lost" => "the server lost its records of the approvals",
+        "not_enough_signers" => "not enough people approved it",
+        "unknown_signer" => "the security key is not in the policy of the server",
+        "key_type_denied" => "the policy accepts security keys only",
+        "touch_required" => "the security key was not touched",
+        "verify_required" => "the policy asks for a PIN or a fingerprint",
+        "bad_signature" => "the signature does not match",
+        "policy_denied" | "scope_denied" | "click_denied" => {
+            "the policy of the server does not allow it"
+        }
+        "power_widened" => "only root on the server can allow more",
+        "old_version" => "the server has a newer policy",
+        "wrong_node" => "it was meant for another server",
+        "unknown_environment" | "wrong_environment" => {
+            "the environment is not the one of the server"
+        }
+        "unknown_app" => "the server does not have it",
+        "not_in_list" => "the signed list does not name it",
+        "bad_format" | "bad_version" | "too_large" => "the server could not read it",
+        "internal" => "the server had an internal error",
+        other => return other.replace('_', " "),
+    };
+    words.to_owned()
 }
 
 /// The names of the people, as one says them.
@@ -245,7 +281,8 @@ pub(crate) fn outcome(action: Action, app: &str, node: &str, end: &Receipt) -> (
 /// approval was for.
 fn done_with(decided: &Decided) -> (&'static str, &'static str) {
     match decided.action {
-        Some(Action::Deploy) if decided.generation == Some(1) => ("added", "add"),
+        // The first is always one to add it, also when the receipt does not say so.
+        Some(Action::Deploy) | None if decided.generation == Some(1) => ("added", "add"),
         Some(action) => verbs(action),
         None => ("changed", "change"),
     }
@@ -291,4 +328,27 @@ pub(crate) fn last(decided: &Decided) -> (String, u64) {
         _ => String::new(),
     };
     (format!("{words}{by}"), decided.time)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::why;
+    use sw_docs::reports::{OUTCOME_CODES, REFUSAL_CODES};
+    use sw_docs::v2::receipt::NEW_REFUSALS;
+
+    /// A page never shows the bare code of something that this version knows.
+    #[test]
+    fn every_code_of_a_receipt_has_words() {
+        for code in REFUSAL_CODES
+            .iter()
+            .chain(&OUTCOME_CODES)
+            .chain(&NEW_REFUSALS)
+        {
+            assert_ne!(why(code), code.replace('_', " "), "{code}");
+        }
+        assert_eq!(
+            (why("ok"), why("some_new_code")),
+            (String::new(), "some new code".to_owned())
+        );
+    }
 }

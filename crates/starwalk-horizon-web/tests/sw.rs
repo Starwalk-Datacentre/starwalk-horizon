@@ -31,7 +31,7 @@ use sw_cli::{bundle, journal};
 use sw_docs::hcall::Direction;
 use sw_docs::policy::Star;
 use sw_docs::v2::hcall::{Hcall, Verb};
-use sw_docs::v2::policy::Policy;
+use sw_docs::v2::policy::{Environment, Policy, Set};
 use sw_docs::v2::wire::Read;
 use sw_docs::v2::{self, Action as Press};
 use sw_docs::{
@@ -193,7 +193,7 @@ fn sw_signs_in_lists_shows_and_signs() {
         "image = registry.example.com/shop\n",
         "health = tcp 8080",
         "reason = Ship the fix",
-        "has not reported how many signers it asks for",
+        "does not know how many signers are needed on app-1",
         "Signed so far: nobody.",
         "Touch your key to sign as admin-ops",
     ] {
@@ -423,7 +423,12 @@ fn sw_approves_a_list_and_nothing_that_was_changed() {
     // One of the second list has ended. The other is still good by itself.
     let (texts, _) = send(second, now() - 2000);
     typist.shown.clear();
+    let server = TestKey::new(9).unwrap();
+    compared(&world, &folder, "app-1", &server);
     commands::approve(&mut make_with(&folder, &mut typist), "2aaaaaaa", None).unwrap();
+    // The server's report, signed by the key that this computer compared, says how many have to sign.
+    let help = "Help: app-1 reported policy v7, which asks for 2 signers in production.";
+    assert!(typist.shown.contains(help), "{}", typist.shown);
     assert!(!typist.shown.contains("One signature is for all"));
     assert!(
         typist
@@ -449,6 +454,17 @@ fn sw_approves_a_list_and_nothing_that_was_changed() {
     );
     let signature = &held[0].signature;
     assert!(verify(signature, &texts[0], Namespace::Intent, &keys, Require::Any).is_ok());
+
+    // A number that the server did not sign is not shown as its own. The approval itself can still be signed.
+    let other = "4aaaaaaaaaaaaaaaaaaaaaaaaa";
+    wanted(other, 3000).hold(&world);
+    report_with(&world, "app-1", &TestKey::new(10).unwrap(), 2, 1);
+    typist.shown.clear();
+    commands::approve(&mut make_with(&folder, &mut typist), &other[..8], None).unwrap();
+    let help = "Help: this computer does not know how many signers are needed on app-1.";
+    assert!(typist.shown.contains(help), "{}", typist.shown);
+    let red = |line: &String| line.starts_with("RED forged: what Horizon shows of app-1");
+    assert_eq!(typist.said.iter().filter(|line| red(line)).count(), 1);
 
     // Horizon's list says one thing and the approval another. Nothing is shown and nothing is signed.
     type Lie = fn(&mut sw_store::NewProposal<'_>);
@@ -500,6 +516,50 @@ fn sw_approves_a_list_and_nothing_that_was_changed() {
     }
     drop(web);
     let _ = std::fs::remove_dir_all(work);
+}
+
+/// `sw` compared the key of a server, and the server reported since: policy 7, which asks for two signers.
+fn compared(world: &World, folder: &Folder, node: &str, key: &TestKey) {
+    let report_key = key.software().unwrap();
+    starwalk_horizon_web::nodes::enrol(&world.layout, node, report_key.clone(), "admin-ops", now())
+        .unwrap();
+    let pin = SwNode {
+        node: node.to_owned(),
+        report_key,
+        pinned: now(),
+        epoch: None,
+        rseq: None,
+        rdigest: None,
+        seq: None,
+        bundle: None,
+    };
+    let nodes = folder.sub("nodes").unwrap();
+    nodes.write(node, &pin.to_bytes().unwrap()).unwrap();
+    report_with(world, node, key, 1, 2);
+}
+
+fn report_with(world: &World, node: &str, key: &TestKey, seq: u32, signers: u32) {
+    let bytes = include_bytes!("../../../tests/vectors/report-2/valid-report.in");
+    let mut report = v2::report::Report::parse(bytes).unwrap();
+    report.node = node.to_owned();
+    (report.epoch, report.seq, report.time) = (1, seq, now());
+    report.policy_version = 7;
+    let mut production = Environment::new("production", Set::Normal);
+    production.signers = signers;
+    report.environments = vec![production];
+    let document = report.to_bytes().unwrap();
+    sw_store::View::open(&world.layout.view_db())
+        .unwrap()
+        .put_report(&sw_store::ReportRow {
+            node,
+            epoch: 1,
+            seq,
+            received: now(),
+            signature: &key.sign_software(Namespace::Report, &document).unwrap(),
+            document: &document,
+            readings: &[],
+        })
+        .unwrap();
 }
 
 fn make_with<'a>(folder: &Folder, typist: &'a mut Typist) -> Cx<'a> {

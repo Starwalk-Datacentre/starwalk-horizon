@@ -201,7 +201,12 @@ pub(super) fn trouble(scene: &Scene<'_>, at: Placed<'_>) -> Html {
             Weight::Plain,
             "Actions are turned off",
             html! { p { "The policy of " (node.name) " does not allow Horizon to start, stop or restart apps in " (app.environment) ". Root can change it on the server." } },
-            html! {},
+            go(
+                "View policy",
+                None,
+                &format!("{server}/policy?environment={}", app.environment),
+                Look::Outlined,
+            ),
         ),
         _ => html! {},
     }

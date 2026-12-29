@@ -459,7 +459,7 @@ fn report_to_check(
 }
 
 /// What a word means for this server.
-fn explain(word: Word, node: &str) -> String {
+pub(crate) fn explain(word: Word, node: &str) -> String {
     match word {
         Word::Gap => {
             format!("gap: a receipt of {node} is missing. Horizon holds one back, or has lost it.")

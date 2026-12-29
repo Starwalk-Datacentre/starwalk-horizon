@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sw_api::{PARTS, parts};
 use sw_docs::v2::sending::Of;
 use sw_docs::{Proposal, Proposals, SessionDoc, SwConf};
+use sw_journal::chain::Word;
 use sw_policy::view::{Help, approval};
 use sw_sig::{Namespace, fingerprint};
 use sw_text::{Refusal, Scalar, Type};
@@ -16,8 +17,10 @@ use crate::Fail;
 use crate::conf;
 use crate::folder::Folder;
 use crate::identity::{Identity, MOST_PACKAGE, MOST_PEM};
+use crate::journal::explain;
 use crate::keygen;
 use crate::net::{self, Target};
+use crate::node::{self, Asks};
 use crate::request::{self, Besides, Line};
 use crate::tty::Tty;
 
@@ -465,13 +468,34 @@ pub fn approve(cx: &mut Cx<'_>, reference: &str, key: Option<String>) -> Result<
     let besides = Besides::of(line, &held)?;
     let texts: Vec<&[u8]> = held.iter().map(|one| one.text.as_slice()).collect();
     let soonest = held.iter().map(|one| one.approval.expires).min();
+    // Several can be for several places. Then no one number is right for all.
+    let mut places: Vec<_> = held
+        .iter()
+        .map(|one| (&one.approval.node, one.approval.environment()))
+        .collect();
+    places.dedup();
+    let asks = match places.as_slice() {
+        [(node, Some(environment))] => node::asks_for(cx, &live, node, environment)?,
+        _ => Asks::Unknown,
+    };
+    let (policy_version, signers) = match asks {
+        Asks::For {
+            policy_version,
+            signers,
+        } => (Some(policy_version), Some(signers)),
+        Asks::Forged => {
+            cx.tty.alarm(&explain(Word::Forged, &asked.approval.node));
+            (None, None)
+        }
+        Asks::Unknown => (None, None),
+    };
     let view = approval(
         &texts,
         &besides.known(&held),
         list.as_deref(),
         &Help {
-            policy_version: None,
-            signers: None,
+            policy_version,
+            signers,
             signed: &signed_refs,
             seconds_left: soonest.unwrap_or(0).saturating_sub((cx.now)()),
             signer: &live.conf.person,

@@ -189,7 +189,7 @@ pub fn update_on(
     ));
     if look.policy.as_deref().is_some_and(is_old) {
         cx.tty.say(&format!(
-            "Its rules are from 0.1.0, so no click works there yet. To be asked about that: sw node add {} --name {node} --replace",
+            "Its rules are from before 0.2.0, so no click works there yet. To be asked about that: sw node add {} --name {node} --replace",
             args.destination
         ));
     }

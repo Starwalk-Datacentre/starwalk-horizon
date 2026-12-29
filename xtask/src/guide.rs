@@ -25,7 +25,7 @@ const BESIDE: [&str; 5] = [
 ];
 
 /// Codes that a receipt or an answer has and that no person can meet as a reason for a refused change.
-const NOT_REASONS: [&str; 1] = ["ok"];
+const NOT_REASONS: [&str; 3] = ["ok", "journal_reset", "policy_changed"];
 
 /// Commands and options of `sw` that no release has yet. The guide describes the newest release, and gets them with the next.
 const NOT_OUT_YET: [&str; 20] = [
@@ -53,22 +53,28 @@ const NOT_OUT_YET: [&str; 20] = [
 
 /// The codes that the next release brings: those of a click (C2 9.3) and of an update (C6). The guide is about the
 /// release that people have. This list goes with the next one, and the page explains them then.
-const NOT_IN_USE_YET: [&str; 17] = [
+const NOT_IN_USE_YET: [&str; 23] = [
+    "address_taken",
     "base_changed",
     "busy",
+    "cannot_lend",
     "click_denied",
     "copies_full",
     "copy_gone",
+    "device_missing",
+    "loan_failed",
     "locked",
     "no_filter",
     "no_port",
     "no_space",
+    "no_value",
     "not_in_list",
     "nothing_ready",
     "nothing_to_do",
     "nothing_to_undo",
     "rate",
     "registry_limit",
+    "source_changed",
     "source_gone",
     "unknown_app",
 ];

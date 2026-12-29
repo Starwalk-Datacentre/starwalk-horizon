@@ -572,7 +572,11 @@ fn approval_view() {
             shown.lines().next(),
             Some(&*format!("Proposal 3m8v1x7c: {title}"))
         );
-        assert!(shown.contains("Help: app-1 has not reported how many signers it asks for.\n"));
+        assert!(
+            shown.contains(
+                "Help: this computer does not know how many signers are needed on app-1.\n"
+            )
+        );
         assert!(shown.contains("Signed so far: nobody. Expires in less than a minute.\n"));
     }
     let one = Help {

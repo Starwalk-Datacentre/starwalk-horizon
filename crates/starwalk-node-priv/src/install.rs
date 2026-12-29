@@ -451,15 +451,11 @@ mod linux {
                 "starwalk-node-priv.service",
             ],
         )?;
-        // A node that is updated keeps its state, and runs the new programs from now.
-        run(
-            "/usr/bin/systemctl",
-            &[
-                "try-restart",
-                "starwalk-node-priv.service",
-                "starwalk-node.service",
-            ],
-        )?;
+        // A node that is updated keeps its state, and runs the new programs from now. The helper goes first: a new
+        // agent that still met the old one would be refused, and its first report would be lost.
+        for unit in ["starwalk-node-priv.service", "starwalk-node.service"] {
+            run("/usr/bin/systemctl", &["try-restart", unit])?;
+        }
         say(if enrolled {
             "the node is updated. It is enrolled already, and its rules and apps are as they were"
         } else {

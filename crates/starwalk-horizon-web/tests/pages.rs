@@ -2741,7 +2741,10 @@ fn pages_keep_the_rules_of_the_design() {
         ("/", "web-1: disk 97% full"),
         ("/servers/edge-1", "systemctl status starwalk-node"),
         ("/servers/web-1", "sudo swn unlock"),
-        ("/servers/web-2", "--name web-2 --replace"),
+        (
+            "/servers/web-2",
+            "sw node update you@&lt;address&gt; --name web-2",
+        ),
         ("/servers/db-1", "No report yet"),
         ("/apps/edge-1/photos", "edge-1 is offline"),
         ("/apps/edge-1/photos/logs", "The log is on edge-1"),
@@ -3843,4 +3846,13 @@ fn the_policy_is_a_tab_of_the_server() {
             assert!(!page.contains(words), "{words}: {page}");
         }
     }
+
+    // An app that takes no press says so, and leads to the rules of its environment.
+    reported(&mut view, "app-1", 2, now(), &|report| {
+        report.environments = vec![Environment::new("lab", Set::Strict)];
+    });
+    let page = admin.get("/apps/app-1/shop").text();
+    assert!(page.contains("Actions are turned off"), "{page}");
+    let to = "href=\"/servers/app-1/policy?environment=lab\"";
+    assert!(page.contains(to), "{page}");
 }

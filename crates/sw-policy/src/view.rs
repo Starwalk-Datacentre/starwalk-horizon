@@ -221,7 +221,7 @@ pub fn approval(
             "Help: {nodes} reported policy v{version}, which asks for {signers} {} in {environment}.",
             if signers == 1 { "signer" } else { "signers" },
         ),
-        _ => format!("Help: {nodes} has not reported how many signers it asks for."),
+        _ => format!("Help: this computer does not know how many signers are needed on {nodes}."),
     });
     let signed = if help.signed.is_empty() {
         "nobody".to_owned()

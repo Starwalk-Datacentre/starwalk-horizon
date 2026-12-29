@@ -270,6 +270,47 @@ pub(crate) fn unreadable(held: &Held, key: &PublicKey) -> bool {
     signed(held, key).is_some() && Report::parse(&held.document).is_err()
 }
 
+/// What `sw` can say about how many people a server asks for (C2 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asks {
+    /// This computer never compared the server's key, or no report says it.
+    Unknown,
+    /// Horizon shows a report that the server's key did not sign.
+    Forged,
+    /// The server's last report says it.
+    For { policy_version: u32, signers: u32 },
+}
+
+/// How many signers a server asks for in an environment, by its own signed report. It is a line of help and no more:
+/// the server decides by its policy.
+pub(crate) fn asks_for(
+    cx: &Cx<'_>,
+    live: &Live,
+    node: &str,
+    environment: &str,
+) -> Result<Asks, Fail> {
+    let Some(pin) = record(cx, node)? else {
+        return Ok(Asks::Unknown);
+    };
+    let Some(held) = report_of(cx, live, node)? else {
+        return Ok(Asks::Unknown);
+    };
+    if unreadable(&held, &pin.report_key) {
+        return Ok(Asks::Unknown);
+    }
+    let Some(checked) = verified(&held, &pin.report_key, node) else {
+        return Ok(Asks::Forged);
+    };
+    // A report of version 1 has no environments.
+    let all = sw_docs::v2::report::Report::parse(&held.document).map(|r| r.environments);
+    let all = all.unwrap_or_default();
+    let found = all.iter().find(|one| one.name == environment);
+    Ok(found.map_or(Asks::Unknown, |one| Asks::For {
+        policy_version: checked.policy_version,
+        signers: one.signers,
+    }))
+}
+
 fn signed(held: &Held, key: &PublicKey) -> Option<()> {
     verify(
         &held.signature,

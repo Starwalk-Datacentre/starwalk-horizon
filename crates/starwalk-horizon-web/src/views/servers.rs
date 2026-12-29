@@ -161,7 +161,7 @@ fn update(s: &Shown<'_>) -> Html {
                 (command("sudo /opt/starwalk/current/bin/starwalk-node-priv install /opt/starwalk/current/bin"))
             } @else {
                 p { "On your computer, after " code { "sw login" } ":" }
-                (command(&format!("sw node add you@<address> --name {} --replace", s.node.name)))
+                (command(&format!("sw node update you@<address> --name {}", s.node.name)))
             }
         },
         html! {},
