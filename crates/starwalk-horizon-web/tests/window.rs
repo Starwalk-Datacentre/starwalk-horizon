@@ -1295,6 +1295,10 @@ fn settings_of_an_app_are_a_draft() {
     let word = "x".repeat(1000);
     let huge: Vec<_> = huge.iter().map(|name| (name.as_str(), &*word)).collect();
     assert_eq!(desk.visitor.post(SETTINGS, &huge).status, 413);
+    // The reason arrives also when much more was on its way than a connection holds.
+    let word = "x".repeat(900_000);
+    let mut refused = |path: &str| desk.visitor.post(path, &[("f", word.as_str())]).status;
+    assert_eq!((refused(SETTINGS), refused("/api/v1/bundles")), (413, 400));
 
     // On to the window, and the signature.
     let hex: String = newer.iter().map(|byte| format!("{byte:02x}")).collect();

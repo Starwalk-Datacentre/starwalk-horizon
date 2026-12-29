@@ -97,6 +97,8 @@ impl Body for Content {
 const MOST_BODY: usize = 16 * 1024;
 /// The same for the settings of an app, which has a field for each of its variables. A draft holds no more (C8 5).
 const MOST_LONG_BODY: usize = 64 * 1024;
+/// How much of a request that is refused unread is read all the same, and thrown away.
+const MOST_THROWN: usize = 1024 * 1024;
 
 pub(crate) fn respond(status: StatusCode, content_type: &'static str, body: Bytes) -> Reply {
     let mut response = Response::new(Content::all(body));
@@ -225,10 +227,31 @@ where
 
 /// The answer to a request of a client that the door lets in.
 pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incoming>) -> Reply {
-    let (head, body) = request.into_parts();
+    let (head, mut body) = request.into_parts();
+    let reply = answer(&app, client, &head, &mut body).await;
+    // One that waits to be asked for its body has not sent it.
+    if !head.headers.contains_key(header::EXPECT) {
+        let _ = tokio::time::timeout(app.body_wait, throw_away(&mut body)).await;
+    }
+    reply
+}
+
+/// Reads what is left of a request. A connection that is closed with something unread is reset, and the answer can be
+/// lost with it: the person then sees a broken connection in place of the reason.
+async fn throw_away(body: &mut Incoming) {
+    let mut left = MOST_THROWN;
+    while let Some(Ok(frame)) = body.frame().await {
+        left = left.saturating_sub(frame.data_ref().map_or(0, Bytes::len));
+        if left == 0 {
+            return;
+        }
+    }
+}
+
+async fn answer(app: &Arc<App>, client: Client, head: &Parts, body: &mut Incoming) -> Reply {
     // The API is another kind of request: bodies that are documents, and a token in place of a cookie.
     if head.uri.path().starts_with("/api/v1/") {
-        return crate::api::handle(&app, &client, &head, body).await;
+        return crate::api::handle(app, &client, head, body).await;
     }
     // hyper reads a chunked body, and this server takes none: a length is named, or there is no body.
     if head.headers.contains_key(header::TRANSFER_ENCODING) {
@@ -236,7 +259,7 @@ pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incom
     }
     let form = match head.method {
         Method::GET | Method::HEAD => None,
-        Method::POST => match read_form(&app, head.uri.path(), &head.headers, body).await {
+        Method::POST => match read_form(app, head.uri.path(), &head.headers, body).await {
             Ok(form) => Some(form),
             Err(reply) => return reply,
         },
@@ -256,7 +279,7 @@ pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incom
             .insert(header::RETRY_AFTER, HeaderValue::from(wait));
         return response;
     }
-    match session::find(&app, &client, &head.method, &head.headers) {
+    match session::find(app, &client, &head.method, &head.headers) {
         Found::Signed(signed) => {
             // What the address asks for: a range of time, a filter. One that does not read asks for nothing.
             let query = head
@@ -264,9 +287,9 @@ pub(crate) async fn handle(app: Arc<App>, client: Client, request: Request<Incom
                 .query()
                 .and_then(|query| Form::parse(query.as_bytes()))
                 .unwrap_or_default();
-            signed_in(&app, &client, &signed, &head, &query, form).await
+            signed_in(app, &client, &signed, head, &query, form).await
         }
-        found => signed_out(&app, &client, matches!(found, Found::Ended), path, form).await,
+        found => signed_out(app, &client, matches!(found, Found::Ended), path, form).await,
     }
 }
 

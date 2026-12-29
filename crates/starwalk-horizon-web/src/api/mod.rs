@@ -41,14 +41,19 @@ pub(crate) use login::Issued;
 type Answer = Result<Reply, Fail>;
 
 /// The answer to a call of the API.
-pub(crate) async fn handle(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> Reply {
+pub(crate) async fn handle(
+    app: &Arc<App>,
+    client: &Client,
+    head: &Parts,
+    body: &mut Incoming,
+) -> Reply {
     match run(app, client, head, body).await {
         Ok(reply) => reply,
         Err(fail) => failed(fail),
     }
 }
 
-async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: Incoming) -> Answer {
+async fn run(app: &Arc<App>, client: &Client, head: &Parts, body: &mut Incoming) -> Answer {
     let target = head
         .uri
         .path_and_query()
@@ -132,7 +137,12 @@ fn rate(wait: u64) -> Fail {
 
 /// The body, read to its declared length and no more, within the time a form gets. The call that can bring four times as
 /// much has four times as long.
-async fn read(app: &App, body: Incoming, length: usize, call: &Call<'_>) -> Result<Vec<u8>, Fail> {
+async fn read(
+    app: &App,
+    body: &mut Incoming,
+    length: usize,
+    call: &Call<'_>,
+) -> Result<Vec<u8>, Fail> {
     if call.takes() == Body::None || length == 0 {
         return Ok(Vec::new());
     }

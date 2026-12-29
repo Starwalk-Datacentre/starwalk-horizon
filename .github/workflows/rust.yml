@@ -112,10 +112,13 @@ jobs:
         run: cargo xtask package --sw
       - name: get.sh installs both
         run: SW_REAL_ARCHIVE="$(echo "$PWD"/target/package/sw-*.tar.gz)" cargo test --locked -p sw-testkit --test get_sh -- --ignored
-      # The quick start on a machine with nothing of ours on it, and how long it takes (C9 13).
+      # The quick start on a machine with nothing of ours on it, and how long it takes (C9 13). GitHub's machines give
+      # the folders of their own user to every user, and Podman refuses those for an app.
       - name: from nothing to a first app
         if: runner.os == 'Linux'
-        run: SW_REAL_RELEASE="$PWD/target/package" cargo test --locked -p sw-testkit --test first_run -- --ignored --nocapture
+        run: |
+          sudo sed -i '/^XDG_/d' /etc/environment
+          SW_REAL_RELEASE="$PWD/target/package" cargo test --locked -p sw-testkit --test first_run -- --ignored --nocapture
       - name: what that machine said
         if: failure() && runner.os == 'Linux'
         run: sudo journalctl -q --no-pager -n 300 -u 'starwalk-*'
