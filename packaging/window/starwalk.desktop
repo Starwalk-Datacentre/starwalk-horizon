@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=StarWalk
+Comment=Shows what you approve, and has your key sign it
+Exec=/usr/local/lib/starwalk/starwalk-window %u
+MimeType=x-scheme-handler/starwalk;
+NoDisplay=true
+Terminal=false

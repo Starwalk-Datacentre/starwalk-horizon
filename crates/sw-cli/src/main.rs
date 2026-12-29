@@ -290,7 +290,12 @@ fn run() -> Result<(), Fail> {
         keygen: None,
     };
     match command {
-        Command::Login(args) => commands::login(&mut cx, &args).map(|_| ()),
+        Command::Login(args) => {
+            commands::login(&mut cx, &args)?;
+            #[cfg(target_os = "macos")]
+            window::told();
+            Ok(())
+        }
         Command::Logout => commands::logout(&mut cx),
         Command::Proposals => commands::proposals(&mut cx),
         Command::Approve(reference, key) => commands::approve(&mut cx, &reference, key),

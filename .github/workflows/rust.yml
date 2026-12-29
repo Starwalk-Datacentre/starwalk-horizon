@@ -87,12 +87,29 @@ jobs:
       - name: WebKitGTK
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev
-      - name: rustfmt, clippy and the release build
+      - name: rustfmt and clippy
         working-directory: window
         run: |
           cargo fmt --check
           cargo clippy --locked -- -D warnings
-          cargo build --locked --release
+      # As a release has it, and then installed as a person does it (C9 4.1, installer_window). This machine is
+      # thrown away afterwards.
+      - name: the window for Linux, on Debian 12
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/window
+        with:
+          auditable: "0.7.8"
+      - name: the archive of sw, on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q musl-tools cmake
+          rustup target add x86_64-unknown-linux-musl
+          cargo xtask package --sw --window target/window/release/starwalk-window
+      - name: the archive of sw, on a Mac
+        if: runner.os == 'macOS'
+        run: cargo xtask package --sw
+      - name: get.sh installs both
+        run: SW_REAL_ARCHIVE="$(echo "$PWD"/target/package/sw-*.tar.gz)" cargo test --locked -p sw-testkit --test get_sh -- --ignored
 
   static:
     # static musl binaries, built natively on each architecture, inside their size budgets

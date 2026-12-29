@@ -943,6 +943,18 @@ const WINDOW: &str = "/Library/StarWalk/StarWalk.app";
 #[cfg(not(target_os = "macos"))]
 const WINDOW: &str = "/usr/local/lib/starwalk/starwalk-window";
 
+/// Tells a Mac, for the person who runs this, that the window opens `starwalk:` links (C9 4.1). `get.sh` did so for the
+/// person who ran it. Without it the link does nothing, and `sw open` still works, so nothing stops here.
+#[cfg(target_os = "macos")]
+pub fn told() {
+    const TELL: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+    if Path::new(WINDOW).exists() {
+        let mut tell = Command::new(TELL);
+        tell.args(["-f", WINDOW]).stdin(Stdio::null());
+        let _ = tell.stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+}
+
 /// `sw open <link>`: a link that was copied by hand, in the window.
 ///
 /// # Errors

@@ -1,10 +1,11 @@
 //! Made up system tools for the tests of `get.sh` (contract C9 `installer_verify`, `installer_sw`): `id`,
-//! `uname`, `curl`, `cosign`, `sudo`, `install`, `mv` and the release's own `swh`, chosen by the name it is run
-//! as. `sudo`, `install` and `mv` change nothing and are only written down. Tests only.
+//! `uname`, `curl`, `cosign`, `sudo`, `install`, `mv`, `rm`, `ldconfig`, `update-desktop-database` and the release's own
+//! `swh`, chosen by the name it is run as. `sudo`, `install`, `mv` and `update-desktop-database` change nothing and are
+//! only written down, and `rm` too, outside of the test's own folder. Tests only.
 //!
 //! `SW_FAKE_LOG` is the file that each call is written to. `SW_FAKE_RELEASE` is the folder that `curl` serves.
 //! `SW_FAKE_UID` is the user, 0 without it, and `SW_FAKE_SYSTEM` what `uname` answers, as `Darwin arm64`.
-//! `SW_FAKE_SIGNATURE=bad` makes `cosign` refuse, and `SW_FAKE_COSIGN` is the version that it says it is.
+//! `SW_FAKE_WEBKIT=yes` is a Linux that has the library of StarWalk's window. `SW_FAKE_SIGNATURE=bad` makes `cosign` refuse, and `SW_FAKE_COSIGN` is the version that it says it is.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -64,6 +65,20 @@ fn curl(args: &[String]) -> std::io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `rm -rf PATH...`. The folder that `get.sh` works in is really removed, and nothing of the system.
+fn rm(args: &[String]) -> std::io::Result<()> {
+    let own = std::env::var_os("TMPDIR").unwrap_or_default();
+    let paths = args.iter().skip(1).filter(|arg| !arg.starts_with('-'));
+    for path in paths.map(Path::new) {
+        if !own.is_empty() && path.starts_with(&own) {
+            std::fs::remove_dir_all(path)?;
+        } else {
+            log(&format!("rm {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn run(args: &[String]) -> std::io::Result<ExitCode> {
     let name = args
         .first()
@@ -79,7 +94,13 @@ fn run(args: &[String]) -> std::io::Result<ExitCode> {
             let kind = args.get(1).is_some_and(|arg| arg == "-s");
             say(if kind { kernel } else { processor })?;
         }
-        "sudo" | "install" | "mv" => log(&format!(
+        "rm" => rm(args)?,
+        "ldconfig" => {
+            if std::env::var_os("SW_FAKE_WEBKIT").is_some_and(|value| value == "yes") {
+                say("\tlibwebkit2gtk-4.1.so.0 (libc6,x86-64) => /usr/lib/libwebkit2gtk-4.1.so.0")?;
+            }
+        }
+        "sudo" | "install" | "mv" | "update-desktop-database" => log(&format!(
             "{name} {}",
             args.get(1..).unwrap_or_default().join(" ")
         ))?,

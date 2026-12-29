@@ -48,8 +48,12 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add ${{ matrix.target }}
           cargo install --locked "cargo-auditable@$CARGO_AUDITABLE_VERSION"
+      - name: StarWalk's window, on Debian 12
+        uses: ./.github/actions/window
+        with:
+          auditable: ${{ env.CARGO_AUDITABLE_VERSION }}
       - name: the release files
-        run: cargo xtask package --auditable
+        run: cargo xtask package --auditable --window target/window/release/starwalk-window
       - name: size, start-up and static linking budgets
         run: |
           cargo xtask budgets target/${{ matrix.target }}/release
@@ -91,7 +95,7 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           cargo install --locked "cargo-auditable@$CARGO_AUDITABLE_VERSION"
-      - name: sw
+      - name: sw and StarWalk's window
         run: cargo xtask package --auditable
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

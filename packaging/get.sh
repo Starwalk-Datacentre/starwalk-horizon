@@ -4,7 +4,7 @@
 # It takes a release, checks the signature of its list of checksums when cosign is installed, checks the
 # release against that list and unpacks it. For Horizon it then hands over to swh, which does the rest and says
 # what it does. It installs software only: nothing listens on the network until you finish setup. For sw it puts
-# one file in place, /usr/local/bin/sw, and starts nothing.
+# /usr/local/bin/sw in place, and beside it StarWalk's window when this computer has a desktop. It starts nothing.
 #
 # On the server:       sudo bash get.sh           the release that this script came with
 #                      sudo bash get.sh 0.1.0     that version
@@ -148,8 +148,65 @@ install_horizon() {
     exit "$status"
 }
 
-# sw, on a person's own computer. Root owns the file, because sw shows people what they approve: a program that
-# they run must not be able to replace it.
+# Puts one file in place as root's, with this mode: beside the old one first and then over it, so that a program
+# that is running is not changed.
+place() {
+    new=${2%/*}/.${2##*/}.new
+    $as_root install -o 0 -g 0 -m "$3" "$1" "$new"
+    $as_root mv -f "$new" "$2"
+}
+
+# The window on Linux. $said is what the person should know of it.
+window_on_linux() {
+    program=/usr/local/lib/starwalk/starwalk-window
+    libraries=$(PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2>/dev/null || true)
+    case "$libraries" in *libwebkit2gtk-4.1.so.0*) webkit=yes ;; *) webkit= ;; esac
+    # One that is there already goes with its sw.
+    if [ -z "${XDG_CURRENT_DESKTOP:-}${WAYLAND_DISPLAY:-}${DISPLAY:-}$webkit" ] && [ ! -e "$program" ]; then
+        said="This computer has no desktop, so StarWalk's window is left out. sw does everything in the terminal."
+        return
+    fi
+    links=/usr/local/share/applications
+    $as_root install -d -o 0 -g 0 -m 0755 "${program%/*}"
+    [ -d "$links" ] || $as_root install -d -o 0 -g 0 -m 0755 "$links"
+    place "$from/starwalk-window" "$program" 0755
+    place "$from/starwalk.desktop" "$links/starwalk.desktop" 0644
+    # Many desktops look into a list of all these files and not into each.
+    ! command -v update-desktop-database >/dev/null 2>&1 || $as_root update-desktop-database -q "$links" || true
+    said="StarWalk's window is installed too. It opens when you press a button in Horizon."
+    [ -z "$webkit" ] || return 0
+    if command -v apt-get >/dev/null 2>&1; then needs="sudo apt install libwebkit2gtk-4.1-0"
+    elif command -v dnf >/dev/null 2>&1; then needs="sudo dnf install webkit2gtk4.1"
+    elif command -v pacman >/dev/null 2>&1; then needs="sudo pacman -S webkit2gtk-4.1"
+    elif command -v zypper >/dev/null 2>&1; then needs="sudo zypper install libwebkit2gtk-4_1-0"
+    else needs="install WebKitGTK 4.1 with the tool of your system"
+    fi
+    said="StarWalk's window is installed too. It needs one more package before it opens: $needs"
+}
+
+# The window on a Mac: an app in a folder of root's, because every program that an admin of the Mac runs can write to
+# /Applications. It is made beside the old one, and then takes its place.
+window_on_mac() {
+    home=/Library/StarWalk
+    app=StarWalk.app
+    $as_root rm -rf "$home/.new"
+    for folder in "$home" "$home/.new" "$home/.new/$app" "$home/.new/$app/Contents" "$home/.new/$app/Contents/MacOS"; do
+        $as_root install -d -o 0 -g 0 -m 0755 "$folder"
+    done
+    $as_root install -o 0 -g 0 -m 0644 "$from/$app/Contents/Info.plist" "$home/.new/$app/Contents/Info.plist"
+    $as_root install -o 0 -g 0 -m 0755 "$from/$app/Contents/MacOS/starwalk-window" \
+        "$home/.new/$app/Contents/MacOS/starwalk-window"
+    $as_root rm -rf "${home:?}/$app"
+    $as_root mv -f "$home/.new/$app" "$home/$app"
+    $as_root rm -rf "$home/.new"
+    # Tells the system, for this person, that the app opens starwalk: links. sw login does so for any other.
+    tell=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    if [ -x "$tell" ] && [ -d "$home/$app" ]; then "$tell" -f "$home/$app" || true; fi
+    said="StarWalk's window is installed too. It opens when you press a button in Horizon."
+}
+
+# sw and StarWalk's window, on a person's own computer. Root owns the files, because they show people what they
+# approve: a program that they run must not be able to replace them.
 install_sw() {
     [ "$#" -le 1 ] || fail 64 "usage: sh get.sh sw [version]"
     version=${1:-$release}
@@ -159,22 +216,28 @@ install_sw() {
     download
     check
     tar -xzf "$work/$name" -C "$work" --no-same-owner
-    sw=$work/${name%.tar.gz}/sw
-    [ -f "$sw" ] || fail 1 "$name holds no sw"
+    from=$work/${name%.tar.gz}
+    [ -f "$from/sw" ] || fail 1 "$name holds no sw"
 
     into=/usr/local/bin
     as_root=
     if [ "$(id -u)" -ne 0 ]; then
         command -v sudo >/dev/null 2>&1 || fail 1 "there is no sudo here: run it as root"
         as_root=sudo
-        echo "get.sh: $checked. Putting sw into $into needs your password, for sudo" >&2
+        echo "get.sh: $checked. Putting sw into place needs your password, for sudo" >&2
     fi
     [ -d "$into" ] || $as_root install -d -o 0 -g 0 -m 0755 "$into"
-    # Beside it first and then over it, so that a sw that is running is not changed.
-    $as_root install -o 0 -g 0 -m 0755 "$sw" "$into/.sw.new"
-    $as_root mv -f "$into/.sw.new" "$into/sw"
+    # A release before 0.2.0 has no window.
+    said=
+    if [ -f "$from/starwalk-window" ]; then
+        window_on_linux
+    elif [ -d "$from/StarWalk.app" ]; then
+        window_on_mac
+    fi
+    place "$from/sw" "$into/sw" 0755
 
     echo "sw $version is installed: $into/sw ($checked)"
+    [ -z "$said" ] || echo "$said"
     first=$(command -v sw 2>/dev/null || true)
     case "$first" in
         "$into/sw") ;;

@@ -1,0 +1,30 @@
+name: window on Debian 12
+description: >
+  Builds StarWalk's window for Linux in Debian 12, so that it runs there, on Ubuntu 24.04 and on newer ones
+  (contract C9 4.1). It is left in target/window/release/starwalk-window, and names its crates as every program does.
+
+inputs:
+  auditable:
+    description: The version of cargo-auditable
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        AUDITABLE: ${{ inputs.auditable }}
+        # debian:12-slim, the list for every processor.
+        DEBIAN: docker.io/library/debian@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+      # The toolchain is the pinned one of this machine. The source cannot be changed from inside.
+      run: |
+        mkdir -p target/window
+        docker run --rm --workdir /src \
+          --volume "$PWD:/src:ro" --volume "$(rustc --print sysroot):/rust:ro" --volume "$PWD/target/window:/out" \
+          --env AUDITABLE --env CARGO_INCREMENTAL=0 --env CARGO_HOME=/tmp/cargo --env CARGO_TARGET_DIR=/out \
+          --env PATH=/rust/bin:/tmp/cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin "$DEBIAN" sh -ec '
+            apt-get update -q
+            apt-get install -y -q --no-install-recommends ca-certificates gcc libc6-dev pkg-config libwebkit2gtk-4.1-dev
+            CARGO_TARGET_DIR=/tmp/tools cargo install --locked "cargo-auditable@$AUDITABLE"
+            cargo auditable build --locked --release --manifest-path window/Cargo.toml'
+        ls -l target/window/release/starwalk-window

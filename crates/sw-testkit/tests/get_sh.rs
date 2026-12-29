@@ -1,5 +1,6 @@
-//! C9 `installer_verify`, `installer_sw` and `installer_whole`: `get.sh` as it is shipped, run by the system's
-//! `sh`, with made up `id`, `uname`, `curl`, `cosign`, `sudo`, `install` and `mv` in front of the real tools.
+//! C9 `installer_verify`, `installer_sw`, `installer_window` and `installer_whole`: `get.sh` as it is shipped, run by the
+//! system's `sh`, with made up `id`, `uname`, `curl`, `cosign`, `sudo`, `install`, `mv` and others in front of the real
+//! tools. One test installs for real. It runs only when it is asked for, on a machine that is there for that.
 #![cfg(test)]
 #![allow(
     clippy::unwrap_used,
@@ -19,8 +20,21 @@ const NAME: &str = concat!("starwalk-", env!("CARGO_PKG_VERSION"), "-x86_64");
 const HUB: &str = "https://github.com/Starwalk-Datacentre/starwalk-horizon";
 
 /// What `get.sh` uses besides the made up tools.
-const REAL: [&str; 10] = [
-    "awk", "basename", "chmod", "cp", "dirname", "gzip", "mktemp", "rm", "sh", "tar",
+const REAL: [&str; 9] = [
+    "awk", "basename", "chmod", "cp", "dirname", "gzip", "mktemp", "sh", "tar",
+];
+
+/// The made up ones that every stand has.
+const FAKES: [&str; 9] = [
+    "id",
+    "uname",
+    "curl",
+    "sudo",
+    "install",
+    "mv",
+    "rm",
+    "ldconfig",
+    "update-desktop-database",
 ];
 
 /// What sums a file: Linux has the first, and a Mac may have only the second.
@@ -60,12 +74,7 @@ impl Stand {
         for folder in [&bin, &release, &build] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        let fakes: &[&str] = if cosign {
-            &["id", "uname", "curl", "sudo", "install", "mv", "cosign"]
-        } else {
-            &["id", "uname", "curl", "sudo", "install", "mv"]
-        };
-        for fake in fakes {
+        for fake in FAKES.iter().chain(cosign.then_some(&"cosign")) {
             symlink(FAKE, bin.join(fake)).unwrap();
         }
         for tool in REAL {
@@ -99,10 +108,31 @@ impl Stand {
 
     /// Adds the archive of `sw` for this system, and lists it.
     fn with_sw(self, system: &str) -> Stand {
+        self.with_files(system, &["sw"])
+    }
+
+    /// The same as a release has it, with StarWalk's window.
+    fn with_window(self, system: &str) -> Stand {
+        let files: &[&str] = if system.starts_with("macos") {
+            &[
+                "sw",
+                "StarWalk.app/Contents/Info.plist",
+                "StarWalk.app/Contents/MacOS/starwalk-window",
+            ]
+        } else {
+            &["sw", "starwalk-window", "starwalk.desktop"]
+        };
+        self.with_files(system, files)
+    }
+
+    fn with_files(self, system: &str, files: &[&str]) -> Stand {
         let name = format!("sw-{VERSION}-{system}");
         let folder = self.dir.join("build").join(&name);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::copy(FAKE, folder.join("sw")).unwrap();
+        for file in files {
+            let file = folder.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::copy(FAKE, file).unwrap();
+        }
         let archive = self.file(&format!("{name}.tar.gz"));
         let status = Command::new("tar")
             .arg("-czf")
@@ -382,11 +412,241 @@ fn installer_sw() {
     untouched(&stand, &stand.run(&["sw", VERSION, "x"], &[]), 64, "usage");
 }
 
+/// What was put in place and as what: `MODE TARGET` for each file that was moved to where it stays, in order. Every one
+/// belongs to root, and none is written over while it runs.
+fn placed(log: &str, sudo: &str) -> Vec<String> {
+    let mut made = std::collections::BTreeMap::new();
+    let mut all = Vec::new();
+    for line in log.lines() {
+        let Some(line) = line.strip_prefix(sudo) else {
+            continue;
+        };
+        let words: Vec<&str> = line.split(' ').collect();
+        match words.as_slice() {
+            ["install", "-o", "0", "-g", "0", "-m", mode, _, to] => {
+                made.insert((*to).to_owned(), (*mode).to_owned());
+            }
+            ["mv", "-f", from, to] => match made.remove(*from) {
+                Some(mode) => all.push(format!("{mode} {to}")),
+                None => all.push(format!("folder {to}")),
+            },
+            _ => {}
+        }
+    }
+    // The files of an app come with its folder.
+    all.extend(made.into_iter().map(|(to, mode)| format!("{mode} {to}")));
+    all
+}
+
+/// C9 4.1: StarWalk's window comes with `sw`, on a Mac and on a Linux with a desktop. Without one `sw` comes alone, and
+/// a line says so.
+#[test]
+fn installer_window() {
+    const PROGRAM: &str = "0755 /usr/local/lib/starwalk/starwalk-window";
+    const LINKS: &str = "0644 /usr/local/share/applications/starwalk.desktop";
+    const SW: &str = "0755 /usr/local/bin/sw";
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], bool, &'a str);
+    let session = ("XDG_CURRENT_DESKTOP", "GNOME");
+    let webkit = ("SW_FAKE_WEBKIT", "yes");
+    let cases: [Case<'_>; 5] = [
+        (
+            "both",
+            &[session, webkit],
+            true,
+            "It opens when you press a button",
+        ),
+        (
+            "library",
+            &[webkit],
+            true,
+            "It opens when you press a button",
+        ),
+        (
+            "wayland",
+            &[("WAYLAND_DISPLAY", "wayland-0")],
+            true,
+            "needs one more package",
+        ),
+        ("x11", &[("DISPLAY", ":0")], true, "install WebKitGTK 4.1"),
+        ("none", &[], false, "This computer has no desktop"),
+    ];
+    for (case, with, comes, words) in cases {
+        for uid in ["0", "501"] {
+            let stand =
+                Stand::new(&format!("window-{case}-{uid}"), true).with_window("linux-x86_64");
+            let mut with = with.to_vec();
+            with.push(("SW_FAKE_UID", uid));
+            let output = stand.run(&["sw"], &with);
+            assert!(output.status.success(), "{}", said(&output));
+            let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert!(shown.contains(words), "{case}: {shown}");
+            assert!(
+                shown.contains(&format!("sw {VERSION} is installed")),
+                "{shown}"
+            );
+            let log = stand.log();
+            let sudo = if uid == "0" { "" } else { "sudo " };
+            let wanted: &[&str] = if comes { &[PROGRAM, LINKS, SW] } else { &[SW] };
+            assert_eq!(placed(&log, sudo), wanted, "{log}");
+            assert_eq!(
+                log.contains(&format!(
+                    "{sudo}update-desktop-database -q /usr/local/share/applications"
+                )),
+                comes
+            );
+        }
+    }
+    // The command of the system that is there.
+    let stand = Stand::new("window-apt", true).with_window("linux-x86_64");
+    symlink(FAKE, stand.dir.join("bin/apt-get")).unwrap();
+    let shown = stand.run(&["sw"], &[session]).stdout;
+    let shown = String::from_utf8_lossy(&shown).into_owned();
+    assert!(
+        shown.contains("sudo apt install libwebkit2gtk-4.1-0"),
+        "{shown}"
+    );
+    // It installs no package of the system by itself.
+    assert!(!stand.log().contains("webkit"), "{}", stand.log());
+
+    // A Mac: the app is made beside the old one, in a folder of root's, and then takes its place.
+    for uid in ["0", "501"] {
+        let stand = Stand::new(&format!("window-mac-{uid}"), true).with_window("macos-aarch64");
+        let with = [("SW_FAKE_SYSTEM", "Darwin arm64"), ("SW_FAKE_UID", uid)];
+        let output = stand.run(&["sw"], &with);
+        assert!(output.status.success(), "{}", said(&output));
+        let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            shown.contains("StarWalk's window is installed too."),
+            "{shown}"
+        );
+        let log = stand.log();
+        let sudo = if uid == "0" { "" } else { "sudo " };
+        let new = "/Library/StarWalk/.new/StarWalk.app/Contents";
+        assert_eq!(
+            placed(&log, sudo),
+            [
+                "folder /Library/StarWalk/StarWalk.app".to_owned(),
+                SW.to_owned(),
+                format!("0644 {new}/Info.plist"),
+                format!("0755 {new}/MacOS/starwalk-window"),
+            ],
+            "{log}"
+        );
+        for folder in ["/Library/StarWalk", new, &format!("{new}/MacOS")] {
+            let line = format!("{sudo}install -d -o 0 -g 0 -m 0755 {folder}");
+            assert!(log.lines().any(|one| one == line), "{line}\n{log}");
+        }
+        assert!(!log.contains("/Applications"), "{log}");
+    }
+
+    // A damaged archive puts no window in place either.
+    let stand = Stand::new("window-damaged", true).with_window("linux-x86_64");
+    std::fs::write(
+        stand.file(&format!("sw-{VERSION}-linux-x86_64.tar.gz")),
+        "x",
+    )
+    .unwrap();
+    let output = stand.run(&["sw"], &[session, webkit]);
+    refused(&stand, &output, 1, "does not match SHA256SUMS");
+    assert!(!stand.log().contains("/usr/local"), "{}", stand.log());
+}
+
+/// The same with nothing made up but the download: the archive in `SW_REAL_ARCHIVE` is installed on this machine, twice,
+/// and stays. `SW_REAL_WINDOW=no` is a machine without a desktop. CI runs it on machines that it throws away.
+#[test]
+#[ignore = "installs sw and StarWalk's window on this machine"]
+fn installer_window_for_real() {
+    use std::os::unix::fs::MetadataExt as _;
+    let archive = PathBuf::from(std::env::var_os("SW_REAL_ARCHIVE").expect("SW_REAL_ARCHIVE"));
+    let comes = std::env::var_os("SW_REAL_WINDOW").is_none_or(|value| value != "no");
+    let stand = Stand::new("real", false);
+    let name = archive.file_name().unwrap().to_str().unwrap();
+    std::fs::copy(&archive, stand.file(name)).unwrap();
+    let digest = hex(&std::fs::read(&archive).unwrap());
+    std::fs::write(stand.file("SHA256SUMS"), format!("{digest}  {name}\n")).unwrap();
+    let own = stand.dir.join("curl");
+    std::fs::create_dir_all(&own).unwrap();
+    symlink(FAKE, own.join("curl")).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    for _ in 0..2 {
+        let output = Command::new("sh")
+            .arg(SCRIPT)
+            .arg("sw")
+            .env("PATH", format!("{}:{path}", own.display()))
+            .env("SW_FAKE_RELEASE", stand.dir.join("release"))
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(output.status.success(), "{}\n{shown}", said(&output));
+        assert_eq!(
+            shown.contains("StarWalk's window is installed too."),
+            comes,
+            "{shown}"
+        );
+    }
+    let window: &[(&str, u32)] = if cfg!(target_os = "macos") {
+        &[
+            ("/Library/StarWalk", 0o755),
+            ("/Library/StarWalk/StarWalk.app", 0o755),
+            ("/Library/StarWalk/StarWalk.app/Contents", 0o755),
+            ("/Library/StarWalk/StarWalk.app/Contents/Info.plist", 0o644),
+            ("/Library/StarWalk/StarWalk.app/Contents/MacOS", 0o755),
+            (
+                "/Library/StarWalk/StarWalk.app/Contents/MacOS/starwalk-window",
+                0o755,
+            ),
+        ]
+    } else {
+        &[
+            ("/usr/local/lib/starwalk", 0o755),
+            ("/usr/local/lib/starwalk/starwalk-window", 0o755),
+            ("/usr/local/share/applications/starwalk.desktop", 0o644),
+        ]
+    };
+    for (file, mode) in window.iter().chain(&[("/usr/local/bin/sw", 0o755)]) {
+        if !comes && *file != "/usr/local/bin/sw" {
+            assert!(!Path::new(file).exists(), "{file}");
+            continue;
+        }
+        let about = std::fs::metadata(file).unwrap_or_else(|why| panic!("{file}: {why}"));
+        let got = (about.uid(), about.gid(), about.mode() & 0o7777);
+        assert_eq!(got, (0, 0, *mode), "{file}");
+    }
+    let version = Command::new("/usr/local/bin/sw")
+        .arg("version")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout),
+        format!("sw {VERSION}\n")
+    );
+    if cfg!(target_os = "macos") {
+        opens_the_link();
+    }
+}
+
+/// A Mac starts the app when somebody opens a link of Horizon's.
+fn opens_the_link() {
+    let link = "starwalk:horizon.example.com/4c7n0w3z6r9t2y5b8d1f4h7k0m";
+    assert!(Command::new("open").arg(link).status().unwrap().success());
+    let app = "/Library/StarWalk/StarWalk.app/Contents/MacOS/starwalk-window";
+    let runs = || {
+        let found = Command::new("pgrep").args(["-f", app]).status().unwrap();
+        found.success()
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !runs() {
+        assert!(std::time::Instant::now() < until, "the link opened nothing");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    let _ = Command::new("pkill").args(["-f", app]).status();
+}
+
 /// People pipe the script into a shell, so a script that arrives in part must do nothing (C9 5): cut after every
 /// line, and at every byte of the last one.
 #[test]
 fn installer_whole() {
-    let stand = Stand::new("whole", true).with_sw("linux-x86_64");
+    let stand = Stand::new("whole", true).with_window("linux-x86_64");
     let whole = std::fs::read_to_string(SCRIPT).unwrap();
     let last = whole.trim_end().rfind('\n').unwrap() + 1;
     let mut cuts: Vec<usize> = whole[..last]

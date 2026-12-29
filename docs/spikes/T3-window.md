@@ -57,7 +57,9 @@ Trial result, 28 Dec 2026. Throwaway work, not a contract. Two small programs sh
 
 The WebKitGTK of the package list was newer than one library of that machine, which reads pictures in the JPEG XL format. The trial used the older one. The window shows no such picture.
 
-**Not tried:** how often Safari asks before it opens the window, Chrome itself, a person with a screen reader, light mode, a PIN of a real security key, an app in `/Library/StarWalk`, and Debian or Ubuntu with a desktop.
+**Not tried:** how often Safari asks before it opens the window, Chrome itself, a person with a screen reader, light mode, a PIN of a real security key, and an app in `/Library/StarWalk`.
+
+**On Debian 12 and Ubuntu 24.04,** 29 Dec 2026, in containers with a made up screen: the window that is built on Debian 12 installs on both with `get.sh` and one package of the system, `libwebkit2gtk-4.1-0`. A link opens it for a person who is not root. Its pages were not looked at there. The program is 1 MB.
 
 ## What an attacker gets
 

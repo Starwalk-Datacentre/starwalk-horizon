@@ -199,11 +199,54 @@ fn installers(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// What the archive of `sw` holds besides its folders: `sw`, and StarWalk's window as `get.sh` takes it (C9 4.1).
+fn in_sw(os: &str) -> [&'static str; 5] {
+    if os == "macos" {
+        [
+            "LICENSE",
+            "NOTICE",
+            "StarWalk.app/Contents/Info.plist",
+            "StarWalk.app/Contents/MacOS/starwalk-window",
+            "sw",
+        ]
+    } else {
+        [
+            "LICENSE",
+            "NOTICE",
+            "starwalk-window",
+            "starwalk.desktop",
+            "sw",
+        ]
+    }
+}
+
+/// Each archive of `sw` holds these files and no others.
+fn windows(folder: &Path) -> Result<(), String> {
+    for arch in PROCESSORS {
+        for os in ["linux", "macos"] {
+            let name = format!("sw-{VERSION}-{os}-{arch}");
+            let listed = Command::new("tar")
+                .args(["-tzf", &format!("{name}.tar.gz")])
+                .current_dir(folder)
+                .output()
+                .map_err(|e| format!("tar: {e}"))?;
+            let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+            let files: BTreeSet<&str> = listed.lines().filter(|l| !l.ends_with('/')).collect();
+            let wanted = in_sw(os).map(|file| format!("{name}/{file}"));
+            if files != wanted.iter().map(String::as_str).collect() {
+                return Err(format!("{name}.tar.gz holds {files:?}, not {wanted:?}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check(folder: &Path, dry: bool) -> Result<(), String> {
     names(folder, VERSION, dry)?;
     installers(folder)?;
     sums(folder, VERSION, dry)?;
     crates(folder)?;
+    windows(folder)?;
     if dry {
         return Ok(());
     }
@@ -297,7 +340,9 @@ pub(crate) fn version(args: &[String]) -> u8 {
 mod tests {
     use std::path::Path;
 
-    use super::{ISSUER, REPOSITORY, expected, listed, releasable};
+    use super::{
+        ISSUER, PROCESSORS, REPOSITORY, VERSION, expected, in_sw, listed, releasable, windows,
+    };
 
     #[test]
     fn a_tag_is_the_version_and_a_hyphen_marks_a_pre_release() {
@@ -307,6 +352,43 @@ mod tests {
         for wrong in ["0.1.0", "v0.1.1", "v0.1.0-rc.1"] {
             assert!(releasable("tag", wrong, "0.1.0").is_err(), "{wrong}");
         }
+    }
+
+    /// C9 4.1: a release whose archive of `sw` lacks a file, or has one more, is not published.
+    #[test]
+    fn sw_comes_with_its_window() {
+        let folder = std::env::temp_dir().join(format!("sw-archives-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let pack = |os: &str, arch: &str, files: &[&str]| {
+            let name = format!("sw-{VERSION}-{os}-{arch}");
+            let _ = std::fs::remove_dir_all(folder.join(&name));
+            for file in files {
+                let file = folder.join(&name).join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "x").unwrap();
+            }
+            let packed = std::process::Command::new("tar")
+                .args(["-czf", &format!("{name}.tar.gz"), &name])
+                .current_dir(&folder)
+                .status();
+            assert!(packed.unwrap().success());
+        };
+        for arch in PROCESSORS {
+            for os in ["linux", "macos"] {
+                pack(os, arch, &in_sw(os));
+            }
+        }
+        assert_eq!(windows(&folder), Ok(()));
+        for os in ["linux", "macos"] {
+            let whole = in_sw(os);
+            pack(os, "aarch64", &["LICENSE", "NOTICE", "sw"]);
+            assert!(windows(&folder).is_err(), "{os} without the window");
+            pack(os, "aarch64", &[whole.as_slice(), &["more"]].concat());
+            assert!(windows(&folder).is_err(), "{os} with one more");
+            pack(os, "aarch64", &whole);
+        }
+        assert_eq!(windows(&folder), Ok(()));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -337,7 +419,7 @@ mod tests {
             .lines()
             .filter_map(|l| l.strip_prefix("release="))
             .collect();
-        assert_eq!(named, [super::VERSION]);
+        assert_eq!(named, [VERSION]);
     }
 
     #[test]
