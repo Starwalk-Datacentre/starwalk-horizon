@@ -2,6 +2,8 @@
 
 Status: **approved by Rohan, 27 Dec 2026. Nothing is built.** Asked for with: "lets plan the full CA connection + full test integration as well for it in 0.3.0 please". Asked "Do you approve the 0.3.0 plan, with work on the C12 text starting now?", he answered "Approve the plan". That covers the four views of section 6. The contract C12 and the changes to C11 were approved on the same day, as contracts revision 31. Code waits for 0.2.0.
 
+**Changed on 31 Dec 2026.** This is now the plan for the last step of 0.3.0. Domains, several edges and notifications come before it, each with a design of its own (`docs/roadmap.md`). Asked "Should domains with automatic HTTPS come before connecting StarWalk CA?", Rohan answered "Domains first". The parts and the tests below stay as approved.
+
 Section numbers such as "C11 8" point into `docs/contracts/`. "Core" is the StarWalk CA project.
 
 ## 1. What this delivers
@@ -14,7 +16,7 @@ Section numbers such as "C11 8" point into `docs/contracts/`. "Core" is the Star
 
 The rules stay: the CA never listens, and starts every connection. Horizon cannot make the CA sign anything. A separate machine holds the CA.
 
-**Not in 0.3.0:** public domains and the edge proxy, people's sign-in certificates from the CA, more than one CA for a Horizon, and two person approval for requests to the CA.
+**Not in this plan:** public domains and the edge proxy, which come first and have a design of their own, people's sign-in certificates from the CA, more than one CA for a Horizon, and two person approval for requests to the CA.
 
 ## 2. Where we stand
 
@@ -26,7 +28,7 @@ The rules stay: the CA never listens, and starts every connection. Horizon canno
 | Contract C12, asking the CA for certificates | Approved, revision 31. No code on either side |
 | A stand-in CA that makes 18 faults on purpose, and 9 folders of samples | Here, from core |
 
-So parts 1 and 2 wait only for 0.2.0. **Parts 3 and 4 also wait for core.** Part 4 also needs a revision of C12, which does not cover it yet.
+So parts 1 and 2 wait only for 0.2.0 and for the steps of 0.3.0 that come first. **Parts 3 and 4 also wait for core.** Part 4 also needs a revision of C12, which does not cover it yet.
 
 ## 3. The parts
 
@@ -145,7 +147,7 @@ The order of these steps is set in the CA project.
 | 1 | Does 0.3.0 wait for everything, or does seeing come first? | **Everything, as you asked,** with a stop after part 2. If core's steps are not out when part 2 is right, release parts 1 and 2 as 0.3.0 and the rest as 0.4.0. Seeing is useful by itself and should not wait for a long time |
 | 2 | Are servers on the CA (part 4) in 0.3.0? | Yes, but last, and the first to be left out. It gains the least |
 | 3 | May the text of C12 be written now, while 0.2.0 is being built? | Yes. It is only text, and core cannot start step 5 without it. Done |
-| 4 | Do domains come after this? | Yes. The edge needs certificates for the way from the proxy to the app, and part 3 gives them |
+| 4 | Do domains come after this? | My view was yes, because the edge needs certificates for the way from the proxy to the app, and part 3 gives them. **Rohan decided on 31 Dec 2026: domains first.** So the design of domains has to say how the way from an edge to an app on another server is protected without a CA |
 
 ## 7. What an attacker gets
 
